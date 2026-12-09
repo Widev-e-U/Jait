@@ -7,17 +7,36 @@ import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { finishRun, startRun } from '../../packages/gateway-rust/tooling/run-evidence.mjs'
 import { spawnRustCommand } from '../../packages/gateway-rust/tooling/rust-build-queue.mjs'
+import { incrementalOverride } from '../../packages/gateway-rust/tooling/rust-build-resources.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const artifacts = resolve(root, '.jait/artifacts/rust-contract-target')
 mkdirSync(artifacts, { recursive: true })
 const localCargo = join(homedir(), '.cargo/bin', process.platform === 'win32' ? 'cargo.exe' : 'cargo')
 const cargo = process.env.CARGO || (existsSync(localCargo) ? localCargo : 'cargo')
-const [requestedMode = 'run', ...args] = process.argv.slice(2)
-const parallelWorker = requestedMode === 'parallel-worker' && args.length === 0
+const [requestedMode = 'run', ...requestedArgs] = process.argv.slice(2)
+const parallelFlag = requestedMode === 'test' && requestedArgs[0] === '--parallel'
+const args = parallelFlag ? requestedArgs.slice(1) : requestedArgs
+const parallelWorker = requestedMode === 'parallel-worker'
 const mode = parallelWorker ? 'test' : requestedMode
 const binaryModes = { internal: 'internal-contract', coverage: 'coverage', 'translated-report': 'translated-contract', 'resource-baseline': 'resource-baseline', interfaces: 'interfaces' }
 if (!['run', 'internal', 'coverage', 'test', 'translated', 'translated-report', 'resource-baseline', 'interfaces', 'source-review', 'fmt', 'clippy'].includes(mode)) throw new Error('Expected run, internal, coverage, test, translated, translated-report, resource-baseline, interfaces, source-review, fmt or clippy')
+const testTargets = []
+const testArguments = []
+if (parallelFlag || parallelWorker) {
+  const separator = args.indexOf('--')
+  const selectors = separator < 0 ? args : args.slice(0, separator)
+  const filters = separator < 0 ? [] : args.slice(separator + 1)
+  if (selectors.length % 2 !== 0 || selectors.some((arg, index) => index % 2 === 0
+    ? arg !== '--test'
+    : !arg || arg.startsWith('-') || arg === 'source_review')
+    || (separator >= 0 && (!selectors.length || !filters.length || filters.length > 2
+      || !filters[0] || filters[0].startsWith('-') || (filters.length === 2 && filters[1] !== '--exact')))) {
+    throw new Error('Parallel tests accept only repeated --test <target> selectors, optionally followed by -- <filter> [--exact]; use serial commands for other flags and source_review')
+  }
+  for (let index = 1; index < selectors.length; index += 2) testTargets.push(selectors[index])
+  testArguments.push(...filters)
+}
 // Differential tests depend on Bun's observable URL, SQLite and ICU behavior.
 // An older Bun earlier on PATH can otherwise produce misleading parity failures.
 if (['test', 'translated', 'source-review'].includes(mode)) {
@@ -36,6 +55,8 @@ if (['test', 'translated', 'source-review'].includes(mode)) {
 // alter its build while reference assertions and mutation controls are executing.
 const sourceReview = mode === 'source-review' || (mode === 'test' && args[0] === '--test'
   && args[1] === 'source_review' && !args.slice(2).includes('--test'))
+const buildEnv = { ...process.env, ...(sourceReview ? {} : incrementalOverride()) }
+const buildJobs = process.env.CARGO_BUILD_JOBS ?? process.env.JAIT_BUILD_JOBS ?? '2'
 // Cargo embeds CARGO_MANIFEST_DIR in the test binary. Distinct source copies
 // must not reuse that binary through a shared target-directory symlink.
 const buildArtifacts = sourceReview
@@ -60,9 +81,9 @@ if (parallelWorker) {
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, interrupt)
   try {
     process.exitCode = await parallelContracts({
-      cargo, manifest, target: buildArtifacts, root,
+      cargo, manifest, target: buildArtifacts, root, testTargets, testArguments,
       workers: process.env.JAIT_CONTRACT_WORKERS === undefined ? 3 : Number(process.env.JAIT_CONTRACT_WORKERS),
-      env: { ...process.env, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
+      env: { ...buildEnv, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
       signal: controller.signal,
     }) ? 0 : 1
   } catch (error) {
@@ -72,15 +93,15 @@ if (parallelWorker) {
     for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, interrupt)
   }
 } else {
-  const fullSuite = mode === 'test' && args.length === 0
-  const invocation = fullSuite ? [process.execPath, [fileURLToPath(import.meta.url), 'parallel-worker']] : [cargo, cargoArgs]
-  const run = ['test', 'translated', 'source-review', 'clippy'].includes(mode) ? startRun(root, 'contract-runs', { mode, args }) : null
+  const parallelRun = mode === 'test' && (parallelFlag || args.length === 0)
+  const invocation = parallelRun ? [process.execPath, [fileURLToPath(import.meta.url), 'parallel-worker', ...args]] : [cargo, cargoArgs]
+  const run = ['test', 'translated', 'source-review', 'clippy'].includes(mode) ? startRun(root, 'contract-runs', { mode, args, parallel: parallelRun, build_jobs: buildJobs }) : null
   const started = performance.now()
   const child = spawnRustCommand(root, ...invocation, {
     cwd: root,
     stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-    env: { ...process.env, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: '2', CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-  }, mode !== 'fmt')
+    env: { ...buildEnv, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: buildJobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
+  }, mode === 'clippy' ? 'compile-only' : mode !== 'fmt')
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
   if (run) {
     process.exitCode = await finishRun(run, child, started)

@@ -68,6 +68,7 @@ function fingerprint(known, credited) {
     'packages/gateway-rust/build.rs', 'packages/gateway-rust/tooling/validate-frozen.py',
     'packages/gateway-rust/tooling/check-native.mjs', 'packages/gateway-rust/tooling/run-evidence.mjs',
     'packages/gateway-rust/tooling/rust-build-queue.mjs', 'packages/gateway-rust/tooling/rust-build-queue.test.mjs',
+    'packages/gateway-rust/tooling/rust-build-resources.mjs',
     'packages/gateway-rust/tooling/snapshot-binary.mjs', 'packages/gateway-rust/tooling/validation-commands.mjs',
     'packages/gateway-rust/tooling/progress.mjs', 'packages/gateway-rust/tooling/progress.test.mjs',
     'packages/gateway-rust/tooling/parallel-contracts.mjs', 'packages/gateway-rust/tooling/parallel-contracts.test.mjs',

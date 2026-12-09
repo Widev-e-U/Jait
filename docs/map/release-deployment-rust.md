@@ -27,6 +27,8 @@ Run a focused suite during implementation and run the complete native gate on
 frozen sources when the batch is ready for coverage evidence.
 
 ```bash
+node packages/gateway-rust/run.mjs check --lib
+node packages/gateway-rust/run.mjs test --lib services::calendar::
 node packages/gateway-rust/run.mjs test --test binary_calendar_routes
 node tests/contract/run.mjs test --test gateway_rust
 bun run test:gateway:rust --preflight
@@ -44,8 +46,118 @@ The frozen runner tests the ledger's differential targets by default. Pass
 On Linux, build and test commands through the two Node runners use `flock` to
 queue against the main checkout, including linked worktrees and frozen copies.
 The terminal output includes queue wait time. The queue stays held during tests
-that can launch binaries from a shared Cargo target. Run `fmt` and the inventory
-checks while a build is queued.
+that can launch binaries from a shared Cargo target. Native `check` and both
+runners' `clippy` commands can proceed during that test-execution wait: they emit
+metadata, not replacement test/gateway executables. Their heavyweight compiler
+processes still use the same one-at-a-time compiler queue. With an unavailable
+guard, a custom compiler wrapper, or `JAIT_RUSTC_QUEUE=off`, they retain full
+command admission instead. Cargo's own target-directory lock still applies, so
+a check using the exact same target as an active Cargo test may still wait.
+`fmt` and inventory checks need neither admission.
+
+Use the same runner, Cargo profile, incremental setting and target directory
+throughout a loop to keep its cache warm. A focused `test --lib <filter>` avoids
+building the integration binaries; name the affected `--test` targets when
+binary/HTTP coverage is needed. These focused commands are not substitutes for
+the frozen batch gate. Do not start a duplicate build just because another
+terminal is waiting; inspect its run evidence first.
+Keep native, contract and frozen-source cache isolation intact. In particular,
+do not force their intermediate `CARGO_BUILD_BUILD_DIR` paths together: some
+contract tests launch nested native Cargo builds, which can wait on their
+parent's shared cache lock, and test executables embed source-root paths.
+
+In a controlled local comparison with a warm native `check --lib` and a
+five-second job occupying test/binary admission, elapsed check time fell from
+5.43 s to 1.02 s after compiler-only admission. This measures removed queue wait,
+not faster Rust compilation or full-suite throughput; the cold baseline check
+still took 3m51s. Compiler and publication serialization are retained.
+
+The full contract command (`node tests/contract/run.mjs test`) learns suite
+durations from successful runs and starts slow ordinary suites earlier on later
+runs. Translated/source-review priorities and worker/thread bounds are unchanged.
+Every executable still comes from fresh Cargo discovery; timing hints never
+skip tests, compilation or documentation checks. Focused `--test` commands are
+still serial unless parallel execution is explicitly requested.
+
+For independent focused contract suites, opt in to the same bounded worker pool:
+
+```bash
+node tests/contract/run.mjs test --parallel \
+  --test gateway_rust_node_state --test gateway_rust_messenger_presence
+```
+
+This compiles only the selected Cargo test targets once, then runs their
+executables with the existing worker/thread bounds, cancellation and build-queue
+ownership. `JAIT_CONTRACT_WORKERS` controls suite workers as it does for the
+full run. Only repeated `--test <target>` selectors are accepted in this mode;
+an optional `-- <filter> [--exact]` applies one test-name filter to each selected
+executable. Use ordinary commands for other Cargo/test flags and isolated
+`source_review` checks. Select only suites that can run independently. A selected run
+records its targets in the report, does not add unrelated unit/doc tests, and
+preserves timing hints for unselected suites. It is not complete gate evidence.
+
+For example, focus on session-related regression cases across two suites:
+
+```bash
+node tests/contract/run.mjs test --parallel \
+  --test gateway_rust_application --test gateway_rust_sessions -- session
+```
+
+Matching follows the Rust harness: substring by default, or full test-name
+equality with `--exact`. Filtered runs announce and record their test arguments
+and never replace full-suite timing hints. A filter may match no cases in a
+target, just as with Cargo; check the per-suite logs, not only the process exit.
+Worker/thread overrides are not accepted after `--`. A warm real-Cargo fixture
+running the same exact case in two targets took 554 ms serially and 307 ms with
+two workers; this is not a full-suite or compiler speed claim.
+
+A warm real-Cargo fixture with two selected 450 ms integration suites took
+945 ms serially and 507 ms with two workers. Deliberately failing unselected
+unit, integration and documentation tests verified the selection boundary.
+This is a focused-fixture result, not a full-suite or compiler speed claim.
+
+Hints live in `.jait/artifacts/contract-parallel/suite-timings.json`, scoped to
+the manifest and target directory. The first run uses discovery order. Missing
+hints do not block tests; invalid or incompatible hints warn and use discovery
+order. Failed/cancelled runs and failed documentation checks do not replace the
+last successful timings. Removing this one file resets the learned ordering.
+
+A controlled warm Cargo fixture with three real test binaries and two workers
+completed in 1.95 s in discovery order and 1.50 s with learned ordering; a second
+run measured 1.93 s and 1.48 s. The fixture fixes artifact-message order to
+reproduce a long tail, with identical compilation and tests in both cases.
+These results measure scheduling overhead and tail reduction, not raw compiler
+speed or a measured improvement for the entire Jait contract suite.
+
+Both Cargo runners share the small-cgroup incremental-compilation guard. The
+effective budget is the tightest `memory.high` or `memory.max` in the current
+scope or its mounted ancestors, even when the leaf reports `max`. Below 16 GiB,
+gateway-dependent builds default to `CARGO_INCREMENTAL=0` to avoid the documented
+query-graph memory/throttling problem. Native automatic job budgeting uses that
+same inherited limit; contract builds default to two compiler jobs. The isolated
+source-review crate keeps its own incremental-compilation default.
+
+An explicit `CARGO_INCREMENTAL=1` or `0` still wins, and unlimited/large scopes
+retain Cargo's default. Changing the setting can require one cold rebuild;
+keep it stable across a loop afterward. This is a memory-throttling safeguard,
+not a claim that non-incremental builds are always faster. Runner environments
+and tooling regressions are checked in a temporary 6 GiB high / 8 GiB max scope;
+no intentionally throttled full build is used as a speed benchmark.
+
+Compiler jobs and suite workers are separate controls. Direct and parallel
+contract commands honor `CARGO_BUILD_JOBS`, then `JAIT_BUILD_JOBS`, with two jobs
+when neither is set. Use one job to reduce overlapping compiler/linker memory;
+request more only after measuring available headroom. This does not raise
+cgroup limits, bypass the heavyweight compile queue, or change
+`JAIT_CONTRACT_WORKERS`. Invalid job values are passed to Cargo, which reports
+an error instead of silently substituting two. Run metadata and parallel reports
+record the requested compiler-job budget.
+
+In a controlled cold Cargo fixture with four independent 450 ms dependency
+build scripts, one/two/four jobs completed in 3.34/1.81/1.11 s respectively.
+Observed maximum overlapping dependency builds were exactly one/two/four.
+This verifies the override and potential dependency-build parallelism; it is
+not a measured gateway compile-time or production-memory improvement.
 
 A `jait_gateway` compile peaks near 7 GB, so two at once exhaust the host's
 memory and both stall for hours. `packages/gateway-rust/tooling/rustc-queue.sh`
@@ -67,3 +179,15 @@ The native gate saves `run.json`, source hashes, stage timings, and its report
 under `.jait/artifacts/gateway-rust/native-progress/runs/`. Read `run.json` and
 `validation.log` after a terminal disconnect before starting a replacement run.
 A completed gate also publishes `native-progress/report.json` for existing consumers.
+
+Failed contract suites print the same final 8,000 UTF-16 units while reading at
+most 32,000 bytes of the log, rather than loading an arbitrarily large file.
+Complete logs remain available at the reported paths. This bounds failure-report
+I/O and allocation without shortening test waits or changing failure status.
+
+POSIX process-group cleanup checks for exit during its existing 300 ms TERM
+grace, returning promptly once the group is gone instead of always sleeping.
+Resistant groups still receive the full grace before KILL and retain the
+one-second post-KILL deadline, using a monotonic clock. A controlled cooperative
+descendant fixture completed cleanup 19-21 ms after its TERM handler, versus
+300-302 ms before; this is not a compiler or full-suite speed measurement.

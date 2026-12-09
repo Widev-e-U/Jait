@@ -56,9 +56,13 @@ export function rustBuildCommand(root, program, args, env = process.env) {
   };
 }
 
+// 'compile-only' is for check/clippy: they do not replace the binaries held by
+// running tests. Only bypass command admission when our compiler guard is active.
 export function spawnRustCommand(root, program, args, options, queued = true) {
   const base = options.env ?? process.env;
-  const env = { ...base, ...rustcQueueEnv(root, base) };
-  const invocation = queued ? rustBuildCommand(root, program, args, env) : { program, args };
+  const wrapper = rustcQueueEnv(root, base);
+  const env = { ...base, ...wrapper };
+  const compileOnly = queued === 'compile-only' && wrapper.RUSTC_WRAPPER && base.JAIT_RUSTC_QUEUE !== 'off';
+  const invocation = queued && !compileOnly ? rustBuildCommand(root, program, args, env) : { program, args };
   return spawn(invocation.program, invocation.args, { ...options, env });
 }
