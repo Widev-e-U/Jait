@@ -1056,6 +1056,28 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
          AND json_extract(payload, '$.partial') = 1 AND json_extract(payload, '$.content') = 'Remote'",
         [owner_activity_thread], |row| row.get(0),
     ).unwrap();
+    let turn_started = json!({"method": "turn/started", "params": {}});
+    ws_send(
+        &mut paired_ws,
+        json!({"type":"provider.event", "payload": {
+            "sessionId":"activity-session",
+            "event":{"type":"provider.line", "line":turn_started.to_string()},
+        }}),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    let partial: bool = rusqlite::Connection::open(&gw.db_path)
+        .unwrap()
+        .query_row(
+            "SELECT json_extract(payload, '$.partial') FROM agent_thread_activities WHERE id = ?1",
+            [&checkpoint_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        partial,
+        "turn.started finalized an active assistant checkpoint"
+    );
     ws_send(&mut paired_ws, remote_token(" reply")).await;
     let _ = ws_wait_type(&mut owner_ws, "session.event").await;
     ws_send(

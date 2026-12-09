@@ -506,11 +506,12 @@ impl WsNodeControl for ComposedNodes {
                             && event["role"] == "assistant")
                             .then(|| event["content"].as_str())
                             .flatten();
-                        let activity = match assistant.finish(
-                            &session_id,
-                            full_message,
-                            &mut thread_events,
-                        )? {
+                        let checkpoint = if event["type"] == "turn.started" {
+                            None
+                        } else {
+                            assistant.finish(&session_id, full_message, &mut thread_events)?
+                        };
+                        let activity = match checkpoint {
                             Some(activity) => Some(activity),
                             None => mapper.log_provider_event(&tx, &thread_id, &event)?,
                         };
