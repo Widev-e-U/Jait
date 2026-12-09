@@ -2912,6 +2912,81 @@ async fn session_fork_replays_copied_history_through_the_binary_after_restart() 
 }
 
 #[tokio::test]
+async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let owner = register(&client, &gateway.base).await;
+    configure_model(&client, &gateway.base, &owner, &model_base).await;
+    let parent = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
+    let (status, branch) = post_json(
+        &client,
+        &gateway.base,
+        &owner,
+        &format!("/api/sessions/{parent}/fork"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 201, "{branch}");
+    let branch = branch["id"].as_str().unwrap();
+
+    for (prompt, expected_tools) in [
+        ("create the report", vec!["file_read", "file_list"]),
+        ("read the key", vec![]),
+    ] {
+        if expected_tools.is_empty() {
+            let (status, settings) = send_json(
+                client
+                    .patch(format!("{}/api/auth/settings", gateway.base))
+                    .bearer_auth(&owner)
+                    .json(&json!({"disabled_tools": ["file.read", "file.list"]})),
+            )
+            .await;
+            assert_eq!(status, 200, "{settings}");
+        }
+        let first = model.requests.lock().unwrap().len();
+        let (status, events) = tokio::time::timeout(
+            WAIT,
+            chat_send(&client, &gateway.base, &owner, branch, prompt),
+        )
+        .await
+        .expect("an unadvertised tool must return without waiting for consent");
+        assert_eq!(status, 200, "{events:?}");
+        assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+        let denied = events
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(denied["ok"], false, "{denied}");
+        assert!(
+            denied["message"]
+                .as_str()
+                .unwrap()
+                .contains("not advertised")
+        );
+
+        let requests = model.requests.lock().unwrap();
+        let request = &requests[first];
+        let tools = request["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|tool| tool["function"]["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(tools, expected_tools);
+        assert!(
+            request["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("running in Ask mode")
+        );
+    }
+    assert!(!gateway.directory.join("notes/report.md").exists());
+    model_task.abort();
+}
+
+#[tokio::test]
 async fn goal_changes_during_chat_turn_suppress_completion_notifications() {
     use jait_gateway::services::chat_loops::ChatLoopService;
 

@@ -451,7 +451,7 @@ pub(crate) fn project_tools_with_terminals(
     if let Some(definition) = &proposal_definition {
         turn_tools.push(turn_tool(definition, project_skill_proposals::NAME));
     }
-    if let Some(allowed) = allowed_tools.filter(|allowed| !allowed.is_empty()) {
+    if let Some(allowed) = allowed_tools {
         disabled_tools.extend(
             turn_tools
                 .iter()

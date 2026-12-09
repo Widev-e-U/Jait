@@ -26,6 +26,7 @@ use crate::{
         sessions::SessionRecord,
         users::UserService,
     },
+    tools::chat_modes::{ask_mode_tools, get_system_prompt_for_mode},
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -38,10 +39,15 @@ use std::{
 const PROMPT: &str = "You are Jait, a coding and security workbench assistant. Be concise, distinguish observations from assumptions, and never claim tools ran without evidence.";
 
 /// The system prompt for a turn: the base prompt, then the response style the user chose.
-fn system_prompt(response_style: Option<&str>) -> String {
+fn system_prompt(response_style: Option<&str>, question_branch: bool) -> String {
+    let prompt = if question_branch {
+        get_system_prompt_for_mode(&json!("ask"))
+    } else {
+        PROMPT
+    };
     match crate::prompts::response_style_block(response_style) {
-        Some(block) => format!("{PROMPT}\n\n{block}"),
-        None => PROMPT.to_owned(),
+        Some(block) => format!("{prompt}\n\n{block}"),
+        None => prompt.to_owned(),
     }
 }
 
@@ -273,7 +279,8 @@ impl ChatFactory for SettingsChatFactory {
             {
                 return Err(PrepareError::refused(409, "TODO_REQUIRES_NATIVE_JAIT"));
             }
-            let allowed_tools: Option<HashSet<String>> = todo_delivery
+            let question_branch = metadata["branch"]["kind"] == "question";
+            let todo_allowed_tools: Option<HashSet<String>> = todo_delivery
                 .and_then(|todo| todo["allowedTools"].as_array())
                 .map(|tools| {
                     tools
@@ -281,7 +288,8 @@ impl ChatFactory for SettingsChatFactory {
                         .filter_map(Value::as_str)
                         .map(str::to_owned)
                         .collect()
-                });
+                })
+                .filter(|tools: &HashSet<String>| !tools.is_empty());
             let llm_defaults = JaitLlmConfig::default();
             let jait_backend = JaitBackend::parse(&settings.jait_backend);
             let with_acp_summary = |mut prepared: PreparedChat| {
@@ -318,6 +326,21 @@ impl ChatFactory for SettingsChatFactory {
                     .acp_turn(&user, &session, config, &selection, disabled_tools)
                     .map(with_acp_summary);
             }
+            let allowed_tools = if question_branch {
+                Some(
+                    ask_mode_tools()
+                        .iter()
+                        .filter(|tool| {
+                            todo_allowed_tools
+                                .as_ref()
+                                .is_none_or(|allowed| allowed.contains(*tool))
+                        })
+                        .cloned()
+                        .collect(),
+                )
+            } else {
+                todo_allowed_tools
+            };
             // A model the user picked for this turn replaces the saved one, and is refused when this
             // owner's backend cannot serve it.
             let resolved = resolve_jait_llm_config(ResolveJaitLlmOptions {
@@ -374,7 +397,7 @@ impl ChatFactory for SettingsChatFactory {
                     reasoning_effort: (resolved.backend != JaitBackend::Ollama)
                         .then(|| selection.reasoning_effort.clone())
                         .flatten(),
-                    system: system_prompt(selection.response_style.as_deref()),
+                    system: system_prompt(selection.response_style.as_deref(), question_branch),
                 }),
                 tools: executor,
                 notification_model: Some(resolved),
@@ -389,8 +412,8 @@ mod tests {
 
     #[test]
     fn the_response_style_follows_the_base_prompt() {
-        assert_eq!(system_prompt(None), PROMPT);
-        let caveman = system_prompt(Some("caveman"));
+        assert_eq!(system_prompt(None, false), PROMPT);
+        let caveman = system_prompt(Some("caveman"), false);
         assert!(
             caveman.starts_with(&format!(
                 "{PROMPT}\n\n<responseStyle>\nWrite in concise caveman style."
