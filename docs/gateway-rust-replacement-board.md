@@ -1429,6 +1429,21 @@ matching source hashes in `01a25c6d-ec24-7eeb-8ca1-672b8e742548`.
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger Teams invitation queue
+
+The standalone Matrix route queues incoming Teams bridge invites addressed to
+the connected user from `@teamsbot` on that user's Matrix domain. Joins are
+serialized for each owner. Matrix rate-limit responses delay the head of the
+queue, and successful manual membership changes retire the corresponding work.
+Matrix sync confirms the resulting membership.
+
+The composed Messenger regression covers same-domain eligibility, invite target
+validation, and retry order. It passed with formatting, strict all-target Clippy,
+and matching Rust input hashes in `01a25c73-25d2-799e-8cfa-cc162fc20632`.
+[TypeScript Teams invite handling](../packages/gateway/src/services/messenger-service.ts#L1233) ·
+[Rust queue](../packages/gateway-rust/src/routes/messenger/teams_invites.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger attachment sending in plaintext rooms
 
 The standalone Matrix route uploads the attachment using the connected owner's

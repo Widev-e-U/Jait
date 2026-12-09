@@ -253,6 +253,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let leave_engineering = engineering_joined.clone();
     let membership_requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let join_requests = membership_requests.clone();
+    let teams_joins = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let teams_join_fixture = teams_joins.clone();
     let room_membership_requests = membership_requests.clone();
     let unread_projection_phase = Arc::new(AtomicUsize::new(0));
     let unread_projection_fixture = unread_projection_phase.clone();
@@ -569,6 +571,21 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             ] }
                         });
                     }
+                    if phase == 9 {
+                        for (room_id, sender, target) in [
+                            ("!teams-first:local", "@teamsbot:local", "@alice:local"),
+                            ("!teams-second:local", "@teamsbot:local", "@alice:local"),
+                            ("!teams-foreign:local", "@teamsbot:elsewhere", "@alice:local"),
+                            ("!teams-other-user:local", "@teamsbot:local", "@other:local"),
+                        ] {
+                            response["rooms"]["invite"][room_id] = json!({
+                                "invite_state": { "events": [{
+                                    "type": "m.room.member", "state_key": target,
+                                    "sender": sender, "content": { "membership": "invite" }
+                                }] }
+                            });
+                        }
+                    }
                     axum::Json(response)
                 }
             }),
@@ -577,11 +594,22 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             "/_matrix/client/v3/join/{room}",
             post(move |AxumPath(room): AxumPath<String>, headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
                 let requests = join_requests.clone();
+                let teams_join_fixture = teams_join_fixture.clone();
                 async move {
                     assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
                     assert_eq!(body, json!({}));
                     requests.lock().unwrap().push(("join".to_owned(), room.clone()));
                     match room.as_str() {
+                        "!teams-first:local" | "!teams-second:local" => {
+                            let mut joins = teams_join_fixture.lock().unwrap();
+                            joins.push((room.clone(), std::time::Instant::now()));
+                            if joins.len() == 1 {
+                                return (axum::http::StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({
+                                    "errcode":"M_LIMIT_EXCEEDED", "retry_after_ms":1500,
+                                })));
+                            }
+                            (axum::http::StatusCode::OK, axum::Json(json!({"room_id":room})))
+                        }
                         "!room1:local" | "!invited:local" => (axum::http::StatusCode::OK, axum::Json(json!({"room_id":room}))),
                         "!reject:local" => (axum::http::StatusCode::FORBIDDEN, axum::Json(json!({"errcode":"M_FORBIDDEN"}))),
                         _ => panic!("unexpected join for {room}"),
@@ -2147,7 +2175,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             .all(|room| room["id"] != "!declined:local")
     );
 
-    let requests = membership_requests.lock().unwrap();
+    let requests = membership_requests.lock().unwrap().clone();
     assert_eq!(
         requests
             .iter()
@@ -2164,6 +2192,37 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             ("join", "!invited:local"),
             ("leave", "!declined:local"),
         ]
+    );
+
+    sync_phase.store(9, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(12), async {
+        while teams_joins.lock().unwrap().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("Teams join queue should finish after the Matrix rate limit");
+    // Repeated invite state must neither duplicate a completed join nor widen eligibility.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let joins = teams_joins.lock().unwrap().clone();
+    assert_eq!(
+        joins
+            .iter()
+            .map(|(room, _)| room.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "!teams-first:local",
+            "!teams-first:local",
+            "!teams-second:local"
+        ]
+    );
+    assert!(joins[1].1.duration_since(joins[0].1) >= Duration::from_millis(1500));
+    assert!(joins[2].1.duration_since(joins[1].1) >= Duration::from_secs(1));
+    assert!(
+        membership_requests.lock().unwrap()[requests.len()..]
+            .iter()
+            .all(|(action, room)| action == "join"
+                && matches!(room.as_str(), "!teams-first:local" | "!teams-second:local"))
     );
 
     hs_task.abort();

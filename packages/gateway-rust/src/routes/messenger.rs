@@ -3,8 +3,10 @@
 mod attachment;
 mod collage;
 mod room_state;
+mod teams_invites;
 
 use room_state::RoomArtworkState;
+use teams_invites::{JoinResult, TeamsInvites};
 
 use super::auth::{self, AuthState};
 use crate::{
@@ -295,6 +297,8 @@ struct PersistedSession {
     command_lock: Arc<AsyncMutex<()>>,
     #[serde(skip)]
     membership_revision: u64,
+    #[serde(skip)]
+    teams_invites: TeamsInvites,
     owner_id: String,
     homeserver: String,
     user_id: String,
@@ -327,6 +331,7 @@ struct SyncUpdate {
     next_batch: Option<String>,
     rooms: Vec<LoadedRoom>,
     departed_rooms: HashSet<String>,
+    teams_invites: TeamsInvites,
     direct_rooms: Option<HashMap<String, String>>,
 }
 
@@ -548,9 +553,13 @@ impl NativeMessengerService {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(&path)
-                && let Ok(session) = serde_json::from_slice::<PersistedSession>(&bytes)
+                && let Ok(mut session) = serde_json::from_slice::<PersistedSession>(&bytes)
                 && messenger_homeserver(&session.homeserver).is_ok()
             {
+                if session.rooms.iter().any(|room| room.invited) {
+                    // Recover pending invite state before starting fresh Teams joins.
+                    session.invite_state_synced = false;
+                }
                 guard.entry(session.owner_id.clone()).or_insert(session);
                 restored += 1;
             }
@@ -608,6 +617,14 @@ impl NativeMessengerService {
                             changed = true;
                         }
                     }
+                    session
+                        .teams_invites
+                        .update(update.teams_invites, |room_id| {
+                            session
+                                .rooms
+                                .iter()
+                                .any(|room| room.id == room_id && room.invited)
+                        });
                     if let Some(direct_rooms) = update.direct_rooms
                         && session.direct_rooms != direct_rooms
                     {
@@ -671,18 +688,60 @@ impl NativeMessengerService {
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|&ms| ms >= 50)
             .unwrap_or(30_000);
-        self.sync_all_once().await;
-        loop {
-            tokio::select! {
-                _ = stop.wait_cancelled() => break,
-                _ = tokio::time::sleep(Duration::from_millis(interval_ms)) => {
-                    if stop.is_cancelled() {
-                        break;
-                    }
+        tokio::select! {
+            _ = stop.wait_cancelled() => {},
+            _ = self.run_teams_invites() => {},
+            _ = async {
+                loop {
                     self.sync_all_once().await;
+                    tokio::time::sleep(Duration::from_millis(interval_ms)).await;
                 }
-            }
+            } => {},
         }
+    }
+
+    async fn run_teams_invites(&self) {
+        loop {
+            tokio::time::sleep(teams_invites::JOIN_INTERVAL).await;
+            let owners: Vec<String> = self
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .filter(|session| session.teams_invites.due().is_some())
+                .map(|session| session.owner_id.clone())
+                .collect();
+            futures_util::future::join_all(
+                owners.iter().map(|owner| self.join_teams_invite(owner)),
+            )
+            .await;
+        }
+    }
+
+    async fn join_teams_invite(&self, owner: &str) -> Option<()> {
+        let (generation, _command) = self.lock_command(owner).await.ok()?;
+        let (room_id, url, token) = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions.get(owner).filter(|s| s.generation == generation)?;
+            let room_id = session.teams_invites.due()?.to_owned();
+            let url = format!(
+                "{}/_matrix/client/v3/join/{}",
+                session.homeserver,
+                encode_uri_component(&room_id)
+            );
+            (room_id, url, session.access_token.clone())
+        };
+        let result =
+            JoinResult::from_response(self.request_membership_action(url, &token).await).await;
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let session = sessions
+            .get_mut(owner)
+            .filter(|s| s.generation == generation)?;
+        if matches!(result, JoinResult::Joined) {
+            session.membership_revision += 1;
+        }
+        session.teams_invites.record(&room_id, result);
+        Some(())
     }
 
     /// Background lifecycle runner for `messengerPresence`.
@@ -749,6 +808,7 @@ impl NativeMessengerService {
         let invites = body.pointer("/rooms/invite").and_then(Value::as_object);
         let departed = body.pointer("/rooms/leave").and_then(Value::as_object);
         let mut rooms = Vec::new();
+        let mut teams_invites = TeamsInvites::default();
         for (joined, room_path, state_path) in [
             (true, "/rooms/join", "/state/events"),
             (false, "/rooms/invite", "/invite_state/events"),
@@ -765,6 +825,12 @@ impl NativeMessengerService {
                 let mut name = room_id.clone();
                 let mut room_avatar = None;
                 let state_events = room_val.pointer(state_path).and_then(Value::as_array);
+                if !joined
+                    && state_events
+                        .is_some_and(|events| teams_invites::from_teams_bot(user_id, events))
+                {
+                    teams_invites.enqueue(room_id.clone());
+                }
                 for ev in state_events.into_iter().flatten() {
                     match ev.get("type").and_then(Value::as_str) {
                         Some("m.room.name") => {
@@ -845,6 +911,7 @@ impl NativeMessengerService {
             next_batch,
             rooms,
             departed_rooms,
+            teams_invites,
             direct_rooms: sync_direct_rooms(&body),
         })
     }
@@ -955,6 +1022,7 @@ impl NativeMessengerService {
                 .ok_or(())?;
             // A response fetched before Matrix accepted leave cannot restore membership.
             session.membership_revision += 1;
+            session.teams_invites.retain(|queued| queued != room_id);
             if action == "leave" {
                 session.rooms.retain(|room| room.id != room_id);
                 self.session_updated(session);
@@ -978,6 +1046,9 @@ impl NativeMessengerService {
             .filter(|session| session.generation == generation)
             .ok_or(())?;
         session.membership_revision += 1;
+        if action == "join" {
+            session.teams_invites.mark_joined(room_id);
+        }
         if action == "remove" {
             session.rooms.retain(|room| room.id != room_id);
             self.session_updated(session);
@@ -988,14 +1059,23 @@ impl NativeMessengerService {
 
     async fn post_membership_action(&self, url: String, token: &str) -> Result<(), ()> {
         let response = self
-            .http
+            .request_membership_action(url, token)
+            .await
+            .map_err(|_| ())?;
+        response.status().is_success().then_some(()).ok_or(())
+    }
+
+    async fn request_membership_action(
+        &self,
+        url: String,
+        token: &str,
+    ) -> Result<reqwest::Response, reqwest::Error> {
+        self.http
             .post(url)
             .bearer_auth(token)
             .json(&json!({}))
             .send()
             .await
-            .map_err(|_| ())?;
-        response.status().is_success().then_some(()).ok_or(())
     }
 
     async fn send_attachment(
@@ -2185,6 +2265,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         generation: uuid::Uuid::new_v4(),
         command_lock: Default::default(),
         membership_revision: 0,
+        teams_invites: update.teams_invites,
         owner_id: user.id.clone(),
         homeserver,
         user_id: matrix_user_id,
