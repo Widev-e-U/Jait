@@ -778,6 +778,82 @@ async fn wyoming_requires_matching_operator_destination_and_credential() {
 }
 
 #[tokio::test]
+async fn whisper_transcribes_raw_and_prompted_audio_through_the_binary() {
+    use axum::{Router, body::Bytes, http::HeaderMap, response::IntoResponse, routing::post};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let whisper_url = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = Router::new().route(
+        "/transcribe",
+        post(|headers: HeaderMap, audio: Bytes| async move {
+            let content_type = headers["content-type"].to_str().unwrap();
+            if content_type == "audio/wav" {
+                assert_eq!(audio.as_ref(), b"raw audio");
+                return axum::Json(json!({"text":"raw transcript"})).into_response();
+            }
+            assert!(content_type.starts_with("multipart/form-data; boundary="));
+            let body = std::str::from_utf8(&audio).unwrap();
+            assert!(body.contains("name=\"audio\"; filename=\"audio.wav\""));
+            assert!(body.contains("\r\n\r\nprompted audio\r\n"));
+            assert!(body.contains("name=\"prompt\"\r\n\r\nJait\r\n"));
+            axum::Json(json!({"text":"prompted transcript"})).into_response()
+        }),
+    );
+    let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let gateway = Gateway::start_with_env([("WHISPER_URL", whisper_url.as_str())]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let registration = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+    let transcribe = |audio: &str| {
+        client
+            .post(format!("{}/api/voice/transcribe-audio", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"provider":"whisper","audioBase64":audio}))
+            .send()
+    };
+    for (audio, text, settings) in [
+        ("cmF3IGF1ZGlv", "raw transcript", None),
+        (
+            "cHJvbXB0ZWQgYXVkaW8=",
+            "prompted transcript",
+            Some(json!({"api_keys":{"STT_PROMPT":"  Jait  "}})),
+        ),
+    ] {
+        if let Some(settings) = settings {
+            client
+                .patch(format!("{}/api/auth/settings", gateway.base))
+                .bearer_auth(token)
+                .json(&settings)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
+        let response = transcribe(audio).await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"text":text})
+        );
+    }
+    upstream.abort();
+}
+
+#[tokio::test]
 async fn voice_endpoints_require_authentication_through_binary() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
