@@ -507,7 +507,19 @@ impl MobilePushService {
                     .into(),
             );
         }
-        for key in ["link", "replaceId", "sessionId"] {
+        for key in [
+            "link",
+            "replaceId",
+            "sessionId",
+            "agentId",
+            "agentName",
+            "agentRole",
+            "agentAvatar",
+            "roomId",
+            "eventId",
+            "groupSender",
+            "groupSenderId",
+        ] {
             if let Some(value) = notification
                 .get(key)
                 .and_then(Value::as_str)
@@ -515,6 +527,21 @@ impl MobilePushService {
             {
                 data.insert(key.into(), value.into());
             }
+        }
+        for key in ["synchronized", "imageAvailable"] {
+            if notification.get(key).and_then(Value::as_bool) == Some(true) {
+                data.insert(key.into(), "true".into());
+            }
+        }
+        if let Some(timestamp) = notification
+            .get("timestamp")
+            .and_then(Value::as_f64)
+            .filter(|value| *value != 0.0)
+        {
+            data.insert(
+                "timestamp".into(),
+                ryu_js::Buffer::new().format(timestamp).to_owned(),
+            );
         }
         self.deliver(
             self.list(user).await?,

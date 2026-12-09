@@ -1,5 +1,46 @@
 # Gateway migration to Rust
 
+## Mobile push completion metadata — 2026-12-09
+
+The existing native `MobilePushService::send_chat_completed` FCM path now
+preserves caller-supplied synchronization, flat agent identity, Messenger
+room/event references, image availability and group-sender metadata, matching
+the live TypeScript service. Optional empty strings and false flags are omitted.
+Nonzero timestamps use ECMAScript number-to-string formatting, including
+fractions, exponent notation and JSON numbers beyond the exact-integer range.
+Required string fields, owner-scoped registration selection, payload budgets,
+best-effort delivery and the one-hour TTL are unchanged.
+
+The [Android receiver](../apps/mobile/android/app/src/main/java/dev/jait/mobile/JaitMessagingService.java)
+reads these string fields for synchronized acknowledgements, agent artwork,
+grouped messages and gateway-mediated image lookup. Beyond the existing
+title/body, added fields are allowlisted metadata; attachment objects,
+encryption fields and arbitrary notification properties are not copied.
+
+The `gateway_rust_mobile_push` differential target invokes the real TypeScript
+and Rust services with in-memory registration stores and injected transports.
+It compares complete FCM envelopes, verifies that only the owner's device is
+addressed, and checks optional-field omission and numeric formatting. Signing
+material is generated only for the fixture and is never registered with a live
+provider; no Google endpoints or devices are contacted.
+
+```bash
+node tests/contract/run.mjs test --test gateway_rust_mobile_push
+node packages/gateway-rust/run.mjs test --lib services::mobile_push::
+bun run test packages/gateway/src/services/mobile-push.test.ts
+```
+
+All three new differential behaviors failed before the port; the target now
+passes seven checks including its four transport guards. The three existing
+native push tests and nine TypeScript reference tests pass, as do strict
+native-library and focused-contract Clippy checks and adapter typechecking/lint.
+
+This ports the service payload contract, not notification composition. Native
+callers still need to supply agent/Messenger metadata where it is not already
+available; Messenger push dispatch and broader delivery integration remain
+separate. No provider catalogue, shared runtime wiring, dependencies or coverage
+manifests change, and this slice does not establish replacement readiness.
+
 ## Provider usage summary metadata — 2026-12-08
 
 `GET /api/provider-usage/summary` preserves the most recent refresh timestamp
