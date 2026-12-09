@@ -1407,6 +1407,18 @@ one state. [Reference connection command](../packages/gateway/src/services/messe
 [Composed command](../packages/gateway-rust/src/routes/messenger.rs#L2386) ·
 [Host-port command](../packages/gateway-rust/src/services/messenger_service.rs#L1515).
 
+### Messenger Matrix history pagination
+
+The composed gateway now resumes backward Matrix pagination from the room's
+`prev_batch` cursor, merges older messages in chronological order, and stops
+at a repeated or exhausted cursor. The composed regression checks a page with
+only state events, overlapping messages, the final cursor, and rejection
+before Matrix access for a different Jait user. The regression, formatting and
+strict all-target Clippy passed with matching inputs for `03917c40`
+(`01a25bf6-9f5c-7cbb-8685-f6e3590c4bd6`).
+[Rust command](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Meeting Notes inventory drift
 
 The working-tree scanner expects 17 meeting registrations and finds 20. The
@@ -1432,6 +1444,15 @@ composed route evidence is available. The same copy identified two new
 WebSocket rows with Rust source references and no composed test mapping:
 `workspace.context` inbound and `workspace.navigate` outbound.
 [Web notification request](../apps/web/src/lib/messenger/notification-avatar.ts#L35).
+
+The existing Meeting Notes composed test passed for list, read, and edits with
+a stale revision. The same run passed the voice workspace regression, which
+sends `workspace.context`, checks owner-scoped context, and observes
+`workspace.navigate` on the requesting browser
+(`01a25bf8-5c79-71c0-9e0c-f8d5e4cd92c8`). Its source hashes matched before the
+subsequent Meeting Notes contract edits.
+[Meeting fixture](../packages/gateway-rust/tests/binary_plans_routes.rs) ·
+[Voice workspace fixture](../packages/gateway-rust/tests/binary_voice_assistant_ws.rs#L850).
 
 ### Test fixtures surfaced by the native source inventory
 
