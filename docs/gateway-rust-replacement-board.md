@@ -1350,10 +1350,15 @@ the result limit.
 The TypeScript inbox HTTP route searches the owner's gateway-owned Matrix
 connection. The production web provider constructs `GatewayMessengerStore`.
 The older `bindMessengerAssistant` helper has only test callers. Its search
-response contains `data.messages`, while the Rust-only HTTP fallback reads
-`data.results` and can return flat records. Remove the fallback from the inbox
-route and verify the assistant bridge separately through its WebSocket and tool
-contracts. [HTTP route](../packages/gateway/src/routes/messenger.ts#L239) ·
+response contains `data.messages`. The former Rust HTTP fallback read
+`data.results` and could return flat records. Commit `2cccfb72` keeps HTTP
+inbox search on the Matrix connection and tests an empty result even when a
+browser is registered. Both composed tests, formatting and strict Clippy
+passed (`01a25bed-6469-7f0a-84b9-4ccb0877fd30`). The tested hashes matched
+at commit (`01a25bf6-707e-7da5-81e3-51ba628f27a1`). The updated manifest records
+three browser RPC frames as awaiting composed evidence. API inventory freshness
+and all 75 scanner tests passed on the archived commit candidate
+(`01a25bf5-80da-7013-abab-17c6fd1547f8`). [HTTP route](../packages/gateway/src/routes/messenger.ts#L239) ·
 [Web provider](../apps/web/src/components/messenger/messenger-provider.tsx) ·
 [Browser assistant transport](../apps/web/src/lib/messenger/assistant-transport.ts) ·
 [Reference WebSocket test](../packages/gateway/src/ws.test.ts#L183).
