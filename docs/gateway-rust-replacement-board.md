@@ -1111,6 +1111,39 @@ row without a directional Rust source reference remains `session.closed`, with
 its declaration-only disposition. The live check still stops on the new meeting
 note routes (`01a25af6-ed73-7e6d-839c-10b666b0da01`).
 
+All four standalone voice WebSocket tests passed on `fa4fb275`
+(`01a25af6-3078-719e-a1a3-562a4794fd85`). They cover relay with the owner's
+settings, stop, wake-idle, and ordered transcript persistence. The composed
+meeting settings, dictation label, job review/retry/restart, and voice route
+cases passed at `4038257f` with the in-progress meeting implementation
+(`01a25af8-9d27-7560-99a3-41ac9c3568b0`). The recorded Rust input hashes for both
+runs matched the working files (`01a25b06-4e62-7d9c-8aa0-8e154d08c9bb`). The
+eight TypeScript meeting-route cases passed against the working-tree reference
+(`01a25b07-d415-799f-98a2-99cfda384afb`).
+
+The three meeting-note routes are mounted under the existing owner guard on
+both gateways. The scanner review covers three additional Fastify route sites
+and the three matching API client calls. With the Rust notes router registered
+as mounted in the scanner, the disposable source snapshot passed inventory
+freshness and all 19 route and client scanner tests
+(`01a25b0c-1d96-7762-bc6d-9e11958d2740`). All three rows are `native-untested`
+pending explicit binary evidence and integration of the concurrent source.
+[Reference routes](../packages/gateway/src/routes/meeting-recordings.ts) ·
+[Rust notes routes](../packages/gateway-rust/src/routes/meeting_recordings/notes.rs) ·
+[API client](../packages/api-client/src/meeting-recordings.ts).
+
+The meeting-note source comparison found three differences. The reference
+sends `Cache-Control: no-store` on note lookup 404s, accepts JSON numeric
+representations of an integral revision such as `1.0`, and orders equal list
+paths by descending ID. The candidate changes and regression assertions are in
+`.jait/artifacts/meeting-note-http-parity.patch`. The candidate scanner changes
+are in `.jait/artifacts/meeting-note-inventory-review.patch`. The HTTP patch
+passed scoped formatting, and both patches apply to the inspected working
+inputs (`01a25b0c-7cfc-73c8-add7-def6b9f859db`). The amended HTTP fixture has
+yet to run. The live native preflight still fails on a denominator of 405
+against 430 reference paths and on stale source reviews
+(`01a25b0c-f691-7760-af3a-be8798539aa0`).
+
 The meeting settings HTTP mapping also has a tool-path dependency. TypeScript
 registers `settings.get` and `settings.update` when account settings are
 available. The reference MCP tests passed all five cases, including account
