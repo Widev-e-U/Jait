@@ -30,7 +30,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     io::Cursor,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock, Weak},
@@ -56,6 +56,8 @@ struct LoadedEvent {
     body: String,
     timestamp: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    event_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     message_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replaces: Option<String>,
@@ -67,6 +69,44 @@ struct LoadedEvent {
     avatar_mxc: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notification_image: Option<NotificationImage>,
+}
+
+impl LoadedEvent {
+    fn is_timeline_message(&self) -> bool {
+        match self.event_type.as_deref() {
+            Some("m.room.message" | "m.room.encrypted") => true,
+            Some(_) => false,
+            None => {
+                self.message_type.is_some()
+                    || !self.body.is_empty()
+                    || self.notification_image.is_some()
+            }
+        }
+    }
+
+    fn message_json(&self, body: &str, edited: bool, user_id: &str) -> Value {
+        let encrypted = self.event_type.as_deref() == Some("m.room.encrypted");
+        let mut message = json!({
+            "id": self.id,
+            "sender": if self.sender.is_empty() { "Unknown" } else { &self.sender },
+            "body": body,
+            "timestamp": self.timestamp,
+            "own": self.sender == user_id,
+            "encrypted": encrypted,
+            "unableToDecrypt": encrypted,
+            "pending": false,
+            "failed": false,
+            "edited": edited,
+            "reactions": self.reactions.iter().collect::<BTreeSet<_>>().into_iter().map(|key| json!({
+                "key": key, "count": 1, "own": true, "senders": [user_id],
+            })).collect::<Vec<_>>(),
+            "readBy": [],
+        });
+        if !self.sender.is_empty() {
+            message["senderId"] = json!(self.sender);
+        }
+        message
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,6 +138,15 @@ struct LoadedRoom {
 }
 
 impl LoadedRoom {
+    fn latest_message_timestamp(&self) -> i64 {
+        self.events
+            .iter()
+            .filter(|event| event.replaces.is_none() && event.is_timeline_message())
+            .map(|event| event.timestamp)
+            .max()
+            .unwrap_or_default()
+    }
+
     fn notification_event(&self, event_id: &str) -> Option<&LoadedEvent> {
         if !self.joined || self.hidden || self.redacted_event_ids.contains(event_id) {
             return None;
@@ -659,6 +708,7 @@ impl NativeMessengerService {
                             sender,
                             body: body_text.to_owned(),
                             timestamp: ts,
+                            event_type: ev.get("type").and_then(Value::as_str).map(str::to_owned),
                             message_type,
                             replaces,
                             edited: false,
@@ -1025,6 +1075,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
                 if let Some(current) = cur.events.iter_mut().find(|e| e.id == ev.id) {
                     if current.notification_image != ev.notification_image {
                         current.notification_image = ev.notification_image;
+                        changed = true;
+                    }
+                    if current.event_type != ev.event_type {
+                        current.event_type = ev.event_type;
                         changed = true;
                     }
                     if current.message_type != ev.message_type {
@@ -1781,14 +1835,17 @@ async fn search_messages(
         Ok(u) => u,
         Err(e) => return *e,
     };
-    let Some(query) = raw
-        .as_deref()
-        .and_then(|q| query_param(q, "query"))
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty() && s.len() <= 200)
-    else {
+    let mut params = url::form_urlencoded::parse(raw.as_deref().unwrap_or_default().as_bytes());
+    let Some((key, query)) = params.next() else {
         return no_store_json(400, json!({"error": "Search text is required."}));
     };
+    let query = query.trim();
+    if key != "query"
+        || params.next().is_some()
+        || !(1..=200).contains(&query.encode_utf16().count())
+    {
+        return no_store_json(400, json!({"error": "Search text is required."}));
+    }
     let direct_results = {
         let guard = state
             .service
@@ -1796,23 +1853,31 @@ async fn search_messages(
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         guard.get(&user.id).map(|session| {
-            let needle = query.to_ascii_lowercase();
+            let needle = query.to_lowercase();
+            let mut rooms: Vec<_> = session.rooms.iter().filter(|room| room.joined).collect();
+            rooms.sort_by_cached_key(|room| std::cmp::Reverse(room.latest_message_timestamp()));
             let mut hits = Vec::new();
-            for room in &session.rooms {
-                for (ev, body, _) in room.messages() {
-                    if body.to_ascii_lowercase().contains(&needle) {
-                        hits.push(json!({
-                            "roomId": room.id,
-                            "roomName": room.name,
-                            "eventId": ev.id,
-                            "sender": ev.sender,
-                            "body": body,
-                            "timestamp": ev.timestamp,
-                        }));
+            for room in rooms.into_iter().take(50) {
+                for (event, body, edited) in room.messages() {
+                    if event.is_timeline_message()
+                        && event.event_type.as_deref() != Some("m.room.encrypted")
+                        && body.to_lowercase().contains(&needle)
+                    {
+                        hits.push((room, event, body, edited));
                     }
                 }
             }
-            hits
+            hits.sort_by_key(|(_, event, _, _)| std::cmp::Reverse(event.timestamp));
+            hits.into_iter()
+                .take(50)
+                .map(|(room, event, body, edited)| {
+                    json!({
+                        "roomId": room.id,
+                        "roomName": room.name,
+                        "message": event.message_json(body, edited, &session.user_id),
+                    })
+                })
+                .collect::<Vec<_>>()
         })
     };
     if let Some(results) = direct_results {
@@ -2502,6 +2567,7 @@ async fn run_command(
                             sender: matrix_user,
                             body: text.to_owned(),
                             timestamp: chrono::Utc::now().timestamp_millis(),
+                            event_type: Some("m.room.message".to_owned()),
                             message_type: Some(message_type),
                             replaces: replaces.map(str::to_owned),
                             edited: false,

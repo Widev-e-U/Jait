@@ -349,6 +349,21 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                     });
                     let timeline = response["rooms"]["join"]["!room1:local"]["timeline"]["events"]
                         .as_array_mut().unwrap();
+                    for index in 0..52 {
+                        timeline.push(json!({
+                            "event_id": format!("$search-{index}"),
+                            "type": "m.room.message", "sender": "@bob:local",
+                            "origin_server_ts": 5000 + index,
+                            "content": { "msgtype": "m.text", "body": "CAFÉ timeline" }
+                        }));
+                    }
+                    for (id, kind) in [("$search-encrypted", "m.room.encrypted"), ("$search-state", "m.room.topic")] {
+                        timeline.push(json!({
+                            "event_id": id, "type": kind, "sender": "@bob:local",
+                            "origin_server_ts": 6000,
+                            "content": { "body": "CAFÉ timeline" }
+                        }));
+                    }
                     for (id, sender, timestamp, body) in [
                         ("$latest-edit", "@bob:local", 3000, "Latest replacement"),
                         ("$older-edit", "@bob:local", 2000, "Older replacement"),
@@ -640,7 +655,53 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(search["results"].as_array().unwrap().len(), 1);
-    assert_eq!(search["results"][0]["eventId"], "$ev1");
+    assert_eq!(
+        search["results"][0],
+        json!({
+            "roomId": "!room1:local", "roomName": "Engineering",
+            "message": {
+                "id": "$ev1", "sender": "@bob:local", "senderId": "@bob:local",
+                "body": "Hello matrix deploy photo", "timestamp": 1700000001000i64,
+                "own": false, "encrypted": false, "unableToDecrypt": false,
+                "pending": false, "failed": false, "edited": false, "reactions": [], "readBy": []
+            }
+        })
+    );
+
+    let search_url = format!("{}/api/messenger/search", gateway.base);
+    let bounded: Value = client
+        .get(format!("{search_url}?query=%20%20caf%C3%A9%20%20"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let chronological_ids: Vec<_> = (2..52)
+        .rev()
+        .map(|index| format!("$search-{index}"))
+        .collect();
+    let hits = bounded["results"].as_array().unwrap();
+    assert_eq!(
+        hits.iter()
+            .map(|hit| hit["message"]["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        chronological_ids
+    );
+    let invalid = client
+        .get(format!("{search_url}?query=caf%C3%A9&query=other"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 400);
+    assert_eq!(
+        invalid.json::<Value>().await.unwrap(),
+        json!({"error": "Search text is required."})
+    );
 
     // PUT & GET /api/messenger/presence with keep=true -> background messengerPresence refreshes
     let pres_put: Value = client
@@ -931,8 +992,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     let results = results["results"].as_array().unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0]["eventId"], sent_event_id);
-    assert_eq!(results[0]["body"], "corrected");
+    assert_eq!(results[0]["message"]["id"], sent_event_id);
+    assert_eq!(results[0]["message"]["body"], "corrected");
+    assert_eq!(results[0]["message"]["edited"], true);
+    assert_eq!(results[0]["message"]["own"], true);
 
     let react_cmd: Value = client
         .post(format!("{}/api/messenger/command", gateway.base))
