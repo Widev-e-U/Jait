@@ -336,6 +336,17 @@ async fn invalid_runtime_mode_is_ignored_like_typescript() {
         "PATCH",
         "/api/threads/owned",
         Some(&s.owner),
+        Some(json!({"runtimeMode":"full-access"})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["runtimeMode"], "full-access");
+
+    let (status, body) = request(
+        &s,
+        "PATCH",
+        "/api/threads/owned",
+        Some(&s.owner),
         Some(json!({"runtimeMode":"invalid"})),
     )
     .await;
