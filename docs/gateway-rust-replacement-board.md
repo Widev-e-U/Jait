@@ -137,9 +137,11 @@ the HTTP boundary and persisted state. Inventory freshness and all 74 inventory
 tests passed (`01a25ac1-0371-757a-9be1-b1859c1f0ff9`). The generated inventory
 maps all 497 HTTP routes and all 36 background services to binary tests. The
 WebSocket inventory retains `session.closed` as the declaration-only candidate
-reviewed above. A follow-up differential still identifies origin and session
-error precedence differences on passkey routes and an unauthenticated account
-methods cache header difference (`01a25ac4-5239-7de1-95d0-7f5cc7cff592`).
+reviewed above. A follow-up differential found six origin, authentication and
+cache-header mismatches across passkey and account-method routes. Commit
+`4dee2dd6` applies the gateway guards before sign-in handler validation. All six
+responses matched in the rerun, alongside the seven standalone auth tests and
+the OIDC cross-gateway restart check (`01a25ac9-87af-746d-aa10-0b2fb551f1e0`).
 
 Both gateways reject redirects and require configured HTTPS provider hosts.
 Rust also rejects nonpublic DNS answers, pins each connection to the checked
@@ -158,9 +160,8 @@ idempotency SQL checks passed (`01a25ab4-d77a-7e79-8ec2-dfa71cd1f578`).
 The sign-in SQL schema is already in the embedded Rust plan as migration 91.
 Regenerating against the live reference changed only the source digest. The
 freshness check passed for all 91 definitions
-(`01a25a5c-22f8-7dd8-bd26-bcc468e62153`). Rust still needs account-method
-writes, issuer-scoped identity storage operations, and both protocol flows.
-Passkey verification consumes its
+(`01a25a5c-22f8-7dd8-bd26-bcc468e62153`). The passkey and OIDC flows described
+above use that schema. Passkey verification consumes its
 challenge even on failure, stores the credential public key as base64url and
 compares the previous signature counter before updating it. OIDC links use the
 issuer and subject pair, with at most one identity per issuer and Jait account.
@@ -1060,6 +1061,17 @@ and 41 invalid test parity claims. It reported 2,533 pending requirements.
 Two referenced historical reports are missing. The source and test results are
 recorded by execution `01a255e7-9e8b-7859-9cfd-2007d71bde4c`. The preserved
 failure audit is `.jait/artifacts/gateway-rust-readiness/coverage-audit-1eef42cc.json`.
+
+The December 9 rerun after the contract lockfile refresh failed on 174 changed
+source or test files, 35 unmapped gateway files, and missing historical reports
+that invalidate 134 source and 41 declaration claims
+(`01a25ac9-b42d-7ce3-9963-f0f26bc2fbe0`). An isolated recapture at `4dee2dd6`
+identified 23 new runtime files and 12 new test files. Against that frozen
+reference, the working native ledger lacks 57 source mappings and has 153
+changed source digests (`01a25ad8-c971-70b7-9146-3ffb41e2e73d`). The per-path
+triage is `.jait/artifacts/gateway-rust-readiness/coverage-recapture-4dee2dd6.json`.
+Fresh TypeScript-backend evidence can be supplied through the documented
+`--evidence-dir` option after the changed inventory rows are reviewed.
 
 ### Pre-stream history validation
 
