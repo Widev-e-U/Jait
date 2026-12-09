@@ -29,6 +29,15 @@ reconstructed contract tests, and cutover readiness independently.
 Use the [local Rust verification workflow](map/release-deployment-rust.md#local-rust-verification)
 for preflight, queued builds, and frozen validation.
 
+The source inventory includes these test support files. Keep them available as
+reference evidence and exclude their processes and fixture interfaces from the
+production replacement scope.
+
+| Inventory candidate | Supported behavior to verify |
+| --- | --- |
+| [`routes/plan-runs-crash.fixture.ts`](../packages/gateway/src/routes/plan-runs-crash.fixture.ts) | The [restart test](../packages/gateway/src/routes/plan-runs-restart.test.ts) launches this child so it can kill a running plan worker. Verify persisted plan state and recovery through the real routes after a Rust gateway restart. |
+| [`surfaces/browser-bench/fixture-site.ts`](../packages/gateway/src/surfaces/browser-bench/fixture-site.ts) and [`surfaces/browser-bench/flow.ts`](../packages/gateway/src/surfaces/browser-bench/flow.ts) | The [browser benchmark](../packages/gateway/src/surfaces/browser-speed.integration.test.ts) uses a synthetic site and compares calls through Jait with raw Playwright. Verify the browser tool contracts and measure their performance on the composed Rust gateway. |
+
 Preserve observable contracts with differential tests. For intentional changes
 to ordering, overload, disconnect, retries, or recovery, record the compatibility
 decision and client evidence. Apply the [session ownership design](gateway-rust-architecture.md#session-ownership-and-concurrency)
