@@ -1150,6 +1150,14 @@ The mapping is saved in
 `.jait/artifacts/meeting-note-http-parity-RCSyO0/meeting-note-evidence.patch`
 for integration with the pending sources.
 
+The standalone binary regression passed against the working-tree Meeting Notes
+routes, schema and worker. It checked the owner guard, descending IDs for equal
+paths, `no-store` on missing notes, fractional revision rejection, integral JSON
+revision acceptance and stale-edit conflicts. Formatting and strict all-targets
+Clippy passed on the same hashed inputs (`01a25c12-3945-7595-b1fd-6a528da0f3a9`,
+`.jait/artifacts/meeting-note-contract-VJXcce/inputs.sha256`). The schema, worker
+and composed fixture depend on the pending Meeting Notes integration.
+
 The live native preflight still fails on a denominator of 405 against 430
 reference paths and on stale source reviews
 (`01a25b5b-8ba4-70b4-be92-3da490b817cc`). The governed coverage command also
