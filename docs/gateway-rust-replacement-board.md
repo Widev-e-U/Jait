@@ -1575,6 +1575,24 @@ match the tested inputs.
 [TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L750) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger UTF-16 reply preview boundary
+
+The standalone Matrix snapshot and search response preserve all 300 UTF-16
+code units of a reply preview, including an escaped lone high surrogate when
+truncation splits a supplementary character. This matches the TypeScript
+serializer's `slice(0, 300)`. The composed fixture checks the raw JSON boundary
+for both responses because conversion to Rust strings loses lone surrogates.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed in
+`01a25ce9-119e-72b3-85fe-d1f2344a8d2c`. The execution used the working tree
+based on `694b121b`. Hashed inputs include the standalone route and composed
+fixture from this increment, plus unstaged Rust and TypeScript Messenger
+service changes. Other unstaged inputs included Teams host-port changes, so
+this execution records focused working-tree evidence.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

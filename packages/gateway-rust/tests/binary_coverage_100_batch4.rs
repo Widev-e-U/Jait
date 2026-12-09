@@ -525,6 +525,20 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 }
                             }] }
                         });
+                        response["rooms"]["join"]["!unicode-reply:local"] = json!({
+                            "timeline": { "events": [{
+                                "event_id": "$unicode-parent", "type": "m.room.message",
+                                "sender": "@bob:local", "origin_server_ts": 6050,
+                                "content": { "msgtype": "m.text", "body": format!("{}😀 trailing", "a".repeat(299)) }
+                            }, {
+                                "event_id": "$unicode-reply", "type": "m.room.message",
+                                "sender": "@alice:local", "origin_server_ts": 6060,
+                                "content": {
+                                    "msgtype": "m.text", "body": "Unicode boundary reply",
+                                    "m.relates_to": { "m.in_reply_to": { "event_id": "$unicode-parent" } }
+                                }
+                            }] }
+                        });
                         response["rooms"]["join"]["!teams:local"] = json!({
                             "state": { "events": [
                                 { "type": "m.bridge", "state_key": "teams", "content": {
@@ -1321,6 +1335,27 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(excluded["results"], json!([]));
+
+    // serde_json::Value requires valid Unicode scalar values. Check the actual
+    // JSON bytes for the same lone UTF-16 unit JavaScript's slice emits.
+    let expected_quote = format!(r#""body":"{}\ud83d""#, "a".repeat(299));
+    for url in [
+        format!("{messenger_url}?roomId=%21unicode-reply%3Alocal"),
+        format!("{search_url}?query=Unicode%20boundary%20reply"),
+    ] {
+        let body = client
+            .get(url)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(body.contains(&expected_quote));
+    }
 
     let bounded: Value = client
         .get(format!(

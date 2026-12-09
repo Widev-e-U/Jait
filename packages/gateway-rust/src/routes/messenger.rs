@@ -10,17 +10,17 @@ use teams_invites::{JoinResult, TeamsInvites};
 
 use super::auth::{self, AuthState};
 use crate::{
-    contracts::lenient_base64::decode_lenient_base64,
+    contracts::{bounded_json::Utf16Text, lenient_base64::decode_lenient_base64},
     execution::process_runner::ProcessCancellation,
     services::messenger_service::{
-        MessageAttachment, MessageReply, encode_uri_component, matrix_relation_hidden,
-        matrix_reply_target, matrix_thread_root_id, messenger_homeserver, route_validation,
+        MessageAttachment, encode_uri_component, matrix_relation_hidden, matrix_reply_target,
+        matrix_thread_root_id, messenger_homeserver, route_validation,
     },
     text::{js_trim, js_whitespace},
     ws::WsHub,
 };
 use axum::{
-    Router,
+    Json, Router,
     body::Body,
     extract::{RawQuery, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -129,14 +129,14 @@ impl LoadedEvent {
             .collect()
     }
 
-    fn message_json(
+    fn project_message(
         &self,
         content: &Self,
         edited: bool,
         user_id: &str,
         room: &LoadedRoom,
         reply_targets: &ReplyTargets<'_>,
-    ) -> Value {
+    ) -> ProjectedMessage {
         let encrypted = self.event_type.as_deref() == Some("m.room.encrypted");
         let mut message = json!({
             "id": self.id,
@@ -166,29 +166,35 @@ impl LoadedEvent {
         if let Some(thread_root_id) = &self.thread_root_id {
             message["threadRootId"] = json!(thread_root_id);
         }
-        if let Some(target) = self.reply_target.as_deref()
-            && let Some((original, content)) = reply_targets.get(target)
-        {
-            let mut length = 0;
-            let body = content
-                .body
-                .chars()
-                .take_while(|character| {
-                    length += character.len_utf16();
-                    length <= 300
-                })
-                .collect();
-            message["replyTo"] = json!(MessageReply {
+        let reply_to = self.reply_target.as_deref().and_then(|target| {
+            let (original, content) = reply_targets.get(target)?;
+            Some(ReplyPreview {
                 id: target.to_owned(),
                 sender: original.sender_name(room),
-                body,
-            });
-        }
+                body: Utf16Text(content.body.encode_utf16().take(300).collect()),
+            })
+        });
         if let Some(attachment) = &self.attachment {
             message["attachment"] = attachment.clone();
         }
-        message
+        ProjectedMessage { message, reply_to }
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectedMessage {
+    #[serde(flatten)]
+    message: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<ReplyPreview>,
+}
+
+#[derive(Serialize)]
+struct ReplyPreview {
+    id: String,
+    sender: String,
+    body: Utf16Text,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -427,7 +433,22 @@ struct SyncUpdate {
     direct_rooms: Option<HashMap<String, String>>,
 }
 
-fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<&str>) -> Value {
+#[derive(Serialize)]
+struct MessengerSnapshot {
+    #[serde(flatten)]
+    summary: Value,
+    messages: Vec<ProjectedMessage>,
+}
+
+#[derive(Serialize)]
+struct SnapshotResponse {
+    snapshot: MessengerSnapshot,
+}
+
+fn messenger_snapshot(
+    session: Option<&PersistedSession>,
+    selected_room: Option<&str>,
+) -> MessengerSnapshot {
     let mut rooms = Vec::new();
     let mut messages = Vec::new();
     let mut has_earlier = false;
@@ -447,7 +468,7 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
             {
                 latest = Some((event, event.visible_body(content)));
                 if let Some(reply_targets) = &reply_targets {
-                    messages.push(event.message_json(
+                    messages.push(event.project_message(
                         content,
                         edited,
                         &session.user_id,
@@ -516,7 +537,7 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
         Some(session) if session.sync_ticks == 0 => "reconnecting",
         Some(_) => "ready",
     };
-    json!({
+    let summary = json!({
         "status": status,
         "error": null,
         "session": session.map(|session| json!({
@@ -526,13 +547,13 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
         })),
         "rooms": rooms.into_iter().map(|(_, summary)| summary).collect::<Vec<_>>(),
         "selectedRoomId": selected_room,
-        "messages": messages,
         "hasEarlier": has_earlier,
         "historyLimited": history_limited,
         "notifications": false,
         "assistantAccess": session.is_some_and(|session| session.assistant_access),
         "typing": [],
-    })
+    });
+    MessengerSnapshot { summary, messages }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -2157,8 +2178,9 @@ fn query_param(raw: &str, key: &str) -> Option<String> {
         .map(|(_, v)| v.into_owned())
 }
 
-fn no_store_json(status: u16, body: Value) -> Response {
-    let mut res = auth::response(status, body);
+fn no_store_json(status: u16, body: impl Serialize) -> Response {
+    let status = StatusCode::from_u16(status).expect("fixed status");
+    let mut res = (status, Json(body)).into_response();
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
@@ -2234,7 +2256,7 @@ async fn get_snapshot(
             .unwrap_or_else(|e| e.into_inner());
         messenger_snapshot(guard.get(&user.id), room_id.as_deref())
     };
-    no_store_json(200, json!({ "snapshot": snapshot }))
+    no_store_json(200, SnapshotResponse { snapshot })
 }
 
 async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body: Body) -> Response {
@@ -2428,7 +2450,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         state.service.session_updated(&session);
         guard.insert(user.id.clone(), session);
     }
-    no_store_json(200, json!({ "snapshot": snapshot }))
+    no_store_json(200, SnapshotResponse { snapshot })
 }
 
 async fn disconnect(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
@@ -2458,7 +2480,12 @@ async fn disconnect(State(state): State<MessengerRoutes>, headers: HeaderMap) ->
             .send()
             .await;
     }
-    no_store_json(200, json!({ "snapshot": messenger_snapshot(None, None) }))
+    no_store_json(
+        200,
+        SnapshotResponse {
+            snapshot: messenger_snapshot(None, None),
+        },
+    )
 }
 
 async fn get_bridge_status(
@@ -2825,6 +2852,19 @@ async fn delete_teams_account(
     no_store_json(200, json!({ "bridges": bridges }))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageSearchHit {
+    room_id: String,
+    room_name: String,
+    message: ProjectedMessage,
+}
+
+#[derive(Serialize)]
+struct MessageSearchResponse {
+    results: Vec<MessageSearchHit>,
+}
+
 async fn search_messages(
     State(state): State<MessengerRoutes>,
     RawQuery(raw): RawQuery,
@@ -2874,18 +2914,26 @@ async fn search_messages(
                     let reply_targets = room_replies
                         .entry(room.id.as_str())
                         .or_insert_with(|| room.reply_targets());
-                    json!({
-                        "roomId": room.id,
-                        "roomName": room.name,
-                        "message": event.message_json(content, edited, &session.user_id, room, reply_targets),
-                    })
+                    MessageSearchHit {
+                        room_id: room.id.clone(),
+                        room_name: room.name.clone(),
+                        message: event.project_message(
+                            content,
+                            edited,
+                            &session.user_id,
+                            room,
+                            reply_targets,
+                        ),
+                    }
                 })
                 .collect::<Vec<_>>()
         })
     };
     no_store_json(
         200,
-        json!({ "results": direct_results.unwrap_or_default() }),
+        MessageSearchResponse {
+            results: direct_results.unwrap_or_default(),
+        },
     )
 }
 
