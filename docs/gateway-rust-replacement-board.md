@@ -1429,6 +1429,22 @@ matching source hashes in `01a25c6d-ec24-7eeb-8ca1-672b8e742548`.
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Live Meeting Notes and Workspace contracts
+
+The refreshed standalone fixture verifies the owner-scoped Meeting Notes list,
+read and revision-checked update routes. It also checks recovery from a failed
+notes write. The voice socket fixture verifies that workspace context and
+navigation stay with the calling browser. Both passed against matching Rust
+inputs from the working tree at `20eebeb8` in
+`01a25c7b-4de9-7ff3-93d1-aebe33123a23`. The TypeScript meeting-recording suite
+passed eight tests in `01a25c77-02ce-771d-a138-6c67747b8804`. The updated live
+API inventory and 131 tooling tests passed in
+`01a25c7b-e38c-7fba-9d67-fee50759626b`. The live inventory includes new reference
+sources and client call sites from the working tree.
+[Meeting Notes fixture](../packages/gateway-rust/tests/binary_plans_routes.rs) ·
+[Workspace fixture](../packages/gateway-rust/tests/binary_voice_assistant_ws.rs) ·
+[TypeScript routes](../packages/gateway/src/routes/meeting-recordings.ts).
+
 ### Messenger Teams invitation queue
 
 The standalone Matrix route queues incoming Teams bridge invites addressed to
@@ -1508,8 +1524,19 @@ The regression covers owner registration, rejection of a different user's
 reply, delivery of the owner's reply and access revocation. The focused run
 passed (`01a25bdf-8297-7ed7-bb4b-437c281f84d7`) and the tested hashes matched
 at commit (`01a25bed-186b-7549-a99e-8992056c31a7`). This test starts the Rust
-WebSocket hub directly. The composed assistant dispatcher still needs its own
-contract evidence.
+WebSocket hub directly. The production TypeScript route installs the gateway
+Matrix handler on the same bridge as the registered assistant tools. The
+bridge gives that handler priority over browser RPC. The production web
+provider uses the HTTP store and has no caller for the legacy browser binding.
+Keep `messenger.register`, `messenger.request` and `messenger.result` as
+legacy candidates with hub-level evidence. A composed test should verify the
+supported assistant path dispatches through the authenticated owner's gateway
+connection. The standalone Rust runtime constructs the bridge but has no
+assistant tool caller or gateway dispatch handler bound to it.
+[Reference route registration](../packages/gateway/src/server.ts#L325) ·
+[Reference dispatch priority](../packages/gateway/src/services/messenger-bridge.ts) ·
+[Reference tool registration](../packages/gateway/src/index.ts#L1242) ·
+[Rust hub fixture](../packages/gateway-rust/tests/binary_ws_messages.rs).
 
 The web Messenger store consumes `snapshot.session`, `snapshot.status`, the
 selected room's top-level `snapshot.messages`, and room membership and numeric
