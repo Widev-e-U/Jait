@@ -6,21 +6,22 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 485,
+  "httpTotal": 497,
   "native-tested": 485,
-  "nativeRouteReferencePct": 100,
+  "missing": 12,
+  "nativeRouteReferencePct": 97.6,
   "nativeTested": 677,
-  "nativeTestedDenominator": 678,
-  "nativeTestedPct": 99.85,
+  "nativeTestedDenominator": 690,
+  "nativeTestedPct": 98.12,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 105,
   "wsWithoutDirectionalRustReference": 9,
-  "clientPathCandidates": 278,
+  "clientPathCandidates": 280,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 24,
-  "clientRequestCalls": 430,
+  "clientRequestCalls": 433,
   "clientNonLiteralRequestCalls": 103,
   "clientReviewedRequestSites": 81,
   "backgroundServices": 36,
@@ -28,7 +29,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpRustStatus": {
     "native-tested": 485,
     "native-untested": 0,
-    "missing": 0
+    "missing": 12
   },
   "wsRustStatus": {
     "native-tested": 156,
@@ -53,6 +54,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | ALL | `/preview/:previewToken/proxy/:port/*` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary` | server.ts |
 | DELETE | `/api/agents/:agentId/github-app` | native-tested | native-tested | `tests/binary_agent_github_apps.rs::agent_github_app_routes_and_intake_work_through_the_binary`, `tests/binary_github_app_routes.rs::github_app_connections_and_intake_are_persisted_and_owner_scoped` | routes/agent-github-apps.ts |
 | DELETE | `/api/assistants/profiles/:id` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
+| DELETE | `/api/auth/oidc/link` | missing | missing |  | routes/auth-methods.ts |
+| DELETE | `/api/auth/passkeys/:id` | missing | missing |  | routes/auth-methods.ts |
 | DELETE | `/api/auth/settings/archive` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | DELETE | `/api/calendar/accounts/:id` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | DELETE | `/api/consent/pending/:sessionId/approve-all` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
@@ -91,7 +94,10 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/architecture` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/architecture.ts |
 | GET | `/api/assistants/profiles` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
 | GET | `/api/assistants/profiles/:id` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
+| GET | `/api/auth/account-methods` | missing | missing |  | routes/auth-methods.ts |
 | GET | `/api/auth/me` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
+| GET | `/api/auth/methods` | missing | missing |  | routes/auth-methods.ts |
+| GET | `/api/auth/oidc/callback` | missing | missing |  | routes/auth-methods.ts |
 | GET | `/api/auth/settings` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | GET | `/api/auth/settings/env-status` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | GET | `/api/auth/settings/tools` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
@@ -232,6 +238,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/sessions/:sessionId/stream` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | GET | `/api/sessions/:sessionId/sub-agents/:subAgentId` | native-tested | native-tested | `tests/binary_chat_session_routes.rs::message_context_and_sub_agent_bodies_are_read_from_persisted_rows` | routes/chat.ts |
 | GET | `/api/sessions/:sessionId/trajectory` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
+| GET | `/api/sessions/agent-chats` | missing | missing |  | routes/sessions.ts |
 | GET | `/api/sessions/last-active` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/sessions/streaming` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | GET | `/api/sessions/unread-count` | native-tested | native-tested | `tests/session_unread_count.rs::unread_count_is_owner_scoped_and_clears_when_viewed` | routes/sessions.ts |
@@ -303,6 +310,12 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/auth/invitations` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/login` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/logout` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
+| POST | `/api/auth/oidc/link` | missing | missing |  | routes/auth-methods.ts |
+| POST | `/api/auth/oidc/start` | missing | missing |  | routes/auth-methods.ts |
+| POST | `/api/auth/passkeys/login/options` | missing | missing |  | routes/auth-methods.ts |
+| POST | `/api/auth/passkeys/login/verify` | missing | missing |  | routes/auth-methods.ts |
+| POST | `/api/auth/passkeys/register/options` | missing | missing |  | routes/auth-methods.ts |
+| POST | `/api/auth/passkeys/register/verify` | missing | missing |  | routes/auth-methods.ts |
 | POST | `/api/auth/refresh` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/register` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/session/bind` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
@@ -607,13 +620,14 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 
 Lexical `/api/` references from web, desktop, CLI and API-client source may include comments, partial expressions and non-requests. Shapes are normalized (glued query suffixes and trailing punctuation dropped). A shape that matches a Node route references it. Reviewed URL prefixes used to build or recognize subpaths appear here only. Other unmatched candidates have a row in the HTTP table with an empty Node source. A matching path does not identify a method or establish parity. Dynamic constructions that are not literal may still be omitted.
 
-- `/api/{}/{}/runtime` — ALL /api/dev-proxy/:port/*, DELETE /api/assistants/profiles/:id, DELETE /api/calendar/accounts/:id, DELETE /api/email/accounts/:id, DELETE /api/meeting-recordings/jobs/:id, DELETE /api/meeting-recordings/speaker-profiles/:id, DELETE /api/mobile/push-devices/:deviceId, DELETE /api/preview/devtools/:grantId, DELETE /api/security/checks/:id, DELETE /api/store/skills/:slug, GET /api/assistants/profiles/:id, GET /api/consent/pending/:sessionId, GET /api/dev-file/:encodedPath/*, GET /api/email/connect/:provider, GET /api/email/messages/:id, GET /api/maintenance/runs/:id, GET /api/preview/inspect/:sessionId, GET /api/preview/logs/:sessionId, GET /api/preview/screenshot/:sessionId, GET /api/preview/session/:sessionId, GET /api/screen-share/chat/:chatId, GET /api/security/assessments/:id, GET /api/security/checks/:id, GET /api/sessions/:sessionId/runtime, GET /api/store/skills/:slug, GET /api/threads/:id/runtime, GET /api/trust/levels/:actionType, GET /api/voice/state/:sessionId, PATCH /api/assistants/profiles/:id, PATCH /api/email/accounts/:id, PATCH /api/meeting-recordings/speaker-profiles/:id, PATCH /api/voice/state/:sessionId, POST /api/email/config/:provider, POST /api/screen-share/control/:operation, PUT /api/mobile/routines/:kind — apps/web/src/lib/agents-api.ts
-- `/api/{}/{}/state` — ALL /api/dev-proxy/:port/*, DELETE /api/assistants/profiles/:id, DELETE /api/calendar/accounts/:id, DELETE /api/email/accounts/:id, DELETE /api/meeting-recordings/jobs/:id, DELETE /api/meeting-recordings/speaker-profiles/:id, DELETE /api/mobile/push-devices/:deviceId, DELETE /api/preview/devtools/:grantId, DELETE /api/security/checks/:id, DELETE /api/store/skills/:slug, GET /api/assistants/profiles/:id, GET /api/consent/pending/:sessionId, GET /api/dev-file/:encodedPath/*, GET /api/email/connect/:provider, GET /api/email/messages/:id, GET /api/maintenance/runs/:id, GET /api/preview/inspect/:sessionId, GET /api/preview/logs/:sessionId, GET /api/preview/screenshot/:sessionId, GET /api/preview/session/:sessionId, GET /api/projects/:id/state, GET /api/screen-share/chat/:chatId, GET /api/security/assessments/:id, GET /api/security/checks/:id, GET /api/sessions/:id/state, GET /api/store/skills/:slug, GET /api/trust/levels/:actionType, GET /api/voice/state/:sessionId, PATCH /api/assistants/profiles/:id, PATCH /api/email/accounts/:id, PATCH /api/meeting-recordings/speaker-profiles/:id, PATCH /api/projects/:id/state, PATCH /api/sessions/:id/state, PATCH /api/voice/state/:sessionId, POST /api/email/config/:provider, POST /api/screen-share/control/:operation, PUT /api/mobile/routines/:kind — apps/web/src/hooks/useBackendState.ts, apps/web/src/lib/state-batch.ts
+- `/api/{}/{}/runtime` — ALL /api/dev-proxy/:port/*, DELETE /api/assistants/profiles/:id, DELETE /api/auth/passkeys/:id, DELETE /api/calendar/accounts/:id, DELETE /api/email/accounts/:id, DELETE /api/meeting-recordings/jobs/:id, DELETE /api/meeting-recordings/speaker-profiles/:id, DELETE /api/mobile/push-devices/:deviceId, DELETE /api/preview/devtools/:grantId, DELETE /api/security/checks/:id, DELETE /api/store/skills/:slug, GET /api/assistants/profiles/:id, GET /api/consent/pending/:sessionId, GET /api/dev-file/:encodedPath/*, GET /api/email/connect/:provider, GET /api/email/messages/:id, GET /api/maintenance/runs/:id, GET /api/preview/inspect/:sessionId, GET /api/preview/logs/:sessionId, GET /api/preview/screenshot/:sessionId, GET /api/preview/session/:sessionId, GET /api/screen-share/chat/:chatId, GET /api/security/assessments/:id, GET /api/security/checks/:id, GET /api/sessions/:sessionId/runtime, GET /api/store/skills/:slug, GET /api/threads/:id/runtime, GET /api/trust/levels/:actionType, GET /api/voice/state/:sessionId, PATCH /api/assistants/profiles/:id, PATCH /api/email/accounts/:id, PATCH /api/meeting-recordings/speaker-profiles/:id, PATCH /api/voice/state/:sessionId, POST /api/email/config/:provider, POST /api/screen-share/control/:operation, PUT /api/mobile/routines/:kind — apps/web/src/lib/agents-api.ts
+- `/api/{}/{}/state` — ALL /api/dev-proxy/:port/*, DELETE /api/assistants/profiles/:id, DELETE /api/auth/passkeys/:id, DELETE /api/calendar/accounts/:id, DELETE /api/email/accounts/:id, DELETE /api/meeting-recordings/jobs/:id, DELETE /api/meeting-recordings/speaker-profiles/:id, DELETE /api/mobile/push-devices/:deviceId, DELETE /api/preview/devtools/:grantId, DELETE /api/security/checks/:id, DELETE /api/store/skills/:slug, GET /api/assistants/profiles/:id, GET /api/consent/pending/:sessionId, GET /api/dev-file/:encodedPath/*, GET /api/email/connect/:provider, GET /api/email/messages/:id, GET /api/maintenance/runs/:id, GET /api/preview/inspect/:sessionId, GET /api/preview/logs/:sessionId, GET /api/preview/screenshot/:sessionId, GET /api/preview/session/:sessionId, GET /api/projects/:id/state, GET /api/screen-share/chat/:chatId, GET /api/security/assessments/:id, GET /api/security/checks/:id, GET /api/sessions/:id/state, GET /api/store/skills/:slug, GET /api/trust/levels/:actionType, GET /api/voice/state/:sessionId, PATCH /api/assistants/profiles/:id, PATCH /api/email/accounts/:id, PATCH /api/meeting-recordings/speaker-profiles/:id, PATCH /api/projects/:id/state, PATCH /api/sessions/:id/state, PATCH /api/voice/state/:sessionId, POST /api/email/config/:provider, POST /api/screen-share/control/:operation, PUT /api/mobile/routines/:kind — apps/web/src/hooks/useBackendState.ts, apps/web/src/lib/state-batch.ts
 - `/api/agent-control` — GET /api/agent-control — apps/web/src/lib/agent-control-api.ts
 - `/api/agent-control/halt` — POST /api/agent-control/halt — apps/web/src/lib/agent-control-api.ts
 - `/api/agent-control/resume` — POST /api/agent-control/resume — apps/web/src/lib/agent-control-api.ts
 - `/api/agents/{}/github-app` — DELETE /api/agents/:agentId/github-app, GET /api/agents/:agentId/github-app — apps/web/src/lib/agents-api.ts
 - `/api/architecture` — GET /api/architecture, PUT /api/architecture — apps/web/src/App.tsx
+- `/api/auth/{}` — GET /api/auth/account-methods, GET /api/auth/me, GET /api/auth/methods, GET /api/auth/settings, PATCH /api/auth/settings, POST /api/auth/invitations, POST /api/auth/login, POST /api/auth/logout, POST /api/auth/refresh, POST /api/auth/register — apps/web/src/lib/sign-in-methods.ts
 - `/api/auth/invitations` — POST /api/auth/invitations — apps/web/src/components/settings/AccountInvitations.tsx
 - `/api/auth/login` — POST /api/auth/login — apps/web/src/hooks/useAuth.ts
 - `/api/auth/logout` — POST /api/auth/logout — apps/web/src/lib/auth-token.ts
@@ -822,10 +836,10 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/security/monitors` — POST /api/security/monitors — packages/api-client/src/client.ts
 - `/api/security/scopes` — POST /api/security/scopes — apps/web/src/components/network/service-checks.tsx, packages/api-client/src/client.ts
 - `/api/security/workbench` — GET /api/security/workbench — packages/api-client/src/client.ts
-- `/api/sessions` — GET /api/sessions, POST /api/sessions — apps/web/src/components/manager/agents-page.tsx, apps/web/src/e2e-fixtures/project-selection-refresh.tsx, apps/web/src/e2e-fixtures/session-selector-show-more.tsx, apps/web/src/hooks/useProjects.ts, apps/web/src/repro/use-chat-resume-repro.tsx, packages/cli/src/lib/chat-gateway.ts
+- `/api/sessions` — GET /api/sessions, POST /api/sessions — apps/web/src/components/manager/agents-page.tsx, apps/web/src/e2e-fixtures/project-selection-refresh.tsx, apps/web/src/e2e-fixtures/session-selector-show-more.tsx, apps/web/src/hooks/useProjects.ts, apps/web/src/hooks/useRecentChats.ts, apps/web/src/repro/use-chat-resume-repro.tsx, packages/cli/src/lib/chat-gateway.ts
 - `/api/sessions/:id/events` — GET /api/sessions/:sessionId/events — apps/web/src/lib/session-event-subscription.ts
 - `/api/sessions/:id/runtime` — GET /api/sessions/:sessionId/runtime — apps/web/src/lib/agent-activity-chip.ts, apps/web/src/lib/agent-activity-source.ts
-- `/api/sessions/{}` — DELETE /api/sessions/:id, GET /api/sessions/:id, GET /api/sessions/last-active, GET /api/sessions/streaming, GET /api/sessions/unread-count, PATCH /api/sessions/:id — apps/web/src/App.tsx, apps/web/src/components/chat/prompt-input.tsx, apps/web/src/hooks/usePersonalChatNode.ts, apps/web/src/hooks/useProjects.ts, packages/cli/src/lib/chat-gateway.ts
+- `/api/sessions/{}` — DELETE /api/sessions/:id, GET /api/sessions/:id, GET /api/sessions/agent-chats, GET /api/sessions/last-active, GET /api/sessions/streaming, GET /api/sessions/unread-count, PATCH /api/sessions/:id — apps/web/src/App.tsx, apps/web/src/components/chat/prompt-input.tsx, apps/web/src/hooks/usePersonalChatNode.ts, apps/web/src/hooks/useProjects.ts, packages/cli/src/lib/chat-gateway.ts
 - `/api/sessions/{}/approve` — POST /api/sessions/:sessionId/approve — apps/web/src/hooks/useChat.ts
 - `/api/sessions/{}/archive` — POST /api/sessions/:id/archive — apps/web/src/hooks/useProjects.ts
 - `/api/sessions/{}/cancel` — POST /api/sessions/:sessionId/cancel — apps/web/src/App.tsx, apps/web/src/hooks/useChat.ts, apps/web/src/lib/agents-api.ts
@@ -846,6 +860,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/sessions/{}/sub-agents/{}` — GET /api/sessions/:sessionId/sub-agents/:subAgentId — apps/web/src/components/chat/tool-call-card.tsx
 - `/api/sessions/{}/trajectory` — GET /api/sessions/:sessionId/trajectory — apps/web/src/components/debug/use-session-trajectory.ts
 - `/api/sessions/{}/viewed` — POST /api/sessions/:id/viewed — apps/web/src/hooks/useProjects.ts
+- `/api/sessions/agent-chats` — DELETE /api/sessions/:id, GET /api/sessions/:id, GET /api/sessions/agent-chats, PATCH /api/sessions/:id — apps/web/src/App.tsx
 - `/api/sessions/completion-repro/events` — GET /api/sessions/:sessionId/events — apps/web/src/repro/chat-completion-repro.tsx
 - `/api/sessions/completion-repro/messages` — GET /api/sessions/:sessionId/messages — apps/web/src/repro/chat-completion-repro.tsx
 - `/api/sessions/latency-repro-session/events` — GET /api/sessions/:sessionId/events — apps/web/src/repro/chat-stream-latency-repro.tsx

@@ -46,8 +46,16 @@ A configured OIDC provider enables the four routes for starting login, linking,
 unlinking and receiving the provider callback. The Rust auth router has no
 corresponding mounts. The reference suite covers origin and password checks,
 challenge consumption, account linking and login, callback verification and
-provider endpoint restrictions. The working-tree reference change needs a
-recorded baseline before these candidates can enter the governed inventory.
+provider endpoint restrictions. The subsequent main integration `d9f645eb`
+committed the reference. The refreshed API inventory lists these eleven routes
+and `GET /api/sessions/agent-chats` as missing in Rust. The latter is an
+owner-scoped list consumed by the web app to populate agent chat previews.
+The inventory freshness check and all 12 route scanner tests passed
+(`01a25a46-8761-7a1d-89e1-734692e73232`). The inventory suite's HTTP completeness
+assertion still fails for the 12 missing routes
+(`01a25a45-3766-78cb-82c4-01e06bfcf362`).
+[Agent chat route](../packages/gateway/src/routes/sessions.ts#L152) ·
+[Web consumer](../apps/web/src/App.tsx#L850).
 [TypeScript route registration](../packages/gateway/src/routes/auth-methods.ts) ·
 [Reference tests](../packages/gateway/src/routes/auth-methods.test.ts) ·
 [Web login consumer](../apps/web/src/components/auth/alternate-sign-in.tsx) ·

@@ -1,20 +1,21 @@
 {
   "summary": {
-    "httpTotal": 485,
+    "httpTotal": 497,
     "native-tested": 485,
-    "nativeRouteReferencePct": 100,
+    "missing": 12,
+    "nativeRouteReferencePct": 97.6,
     "nativeTested": 677,
-    "nativeTestedDenominator": 678,
-    "nativeTestedPct": 99.85,
+    "nativeTestedDenominator": 690,
+    "nativeTestedPct": 98.12,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 105,
     "wsWithoutDirectionalRustReference": 9,
-    "clientPathCandidates": 278,
+    "clientPathCandidates": 280,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 24,
-    "clientRequestCalls": 430,
+    "clientRequestCalls": 433,
     "clientNonLiteralRequestCalls": 103,
     "clientReviewedRequestSites": 81,
     "backgroundServices": 36,
@@ -22,7 +23,7 @@
     "httpRustStatus": {
       "native-tested": 485,
       "native-untested": 0,
-      "missing": 0
+      "missing": 12
     },
     "wsRustStatus": {
       "native-tested": 156,
@@ -145,6 +146,28 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/oidc/link",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/passkeys/:id",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "DELETE",
@@ -822,6 +845,17 @@
     },
     {
       "method": "GET",
+      "path": "/api/auth/account-methods",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "GET",
       "path": "/api/auth/me",
       "nodeFiles": [
         "routes/auth.ts"
@@ -836,6 +870,28 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/methods",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oidc/callback",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -3315,6 +3371,17 @@
     },
     {
       "method": "GET",
+      "path": "/api/sessions/agent-chats",
+      "nodeFiles": [
+        "routes/sessions.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "GET",
       "path": "/api/sessions/last-active",
       "nodeFiles": [
         "routes/sessions.ts"
@@ -4539,6 +4606,72 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/oidc/link",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/oidc/start",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/login/options",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/login/verify",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/register/options",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/register/verify",
+      "nodeFiles": [
+        "routes/auth-methods.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -11574,6 +11707,7 @@
       "serverRoutes": [
         "ALL /api/dev-proxy/:port/*",
         "DELETE /api/assistants/profiles/:id",
+        "DELETE /api/auth/passkeys/:id",
         "DELETE /api/calendar/accounts/:id",
         "DELETE /api/email/accounts/:id",
         "DELETE /api/meeting-recordings/jobs/:id",
@@ -11619,6 +11753,7 @@
       "serverRoutes": [
         "ALL /api/dev-proxy/:port/*",
         "DELETE /api/assistants/profiles/:id",
+        "DELETE /api/auth/passkeys/:id",
         "DELETE /api/calendar/accounts/:id",
         "DELETE /api/email/accounts/:id",
         "DELETE /api/meeting-recordings/jobs/:id",
@@ -11706,6 +11841,25 @@
       "serverRoutes": [
         "GET /api/architecture",
         "PUT /api/architecture"
+      ]
+    },
+    {
+      "path": "/api/auth/{}",
+      "files": [
+        "apps/web/src/lib/sign-in-methods.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/auth/account-methods",
+        "GET /api/auth/me",
+        "GET /api/auth/methods",
+        "GET /api/auth/settings",
+        "PATCH /api/auth/settings",
+        "POST /api/auth/invitations",
+        "POST /api/auth/login",
+        "POST /api/auth/logout",
+        "POST /api/auth/refresh",
+        "POST /api/auth/register"
       ]
     },
     {
@@ -13962,6 +14116,7 @@
         "apps/web/src/e2e-fixtures/project-selection-refresh.tsx",
         "apps/web/src/e2e-fixtures/session-selector-show-more.tsx",
         "apps/web/src/hooks/useProjects.ts",
+        "apps/web/src/hooks/useRecentChats.ts",
         "apps/web/src/repro/use-chat-resume-repro.tsx",
         "packages/cli/src/lib/chat-gateway.ts"
       ],
@@ -14005,6 +14160,7 @@
       "serverRoutes": [
         "DELETE /api/sessions/:id",
         "GET /api/sessions/:id",
+        "GET /api/sessions/agent-chats",
         "GET /api/sessions/last-active",
         "GET /api/sessions/streaming",
         "GET /api/sessions/unread-count",
@@ -14215,6 +14371,19 @@
       "serverPathReference": true,
       "serverRoutes": [
         "POST /api/sessions/:id/viewed"
+      ]
+    },
+    {
+      "path": "/api/sessions/agent-chats",
+      "files": [
+        "apps/web/src/App.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "DELETE /api/sessions/:id",
+        "GET /api/sessions/:id",
+        "GET /api/sessions/agent-chats",
+        "PATCH /api/sessions/:id"
       ]
     },
     {

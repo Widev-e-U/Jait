@@ -35,6 +35,7 @@ export const ROUTE_SITES = [
   { key: 'routes/agent-github-apps.ts|registerAgentGithubAppRoutes', count: 12 },
   { key: 'routes/architecture.ts|registerArchitectureRoutes', count: 2 },
   { key: 'routes/assistant-profiles.ts|registerAssistantProfileRoutes', count: 5 },
+  { key: 'routes/auth-methods.ts|registerAuthMethodRoutes', count: 11 },
   { key: 'routes/auth.ts|registerAuthRoutes', count: 13 },
   { key: 'routes/browser-devtools.ts|registerBrowserDevToolsRoutes', count: 3 },
   { key: 'routes/calendar.ts|registerCalendarRoutes', count: 9 },
@@ -70,7 +71,7 @@ export const ROUTE_SITES = [
   { key: 'routes/secrets.ts|registerSecretRoutes', count: 6 },
   { key: 'routes/security-assessments.ts|registerSecurityAssessmentRoutes', count: 5 },
   { key: 'routes/security-workbench.ts|registerSecurityWorkbenchRoutes', count: 12 },
-  { key: 'routes/sessions.ts|registerSessionRoutes', count: 16 },
+  { key: 'routes/sessions.ts|registerSessionRoutes', count: 17 },
   { key: 'routes/skills.ts|registerSkillRoutes', count: 3 },
   { key: 'routes/store.ts|registerStoreRoutes', count: 5 },
   { key: 'routes/team-chat.ts|registerTeamChatRoutes', count: 5 },
@@ -91,6 +92,7 @@ export const ROUTE_SITES = [
 // plugins are keyed <inline>. serves lists the routes a package plugin serves, for example the built web UI at GET /.
 export const PLUGIN_SITES = [
   { key: 'routes/agent-github-apps.ts|registerAgentGithubAppRoutes|<inline>', count: 1, reason: 'scoped plugin for the GitHub App webhook, registered without a prefix' },
+  { key: 'routes/auth.ts|registerAuthRoutes|registerAuthMethodRoutes', count: 1, reason: 'sign-in capabilities and configured passkey and OIDC routes without a prefix' },
   { key: 'routes/meeting-recordings.ts|registerMeetingRecordingRoutes|<inline>', count: 1, reason: 'owner-only meeting recording router under its configured API prefix' },
   { key: 'routes/plans.ts|registerPlanRoutes|registerPlanRunRoutes', count: 1, reason: 'plan-run router mounted inside the plan router' },
   { key: 'server.ts|createServer|cors', count: 1, reason: 'CORS headers; the plugin adds no route' },
