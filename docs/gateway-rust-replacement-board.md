@@ -1155,6 +1155,19 @@ both settings tools wired through the authenticated account and consent paths.
 [Tool implementation](../packages/gateway/src/tools/settings-tools.ts) ·
 [Reference MCP tests](../packages/gateway/src/routes/mcp-settings.test.ts).
 
+### Client routes without a matching TypeScript registration
+
+The four client-only rows in the mounted API inventory have composed Rust test
+mappings. They remain visible as client contracts without a same-path TypeScript
+registration on `b2c394ad`. [Generated inventory](../packages/gateway-rust/docs/api-inventory.md).
+
+| Client path | Reference disposition |
+| --- | --- |
+| `POST /api/chat/cancel` | The CLI posts the session ID in the body. TypeScript registers cancellation at `POST /api/sessions/:sessionId/cancel`. Retain the Rust alias for the CLI and compare cancellation semantics at the shared session route. [CLI](../packages/cli/src/lib/chat-gateway.ts#L84) · [TypeScript route](../packages/gateway/src/routes/chat.ts#L6300). |
+| `POST /api/jait-todos/:id/work` | The Todo UI enables work actions when the repository list response advertises `workActionsAvailable`. TypeScript returns `todos` alone. Retain the Rust work action under the advertised capability. [Todo client](../apps/web/src/components/todo/TodoPage.tsx#L981) · [TypeScript list](../packages/gateway/src/routes/repo-proposals.ts#L157) · [Rust list](../packages/gateway-rust/src/routes/repo_proposals.rs#L217). |
+| `POST /api/jait-todos/:id/start` | The same capability controls the start action. The client sends the current revision, and the composed Rust fixture covers the work and start routes together. [Start client](../apps/web/src/lib/agents-api.ts#L1108) · [Rust fixture](../packages/gateway-rust/tests/binary_repo_proposals_routes.rs). |
+| `GET /api/projects/:id/skill-proposals` | Skill Settings calls project proposal routes directly. The mounted TypeScript inventory has no project proposal route. Retain the Rust owner-scoped client contract and its separate composed evidence. [Web consumer](../apps/web/src/components/settings/SkillProposalReview.tsx#L71) · [Rust fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs). |
+
 ### Pre-stream history validation
 
 The manager now validates the loaded provider history while retaining the session
