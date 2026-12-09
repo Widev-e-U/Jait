@@ -80,7 +80,7 @@ if (parallelWorker) {
     cwd: root,
     stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
     env: { ...process.env, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: '2', CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-  }, mode !== 'fmt')
+  }, mode === 'clippy' ? 'compile-only' : mode !== 'fmt')
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
   if (run) {
     process.exitCode = await finishRun(run, child, started)

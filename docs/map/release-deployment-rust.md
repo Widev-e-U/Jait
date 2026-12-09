@@ -27,6 +27,8 @@ Run a focused suite during implementation and run the complete native gate on
 frozen sources when the batch is ready for coverage evidence.
 
 ```bash
+node packages/gateway-rust/run.mjs check --lib
+node packages/gateway-rust/run.mjs test --lib services::calendar::
 node packages/gateway-rust/run.mjs test --test binary_calendar_routes
 node tests/contract/run.mjs test --test gateway_rust
 bun run test:gateway:rust --preflight
@@ -44,8 +46,27 @@ The frozen runner tests the ledger's differential targets by default. Pass
 On Linux, build and test commands through the two Node runners use `flock` to
 queue against the main checkout, including linked worktrees and frozen copies.
 The terminal output includes queue wait time. The queue stays held during tests
-that can launch binaries from a shared Cargo target. Run `fmt` and the inventory
-checks while a build is queued.
+that can launch binaries from a shared Cargo target. Native `check` and both
+runners' `clippy` commands can proceed during that test-execution wait: they emit
+metadata, not replacement test/gateway executables. Their heavyweight compiler
+processes still use the same one-at-a-time compiler queue. With an unavailable
+guard, a custom compiler wrapper, or `JAIT_RUSTC_QUEUE=off`, they retain full
+command admission instead. Cargo's own target-directory lock still applies, so
+a check using the exact same target as an active Cargo test may still wait.
+`fmt` and inventory checks need neither admission.
+
+Use the same runner, Cargo profile, incremental setting and target directory
+throughout a loop to keep its cache warm. A focused `test --lib <filter>` avoids
+building the integration binaries; name the affected `--test` targets when
+binary/HTTP coverage is needed. These focused commands are not substitutes for
+the frozen batch gate. Do not start a duplicate build just because another
+terminal is waiting; inspect its run evidence first.
+
+In a controlled local comparison with a warm native `check --lib` and a
+five-second job occupying test/binary admission, elapsed check time fell from
+5.43 s to 1.02 s after compiler-only admission. This measures removed queue wait,
+not faster Rust compilation or full-suite throughput; the cold baseline check
+still took 3m51s. Compiler and publication serialization are retained.
 
 A `jait_gateway` compile peaks near 7 GB, so two at once exhaust the host's
 memory and both stall for hours. `packages/gateway-rust/tooling/rustc-queue.sh`

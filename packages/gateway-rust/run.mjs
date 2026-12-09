@@ -102,7 +102,7 @@ const started = performance.now();
 const child = spawnRustCommand(root, ...invocation, {
   cwd: root, stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
   env: { ...process.env, ...incrementalOverride(), CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: jobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-}, tracked);
+}, ['check', 'clippy'].includes(mode) ? 'compile-only' : tracked);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
 if (run) {
   process.exitCode = await finishRun(run, child, started);
