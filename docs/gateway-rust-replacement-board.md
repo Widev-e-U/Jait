@@ -1297,6 +1297,26 @@ state (`01a25ba3-043b-7671-9758-d8d54379a5dd`).
 [Rust collage](../packages/gateway-rust/src/routes/messenger/collage.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger event redactions
+
+Commit `cb22f1ff` removes Matrix events redacted in place or by an explicit
+redaction. The Rust session persists the affected event IDs per room so a
+replayed sync or delayed send acknowledgement cannot restore the original.
+Both notification artwork routes use the room-scoped visibility check before
+fetching media and recheck it before returning the image. The TypeScript
+service applies the same redaction visibility rule when projecting messages.
+
+The composed Messenger regression exercised late and inline redactions,
+room isolation, stale replay, notification image and avatar responses, and a
+send acknowledged after the redaction. Formatting and strict all-target
+Clippy passed in the same run (`01a25bb9-69ed-7b49-af22-9c3c70c88a9d`). The
+recorded hashes matched at commit (`01a25bbe-5c6a-7b8d-8078-502abb586778`). The
+isolated persistence check covered legacy session loading, idempotent merge,
+save and reload, and replay (`01a25bab-72e7-7ddd-bd91-4aee24fb7f06`).
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Test fixtures surfaced by the native source inventory
 
 The inventory drift review found three files whose only TypeScript consumers
