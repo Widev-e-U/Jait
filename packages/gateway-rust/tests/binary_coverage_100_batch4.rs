@@ -228,6 +228,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let created_room_fixture = show_created_room.clone();
     let unrelated_sends = Arc::new(AtomicUsize::new(0));
     let unrelated_sends_fixture = unrelated_sends.clone();
+    let read_marker_posts = Arc::new(AtomicUsize::new(0));
+    let read_marker_fixture = read_marker_posts.clone();
+    let projection_read_posts = Arc::new(AtomicUsize::new(0));
+    let projection_read_fixture = projection_read_posts.clone();
+    let marked_unread_writes = Arc::new(AtomicUsize::new(0));
+    let marked_unread_fixture = marked_unread_writes.clone();
+    let mark_remotely = Arc::new(AtomicBool::new(false));
+    let remote_mark_fixture = mark_remotely.clone();
     let hidden_writes = Arc::new(AtomicUsize::new(0));
     let hidden_writes_fixture = hidden_writes.clone();
     let hide_remotely = Arc::new(AtomicBool::new(false));
@@ -237,6 +245,9 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let presence_calls = Arc::new(AtomicUsize::new(0));
     let sync_phase = Arc::new(AtomicUsize::new(0));
     let sync_phase_fixture = sync_phase.clone();
+    let unread_projection_phase = Arc::new(AtomicUsize::new(0));
+    let unread_projection_fixture = unread_projection_phase.clone();
+    let unread_clock = chrono::Utc::now().timestamp_millis();
     let teams_profiles = Arc::new(AtomicUsize::new(0));
     let teams_profile_fixture = teams_profiles.clone();
     let blue_avatar = Arc::new({
@@ -301,7 +312,9 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let c = sync_c.clone();
                 let encryption_file = sync_encryption_file.clone();
                 let phase = sync_phase_fixture.load(Ordering::SeqCst);
+                let unread_phase = unread_projection_fixture.load(Ordering::SeqCst);
                 let show_created_room = created_room_fixture.load(Ordering::SeqCst);
+                let mark_remotely = remote_mark_fixture.load(Ordering::SeqCst);
                 let hide_remotely = hide_remotely_fixture.load(Ordering::SeqCst);
                 let message_fixture = message_fixture.clone();
                 let delay_fixture = delay_fixture.clone();
@@ -484,12 +497,90 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             ]}
                         });
                     }
+                    if unread_phase > 0 {
+                        let mut events = vec![
+                            json!({"type":"m.room.message","sender":"@bob:local","event_id":"$older","origin_server_ts":unread_clock - 660_000,"content":{"body":"Backfill"}}),
+                            json!({"type":"m.room.message","sender":"@bob:local","event_id":"$first-unread","origin_server_ts":unread_clock,"content":{"body":"First recent message"}}),
+                            json!({"type":"m.room.encrypted","sender":"@bob:local","event_id":"$second-unread","origin_server_ts":unread_clock + 1,"content":{"algorithm":"m.megolm.v1.aes-sha2"}}),
+                            json!({"type":"m.room.encrypted","sender":"@bob:local","event_id":"$encrypted-relation","origin_server_ts":unread_clock + 2,"content":{"m.relates_to":{"rel_type":"m.annotation"}}}),
+                            json!({"type":"m.room.message","sender":"@bob:local","event_id":"$removed-unread","origin_server_ts":unread_clock + 3,"content":{"body":"Removed"}}),
+                            json!({"type":"m.room.redaction","sender":"@bob:local","event_id":"$redaction","origin_server_ts":unread_clock + 4,"redacts":"$removed-unread"}),
+                        ];
+                        if unread_phase >= 4 {
+                            events.push(json!({"type":"m.room.message","sender":"@alice:local","event_id":"$own-reply","origin_server_ts":unread_clock + 5,"content":{"body":"Acknowledged"}}));
+                        }
+                        let mut ephemeral = Vec::new();
+                        if unread_phase >= 2 {
+                            ephemeral.push(json!({"type":"m.receipt","content":{
+                                "$second-unread":{"m.read":{"@bob:local":{"ts":unread_clock + 4}}}
+                            }}));
+                        }
+                        if unread_phase >= 3 {
+                            ephemeral.push(json!({"type":"m.receipt","content":{
+                                "$first-unread":{"m.read":{"@alice:local":{"ts":unread_clock}}}
+                            }}));
+                        }
+                        response["rooms"]["join"]["!unread:local"] = json!({
+                            "state":{"events":[{"type":"m.room.name","content":{"name":format!("Unread phase {unread_phase}")}}]},
+                            "timeline":{"events":events},
+                            "ephemeral":{"events":ephemeral}
+                        });
+                    }
+                    if mark_remotely {
+                        response["rooms"]["join"]["!room1:local"]["account_data"] = json!({
+                            "events": [{"type": "m.marked_unread", "content": {"unread": true}}]
+                        });
+                    }
                     if show_created_room && hide_remotely {
                         response["rooms"]["join"]["!server-generated:local"]["account_data"] = json!({
                             "events": [{"type": "net.jait.hidden", "content": {"hidden": true}}]
                         });
                     }
                     axum::Json(response)
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/rooms/{room}/read_markers",
+            post(move |AxumPath(room): AxumPath<String>, headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let calls = read_marker_fixture.clone();
+                let projection_calls = projection_read_fixture.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    if room == "!unread:local" {
+                        projection_calls.fetch_add(1, Ordering::SeqCst);
+                        assert_eq!(body, json!({"m.fully_read":"$own-reply","m.read":"$own-reply"}));
+                        return axum::http::StatusCode::OK;
+                    }
+                    assert_eq!(room, "!room1:local");
+                    assert_eq!(body, json!({"m.fully_read":"$search-1","m.read":"$search-1"}));
+                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        axum::http::StatusCode::FORBIDDEN
+                    } else {
+                        axum::http::StatusCode::OK
+                    }
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/user/{user}/rooms/{room}/account_data/m.marked_unread",
+            put(move |AxumPath((user, room)): AxumPath<(String, String)>, headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let calls = marked_unread_fixture.clone();
+                async move {
+                    assert_eq!(user, "@alice:local");
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    if room == "!unread:local" {
+                        assert_eq!(body, json!({"unread":false}));
+                        return axum::http::StatusCode::OK;
+                    }
+                    let write = calls.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(room, if write == 4 { "!server-generated:local" } else { "!room1:local" });
+                    assert_eq!(body, json!({"unread":write == 0}));
+                    if write == 1 {
+                        axum::http::StatusCode::FORBIDDEN
+                    } else {
+                        axum::http::StatusCode::OK
+                    }
                 }
             }),
         )
@@ -732,14 +823,17 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert!(connected["session"]["accessToken"].is_null());
     assert_eq!(connected["selectedRoomId"], Value::Null);
     assert_eq!(connected["messages"], json!([]));
-    let engineering = connected["rooms"]
-        .as_array()
-        .unwrap()
+    let rooms = connected["rooms"].as_array().unwrap();
+    let engineering = rooms
         .iter()
         .find(|room| room["id"] == "!room1:local")
         .expect("Engineering room is present in the initial snapshot");
     assert_eq!(engineering["membership"], "join");
-    assert_eq!(engineering["unread"], 0);
+    let encrypted = rooms
+        .iter()
+        .find(|room| room["id"] == "!encrypted:local")
+        .expect("Encrypted room is present in the initial snapshot");
+    assert_eq!(encrypted["unread"], 0);
 
     let selected: Value = client
         .get(&selected_room_url)
@@ -1565,6 +1659,136 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     })
     .await
     .expect("Matrix sync applied the remote hidden flag");
+
+    let read_command = |token, body: Value| {
+        client
+            .post(&command_url)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+    };
+    let room_marked_unread = || async {
+        let result: Value = client
+            .get(&messenger_url)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let room = result["snapshot"]["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|room| room["id"] == "!room1:local")
+            .unwrap();
+        room["markedUnread"].as_bool().unwrap()
+    };
+    let unread_command = json!({"action":"unread","roomId":"!room1:local"});
+    let read_specific =
+        |event_id| json!({"action":"read","roomId":"!room1:local","eventId":event_id});
+    assert_eq!(
+        read_command(&other, unread_command.clone())
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        read_command(&owner, read_specific("$missing"))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(read_marker_posts.load(Ordering::SeqCst), 0);
+    assert_eq!(marked_unread_writes.load(Ordering::SeqCst), 0);
+
+    assert_eq!(
+        read_command(&owner, unread_command).await.unwrap().status(),
+        200
+    );
+    assert_messenger_event(&mut owner_socket, event).await;
+    assert!(room_marked_unread().await);
+    assert_eq!(
+        read_command(&owner, read_specific("$search-1"))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(read_marker_posts.load(Ordering::SeqCst), 1);
+    assert_eq!(marked_unread_writes.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        read_command(&owner, read_specific("$search-1"))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(read_marker_posts.load(Ordering::SeqCst), 2);
+    assert_eq!(marked_unread_writes.load(Ordering::SeqCst), 2);
+    assert!(room_marked_unread().await);
+
+    for id in ["$search-1", "$search-0"] {
+        assert_eq!(
+            read_command(&owner, read_specific(id))
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_messenger_event(&mut owner_socket, event).await;
+    }
+    let empty_room = json!({"action":"read","roomId":"!server-generated:local"});
+    assert_eq!(
+        read_command(&owner, empty_room).await.unwrap().status(),
+        200
+    );
+    assert_messenger_event(&mut owner_socket, event).await;
+    assert_eq!(read_marker_posts.load(Ordering::SeqCst), 2);
+    assert_eq!(marked_unread_writes.load(Ordering::SeqCst), 5);
+    assert!(!room_marked_unread().await);
+    mark_remotely.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !room_marked_unread().await {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("Matrix sync applied the remote unread flag");
+
+    for (phase, name, expected) in [
+        (1, "Unread phase 1", 2),
+        (2, "Unread phase 2", 2),
+        (3, "Unread phase 3", 1),
+        (4, "Unread phase 4", 0),
+    ] {
+        unread_projection_phase.store(phase, Ordering::SeqCst);
+        let room = wait_for_room("!unread:local", name).await;
+        assert_eq!(
+            room["unread"], expected,
+            "unread counts in sync phase {phase}"
+        );
+        assert_eq!(room["markedUnread"], false);
+        if phase == 3 {
+            let read = json!({"action":"read","roomId":"!unread:local","eventId":"$first-unread"});
+            assert_eq!(read_command(&owner, read).await.unwrap().status(), 200);
+            assert_eq!(projection_read_posts.load(Ordering::SeqCst), 0);
+        }
+    }
+    let read_whole_room = json!({"action":"read","roomId":"!unread:local"});
+    assert_eq!(
+        read_command(&owner, read_whole_room)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(projection_read_posts.load(Ordering::SeqCst), 1);
 
     hs_task.abort();
 }

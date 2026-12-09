@@ -40,6 +40,7 @@ use tokio::{
 };
 
 const MAX_TIMELINE_EVENTS: usize = 10_000;
+const INCOMING_MAX_AGE_MS: i64 = 10 * 60_000;
 const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
 const MAX_NOTIFICATION_PIXELS: u32 = 16_000_000;
 const MAX_NOTIFICATION_JPEG_BYTES: usize = 256 * 1024;
@@ -60,6 +61,8 @@ struct LoadedEvent {
     message_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replaces: Option<String>,
+    #[serde(default)]
+    encrypted_relation: bool,
     #[serde(default)]
     edited: bool,
     #[serde(default)]
@@ -128,14 +131,14 @@ struct LoadedRoom {
     joined: bool,
     #[serde(default)]
     encrypted: Option<bool>,
-    #[serde(default)]
-    unread: bool,
+    #[serde(default, alias = "unread")]
+    marked_unread: Option<bool>,
     #[serde(default)]
     hidden: Option<bool>,
     #[serde(default)]
     avatar_mxc: Option<String>,
     #[serde(default)]
-    read_event_id: Option<String>,
+    read_state: RoomReadState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     history: Option<HistoryCursor>,
     #[serde(default)]
@@ -146,7 +149,78 @@ struct LoadedRoom {
     redacted_event_ids: HashSet<String>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct RoomReadState {
+    marker: i64,
+    own_receipts: HashMap<String, i64>,
+}
+
+impl RoomReadState {
+    fn position(&self) -> i64 {
+        self.own_receipts
+            .values()
+            .copied()
+            .max()
+            .unwrap_or_default()
+            .max(self.marker)
+    }
+}
+
 impl LoadedRoom {
+    fn establish_read_baseline(&mut self) {
+        if self.read_state.position() == 0 {
+            self.read_state.marker = self.events.last().map_or(0, |event| event.timestamp);
+        }
+    }
+
+    fn establish_live_read_baseline(&mut self, now: i64) {
+        if self.read_state.marker == 0 && !self.events.is_empty() {
+            let cutoff = now - INCOMING_MAX_AGE_MS;
+            self.read_state.marker = self
+                .events
+                .iter()
+                .map(|event| event.timestamp)
+                .filter(|timestamp| *timestamp < cutoff)
+                .fold(1, i64::max);
+        }
+    }
+
+    fn unread_count(&self, user_id: &str) -> usize {
+        let position = self.read_state.position();
+        let position = if position == 0 {
+            self.events.last().map_or(0, |event| event.timestamp)
+        } else {
+            position
+        };
+        let position = self
+            .events
+            .iter()
+            .filter(|event| {
+                event.sender == user_id
+                    && matches!(
+                        event.event_type.as_deref(),
+                        Some("m.room.message" | "m.sticker")
+                    )
+            })
+            .map(|event| event.timestamp)
+            .fold(position, i64::max);
+        self.events
+            .iter()
+            .filter(|event| {
+                event.timestamp > position
+                    && !event.sender.is_empty()
+                    && event.sender != user_id
+                    && matches!(
+                        event.event_type.as_deref(),
+                        Some("m.room.message" | "m.sticker" | "m.room.encrypted")
+                    )
+                    && event.replaces.is_none()
+                    && !event.encrypted_relation
+                    && !self.redacted_event_ids.contains(&event.id)
+            })
+            .count()
+    }
+
     fn has_history_cursor(&self) -> bool {
         matches!(self.history, Some(HistoryCursor::Previous(_)))
     }
@@ -275,8 +349,8 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
                 "name": room.name,
                 "service": "Matrix",
                 "network": "",
-                "unread": u8::from(room.unread),
-                "markedUnread": room.unread,
+                "unread": room.unread_count(&session.user_id),
+                "markedUnread": room.marked_unread.unwrap_or_default(),
                 "hidden": room.hidden.unwrap_or_default(),
                 "membership": if room.joined { "join" } else { "leave" },
                 "encrypted": room.encrypted.unwrap_or_else(|| room.events.iter().any(|event| event.event_type.as_deref() == Some("m.room.encrypted"))),
@@ -482,6 +556,7 @@ impl NativeMessengerService {
                         s.generation,
                         s.homeserver.clone(),
                         s.access_token.clone(),
+                        s.user_id.clone(),
                         // Pre-encryption snapshots need a full state sync before sending.
                         s.next_batch.clone().filter(|_| {
                             s.rooms
@@ -492,9 +567,9 @@ impl NativeMessengerService {
                 })
                 .collect()
         };
-        for (owner_id, generation, homeserver, access_token, since) in snapshot {
+        for (owner_id, generation, homeserver, access_token, user_id, since) in snapshot {
             if let Ok(update) = self
-                .fetch_sync(&homeserver, &access_token, since.as_deref())
+                .fetch_sync(&homeserver, &access_token, &user_id, since.as_deref())
                 .await
             {
                 let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -505,7 +580,8 @@ impl NativeMessengerService {
                     if let Some(next_batch) = update.next_batch {
                         session.next_batch = Some(next_batch);
                     }
-                    let mut changed = merge_rooms(&mut session.rooms, update.rooms);
+                    let baselined = session.sync_ticks > 0;
+                    let mut changed = merge_rooms(&mut session.rooms, update.rooms, baselined);
                     for room in &mut session.rooms {
                         if room.joined && update.departed_rooms.contains(&room.id) {
                             room.joined = false;
@@ -624,6 +700,7 @@ impl NativeMessengerService {
         &self,
         homeserver: &str,
         access_token: &str,
+        user_id: &str,
         since: Option<&str>,
     ) -> Result<SyncUpdate, String> {
         let mut url = format!("{homeserver}/_matrix/client/v3/sync?timeout=0");
@@ -702,19 +779,13 @@ impl NativeMessengerService {
                     name,
                     joined: true,
                     encrypted: Some(encrypted),
-                    unread: false,
-                    hidden: room_val
-                        .pointer("/account_data/events")
-                        .and_then(Value::as_array)
-                        .and_then(|events| {
-                            events
-                                .iter()
-                                .rev()
-                                .find(|event| event["type"] == "net.jait.hidden")
-                        })
-                        .map(|event| event["content"]["hidden"].as_bool().unwrap_or_default()),
+                    marked_unread: room_account_data_flag(room_val, "m.marked_unread", "unread"),
+                    hidden: room_account_data_flag(room_val, "net.jait.hidden", "hidden"),
                     avatar_mxc: room_avatar,
-                    read_event_id: None,
+                    read_state: RoomReadState {
+                        own_receipts: own_room_receipts(room_val, user_id),
+                        ..RoomReadState::default()
+                    },
                     history: room_val
                         .pointer("/timeline/prev_batch")
                         .and_then(Value::as_str)
@@ -847,6 +918,122 @@ impl NativeMessengerService {
             .find(|room| room.id == room_id)
             .ok_or(())?;
         room.hidden = Some(hidden);
+        self.session_updated(session);
+        Ok(())
+    }
+
+    async fn set_room_read_state(
+        &self,
+        owner: &str,
+        room_id: &str,
+        unread: bool,
+        requested_event: Option<&str>,
+    ) -> Result<(), ()> {
+        let (generation, _command) = self.lock_command(owner).await?;
+        let (matrix_room, account_data, token, advance_to, read_timestamp) = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions
+                .get(owner)
+                .filter(|s| s.generation == generation)
+                .ok_or(())?;
+            let room = session
+                .rooms
+                .iter()
+                .find(|room| room.id == room_id && room.joined)
+                .ok_or(())?;
+            let (advance_to, read_timestamp) = if unread {
+                (None, None)
+            } else {
+                let requested = match requested_event {
+                    Some(id) => Some(
+                        room.events
+                            .iter()
+                            .position(|event| event.id == id)
+                            .ok_or(())?,
+                    ),
+                    None => room.events.len().checked_sub(1),
+                };
+                let confirmed = room
+                    .events
+                    .iter()
+                    .rposition(|event| room.read_state.own_receipts.contains_key(&event.id));
+                let advance_to = requested
+                    .filter(|index| Some(*index) > confirmed)
+                    .map(|index| room.events[index].id.clone());
+                let timestamp = match (requested_event, requested) {
+                    (Some(_), Some(index)) => room.events[index].timestamp,
+                    _ => chrono::Utc::now().timestamp_millis(),
+                };
+                (advance_to, Some(timestamp))
+            };
+            let room_id = encode_uri_component(room_id);
+            (
+                format!("{}/_matrix/client/v3/rooms/{room_id}", session.homeserver),
+                format!(
+                    "{}/_matrix/client/v3/user/{}/rooms/{room_id}/account_data/m.marked_unread",
+                    session.homeserver,
+                    encode_uri_component(&session.user_id),
+                ),
+                session.access_token.clone(),
+                advance_to,
+                read_timestamp,
+            )
+        };
+        if let Some(event_id) = &advance_to {
+            let response = self
+                .http
+                .post(format!("{matrix_room}/read_markers"))
+                .bearer_auth(&token)
+                .json(&json!({"m.fully_read": event_id, "m.read": event_id}))
+                .send()
+                .await
+                .map_err(|_| ())?;
+            if !response.status().is_success() {
+                return Err(());
+            }
+        }
+        if let Some(read_timestamp) = read_timestamp {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions
+                .get_mut(owner)
+                .filter(|s| s.generation == generation)
+                .ok_or(())?;
+            let room = session
+                .rooms
+                .iter_mut()
+                .find(|room| room.id == room_id && room.joined)
+                .ok_or(())?;
+            room.read_state.marker = room.read_state.marker.max(read_timestamp);
+            if let Some(event_id) = advance_to {
+                room.read_state
+                    .own_receipts
+                    .insert(event_id, chrono::Utc::now().timestamp_millis());
+            }
+            // Preserve the read marker if the separate account-data write fails.
+            self.save_session(session);
+        }
+        let response = self
+            .http
+            .put(account_data)
+            .bearer_auth(token)
+            .json(&json!({"unread": unread}))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let session = sessions
+            .get_mut(owner)
+            .filter(|s| s.generation == generation)
+            .ok_or(())?;
+        let room = session
+            .rooms
+            .iter_mut()
+            .find(|room| room.id == room_id && room.joined)
+            .ok_or(())?;
+        room.marked_unread = Some(unread);
         self.session_updated(session);
         Ok(())
     }
@@ -1354,6 +1541,11 @@ fn parse_timeline_events<'a>(
             event_type: ev.get("type").and_then(Value::as_str).map(str::to_owned),
             message_type,
             replaces,
+            encrypted_relation: ev["type"] == "m.room.encrypted"
+                && ev
+                    .pointer("/content/m.relates_to/rel_type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|relation| !relation.is_empty()),
             edited: false,
             reactions: Vec::new(),
             avatar_mxc,
@@ -1363,9 +1555,45 @@ fn parse_timeline_events<'a>(
     (events, redacted_event_ids)
 }
 
-fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> bool {
+fn room_account_data_flag(room: &Value, event_type: &str, key: &str) -> Option<bool> {
+    room.pointer("/account_data/events")?
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|event| event["type"] == event_type)
+        .map(|event| event["content"][key].as_bool().unwrap_or_default())
+}
+
+fn own_room_receipts(room: &Value, user_id: &str) -> HashMap<String, i64> {
+    let mut receipts = HashMap::new();
+    for event in room
+        .pointer("/ephemeral/events")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if event["type"] != "m.receipt" {
+            continue;
+        }
+        if let Some(content) = event["content"].as_object() {
+            for (event_id, types) in content {
+                if let Some(receipt) = types
+                    .get("m.read")
+                    .and_then(|users| users.get(user_id))
+                    .filter(|receipt| receipt.is_object())
+                {
+                    receipts.insert(event_id.clone(), receipt["ts"].as_i64().unwrap_or_default());
+                }
+            }
+        }
+    }
+    receipts
+}
+
+fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baselined: bool) -> bool {
     let mut changed = false;
-    for room in incoming {
+    let now = chrono::Utc::now().timestamp_millis();
+    for mut room in incoming {
         if let Some(cur) = existing.iter_mut().find(|r| r.id == room.id) {
             if !room.name.is_empty() && room.name != cur.name {
                 cur.name = room.name;
@@ -1377,6 +1605,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
             }
             if !cur.joined {
                 cur.joined = true;
+                changed = true;
+            }
+            if room.marked_unread.is_some() && room.marked_unread != cur.marked_unread {
+                cur.marked_unread = room.marked_unread;
                 changed = true;
             }
             if room.hidden.is_some() && room.hidden != cur.hidden {
@@ -1391,6 +1623,15 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
                 changed = true;
             }
             changed |= cur.artwork.merge(room.artwork);
+            for (event_id, timestamp) in room.read_state.own_receipts {
+                changed |=
+                    cur.read_state.own_receipts.insert(event_id, timestamp) != Some(timestamp);
+            }
+            let had_history = !cur.events.is_empty();
+            // Migrate old cached rooms using the prior timeline before merging fresh events.
+            if had_history {
+                cur.establish_read_baseline();
+            }
             let previous_redaction_count = cur.redacted_event_ids.len();
             cur.redacted_event_ids.extend(room.redacted_event_ids);
             changed |= cur.redacted_event_ids.len() != previous_redaction_count;
@@ -1407,6 +1648,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
                     }
                     if current.event_type != ev.event_type {
                         current.event_type = ev.event_type;
+                        changed = true;
+                    }
+                    if current.encrypted_relation != ev.encrypted_relation {
+                        current.encrypted_relation = ev.encrypted_relation;
                         changed = true;
                     }
                     if current.message_type != ev.message_type {
@@ -1431,7 +1676,17 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
             if cur.events.len() > MAX_TIMELINE_EVENTS {
                 cur.events.drain(..cur.events.len() - MAX_TIMELINE_EVENTS);
             }
+            if baselined && !had_history {
+                cur.establish_live_read_baseline(now);
+            } else {
+                cur.establish_read_baseline();
+            }
         } else {
+            if baselined {
+                room.establish_live_read_baseline(now);
+            } else {
+                room.establish_read_baseline();
+            }
             existing.push(room);
             changed = true;
         }
@@ -1697,9 +1952,15 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         (tok, uid, did)
     };
 
-    let update = state.service.fetch_sync(&homeserver, &token, None).await;
+    let update = state
+        .service
+        .fetch_sync(&homeserver, &token, &matrix_user_id, None)
+        .await;
     let sync_ticks = u64::from(update.is_ok());
-    let update = update.unwrap_or_default();
+    let mut update = update.unwrap_or_default();
+    for room in &mut update.rooms {
+        room.establish_read_baseline();
+    }
 
     let session = PersistedSession {
         generation: uuid::Uuid::new_v4(),
@@ -2854,6 +3115,7 @@ async fn run_command(
                             event_type: Some("m.room.message".to_owned()),
                             message_type: Some(message_type),
                             replaces: replaces.map(str::to_owned),
+                            encrypted_relation: false,
                             edited: false,
                             reactions: Vec::new(),
                             avatar_mxc: room.avatar_mxc.clone(),
@@ -2976,7 +3238,38 @@ async fn run_command(
                 ),
             }
         }
-        "join" | "leave" | "unread" | "remove" | "read" | "attachment" => {
+        "read" | "unread" => {
+            let Some(room_id) = obj
+                .get("roomId")
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_room_id(s))
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let requested_event = match obj.get("eventId") {
+                None => None,
+                Some(Value::String(event))
+                    if action == "read"
+                        && !event.is_empty()
+                        && event.encode_utf16().count() <= 512 =>
+                {
+                    Some(event.as_str())
+                }
+                _ => return no_store_json(400, json!({"error": "Invalid Messenger action."})),
+            };
+            match state
+                .service
+                .set_room_read_state(&user.id, room_id, action == "unread", requested_event)
+                .await
+            {
+                Ok(()) => no_store_json(200, json!({"ok": true})),
+                Err(()) => no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                ),
+            }
+        }
+        "join" | "leave" | "remove" | "attachment" => {
             let Some(room_id) = obj
                 .get("roomId")
                 .and_then(Value::as_str)
@@ -2999,14 +3292,6 @@ async fn run_command(
                 match action {
                     "join" => room.joined = true,
                     "leave" => room.joined = false,
-                    "unread" => room.unread = true,
-                    "read" => {
-                        room.unread = false;
-                        room.read_event_id = obj
-                            .get("eventId")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                    }
                     "remove" => {
                         session.rooms.retain(|r| r.id != room_id);
                     }

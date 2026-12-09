@@ -1383,6 +1383,23 @@ upstream rejection, remote synchronization, and notification-image visibility
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger read markers and unread counts
+
+The standalone Matrix route advances `m.fully_read` and `m.read` through the
+homeserver and writes the manual `m.marked_unread` flag separately. Room
+snapshots project unread counts from the timeline baseline, the connected
+user's receipts, and their own messages. The composed Messenger regression
+covers owner scoping, history baseline initialization, ignored receipts from
+other users, remote manual flags, encrypted relations and redactions, and
+recovery when the marker succeeds before the account-data write is rejected.
+The composed regression, formatting, and strict Clippy passed in
+`01a25c3d-e46b-78fc-8f31-8828b4f41cc2`. The Rust input hashes matched before the
+scoped commit.
+[TypeScript unread projection](../packages/gateway/src/services/messenger-service.ts#L413) ·
+[TypeScript read command](../packages/gateway/src/services/messenger-service.ts#L1433) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,
