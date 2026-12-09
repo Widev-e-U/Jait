@@ -1073,6 +1073,29 @@ triage is `.jait/artifacts/gateway-rust-readiness/coverage-recapture-4dee2dd6.js
 Fresh TypeScript-backend evidence can be supplied through the documented
 `--evidence-dir` option after the changed inventory rows are reviewed.
 
+The December 9 source review found these candidate mappings for files missing
+from the native component ledger. The focused TypeScript suites passed all 25
+tests in the working tree at `ecc8a4a3` (`01a25ae3-3c05-73b2-9f5b-17fca491117d`).
+The Rust test column identifies existing fixture entry points. Current composed
+results and review of residual cases are required before awarding component
+credit.
+
+| Reference source | Rust behavior | Composed evidence to review |
+| --- | --- | --- |
+| [`routes/auth-methods.ts`](../packages/gateway/src/routes/auth-methods.ts) | [Auth router](../packages/gateway-rust/src/routes/auth.rs), [passkeys](../packages/gateway-rust/src/routes/auth/passkeys.rs), and [OIDC](../packages/gateway-rust/src/routes/auth/oidc.rs) | [Auth binary tests](../packages/gateway-rust/tests/binary_auth.rs) and the sign-in cross-restart checks above. |
+| [`services/chat-usage-history.ts`](../packages/gateway/src/services/chat-usage-history.ts) | [Usage history](../packages/gateway-rust/src/services/chat_usage_history.rs) and the [owner-scoped route](../packages/gateway-rust/src/routes/chat_usage.rs) | `chat_usage_reports_owner_history_from_retained_context_flow` in [chat session binary tests](../packages/gateway-rust/tests/binary_chat_session_routes.rs). |
+| [`meetings/configuration.ts`](../packages/gateway/src/meetings/configuration.ts) | [Encrypted settings, setup projection, and voice label](../packages/gateway-rust/src/services/meeting_recordings.rs) | `meeting_settings_and_live_preview_through_the_binary` and `meeting_dictation_label_persists_through_the_binary` in [plans binary tests](../packages/gateway-rust/tests/binary_plans_routes.rs). Review the settings tool caller separately. |
+| [`meetings/participant-voices.ts`](../packages/gateway/src/meetings/participant-voices.ts) | [Participant store](../packages/gateway-rust/src/services/meeting_recordings/participant_voices.rs) and [collection and review routes](../packages/gateway-rust/src/routes/meeting_recordings/participant_voices.rs) | `voice_routes_through_the_binary` in [voice binary tests](../packages/gateway-rust/tests/binary_voice_routes.rs). |
+| [`meetings/voice-profile.ts`](../packages/gateway/src/meetings/voice-profile.ts) | [Enrollment and matching](../packages/gateway-rust/src/services/meeting_recordings/voice_profile.rs) | Review the dictation and preview assertions in the [voice](../packages/gateway-rust/tests/binary_voice_routes.rs) and [plans](../packages/gateway-rust/tests/binary_plans_routes.rs) binary tests. |
+
+The live HTTP inventory scanner stopped on three meeting-note routes added in
+concurrent reference changes (`01a25ae4-be07-7d25-b27c-d97772cbbe95`). They are
+`GET /api/meeting-recordings/notes`, `GET /api/meeting-recordings/notes/:id`, and
+`PUT /api/meeting-recordings/notes/:id`. The API client calls all three. Review
+the inventory and binary evidence after the in-progress meeting implementation
+settles. [Reference routes](../packages/gateway/src/routes/meeting-recordings.ts) ·
+[API client](../packages/api-client/src/meeting-recordings.ts).
+
 ### Pre-stream history validation
 
 The manager now validates the loaded provider history while retaining the session
