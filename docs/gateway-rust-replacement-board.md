@@ -62,6 +62,15 @@ assertion still fails for the 12 missing routes
 [Web settings consumer](../apps/web/src/components/settings/SignInMethods.tsx) ·
 [Rust auth router](../packages/gateway-rust/src/routes/auth.rs).
 
+On `452302fc`, the 20 focused TypeScript sign-in and session tests passed.
+The governed preflight in the same execution reported 61 issues
+(`01a25a49-b69a-773a-bf54-83c63adb986b`). A path comparison found 396 distinct
+ledger references, a declared denominator of 405 and 430 governed reference
+paths. The difference is 34 inventory paths without a ledger reference,
+primarily plan orchestration sources, with no ledger-only paths
+(`01a25a4b-5169-7731-a65e-48639263b9a6`). The source inventory still needs a
+separate review for the newly committed sign-in sources.
+
 The source inventory includes these test support files. Keep them available as
 reference evidence and exclude their processes and fixture interfaces from the
 production replacement scope.
