@@ -1,5 +1,41 @@
 # Gateway migration to Rust
 
+## Canonical Messenger read-receipt scope — 2026-12-09
+
+The native canonical Messenger service now retains `thread_id` when parsing
+Matrix sync receipts. Its human `readBy` projection excludes bridge-bot
+acknowledgements and truthy non-main thread scopes, matching the TypeScript
+service. Bots are identified only by nonempty string `bridgebot` values in
+`m.bridge` or `uk.half-shot.bridge` state, not by account-name heuristics.
+Unscoped receipts, explicit `"main"` and legacy falsy scope values retain their
+reference behavior.
+
+A newer thread-only watermark no longer displaces an earlier main-timeline
+read. Remaining readers keep their existing order, timestamps and exact/later
+watermark flags. Locally generated read markers remain unthreaded.
+
+The `gateway_rust_messenger_presence` target compares these projections with live
+TypeScript, including multiple bridge identities, malformed/legacy scope values
+and mixed main/thread watermarks. A native sync-entry regression verifies that
+scope metadata survives parsing and a later main receipt replaces a thread
+receipt.
+
+```bash
+node tests/contract/run.mjs test --test gateway_rust_messenger_presence
+node packages/gateway-rust/run.mjs test --lib services::messenger_service::
+bun run test packages/gateway/src/services/messenger-service.test.ts
+```
+
+The three new differential checks failed before the port; the target now passes
+15 checks. All 71 native Messenger tests and 43 TypeScript reference tests pass,
+along with strict native-library and focused-contract Clippy checks.
+
+This slice changes the canonical service model, not the separate composed HTTP
+Messenger host. Bridge-delivery status projection, per-thread UI receipts and
+host integration remain separate. Provider catalogue, shared runtime wiring,
+dependencies and coverage manifests are unchanged; production remains
+TypeScript until the replacement gates pass.
+
 ## Mobile push completion metadata — 2026-12-09
 
 The existing native `MobilePushService::send_chat_completed` FCM path now

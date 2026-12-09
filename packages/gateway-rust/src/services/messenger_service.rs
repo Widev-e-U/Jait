@@ -265,11 +265,14 @@ impl Event {
     }
 }
 
-/// One read receipt value (`{ts}` in the TS service).
+/// One Matrix read receipt, including its optional timeline/thread scope.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Receipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ts: Option<f64>,
+    /// Preserve reference truthiness for legacy non-string scope values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<Value>,
 }
 
 /// Per-room state retained by a connection.
@@ -616,6 +619,13 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
         ordered
     }
 
+    let bridge_bots: HashSet<&str> = room
+        .into_iter()
+        .flat_map(|room| &room.states)
+        .filter(|state| matches!(state.kind.as_str(), "m.bridge" | "uk.half-shot.bridge"))
+        .filter_map(|state| state.content.get("bridgebot").and_then(Value::as_str))
+        .filter(|id| !id.is_empty())
+        .collect();
     let mut furthest_read: Vec<(String, FurthestRead)> = Vec::new();
     if let Some(room) = room {
         for (event_id, users) in js_object_entries(&room.receipts) {
@@ -624,7 +634,13 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 None => continue,
             };
             for (user_id, receipt) in js_object_entries(users) {
-                if Some(user_id.as_str()) == session_user {
+                if Some(user_id.as_str()) == session_user
+                    || bridge_bots.contains(user_id.as_str())
+                    || receipt
+                        .thread_id
+                        .as_ref()
+                        .is_some_and(|scope| json_truthy(scope) && scope != "main")
+                {
                     continue;
                 }
                 let timestamp = receipt.ts.filter(|ts| ts.is_finite());
@@ -1690,9 +1706,18 @@ impl<C> Connection<C> {
                             if let Some(room) = room {
                                 let users = room.receipt_mut(target);
                                 if let Some(slot) = users.iter_mut().find(|(id, _)| id == &user) {
-                                    slot.1 = Receipt { ts: Some(ts) };
+                                    slot.1 = Receipt {
+                                        ts: Some(ts),
+                                        ..Default::default()
+                                    };
                                 } else {
-                                    users.push((user.clone(), Receipt { ts: Some(ts) }));
+                                    users.push((
+                                        user.clone(),
+                                        Receipt {
+                                            ts: Some(ts),
+                                            ..Default::default()
+                                        },
+                                    ));
                                 }
                             }
                         });
@@ -3223,6 +3248,7 @@ impl<C> Connection<C> {
                         for (user_id, value) in entries.into_iter().chain(string_indices) {
                             let receipt = Receipt {
                                 ts: value["ts"].as_f64(),
+                                thread_id: value.get("thread_id").cloned(),
                             };
                             if let Some((_, current)) =
                                 users.iter_mut().find(|(id, _)| id == &user_id)
@@ -3349,6 +3375,51 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/gateway-rust/parallel-implementation/messenger-tests")
             .join(name)
+    }
+
+    #[tokio::test]
+    async fn sync_preserves_thread_receipt_scope_until_a_main_receipt_replaces_it() {
+        let connection: Connection<()> =
+            Connection::new("owner", lifecycle_directory("sync-thread-receipts"), None);
+        connection.set_session(Some(MessengerSession {
+            user_id: "@self:test".into(),
+            ..Default::default()
+        }));
+        connection.apply_sync(&json!({"rooms":{"join":{"!room:test":{
+            "state":{"events":[
+                {"type":"m.bridge","state_key":"bridge","content":{"bridgebot":"@bridge:test"}}
+            ]},
+            "timeline":{"events":[
+                {"type":"m.room.message","event_id":"$one","sender":"@self:test","content":{"body":"first"}},
+                {"type":"m.room.message","event_id":"$two","sender":"@self:test","content":{"body":"second"}}
+            ]},
+            "ephemeral":{"events":[{"type":"m.receipt","content":{"$two":{"m.read":{
+                "@reader:test":{"ts":3,"thread_id":"$thread"},
+                "@bridge:test":{"ts":4}
+            }}}}]}
+        }}}}), &()).await.unwrap();
+        let messages = connection.messages("!room:test");
+        assert_eq!(messages.len(), 2);
+        assert!(messages.iter().all(|message| message.read_by.is_empty()));
+        connection
+            .apply_sync(
+                &json!({"rooms":{"join":{"!room:test":{
+                    "ephemeral":{"events":[{"type":"m.receipt","content":{"$two":{"m.read":{
+                        "@reader:test":{"ts":5,"thread_id":"main"}
+                    }}}}]}
+                }}}}),
+                &(),
+            )
+            .await
+            .unwrap();
+        let messages = connection.messages("!room:test");
+        for message in &messages {
+            assert_eq!(message.read_by.len(), 1);
+            assert_eq!(message.read_by[0].user_id, "@reader:test");
+            assert_eq!(message.read_by[0].timestamp, Some(5.0));
+        }
+        assert!(!messages[0].read_by[0].exact);
+        assert!(messages[1].read_by[0].exact);
     }
 
     #[tokio::test]
@@ -4718,7 +4789,10 @@ mod tests {
             text("10", "@self", "first", 1.0),
             text("2", "@self", "second", 2.0),
         ]);
-        let receipt = || Receipt { ts: Some(1.0) };
+        let receipt = || Receipt {
+            ts: Some(1.0),
+            ..Default::default()
+        };
         room.receipts = vec![
             ("10".into(), vec![("@first".into(), receipt())]),
             (
@@ -4798,13 +4872,31 @@ mod tests {
         room.receipts = vec![
             (
                 "$a".to_string(),
-                vec![("@peer:example.org".to_string(), Receipt { ts: Some(10.0) })],
+                vec![(
+                    "@peer:example.org".to_string(),
+                    Receipt {
+                        ts: Some(10.0),
+                        ..Default::default()
+                    },
+                )],
             ),
             (
                 "$b".to_string(),
                 vec![
-                    ("@peer:example.org".to_string(), Receipt { ts: Some(20.0) }),
-                    ("@me:example.org".to_string(), Receipt { ts: Some(20.0) }),
+                    (
+                        "@peer:example.org".to_string(),
+                        Receipt {
+                            ts: Some(20.0),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        "@me:example.org".to_string(),
+                        Receipt {
+                            ts: Some(20.0),
+                            ..Default::default()
+                        },
+                    ),
                 ],
             ),
         ];

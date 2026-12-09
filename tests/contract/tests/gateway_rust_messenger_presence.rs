@@ -370,3 +370,99 @@ async fn thread_edits_keep_original_roots_with_reactions_receipts_and_redacted_p
         .push(json!({"event_id":"$redact-thread","type":"m.room.redaction","redacts":"$thread","content":{}}));
     compare(vec![input, redacted]).await;
 }
+
+fn receipt_call(receipts: Value, bridge: Option<Value>) -> Value {
+    let mut input = call(Some("Matrix"), false, vec![json!({"events":[]})]);
+    input["room"]["receipts"] = receipts;
+    if let Some(bridge) = bridge {
+        input["room"]["states"].as_array_mut().unwrap().push(bridge);
+    }
+    input
+}
+
+#[tokio::test]
+async fn bridge_state_identifies_bot_receipts_without_guessing_from_user_names() {
+    let mut calls = Vec::new();
+    for (kind, bot) in [
+        ("m.bridge", json!("@bridge:test")),
+        ("uk.half-shot.bridge", json!("@bridge:test")),
+        ("m.room.topic", json!("@bridge:test")),
+        ("m.bridge", Value::Null),
+        ("m.bridge", json!("")),
+        ("m.bridge", json!(42)),
+    ] {
+        calls.push(receipt_call(
+            json!({"$own":{
+                "@bridge:test":{"ts":30},
+                "@reader:test":{"ts":31},
+                "@self:test":{"ts":32}
+            }}),
+            Some(json!({"type":kind,"state_key":"bridge","content":{"bridgebot":bot}})),
+        ));
+    }
+    let mut multiple = receipt_call(
+        json!({"$own":{
+            "@bridge:test":{"ts":30},
+            "@second-bridge:test":{"ts":31},
+            "@reader:test":{"ts":32}
+        }}),
+        Some(json!({"type":"m.bridge","state_key":"first","content":{"bridgebot":"@bridge:test"}})),
+    );
+    multiple["room"]["states"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "type":"uk.half-shot.bridge","state_key":"second",
+            "content":{"bridgebot":"@second-bridge:test"}
+        }));
+    calls.push(multiple);
+    compare(calls).await;
+}
+
+#[tokio::test]
+async fn main_timeline_receipts_preserve_reference_scope_and_falsy_legacy_values() {
+    let mut calls = vec![receipt_call(
+        json!({"$own":{"@reader:test":{"ts":1}}}),
+        None,
+    )];
+    for scope in [
+        Value::Null,
+        json!(false),
+        json!(0),
+        json!(""),
+        json!("main"),
+        json!("$thread"),
+        json!("Main"),
+        json!(true),
+        json!(1),
+        json!([]),
+        json!({}),
+    ] {
+        calls.push(receipt_call(
+            json!({"$own":{"@reader:test":{"ts":1,"thread_id":scope}}}),
+            None,
+        ));
+    }
+    compare(calls).await;
+}
+
+#[tokio::test]
+async fn later_thread_watermarks_do_not_displace_earlier_main_reads_or_leak_bridge_reads() {
+    compare(vec![receipt_call(
+        json!({
+            "$peer":{"@reader:test":{"ts":10,"thread_id":"main"}},
+            "$other":{"@other-reader:test":{"ts":15}},
+            "$own":{
+                "@reader:test":{"ts":20,"thread_id":"$thread"},
+                "@thread-reader:test":{"ts":21,"thread_id":"$thread"},
+                "@bridge:test":{"ts":22},
+                "@self:test":{"ts":23,"thread_id":"main"}
+            },
+            "$missing":{"@reader:test":{"ts":100,"thread_id":"main"}}
+        }),
+        Some(json!({
+            "type":"m.bridge","state_key":"bridge","content":{"bridgebot":"@bridge:test"}
+        })),
+    )])
+    .await;
+}
