@@ -51,14 +51,16 @@ if [[ "$5" == start && "$#" == 8 ]]; then
     printf '%s' "$$" > child.pid
     /usr/bin/head -c 262145 /dev/zero >&2
     IFS= read -r -d '' request
-    [[ "$request" == '{"id":1,"method":"Browser.getVersion"}' ]]
+    [[ "$request" == '{"id":1,"method":"Browser.getVersion"}' ||
+        "$request" == '{"method":"Browser.getVersion","id":1}' ]]
     case "$8" in
         a*)
             printf '%s\0%s' '{"method":"Target.targetCreated","params":{}}' '{"id":1,"res'
             /bin/sleep 0.02
             printf '%s\0' 'ult":{"protocolVersion":"1.3"}}'
             IFS= read -r -d '' request
-            [[ "$request" == '{"id":2,"method":"Browser.getVersion"}' ]]
+            [[ "$request" == '{"id":2,"method":"Browser.getVersion"}' ||
+                "$request" == '{"method":"Browser.getVersion","id":2}' ]]
             printf '%s\0' '{"id":2,"result":{"protocolVersion":"1.3"}}'
             # Keep the fake attached client open until the lease closes stdin.
             if IFS= read -r -d '' request; then exit 69; fi

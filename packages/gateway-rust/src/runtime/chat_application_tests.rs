@@ -25,6 +25,12 @@ async fn model(
     State(requests): State<Arc<Mutex<Vec<Value>>>>,
     Json(body): Json<Value>,
 ) -> Response {
+    // Completion notifications use a separate, non-streaming model request.
+    if body["stream"] == false {
+        return axum::Json(serde_json::json!({
+            "choices": [{"message": {"content": "Completed the fixture task"}, "finish_reason": "stop"}],
+        })).into_response();
+    }
     let hold = body["messages"].as_array().unwrap().last().unwrap()["content"] == "hold";
     let mut seen = requests.lock().unwrap();
     let index = seen.len();
@@ -195,7 +201,7 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
     let _ = model_stop.send(());
     let _ = server.await;
 }
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_partial() {
     let work: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.jait/artifacts/gateway-rust/chat-http-application")

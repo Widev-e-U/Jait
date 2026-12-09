@@ -914,7 +914,7 @@ async fn fake_openai() -> (
     String,
     std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
 ) {
-    use axum::{Router, http::HeaderMap, routing::post};
+    use axum::{Router, http::HeaderMap, response::IntoResponse, routing::post};
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = seen.clone();
     let app = Router::new().route(
@@ -927,13 +927,19 @@ async fn fake_openai() -> (
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or_default()
                     .to_owned();
+                // Completion notifications use a separate, non-streaming model request.
+                if body.0["stream"] == false {
+                    return axum::Json(serde_json::json!({
+                        "choices": [{"message": {"content": "Completed the fixture task"}, "finish_reason": "stop"}],
+                    })).into_response();
+                }
                 log.lock().unwrap().push((auth, body.0));
                 let sse = concat!(
                     "data: {\"choices\":[{\"delta\":{\"content\":\"hello from \"}}]}\n\n",
                     "data: {\"choices\":[{\"delta\":{\"content\":\"the fake model\"},\"finish_reason\":\"stop\"}]}\n\n",
                     "data: [DONE]\n\n"
                 );
-                ([("content-type", "text/event-stream")], sse)
+                ([("content-type", "text/event-stream")], sse).into_response()
             }
         }),
     );
@@ -943,7 +949,7 @@ async fn fake_openai() -> (
     (base, seen)
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn chat_turn_runs_on_the_users_saved_openai_compatible_settings() {
     let (model_base, seen) = fake_openai().await;
     let (base, stop, task, dir) = start().await;
