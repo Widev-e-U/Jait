@@ -10,7 +10,7 @@
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 105,
-    "wsWithoutDirectionalRustReference": 9,
+    "wsWithoutDirectionalRustReference": 1,
     "clientPathCandidates": 280,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 24,
@@ -8806,7 +8806,7 @@
     {
       "type": "announce",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "status": "native-tested",
       "binaryTests": [
         {
@@ -8832,7 +8832,7 @@
     {
       "type": "audio",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "status": "native-tested",
       "binaryTests": [
         {
@@ -8845,7 +8845,7 @@
     {
       "type": "audio.truncate",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "status": "native-tested",
       "binaryTests": [
         {
@@ -8871,7 +8871,7 @@
     {
       "type": "commit",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "status": "native-tested",
       "binaryTests": [
         {
@@ -8962,7 +8962,7 @@
     {
       "type": "initial_text",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "status": "native-tested",
       "binaryTests": [
         {
@@ -8975,7 +8975,7 @@
     {
       "type": "interrupt",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "status": "native-tested",
       "binaryTests": [
         {
@@ -9234,7 +9234,7 @@
     {
       "type": "stop",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "status": "native-tested",
       "binaryTests": [
         {
@@ -9407,7 +9407,7 @@
     {
       "type": "wake_idle",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "status": "native-tested",
       "binaryTests": [
         {
