@@ -1,0 +1,260 @@
+use icu_collator::{Collator, options::CollatorOptions};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct RoomArtworkState {
+    #[serde(default)]
+    explicit_avatar: Option<RoomAvatar>,
+    members: Vec<Member>,
+    bridges: Vec<Bridge>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+enum RoomAvatar {
+    Cleared,
+    Mxc(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Member {
+    id: String,
+    joined: bool,
+    invited: bool,
+    avatar: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Bridge {
+    kind: String,
+    key: String,
+    user_id: Option<String>,
+    teams: bool,
+    avatar: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct AvatarMember {
+    pub id: String,
+    pub avatar: Option<String>,
+}
+
+impl RoomArtworkState {
+    pub(super) fn from_sync_room(room: &Value) -> Self {
+        let mut state = Self::default();
+        let events = |pointer| {
+            room.pointer(pointer)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        };
+        for event in events("/state/events").chain(events("/timeline/events")) {
+            let (Some(kind), Some(key)) = (
+                event.get("type").and_then(Value::as_str),
+                event.get("state_key").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let content = &event["content"];
+            match kind {
+                "m.room.avatar" if key.is_empty() => {
+                    state.explicit_avatar =
+                        Some(mxc(content.get("url")).map_or(RoomAvatar::Cleared, RoomAvatar::Mxc));
+                }
+                "m.room.member" => {
+                    let membership = content.get("membership").and_then(Value::as_str);
+                    state.upsert_member(Member {
+                        id: key.to_owned(),
+                        joined: membership == Some("join"),
+                        invited: membership == Some("invite"),
+                        avatar: mxc(content.get("avatar_url")),
+                    });
+                }
+                "m.bridge" | "uk.half-shot.bridge" => {
+                    state.upsert_bridge(Bridge {
+                        kind: kind.to_owned(),
+                        key: key.to_owned(),
+                        user_id: content
+                            .get("bridgebot")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        teams: is_teams_protocol(&content["protocol"]),
+                        avatar: mxc(content.pointer("/channel/avatar_url")),
+                    });
+                }
+                _ => {}
+            }
+        }
+        state
+    }
+
+    pub(super) fn merge(&mut self, update: Self) -> bool {
+        let mut changed = false;
+        if update.explicit_avatar.is_some() && self.explicit_avatar != update.explicit_avatar {
+            self.explicit_avatar = update.explicit_avatar;
+            changed = true;
+        }
+        for member in update.members {
+            changed |= self.upsert_member(member);
+        }
+        for bridge in update.bridges {
+            changed |= self.upsert_bridge(bridge);
+        }
+        changed
+    }
+
+    pub(super) fn room_avatar<'a>(
+        &'a self,
+        legacy: Option<&'a str>,
+        user: &str,
+        counterpart: Option<&str>,
+    ) -> Option<&'a str> {
+        let explicit = match &self.explicit_avatar {
+            Some(RoomAvatar::Mxc(url)) => Some(url.as_str()),
+            Some(RoomAvatar::Cleared) => None,
+            None => legacy.filter(|url| url.starts_with("mxc://")),
+        };
+        explicit
+            .or_else(|| {
+                self.bridges
+                    .first()
+                    .and_then(|bridge| bridge.avatar.as_deref())
+            })
+            .or_else(|| {
+                self.peer(user, counterpart)
+                    .and_then(|peer| peer.avatar.as_deref())
+            })
+    }
+
+    pub(super) fn member_avatar(&self, user: &str) -> Option<Option<&str>> {
+        self.members
+            .iter()
+            .find(|member| member.id == user)
+            .map(|member| member.avatar.as_deref())
+    }
+
+    pub(super) fn teams_group_members(
+        &self,
+        user: &str,
+        counterpart: Option<&str>,
+    ) -> Vec<AvatarMember> {
+        if !self.bridges.first().is_some_and(|bridge| bridge.teams)
+            || self.peer(user, counterpart).is_some()
+        {
+            return Vec::new();
+        }
+        let mut candidates: Vec<_> = self
+            .members
+            .iter()
+            .filter(|member| {
+                member.joined
+                    && member.id.starts_with('@')
+                    && member.id != user
+                    && !is_bot(&member.id)
+                    && !self
+                        .bridges
+                        .iter()
+                        .any(|bridge| bridge.user_id.as_deref() == Some(&member.id))
+            })
+            .collect();
+        let collator = Collator::try_new(Default::default(), CollatorOptions::default())
+            .expect("compiled collation data");
+        candidates.sort_by(|a, b| {
+            b.avatar
+                .is_some()
+                .cmp(&a.avatar.is_some())
+                .then_with(|| collator.compare(&a.id, &b.id))
+        });
+        candidates
+            .into_iter()
+            .take(4)
+            .map(|member| AvatarMember {
+                id: member.id.clone(),
+                avatar: member.avatar.clone(),
+            })
+            .collect()
+    }
+
+    fn peer(&self, user: &str, counterpart: Option<&str>) -> Option<&Member> {
+        let bridge_bot = self
+            .bridges
+            .first()
+            .and_then(|bridge| bridge.user_id.as_deref());
+        let mut others = self.members.iter().filter(|member| {
+            !member.id.is_empty()
+                && member.id != user
+                && Some(member.id.as_str()) != bridge_bot
+                && !is_bot(&member.id)
+                && (member.joined || member.invited)
+        });
+        if let Some(counterpart) = counterpart.filter(|id| !id.is_empty()) {
+            return others.find(|member| member.id == counterpart);
+        }
+        let first = others.next()?;
+        others.next().is_none().then_some(first)
+    }
+
+    fn upsert_member(&mut self, update: Member) -> bool {
+        if let Some(current) = self
+            .members
+            .iter_mut()
+            .find(|member| member.id == update.id)
+        {
+            if *current == update {
+                return false;
+            }
+            *current = update;
+        } else {
+            self.members.push(update);
+        }
+        true
+    }
+
+    fn upsert_bridge(&mut self, update: Bridge) -> bool {
+        if let Some(current) = self
+            .bridges
+            .iter_mut()
+            .find(|bridge| bridge.kind == update.kind && bridge.key == update.key)
+        {
+            if *current == update {
+                return false;
+            }
+            *current = update;
+        } else {
+            self.bridges.push(update);
+        }
+        true
+    }
+}
+
+fn mxc(value: Option<&Value>) -> Option<String> {
+    value?
+        .as_str()
+        .filter(|url| url.starts_with("mxc://"))
+        .map(str::to_owned)
+}
+
+fn is_teams_protocol(protocol: &Value) -> bool {
+    match protocol
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "msteams" | "teams" | "microsoft-teams" | "go.mau.fi/mautrix-teams" => true,
+        "whatsapp" | "telegram" | "signal" | "discord" | "slack" => false,
+        _ => protocol.get("displayname").and_then(Value::as_str) == Some("Teams"),
+    }
+}
+
+fn is_bot(id: &str) -> bool {
+    let Some((localpart, _)) = id.strip_prefix('@').and_then(|id| id.split_once(':')) else {
+        return false;
+    };
+    let lower = localpart.to_ascii_lowercase();
+    lower.ends_with("bot")
+        && lower
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+}

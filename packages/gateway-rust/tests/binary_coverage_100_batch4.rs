@@ -205,7 +205,10 @@ fn encrypt_matrix_artwork(plain: &[u8]) -> (Vec<u8>, Value) {
     (encrypted, file)
 }
 
-async fn assert_notification_jpeg(response: reqwest::Response, dimensions: (u32, u32)) {
+async fn assert_notification_jpeg(
+    response: reqwest::Response,
+    dimensions: (u32, u32),
+) -> image::DynamicImage {
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["content-type"], "image/jpeg");
     assert_eq!(response.headers()["cache-control"], "no-store");
@@ -213,12 +216,24 @@ async fn assert_notification_jpeg(response: reqwest::Response, dimensions: (u32,
     assert!(bytes.len() <= 256 * 1024);
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
     assert_eq!((image.width(), image.height()), dimensions);
+    image
 }
 
 #[tokio::test]
 async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
     let sync_calls = Arc::new(AtomicUsize::new(0));
     let presence_calls = Arc::new(AtomicUsize::new(0));
+    let teams_sync_phase = Arc::new(AtomicUsize::new(0));
+    let teams_sync_fixture = teams_sync_phase.clone();
+    let teams_profiles = Arc::new(AtomicUsize::new(0));
+    let teams_profile_fixture = teams_profiles.clone();
+    let blue_avatar = Arc::new({
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(100, 100, image::Rgb([30, 45, 205]))
+            .write_to(&mut buffer, image::ImageFormat::Png)
+            .unwrap();
+        buffer.into_inner()
+    });
     let avatar_requests = Arc::new(AtomicUsize::new(0));
     let stale_avatar = Arc::new(AtomicBool::new(false));
     let member_requests = avatar_requests.clone();
@@ -269,6 +284,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             get(move || {
                 let c = sync_c.clone();
                 let encryption_file = sync_encryption_file.clone();
+                let teams_phase = teams_sync_fixture.load(Ordering::SeqCst);
                 let message_fixture = message_fixture.clone();
                 let delay_fixture = delay_fixture.clone();
                 let delayed_fixture = delayed_fixture.clone();
@@ -284,7 +300,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                     } else {
                         "$ev1"
                     };
-                    axum::Json(json!({
+                    let mut response = json!({
                         "next_batch": format!("batch-{n}"),
                         "rooms": {
                             "join": {
@@ -326,7 +342,38 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 }
                             }
                         }
-                    }))
+                    });
+                    if teams_phase == 0 {
+                        response["rooms"]["join"]["!teams:local"] = json!({
+                            "state": { "events": [
+                                { "type": "m.bridge", "state_key": "teams", "content": {
+                                    "protocol": { "id": "msteams" }, "bridgebot": "@helper:local"
+                                } },
+                                { "type": "m.room.member", "state_key": "@helper:local", "content": { "membership": "join" } },
+                                { "type": "m.room.member", "state_key": "@Beta:local", "content": {
+                                    "membership": "join", "avatar_url": "mxc://local/blue-avatar"
+                                } },
+                                { "type": "m.room.member", "state_key": "@alpha:local", "content": {
+                                    "membership": "join", "avatar_url": "mxc://local/avatar1"
+                                } },
+                                { "type": "m.room.member", "state_key": "@zeta:local", "content": { "membership": "join" } }
+                            ] },
+                            "timeline": { "events": [{
+                                "event_id": "$teams-event", "type": "m.room.message", "sender": "@alpha:local",
+                                "content": { "msgtype": "m.text", "body": "Teams group message" }
+                            }] }
+                        });
+                    } else if teams_phase == 3 {
+                        response["rooms"]["leave"] = json!({ "!teams:local": {} });
+                    } else {
+                        let content = if teams_phase == 1 {
+                            json!({ "@alpha:local": ["!teams:local"] })
+                        } else {
+                            json!({})
+                        };
+                        response["account_data"] = json!({ "events": [{ "type": "m.direct", "content": content }] });
+                    }
+                    axum::Json(response)
                 }
             }),
         )
@@ -376,9 +423,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             "/_matrix/client/v3/profile/{sender}/avatar_url",
             get(move |AxumPath(sender): AxumPath<String>, headers: axum::http::HeaderMap| {
                 let requests = profile_requests.clone();
+                let teams_requests = teams_profile_fixture.clone();
                 async move {
-                    assert_eq!(sender, "@bob:local");
                     assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    if sender == "@zeta:local" {
+                        teams_requests.fetch_add(1, Ordering::SeqCst);
+                        return axum::Json(json!({"avatar_url": "mxc://local/avatar1"}));
+                    }
+                    assert_eq!(sender, "@bob:local");
                     assert_eq!(requests.fetch_add(1, Ordering::SeqCst), 1);
                     axum::Json(json!({"avatar_url": "mxc://local/fresh-avatar"}))
                 }
@@ -390,11 +442,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let stale = stale_avatar_fixture.load(Ordering::SeqCst);
                 let malformed = malformed_image_fixture.load(Ordering::SeqCst);
                 let artwork = artwork_fixture.clone();
+                let blue_avatar = blue_avatar.clone();
                 let encrypted = encrypted_fixture.clone();
                 async move {
                     let (content_type, payload) = match id.as_str() {
                         "avatar1" if !stale => ("image/png", artwork[0].clone()),
                         "fresh-avatar" => ("image/webp", artwork[1].clone()),
+                        "blue-avatar" => ("image/png", blue_avatar.as_ref().clone()),
                         "room-avatar" => ("image/tiff", artwork[2].clone()),
                         "img1" if !malformed => ("application/octet-stream", encrypted.as_ref().clone()),
                         _ => ("image/jpeg", b"\xff\xd8\xff\xe0malformed".to_vec()),
@@ -850,6 +904,39 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert!(logout_calls.load(Ordering::SeqCst) >= 1);
     assert!(sync_calls.load(Ordering::SeqCst) >= 2);
     assert!(presence_calls.load(Ordering::SeqCst) >= 2);
+
+    let teams_avatar = |token: &str| {
+        client
+            .post(&avatar_url)
+            .bearer_auth(token)
+            .json(&json!({"roomId": "!teams:local", "eventId": "$teams-event", "kind": "room"}))
+            .send()
+    };
+    assert_eq!(teams_avatar(&other).await.unwrap().status(), 404);
+    assert_eq!(teams_profiles.load(Ordering::SeqCst), 0);
+    let collage = assert_notification_jpeg(teams_avatar(&owner).await.unwrap(), (192, 192))
+        .await
+        .to_rgb8();
+    let red = collage.get_pixel(48, 96);
+    let blue = collage.get_pixel(144, 96);
+    assert!(red[0] > red[2] + 30, "alpha sorts into the left tile");
+    assert!(blue[2] > blue[0] + 100, "Beta sorts into the right tile");
+    assert_eq!(teams_profiles.load(Ordering::SeqCst), 1);
+
+    teams_sync_phase.store(1, Ordering::SeqCst);
+    assert_messenger_event(&mut owner_socket, event).await;
+    assert_notification_jpeg(teams_avatar(&owner).await.unwrap(), (192, 96)).await;
+    assert_eq!(teams_profiles.load(Ordering::SeqCst), 1);
+
+    teams_sync_phase.store(2, Ordering::SeqCst);
+    assert_messenger_event(&mut owner_socket, event).await;
+    assert_notification_jpeg(teams_avatar(&owner).await.unwrap(), (192, 192)).await;
+    assert_eq!(teams_profiles.load(Ordering::SeqCst), 2);
+
+    teams_sync_phase.store(3, Ordering::SeqCst);
+    assert_messenger_event(&mut owner_socket, event).await;
+    assert_eq!(teams_avatar(&owner).await.unwrap().status(), 404);
+    assert_eq!(teams_profiles.load(Ordering::SeqCst), 2);
 
     hs_task.abort();
 }

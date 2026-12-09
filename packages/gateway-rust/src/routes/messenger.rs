@@ -1,6 +1,10 @@
 //! Native HTTP routes and lifecycle services for Matrix Messenger, presence,
 //! Teams bridge status, and Teams re-authentication (`packages/gateway/src/routes/messenger.ts`).
 mod attachment;
+mod collage;
+mod room_state;
+
+use room_state::RoomArtworkState;
 
 use super::auth::{self, AuthState};
 use crate::{
@@ -26,7 +30,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::Cursor,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock, Weak},
@@ -82,6 +86,8 @@ struct LoadedRoom {
     #[serde(default)]
     read_event_id: Option<String>,
     #[serde(default)]
+    artwork: RoomArtworkState,
+    #[serde(default)]
     events: Vec<LoadedEvent>,
 }
 
@@ -110,6 +116,16 @@ struct PersistedSession {
     sync_ticks: u64,
     #[serde(default)]
     rooms: Vec<LoadedRoom>,
+    #[serde(default)]
+    direct_rooms: HashMap<String, String>,
+}
+
+#[derive(Default)]
+struct SyncUpdate {
+    next_batch: Option<String>,
+    rooms: Vec<LoadedRoom>,
+    departed_rooms: HashSet<String>,
+    direct_rooms: Option<HashMap<String, String>>,
 }
 
 impl PersistedSession {
@@ -341,7 +357,7 @@ impl NativeMessengerService {
                 .collect()
         };
         for (owner_id, generation, homeserver, access_token, since) in snapshot {
-            if let Ok((next_batch, rooms)) = self
+            if let Ok(update) = self
                 .fetch_sync(&homeserver, &access_token, since.as_deref())
                 .await
             {
@@ -350,10 +366,22 @@ impl NativeMessengerService {
                     .get_mut(&owner_id)
                     .filter(|s| s.generation == generation)
                 {
-                    if let Some(nb) = next_batch {
-                        session.next_batch = Some(nb);
+                    if let Some(next_batch) = update.next_batch {
+                        session.next_batch = Some(next_batch);
                     }
-                    let changed = merge_rooms(&mut session.rooms, rooms);
+                    let mut changed = merge_rooms(&mut session.rooms, update.rooms);
+                    for room in &mut session.rooms {
+                        if room.joined && update.departed_rooms.contains(&room.id) {
+                            room.joined = false;
+                            changed = true;
+                        }
+                    }
+                    if let Some(direct_rooms) = update.direct_rooms
+                        && session.direct_rooms != direct_rooms
+                    {
+                        session.direct_rooms = direct_rooms;
+                        changed = true;
+                    }
                     session.sync_ticks = session.sync_ticks.saturating_add(1);
                     self.save_session(session);
                     if changed {
@@ -461,7 +489,7 @@ impl NativeMessengerService {
         homeserver: &str,
         access_token: &str,
         since: Option<&str>,
-    ) -> Result<(Option<String>, Vec<LoadedRoom>), String> {
+    ) -> Result<SyncUpdate, String> {
         let mut url = format!("{homeserver}/_matrix/client/v3/sync?timeout=0");
         if let Some(s) = since {
             url.push_str("&since=");
@@ -566,11 +594,22 @@ impl NativeMessengerService {
                     hidden: false,
                     avatar_mxc: room_avatar,
                     read_event_id: None,
+                    artwork: RoomArtworkState::from_sync_room(room_val),
                     events,
                 });
             }
         }
-        Ok((next_batch, rooms))
+        let departed_rooms = ["/rooms/leave", "/rooms/invite"]
+            .into_iter()
+            .filter_map(|path| body.pointer(path).and_then(Value::as_object))
+            .flat_map(|rooms| rooms.keys().cloned())
+            .collect();
+        Ok(SyncUpdate {
+            next_batch,
+            rooms,
+            departed_rooms,
+            direct_rooms: sync_direct_rooms(&body),
+        })
     }
 
     async fn fetch_mxc(&self, owner_id: &str, mxc_url: &str) -> Result<Vec<u8>, String> {
@@ -851,6 +890,31 @@ impl NativeMessengerService {
     }
 }
 
+fn sync_direct_rooms(body: &Value) -> Option<HashMap<String, String>> {
+    let content = body
+        .pointer("/account_data/events")?
+        .as_array()?
+        .iter()
+        .rev()
+        .filter(|event| event["type"] == "m.direct")
+        .filter_map(|event| event.get("content"))
+        .find(|content| content.is_object() || content.is_array())?;
+    Some(
+        content
+            .as_object()
+            .into_iter()
+            .flatten()
+            .flat_map(|(user, rooms)| {
+                rooms
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|room| room.as_str().map(|room| (room.to_owned(), user.clone())))
+            })
+            .collect(),
+    )
+}
+
 fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> bool {
     let mut changed = false;
     for room in incoming {
@@ -863,6 +927,11 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
                 cur.avatar_mxc = room.avatar_mxc;
                 changed = true;
             }
+            if !cur.joined {
+                cur.joined = true;
+                changed = true;
+            }
+            changed |= cur.artwork.merge(room.artwork);
             for ev in room.events {
                 if let Some(current) = cur.events.iter_mut().find(|e| e.id == ev.id) {
                     if current.notification_image != ev.notification_image {
@@ -1155,11 +1224,11 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         (tok, uid, did)
     };
 
-    let (next_batch, rooms) = state
+    let update = state
         .service
         .fetch_sync(&homeserver, &token, None)
         .await
-        .unwrap_or((None, Vec::new()));
+        .unwrap_or_default();
 
     let session = PersistedSession {
         generation: uuid::Uuid::new_v4(),
@@ -1169,13 +1238,14 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         device_id,
         access_token: token,
         assistant_access: false,
-        next_batch,
+        next_batch: update.next_batch,
         keys_restored: false,
         presence_state: "online".into(),
         presence_keep: false,
         presence_pings: 0,
         sync_ticks: 1,
-        rooms,
+        rooms: update.rooms,
+        direct_rooms: update.direct_rooms.unwrap_or_default(),
     };
     let snapshot = session.snapshot(None);
     {
@@ -1818,6 +1888,60 @@ fn notification_jpeg(bytes: Vec<u8>) -> Response {
         .into_response()
 }
 
+struct NotificationAvatarLookup<'a> {
+    service: &'a NativeMessengerService,
+    homeserver: &'a str,
+    token: &'a str,
+    deadline: Instant,
+    attempted: Mutex<HashSet<String>>,
+}
+
+impl NotificationAvatarLookup<'_> {
+    fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    async fn try_avatar(&self, url: Option<&str>, timeout_ms: u64) -> Option<Vec<u8>> {
+        let url = url.filter(|url| url.starts_with("mxc://"))?;
+        let timeout = self.remaining().min(Duration::from_millis(timeout_ms));
+        if timeout.is_zero() || !self.attempted.lock().ok()?.insert(url.to_owned()) {
+            return None;
+        }
+        self.service
+            .fetch_notification_jpeg(self.homeserver, self.token, (url, None), timeout, 192)
+            .await
+    }
+
+    async fn profile_avatar(&self, path: &str, timeout_ms: u64) -> Option<Vec<u8>> {
+        let timeout = self.remaining().min(Duration::from_millis(timeout_ms));
+        if timeout.is_zero() {
+            return None;
+        }
+        let url = self
+            .service
+            .matrix_avatar_url(self.homeserver, self.token, path, timeout)
+            .await?;
+        self.try_avatar(Some(&url), 2500).await
+    }
+
+    async fn compose(&self, mut photos: Vec<Vec<u8>>) -> Option<Vec<u8>> {
+        match photos.len() {
+            0 | 1 => photos.pop(),
+            _ => tokio::time::timeout(self.remaining(), async {
+                let slot = NOTIFICATION_ARTWORK_SLOTS.acquire().await.ok()?;
+                tokio::task::spawn_blocking(move || {
+                    let _slot = slot;
+                    collage::compose_room_avatar(photos)
+                })
+                .await
+                .ok()?
+            })
+            .await
+            .ok()?,
+        }
+    }
+}
+
 async fn notification_avatar(
     State(state): State<MessengerRoutes>,
     headers: HeaderMap,
@@ -1871,38 +1995,65 @@ async fn notification_avatar(
                 .iter()
                 .find(|r| r.id == room_id && r.joined && !r.hidden)?;
             let event = room.events.iter().find(|event| event.id == event_id)?;
+            let counterpart = session.direct_rooms.get(room_id).map(String::as_str);
             let cached = if room_avatar {
-                room.avatar_mxc.clone()
+                room.artwork
+                    .room_avatar(room.avatar_mxc.as_deref(), &session.user_id, counterpart)
             } else {
-                event.avatar_mxc.clone()
+                room.artwork
+                    .member_avatar(&event.sender)
+                    .unwrap_or(event.avatar_mxc.as_deref())
+            };
+            let members = if room_avatar {
+                room.artwork
+                    .teams_group_members(&session.user_id, counterpart)
+            } else {
+                Vec::new()
             };
             Some((
                 session.homeserver.clone(),
                 session.access_token.clone(),
                 session.generation,
-                cached,
+                cached.map(str::to_owned),
                 event.sender.clone(),
+                members,
             ))
         })
     };
     let unavailable = || no_store_json(404, json!({"error": "Avatar unavailable."}));
-    let Some((homeserver, token, generation, cached, sender)) = reference else {
+    let Some((homeserver, token, generation, cached, sender, members)) = reference else {
         return unavailable();
     };
-    let deadline = Instant::now() + Duration::from_secs(4);
-    let mut attempted = std::collections::HashSet::new();
-    let media_timeout = || {
-        deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(2500))
+    let lookup = NotificationAvatarLookup {
+        service: &state.service,
+        homeserver: &homeserver,
+        token: &token,
+        deadline: Instant::now() + Duration::from_secs(4),
+        attempted: Mutex::new(HashSet::new()),
     };
-    let mut avatar = None;
-    if let Some(url) = cached.as_deref() {
-        attempted.insert(url.to_owned());
-        avatar = state
-            .service
-            .fetch_notification_jpeg(&homeserver, &token, (url, None), media_timeout(), 192)
-            .await;
+    let mut avatar = lookup.try_avatar(cached.as_deref(), 2500).await;
+    if avatar.is_none() && !members.is_empty() {
+        let lookup = &lookup;
+        let photos = futures_util::future::join_all(members.into_iter().map(|member| async move {
+            if let Some(photo) = lookup.try_avatar(member.avatar.as_deref(), 1400).await {
+                return Some(photo);
+            }
+            if !is_valid_matrix_user_id(&member.id) {
+                return None;
+            }
+            let sender = encode_uri_component(&member.id);
+            lookup
+                .profile_avatar(
+                    &format!("/_matrix/client/v3/profile/{sender}/avatar_url"),
+                    1000,
+                )
+                .await
+        }))
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
+        avatar = lookup.compose(photos).await;
     }
     if avatar.is_none() && !room_avatar && is_valid_matrix_user_id(&sender) {
         let sender = encode_uri_component(&sender);
@@ -1911,35 +2062,7 @@ async fn notification_avatar(
             format!("/_matrix/client/v3/rooms/{room}/state/m.room.member/{sender}"),
             format!("/_matrix/client/v3/profile/{sender}/avatar_url"),
         ] {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            let Some(url) = state
-                .service
-                .matrix_avatar_url(
-                    &homeserver,
-                    &token,
-                    &path,
-                    remaining.min(Duration::from_millis(1500)),
-                )
-                .await
-            else {
-                continue;
-            };
-            if Instant::now() < deadline
-                && attempted.insert(url.clone())
-                && let Some(bytes) = state
-                    .service
-                    .fetch_notification_jpeg(
-                        &homeserver,
-                        &token,
-                        (&url, None),
-                        media_timeout(),
-                        192,
-                    )
-                    .await
-            {
+            if let Some(bytes) = lookup.profile_avatar(&path, 1500).await {
                 avatar = Some(bytes);
                 break;
             }
@@ -2358,6 +2481,7 @@ async fn run_command(
                 hidden: false,
                 avatar_mxc: None,
                 read_event_id: None,
+                artwork: RoomArtworkState::default(),
                 events: Vec::new(),
             });
             state.service.session_updated(session);
