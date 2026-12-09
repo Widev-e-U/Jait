@@ -9,10 +9,8 @@ use room_state::RoomArtworkState;
 use super::auth::{self, AuthState};
 use crate::{
     execution::process_runner::ProcessCancellation,
-    services::{
-        messenger_bridge::MessengerBridge,
-        messenger_service::{encode_uri_component, messenger_homeserver},
-    },
+    services::messenger_service::{encode_uri_component, messenger_homeserver},
+    text::js_trim,
     ws::WsHub,
 };
 use axum::{
@@ -339,17 +337,12 @@ pub struct NativeMessengerService {
     bridge_cache: Mutex<Option<BridgeCache>>,
     bridge_probe: AsyncMutex<()>,
     refresh_bridge_status: Notify,
-    bridge: Arc<MessengerBridge>,
     ws_hub: Weak<Mutex<Option<Arc<WsHub>>>>,
     http: reqwest::Client,
 }
 
 impl NativeMessengerService {
-    pub fn new(
-        state_dir: PathBuf,
-        bridge: Arc<MessengerBridge>,
-        ws_hub: Weak<Mutex<Option<Arc<WsHub>>>>,
-    ) -> Self {
+    pub fn new(state_dir: PathBuf, ws_hub: Weak<Mutex<Option<Arc<WsHub>>>>) -> Self {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
@@ -364,7 +357,6 @@ impl NativeMessengerService {
             bridge_cache: Mutex::new(None),
             bridge_probe: AsyncMutex::new(()),
             refresh_bridge_status: Notify::new(),
-            bridge,
             ws_hub,
             http,
         }
@@ -1824,7 +1816,7 @@ async fn search_messages(
     let Some((key, query)) = params.next() else {
         return no_store_json(400, json!({"error": "Search text is required."}));
     };
-    let query = query.trim();
+    let query = js_trim(&query);
     if key != "query"
         || params.next().is_some()
         || !(1..=200).contains(&query.encode_utf16().count())
@@ -1865,26 +1857,10 @@ async fn search_messages(
                 .collect::<Vec<_>>()
         })
     };
-    if let Some(results) = direct_results {
-        return no_store_json(200, json!({ "results": results }));
-    }
-    if state.service.bridge.has_client(&user.id) {
-        let cmd = json!({ "action": "search", "query": query, "limit": 20 });
-        if let Ok(resp) = state
-            .service
-            .bridge
-            .request(Some(&user.id), &cmd, None, Some(5_000.0))
-            .await
-            && resp.ok
-        {
-            let results = resp
-                .data
-                .and_then(|d| d.get("results").cloned())
-                .unwrap_or_else(|| json!([]));
-            return no_store_json(200, json!({ "results": results }));
-        }
-    }
-    no_store_json(200, json!({ "results": [] }))
+    no_store_json(
+        200,
+        json!({ "results": direct_results.unwrap_or_default() }),
+    )
 }
 
 async fn restore_keys(

@@ -9,9 +9,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 497,
   "native-tested": 497,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 689,
+  "nativeTested": 686,
   "nativeTestedDenominator": 690,
-  "nativeTestedPct": 99.86,
+  "nativeTestedPct": 99.42,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -31,8 +31,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 0
   },
   "wsRustStatus": {
-    "native-tested": 156,
-    "native-untested": 0,
+    "native-tested": 153,
+    "native-untested": 3,
     "missing": 1
   },
   "serviceRustStatus": {
@@ -64,8 +64,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/meeting-recordings/jobs/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | DELETE | `/api/meeting-recordings/speaker-profiles/:id` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/meeting-recordings.ts |
 | DELETE | `/api/messenger` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
-| DELETE | `/api/messenger/bridge-accounts/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary` | routes/messenger.ts |
-| DELETE | `/api/messenger/bridge-reauth/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary` | routes/messenger.ts |
+| DELETE | `/api/messenger/bridge-accounts/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
+| DELETE | `/api/messenger/bridge-reauth/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
 | DELETE | `/api/mobile/push-devices/:deviceId` | native-tested | native-tested | `tests/binary_mobile_routes.rs::push_devices_and_routines_are_owner_scoped_through_the_binary` | routes/mobile.ts |
 | DELETE | `/api/nodes/:id/credential` | native-tested | native-tested | `tests/binary_misc_routes.rs::node_credentials_enforce_ownership_and_revocation_through_binary` | server.ts |
 | DELETE | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_boot_services.rs::persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary` | routes/threads.ts |
@@ -149,10 +149,10 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/meeting-recordings/speaker-profiles/:id/sample` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/meeting-recordings.ts |
 | GET | `/api/meeting-recordings/summary-models` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | GET | `/api/messenger` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
-| GET | `/api/messenger/bridge-reauth/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary` | routes/messenger.ts |
-| GET | `/api/messenger/bridge-status` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary` | routes/messenger.ts |
+| GET | `/api/messenger/bridge-reauth/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
+| GET | `/api/messenger/bridge-status` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
 | GET | `/api/messenger/presence` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
-| GET | `/api/messenger/search` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
+| GET | `/api/messenger/search` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary`, `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
 | GET | `/api/mobile-update/check` | native-tested | native-tested | `tests/binary_misc_routes.rs::release_routes_report_upstream_failures_through_the_binary` | routes/update.ts |
 | GET | `/api/mobile/consent/pending` | native-tested | native-tested | `tests/binary_mobile_routes.rs::mobile_routes_through_the_binary` | routes/mobile.ts |
 | GET | `/api/mobile/devices` | native-tested | native-tested | `tests/binary_mobile_routes.rs::mobile_routes_through_the_binary` | routes/mobile.ts |
@@ -378,8 +378,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/meeting-recordings/test` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/messages` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::msteams_webhook_listener_and_whatsapp_connection_through_the_binary` | channels/msteams/connector.ts |
 | POST | `/api/messenger` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
-| POST | `/api/messenger/bridge-reauth/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary` | routes/messenger.ts |
-| POST | `/api/messenger/bridge-status` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary` | routes/messenger.ts |
+| POST | `/api/messenger/bridge-reauth/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
+| POST | `/api/messenger/bridge-status` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/command` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/keys` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/media` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
@@ -570,11 +570,11 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `previewBrowserUrlRefresh` (service) — native-tested; Rust keyword hint present; Node: index.ts:359 setInterval; Rust: runtime/preview_mount.rs; tests: tests/binary_session_routes.rs::managed_preview_live_view_works_through_the_binary
 - `terminalReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1758 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `browserReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1823 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `messengerBridgeStatusProbe` (service) — native-tested; Rust keyword hint absent; Node: server.ts:312 setInterval; Rust: runtime/application.rs; tests: tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary
+- `messengerBridgeStatusProbe` (service) — native-tested; Rust keyword hint absent; Node: server.ts:312 setInterval; Rust: runtime/application.rs; tests: tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary
 - `cliSessionIdleReaper` (service) — native-tested; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `browserDevtoolsGrantCleanup` (service) — native-tested; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `threadRecoverySweep` (service) — native-tested; Rust keyword hint present; Node: routes/threads.ts:298 setInterval; Rust: runtime/application.rs; tests: tests/binary_thread_routes.rs::gateway_restart_claims_and_runs_the_saved_local_thread
-- `teamsReauthFlowPoll` (flow-poll) — native-tested; Rust keyword hint present; Node: services/bridge-reauth.ts:114 setInterval; Rust: routes/messenger.rs; tests: tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary
+- `teamsReauthFlowPoll` (flow-poll) — native-tested; Rust keyword hint present; Node: services/bridge-reauth.ts:114 setInterval; Rust: routes/messenger.rs; tests: tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary
 - `messengerConnection` (service) — native-tested; Rust keyword hint present; Node: services/messenger-service.ts:916 setTimeout, routes/messenger.ts:103 messenger.restore; Rust: runtime/application.rs; tests: tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary
 - `messengerPresence` (service) — native-tested; Rust keyword hint present; Node: services/messenger-service.ts:1529 setInterval; Rust: runtime/application.rs; tests: tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary
 - `orchestratorStandby` (service) — native-tested; Rust keyword hint present; Node: services/orchestration/orchestrator.ts:965 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
@@ -1017,8 +1017,8 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `fs.roots-response` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `initial_text` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - client-to-server-candidate: `interrupt` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
-- client-to-server-candidate: `messenger.register` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
-- client-to-server-candidate: `messenger.result` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
+- client-to-server-candidate: `messenger.register` — native-untested — no binary test
+- client-to-server-candidate: `messenger.result` — native-untested — no binary test
 - client-to-server-candidate: `node.hello` — native-tested — `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `node.update-response` — native-tested — `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary`
 - client-to-server-candidate: `nodes.forget` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
@@ -1079,10 +1079,10 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `message.complete` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `message.delta` — native-tested — `tests/binary_boot_services.rs::ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary` — clientOnly
 - server-to-client-candidate: `message.started` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
-- server-to-client-candidate: `messenger.bridge-status.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
+- server-to-client-candidate: `messenger.bridge-status.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary`
 - server-to-client-candidate: `messenger.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary`
-- server-to-client-candidate: `messenger.request` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
-- server-to-client-candidate: `messenger.teams-reauth.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
+- server-to-client-candidate: `messenger.request` — native-untested — no binary test
+- server-to-client-candidate: `messenger.teams-reauth.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary`
 - server-to-client-candidate: `node.credential` — native-tested — `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential`, `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`
 - server-to-client-candidate: `node.disconnected` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `node.registration` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`

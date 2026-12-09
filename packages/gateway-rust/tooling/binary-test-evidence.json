@@ -5156,6 +5156,10 @@
         {
           "file": "tests/binary_coverage_100_batch4.rs",
           "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        },
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5215,7 +5219,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5225,7 +5229,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5235,7 +5239,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5245,7 +5249,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5255,7 +5259,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5265,7 +5269,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5571,7 +5575,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5581,7 +5585,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -6874,36 +6878,6 @@
           "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
         }
       ]
-    },
-    {
-      "direction": "client-to-server-candidate",
-      "type": "messenger.register",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
-        }
-      ]
-    },
-    {
-      "direction": "client-to-server-candidate",
-      "type": "messenger.result",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
-      "type": "messenger.request",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
-        }
-      ]
     }
   ],
   "services": [
@@ -7186,7 +7160,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -7213,7 +7187,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },

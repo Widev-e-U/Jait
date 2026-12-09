@@ -701,7 +701,9 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
 
     let search_url = format!("{}/api/messenger/search", gateway.base);
     let bounded: Value = client
-        .get(format!("{search_url}?query=%20%20caf%C3%A9%20%20"))
+        .get(format!(
+            "{search_url}?query=%EF%BB%BF%20caf%C3%A9%20%EF%BB%BF"
+        ))
         .bearer_auth(&owner)
         .send()
         .await
@@ -1287,7 +1289,7 @@ async fn assert_messenger_event(socket: &mut MessengerSocket, kind: &str) {
 }
 
 #[tokio::test]
-async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary() {
+async fn messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary() {
     let fixture = scratch_dir("batch4-teams-fixture");
     let signal_file = fixture.join("teams-reauth-done");
     let removed_file = fixture.join("removed-account.txt");
@@ -1573,7 +1575,7 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
         "an otherwise unchanged status with a new checkedAt must not trigger a refresh"
     );
 
-    // WS Messenger RPC bridge: messenger.register -> messenger.request -> messenger.result
+    // A registered assistant tab does not provide results for HTTP inbox search.
     ws.send(Message::Text(
         json!({ "type": "messenger.register", "payload": { "enabled": true } })
             .to_string()
@@ -1581,16 +1583,24 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
     ))
     .await
     .unwrap();
-    // Give the hub a moment to register the bridge client before dispatching HTTP search
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    ws.send(Message::Ping(Vec::new().into())).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if matches!(ws.next().await.unwrap().unwrap(), Message::Pong(_)) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("registered Messenger socket remains responsive");
 
-    let search_client = client.clone();
-    let search_url = format!("{}/api/messenger/search?query=bridge-needle", gateway.base);
-    let owner_tok = owner.clone();
-    let search_task = tokio::spawn(async move {
-        search_client
-            .get(search_url)
-            .bearer_auth(owner_tok)
+    let direct_search = async {
+        client
+            .get(format!(
+                "{}/api/messenger/search?query=bridge-needle",
+                gateway.base
+            ))
+            .bearer_auth(&owner)
             .send()
             .await
             .unwrap()
@@ -1599,50 +1609,22 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
             .json::<Value>()
             .await
             .unwrap()
-    });
-
-    let ws_req = tokio::time::timeout(Duration::from_secs(5), async {
-        while let Some(Ok(Message::Text(text))) = ws.next().await {
-            if let Ok(v) = serde_json::from_str::<Value>(&text)
-                && v.get("type").and_then(Value::as_str) == Some("messenger.request")
-            {
-                return v;
-            }
-        }
-        panic!("ws closed before messenger.request");
-    })
-    .await
-    .expect("timed out waiting for messenger.request");
-    let request_id = ws_req["payload"]["requestId"].as_str().unwrap().to_owned();
-    assert_eq!(ws_req["payload"]["command"]["action"], "search");
-    assert_eq!(ws_req["payload"]["command"]["query"], "bridge-needle");
-
-    ws.send(Message::Text(
-        json!({
-            "type": "messenger.result",
-            "payload": {
-                "requestId": request_id,
-                "result": {
-                    "ok": true,
-                    "message": "Found 1 result",
-                    "data": {
-                        "results": [{
-                            "roomId": "!ws:local",
-                            "body": "bridge-needle hit"
-                        }]
-                    }
-                }
-            }
-        })
-        .to_string()
-        .into(),
-    ))
-    .await
-    .unwrap();
-
-    let search_res = search_task.await.unwrap();
-    assert_eq!(search_res["results"][0]["roomId"], "!ws:local");
-    assert_eq!(search_res["results"][0]["body"], "bridge-needle hit");
+    };
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), direct_search)
+            .await
+            .expect("inbox search must not wait for a browser reply"),
+        json!({ "results": [] })
+    );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(150),
+            next_messenger_event(&mut ws, "messenger.request"),
+        )
+        .await
+        .is_err(),
+        "inbox queries must stay within the gateway Matrix connection"
+    );
 
     let _ = ws.close(None).await;
     let _ = std::fs::remove_dir_all(&fixture);

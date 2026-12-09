@@ -2019,7 +2019,6 @@ impl Application {
             Arc::new(crate::services::messenger_bridge::MessengerBridge::default());
         let messenger = Arc::new(crate::routes::messenger::NativeMessengerService::new(
             state_dir.clone(),
-            messenger_bridge.clone(),
             Arc::downgrade(&ws_hub),
         ));
         router = router.merge(
