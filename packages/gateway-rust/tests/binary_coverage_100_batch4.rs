@@ -222,6 +222,8 @@ async fn assert_notification_jpeg(
 #[tokio::test]
 async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
     let sync_calls = Arc::new(AtomicUsize::new(0));
+    let history_calls = Arc::new(AtomicUsize::new(0));
+    let history_fixture = history_calls.clone();
     let presence_calls = Arc::new(AtomicUsize::new(0));
     let sync_phase = Arc::new(AtomicUsize::new(0));
     let sync_phase_fixture = sync_phase.clone();
@@ -316,6 +318,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                         ]
                                     },
                                     "timeline": {
+                                        "prev_batch": "older&first",
                                         "events": [
                                             {
                                                 "event_id": event_id,
@@ -449,6 +452,34 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         response["account_data"] = json!({ "events": [{ "type": "m.direct", "content": content }] });
                     }
                     axum::Json(response)
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/rooms/{room}/messages",
+            get(move |AxumPath(room): AxumPath<String>, axum::extract::RawQuery(query): axum::extract::RawQuery, headers: axum::http::HeaderMap| {
+                let history_calls = history_fixture.clone();
+                async move {
+                    assert_eq!(room, "!room1:local");
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    let page = history_calls.fetch_add(1, Ordering::SeqCst);
+                    match page {
+                        0 => {
+                            assert_eq!(query.as_deref(), Some("from=older%26first&dir=b&limit=100"));
+                            axum::Json(json!({"end": "older-next", "chunk": [{
+                                "event_id": "$state-history", "type": "m.room.name", "content": {"name": "Earlier name"}
+                            }]}))
+                        }
+                        1 => {
+                            assert_eq!(query.as_deref(), Some("from=older-next&dir=b&limit=100"));
+                            axum::Json(json!({"end": "older-next", "chunk": [
+                                { "event_id": "$search-0", "type": "m.room.message", "content": { "msgtype": "m.text", "body": "duplicate" } },
+                                { "event_id": "$history-newer", "type": "m.room.message", "sender": "@bob:local", "content": { "msgtype": "m.text", "body": "Newer history" } },
+                                { "event_id": "$history-older", "type": "m.room.message", "sender": "@bob:local", "content": { "msgtype": "m.text", "body": "Older history" } }
+                            ]}))
+                        }
+                        _ => panic!("the terminal cursor must never be requested again"),
+                    }
                 }
             }),
         )
@@ -635,6 +666,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     let selected = &selected["snapshot"];
     assert_eq!(selected["selectedRoomId"], "!room1:local");
+    assert_eq!(selected["hasEarlier"], true);
+    assert_eq!(selected["historyLimited"], false);
     let messages = selected["messages"].as_array().unwrap();
     assert!(
         messages
@@ -1035,6 +1068,58 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     assert_eq!(react_cmd["ok"], true);
     assert_messenger_event(&mut owner_socket, event).await;
+
+    let earlier = json!({"action": "earlier", "roomId": "!room1:local"});
+    let foreign_earlier = client
+        .post(&command_url)
+        .bearer_auth(&other)
+        .json(&earlier)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign_earlier.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert_eq!(history_calls.load(Ordering::SeqCst), 0);
+    for _ in 0..2 {
+        let result: Value = client
+            .post(&command_url)
+            .bearer_auth(&owner)
+            .json(&earlier)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result, json!({"ok": true}));
+    }
+    assert_eq!(history_calls.load(Ordering::SeqCst), 2);
+    for _ in 0..2 {
+        assert_messenger_event(&mut owner_socket, event).await;
+    }
+    let snapshot: Value = client
+        .get(&selected_room_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(snapshot["snapshot"]["hasEarlier"], false);
+    let messages = snapshot["snapshot"]["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["id"], "$history-older");
+    assert_eq!(messages[1]["id"], "$history-newer");
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|message| message["id"] == "$search-0")
+            .count(),
+        1
+    );
 
     delay_sync.store(true, Ordering::SeqCst);
     tokio::time::timeout(Duration::from_secs(5), sync_delayed.notified())

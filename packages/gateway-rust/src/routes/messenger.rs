@@ -39,6 +39,7 @@ use tokio::{
     task::JoinHandle,
 };
 
+const MAX_TIMELINE_EVENTS: usize = 10_000;
 const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
 const MAX_NOTIFICATION_PIXELS: u32 = 16_000_000;
 const MAX_NOTIFICATION_JPEG_BYTES: usize = 256 * 1024;
@@ -115,6 +116,12 @@ struct NotificationImage {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+enum HistoryCursor {
+    Previous(String),
+    Exhausted,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct LoadedRoom {
     id: String,
     name: String,
@@ -127,6 +134,8 @@ struct LoadedRoom {
     avatar_mxc: Option<String>,
     #[serde(default)]
     read_event_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history: Option<HistoryCursor>,
     #[serde(default)]
     artwork: RoomArtworkState,
     #[serde(default)]
@@ -136,6 +145,16 @@ struct LoadedRoom {
 }
 
 impl LoadedRoom {
+    fn has_history_cursor(&self) -> bool {
+        matches!(self.history, Some(HistoryCursor::Previous(_)))
+    }
+
+    fn timeline_message_count(&self) -> usize {
+        self.messages()
+            .filter(|(event, _, _)| event.is_timeline_message())
+            .count()
+    }
+
     fn latest_message_timestamp(&self) -> i64 {
         self.events
             .iter()
@@ -222,9 +241,15 @@ struct SyncUpdate {
 fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<&str>) -> Value {
     let mut rooms = Vec::new();
     let mut messages = Vec::new();
+    let mut has_earlier = false;
+    let mut history_limited = false;
     if let Some(session) = session {
         for room in &session.rooms {
             let is_selected = Some(room.id.as_str()) == selected_room;
+            if is_selected && room.has_history_cursor() {
+                history_limited = room.events.len() >= MAX_TIMELINE_EVENTS;
+                has_earlier = !history_limited;
+            }
             let mut latest = None;
             for (event, body, edited) in room
                 .messages()
@@ -288,8 +313,8 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
         "rooms": rooms.into_iter().map(|(_, summary)| summary).collect::<Vec<_>>(),
         "selectedRoomId": selected_room,
         "messages": messages,
-        "hasEarlier": false,
-        "historyLimited": false,
+        "hasEarlier": has_earlier,
+        "historyLimited": history_limited,
         "notifications": false,
         "assistantAccess": session.is_some_and(|session| session.assistant_access),
         "typing": [],
@@ -641,93 +666,18 @@ impl NativeMessengerService {
                         }
                     }
                 }
-                let mut events = Vec::new();
-                let mut redacted_event_ids = HashSet::new();
-                if let Some(timeline) = room_val
-                    .pointer("/timeline/events")
-                    .and_then(Value::as_array)
-                {
-                    for ev in timeline {
-                        if let Some(target) = redaction_target(ev).filter(|id| !id.is_empty()) {
-                            redacted_event_ids.insert(target.to_owned());
-                        }
-                        if ev["type"] == "m.room.redaction" {
-                            continue;
-                        }
-                        let id = ev
-                            .get("event_id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned();
-                        if id.is_empty() {
-                            continue;
-                        }
-                        let sender = ev
-                            .get("sender")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned();
-                        let is_replacement = ev
-                            .pointer("/content/m.relates_to/rel_type")
-                            .is_some_and(|relation| relation == "m.replace");
-                        let (body_text, replaces) = if is_replacement {
-                            let Some(target) = ev
-                                .pointer("/content/m.relates_to/event_id")
-                                .and_then(Value::as_str)
-                                .filter(|target| !target.is_empty())
-                            else {
-                                continue;
-                            };
-                            let Some(body) = ev
-                                .pointer("/content/m.new_content/body")
-                                .and_then(Value::as_str)
-                                .filter(|_| ev["type"] == "m.room.message")
-                            else {
-                                continue;
-                            };
-                            (body, Some(target.to_owned()))
-                        } else {
-                            (
-                                ev.pointer("/content/body")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or(""),
-                                None,
-                            )
-                        };
-                        let message_type = (ev["type"] == "m.room.message")
-                            .then(|| {
-                                ev.pointer("/content/msgtype")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_owned)
-                            })
-                            .flatten();
-                        let ts = ev
-                            .get("origin_server_ts")
-                            .and_then(Value::as_i64)
-                            .unwrap_or(0);
-                        let notification_image = notification_image_reference(ev);
-                        let avatar_mxc = ev
-                            .pointer("/content/avatar_url")
-                            .and_then(Value::as_str)
-                            .filter(|u| u.starts_with("mxc://"))
-                            .map(str::to_owned)
-                            .or_else(|| room_avatar.clone());
-                        events.push(LoadedEvent {
-                            id,
-                            sender,
-                            body: body_text.to_owned(),
-                            timestamp: ts,
-                            event_type: ev.get("type").and_then(Value::as_str).map(str::to_owned),
-                            message_type,
-                            replaces,
-                            edited: false,
-                            reactions: Vec::new(),
-                            avatar_mxc,
-                            notification_image,
-                        });
-                    }
-                }
+                let (mut events, redacted_event_ids) = parse_timeline_events(
+                    room_val
+                        .pointer("/timeline/events")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten(),
+                    room_avatar.as_deref(),
+                );
                 events.retain(|event| !redacted_event_ids.contains(&event.id));
+                if events.len() > MAX_TIMELINE_EVENTS {
+                    events.drain(..events.len() - MAX_TIMELINE_EVENTS);
+                }
                 rooms.push(LoadedRoom {
                     id: room_id.clone(),
                     name,
@@ -736,6 +686,11 @@ impl NativeMessengerService {
                     hidden: false,
                     avatar_mxc: room_avatar,
                     read_event_id: None,
+                    history: room_val
+                        .pointer("/timeline/prev_batch")
+                        .and_then(Value::as_str)
+                        .filter(|cursor| !cursor.is_empty())
+                        .map(|cursor| HistoryCursor::Previous(cursor.to_owned())),
                     artwork: RoomArtworkState::from_sync_room(room_val),
                     events,
                     redacted_event_ids,
@@ -753,6 +708,130 @@ impl NativeMessengerService {
             departed_rooms,
             direct_rooms: sync_direct_rooms(&body),
         })
+    }
+
+    async fn load_earlier(&self, owner: &str, room_id: &str) -> Result<(), ()> {
+        let (generation, endpoint, access_token, count) = {
+            let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = guard
+                .get(owner)
+                .filter(|session| session.sync_ticks > 0)
+                .ok_or(())?;
+            let room = session
+                .rooms
+                .iter()
+                .find(|room| room.id == room_id && room.joined)
+                .ok_or(())?;
+            (
+                session.generation,
+                format!(
+                    "{}/_matrix/client/v3/rooms/{}/messages",
+                    session.homeserver,
+                    encode_uri_component(room_id)
+                ),
+                session.access_token.clone(),
+                room.timeline_message_count(),
+            )
+        };
+        let mut expected_cursor: Option<String> = None;
+        for _ in 0..5 {
+            let (cursor, limit) = {
+                let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                let session = guard
+                    .get(owner)
+                    .filter(|session| session.generation == generation)
+                    .ok_or(())?;
+                let room = session
+                    .rooms
+                    .iter()
+                    .find(|room| room.id == room_id && room.joined)
+                    .ok_or(())?;
+                let Some(HistoryCursor::Previous(cursor)) = &room.history else {
+                    return Ok(());
+                };
+                let limit = MAX_TIMELINE_EVENTS
+                    .saturating_sub(room.events.len())
+                    .min(100);
+                if limit == 0
+                    || expected_cursor
+                        .as_ref()
+                        .is_some_and(|expected| expected != cursor)
+                {
+                    return Ok(());
+                }
+                (cursor.clone(), limit)
+            };
+            let url = format!(
+                "{endpoint}?from={}&dir=b&limit={limit}",
+                encode_uri_component(&cursor)
+            );
+            let data: Value = self
+                .http
+                .get(url)
+                .bearer_auth(&access_token)
+                .send()
+                .await
+                .map_err(|_| ())?
+                .error_for_status()
+                .map_err(|_| ())?
+                .json()
+                .await
+                .map_err(|_| ())?;
+            let chunk = data
+                .get("chunk")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice);
+            let next = data
+                .get("end")
+                .and_then(Value::as_str)
+                .filter(|end| !end.is_empty() && *end != cursor)
+                .filter(|_| !chunk.is_empty());
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = guard
+                .get_mut(owner)
+                .filter(|session| session.generation == generation)
+                .ok_or(())?;
+            let room = session
+                .rooms
+                .iter_mut()
+                .find(|room| room.id == room_id && room.joined)
+                .ok_or(())?;
+            if !matches!(&room.history, Some(HistoryCursor::Previous(current)) if *current == cursor)
+            {
+                return Ok(());
+            }
+            let limit = limit.min(MAX_TIMELINE_EVENTS.saturating_sub(room.events.len()));
+            if limit == 0 {
+                return Ok(());
+            }
+            let (mut older, redactions) = parse_timeline_events(
+                chunk[..limit.min(chunk.len())].iter().rev(),
+                room.avatar_mxc.as_deref(),
+            );
+            room.redacted_event_ids.extend(redactions);
+            room.events
+                .retain(|event| !room.redacted_event_ids.contains(&event.id));
+            let mut ids = room
+                .events
+                .iter()
+                .map(|event| event.id.clone())
+                .collect::<HashSet<_>>();
+            older.retain(|event| {
+                !room.redacted_event_ids.contains(&event.id) && ids.insert(event.id.clone())
+            });
+            older.append(&mut room.events);
+            room.events = older;
+            room.history = Some(next.map_or(HistoryCursor::Exhausted, |next| {
+                HistoryCursor::Previous(next.to_owned())
+            }));
+            let visible = room.timeline_message_count();
+            self.save_session(session);
+            if visible > count || next.is_none() {
+                break;
+            }
+            expected_cursor = next.map(str::to_owned);
+        }
+        Ok(())
     }
 
     async fn fetch_mxc(&self, owner_id: &str, mxc_url: &str) -> Result<Vec<u8>, String> {
@@ -1055,6 +1134,94 @@ fn sync_direct_rooms(body: &Value) -> Option<HashMap<String, String>> {
     )
 }
 
+fn parse_timeline_events<'a>(
+    timeline: impl IntoIterator<Item = &'a Value>,
+    room_avatar: Option<&str>,
+) -> (Vec<LoadedEvent>, HashSet<String>) {
+    let mut events = Vec::new();
+    let mut redacted_event_ids = HashSet::new();
+    for ev in timeline {
+        if let Some(target) = redaction_target(ev).filter(|id| !id.is_empty()) {
+            redacted_event_ids.insert(target.to_owned());
+        }
+        if ev["type"] == "m.room.redaction" {
+            continue;
+        }
+        let id = ev
+            .get("event_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if id.is_empty() {
+            continue;
+        }
+        let sender = ev
+            .get("sender")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let is_replacement = ev
+            .pointer("/content/m.relates_to/rel_type")
+            .is_some_and(|relation| relation == "m.replace");
+        let (body_text, replaces) = if is_replacement {
+            let Some(target) = ev
+                .pointer("/content/m.relates_to/event_id")
+                .and_then(Value::as_str)
+                .filter(|target| !target.is_empty())
+            else {
+                continue;
+            };
+            let Some(body) = ev
+                .pointer("/content/m.new_content/body")
+                .and_then(Value::as_str)
+                .filter(|_| ev["type"] == "m.room.message")
+            else {
+                continue;
+            };
+            (body, Some(target.to_owned()))
+        } else {
+            (
+                ev.pointer("/content/body")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+                None,
+            )
+        };
+        let message_type = (ev["type"] == "m.room.message")
+            .then(|| {
+                ev.pointer("/content/msgtype")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .flatten();
+        let ts = ev
+            .get("origin_server_ts")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let notification_image = notification_image_reference(ev);
+        let avatar_mxc = ev
+            .pointer("/content/avatar_url")
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with("mxc://"))
+            .map(str::to_owned)
+            .or_else(|| room_avatar.map(str::to_owned));
+        events.push(LoadedEvent {
+            id,
+            sender,
+            body: body_text.to_owned(),
+            timestamp: ts,
+            event_type: ev.get("type").and_then(Value::as_str).map(str::to_owned),
+            message_type,
+            replaces,
+            edited: false,
+            reactions: Vec::new(),
+            avatar_mxc,
+            notification_image,
+        });
+    }
+    (events, redacted_event_ids)
+}
+
 fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> bool {
     let mut changed = false;
     for room in incoming {
@@ -1069,6 +1236,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
             }
             if !cur.joined {
                 cur.joined = true;
+                changed = true;
+            }
+            if cur.history.is_none() && room.history.is_some() {
+                cur.history = room.history;
                 changed = true;
             }
             changed |= cur.artwork.merge(room.artwork);
@@ -1108,6 +1279,9 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
                     cur.events.push(ev);
                     changed = true;
                 }
+            }
+            if cur.events.len() > MAX_TIMELINE_EVENTS {
+                cur.events.drain(..cur.events.len() - MAX_TIMELINE_EVENTS);
             }
         } else {
             existing.push(room);
@@ -2623,6 +2797,7 @@ async fn run_command(
                 hidden: false,
                 avatar_mxc: None,
                 read_event_id: None,
+                history: None,
                 artwork: RoomArtworkState::default(),
                 events: Vec::new(),
                 redacted_event_ids: HashSet::new(),
@@ -2630,8 +2805,26 @@ async fn run_command(
             state.service.session_updated(session);
             no_store_json(200, json!({ "ok": true, "roomId": room_id }))
         }
-        "join" | "leave" | "earlier" | "unread" | "remove" | "hide" | "unhide" | "read"
-        | "attachment" => {
+        "earlier" => {
+            let Some(room_id) = obj
+                .get("roomId")
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_room_id(s))
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            match state.service.load_earlier(&user.id, room_id).await {
+                Ok(()) => {
+                    state.service.notify_owner(&user.id, MESSENGER_CHANGED);
+                    no_store_json(200, json!({"ok": true}))
+                }
+                Err(()) => no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                ),
+            }
+        }
+        "join" | "leave" | "unread" | "remove" | "hide" | "unhide" | "read" | "attachment" => {
             let Some(room_id) = obj
                 .get("roomId")
                 .and_then(Value::as_str)
