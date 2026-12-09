@@ -507,6 +507,71 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         let kind = r.headers()["content-type"].to_str().unwrap().to_owned();
         assert!(kind.starts_with("text/event-stream"), "{tail} {kind}");
     }
+
+    let (status, foreign) = call(
+        M::POST,
+        "/api/sessions".into(),
+        other.clone(),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let now = s["createdAt"].as_str().unwrap();
+    let foreign_id = foreign["id"].as_str().unwrap();
+    let foreign_owner = foreign["userId"].as_str().unwrap();
+    for (profile, owner, session) in [
+        ("owned-profile", user_id, id.as_str()),
+        ("foreign-profile", foreign_owner, id.as_str()),
+        ("foreign-chat", user_id, foreign_id),
+    ] {
+        db.execute(
+            "INSERT INTO persona_agents (id,user_id,data,updated_at) VALUES (?1,?2,?3,?4)",
+            rusqlite::params![
+                profile,
+                owner,
+                json!({"chatSessionId":session}).to_string(),
+                now
+            ],
+        )
+        .unwrap();
+    }
+    let reply = "Reply ".repeat(60);
+    for (message, role, content) in [
+        ("agent-01", "user", "Question"),
+        ("agent-02", "assistant", reply.as_str()),
+        ("agent-03", "tool", "Tool output"),
+        ("agent-04", "assistant", " "),
+    ] {
+        db.execute(
+            "INSERT INTO messages (id,session_id,role,content,created_at) VALUES (?1,?2,?3,?4,?5)",
+            rusqlite::params![message, id, role, content, now],
+        )
+        .unwrap();
+    }
+    let agent_chats = "/api/sessions/agent-chats";
+    let unauthenticated = client.get(url(agent_chats)).send().await.unwrap();
+    assert_eq!(unauthenticated.status(), 401);
+    let (status, listed) = call(M::GET, agent_chats.into(), owner.clone(), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
+    let (status, current) = call(M::GET, format!("/api/sessions/{id}"), owner.clone(), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        listed["sessions"][0],
+        json!({
+            "id": id, "createdAt": current["createdAt"], "lastActiveAt": current["lastActiveAt"],
+            "viewedAt": current["viewedAt"], "metadata": current["metadata"], "preview": "Reply ".repeat(40),
+        })
+    );
+    let (status, listed) = call(M::GET, agent_chats.into(), other, None).await;
+    assert_eq!((status, listed), (200, json!({"sessions":[]})));
+    db.execute(
+        "UPDATE sessions SET status = 'archived' WHERE id = ?1",
+        [&id],
+    )
+    .unwrap();
+    let (status, listed) = call(M::GET, agent_chats.into(), owner, None).await;
+    assert_eq!((status, listed), (200, json!({"sessions":[]})));
 }
 
 #[tokio::test]

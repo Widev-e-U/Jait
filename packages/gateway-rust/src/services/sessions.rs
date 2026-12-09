@@ -99,6 +99,16 @@ pub struct CreateSession {
     pub project_path: Option<String>,
     pub metadata: Option<Map<String, Value>>,
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AgentChatSummary {
+    id: String,
+    created_at: String,
+    last_active_at: String,
+    viewed_at: Option<String>,
+    metadata: Option<String>,
+    preview: Option<String>,
+}
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LiveSnapshot {
@@ -206,6 +216,31 @@ impl<'a> SessionService<'a> {
         }
         Ok(session)
     }
+    pub(crate) fn list_agent_chats(&self, user: &str) -> rusqlite::Result<Vec<AgentChatSummary>> {
+        let mut statement = self.db.prepare(
+            "SELECT s.id, s.created_at, s.last_active_at, s.viewed_at, s.metadata,
+                    (SELECT substr(trim(m.content), 1, 240) FROM messages m
+                     WHERE m.session_id = s.id AND m.role IN ('user', 'assistant')
+                       AND trim(m.content) <> ''
+                     ORDER BY m.created_at DESC, m.id DESC LIMIT 1)
+             FROM persona_agents p
+             JOIN sessions s ON s.id = json_extract(p.data, '$.chatSessionId')
+             WHERE p.user_id = ?1 AND s.user_id = ?1 AND s.status = 'active'",
+        )?;
+        statement
+            .query_map([user], |row| {
+                Ok(AgentChatSummary {
+                    id: row.get(0)?,
+                    created_at: row.get(1)?,
+                    last_active_at: row.get(2)?,
+                    viewed_at: row.get(3)?,
+                    metadata: row.get(4)?,
+                    preview: row.get(5)?,
+                })
+            })?
+            .collect()
+    }
+
     /// Active chats that were touched after the user last saw them and whose loop is not running
     /// (`isSessionUnread` in packages/shared/src/session-unread.ts).
     pub fn count_unread(&self, user: &str) -> rusqlite::Result<u64> {

@@ -7,12 +7,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 497,
-  "native-tested": 485,
-  "missing": 12,
-  "nativeRouteReferencePct": 97.6,
-  "nativeTested": 677,
+  "native-tested": 486,
+  "missing": 11,
+  "nativeRouteReferencePct": 97.8,
+  "nativeTested": 678,
   "nativeTestedDenominator": 690,
-  "nativeTestedPct": 98.12,
+  "nativeTestedPct": 98.26,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -27,9 +27,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 36,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 485,
+    "native-tested": 486,
     "native-untested": 0,
-    "missing": 12
+    "missing": 11
   },
   "wsRustStatus": {
     "native-tested": 156,
@@ -238,7 +238,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/sessions/:sessionId/stream` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | GET | `/api/sessions/:sessionId/sub-agents/:subAgentId` | native-tested | native-tested | `tests/binary_chat_session_routes.rs::message_context_and_sub_agent_bodies_are_read_from_persisted_rows` | routes/chat.ts |
 | GET | `/api/sessions/:sessionId/trajectory` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
-| GET | `/api/sessions/agent-chats` | missing | missing |  | routes/sessions.ts |
+| GET | `/api/sessions/agent-chats` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/sessions/last-active` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/sessions/streaming` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | GET | `/api/sessions/unread-count` | native-tested | native-tested | `tests/session_unread_count.rs::unread_count_is_owner_scoped_and_clears_when_viewed` | routes/sessions.ts |

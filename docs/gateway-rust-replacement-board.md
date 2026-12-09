@@ -56,6 +56,16 @@ assertion still fails for the 12 missing routes
 (`01a25a45-3766-78cb-82c4-01e06bfcf362`).
 [Agent chat route](../packages/gateway/src/routes/sessions.ts#L152) ·
 [Web consumer](../apps/web/src/App.tsx#L850).
+
+The Rust agent-chat listing now uses the same profile join, owner and active
+status filters, and newest visible message preview as the reference. The
+standalone test passed on the frozen `b74ae20e` snapshot with the three route,
+service, and fixture files matching the committed change
+(`01a25a49-64e3-7ac8-8106-59fb567a365a`). Inventory freshness and all 12 route
+scanner tests passed after mapping the fixture
+(`01a25a58-f5ec-7466-884f-f9a655e36ee8`). The inventory now lists 11 missing
+HTTP routes, all for sign-in methods, and one missing WebSocket contract.
+[Composed session fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
 [TypeScript route registration](../packages/gateway/src/routes/auth-methods.ts) ·
 [Reference tests](../packages/gateway/src/routes/auth-methods.test.ts) ·
 [Web login consumer](../apps/web/src/components/auth/alternate-sign-in.tsx) ·

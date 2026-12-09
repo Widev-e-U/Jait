@@ -1511,6 +1511,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/sessions/agent-chats",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/sessions/last-active",
       "tests": [
         {

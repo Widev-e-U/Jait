@@ -1,12 +1,12 @@
 {
   "summary": {
     "httpTotal": 497,
-    "native-tested": 485,
-    "missing": 12,
-    "nativeRouteReferencePct": 97.6,
-    "nativeTested": 677,
+    "native-tested": 486,
+    "missing": 11,
+    "nativeRouteReferencePct": 97.8,
+    "nativeTested": 678,
     "nativeTestedDenominator": 690,
-    "nativeTestedPct": 98.12,
+    "nativeTestedPct": 98.26,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -21,9 +21,9 @@
     "backgroundServices": 36,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 485,
+      "native-tested": 486,
       "native-untested": 0,
-      "missing": 12
+      "missing": 11
     },
     "wsRustStatus": {
       "native-tested": 156,
@@ -3375,10 +3375,16 @@
       "nodeFiles": [
         "routes/sessions.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/sessions.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",

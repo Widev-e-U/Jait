@@ -99,6 +99,7 @@ impl SessionRoutes {
             .route("/api/sessions", get(handle).post(handle))
             .route("/api/sessions/last-active", get(handle))
             .route("/api/sessions/unread-count", get(handle))
+            .route("/api/sessions/agent-chats", get(handle))
             .route(
                 "/api/sessions/{id}",
                 get(handle).patch(handle).delete(handle),
@@ -435,6 +436,12 @@ fn dispatch(
         return Ok(response(
             200,
             json!({"count":sessions.count_unread(&user.id)?}),
+        ));
+    }
+    if path == "/api/sessions/agent-chats" {
+        return Ok(response(
+            200,
+            json!({"sessions":sessions.list_agent_chats(&user.id)?}),
         ));
     }
     let remainder = path.trim_start_matches("/api/sessions/");
