@@ -1368,7 +1368,10 @@ service is wired and verify gateway-owned assistant dispatch in the binary.
 
 The web Messenger store consumes `snapshot.session`, `snapshot.status`, the
 selected room's top-level `snapshot.messages`, and room membership and numeric
-unread counts. The envelope change is under composed verification. Remaining
+unread counts. Commit `45acd57c` aligns the envelope and selected timeline.
+The focused composed test, formatting, and strict Clippy passed
+(`01a25bd6-b186-70c3-a8e8-4b846f8cddb9`). The source and fixture hashes
+matched at commit (`01a25bdc-780b-7d99-9d13-636608a5c241`). Remaining
 snapshot behavior includes bridge source and membership metadata, read receipts
 and unread counts, timeline pagination, and reconnect and error transitions.
 The current native `earlier` action returns success for a known room without
@@ -1378,6 +1381,18 @@ fetching Matrix history. The reference keeps a `prev_batch` cursor and derives
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts#L581) ·
 [Web store](../apps/web/src/lib/messenger/gateway-store.ts#L237) ·
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs).
+
+The composed command handler also creates a synthetic room ID for `open` and
+handles join, leave, read, unread, hide, unhide, and removal as local state
+changes. The reference sends the corresponding Matrix requests. In particular,
+`open` reuses a joined direct conversation or requests an encrypted Matrix
+room, and `read` advances the loaded event receipt and updates account data.
+The host-port connection already models these commands. The production
+router and assistant dispatch need to share the same owner connection and
+serialization boundary so room changes, assistant access, and sync observe
+one state. [Reference connection command](../packages/gateway/src/services/messenger-service.ts#L1321) ·
+[Composed command](../packages/gateway-rust/src/routes/messenger.rs#L2386) ·
+[Host-port command](../packages/gateway-rust/src/services/messenger_service.rs#L1515).
 
 ### Meeting Notes inventory drift
 
