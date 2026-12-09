@@ -1228,6 +1228,23 @@ handling before the notification-image route can claim full parity.
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger sender notification avatar fallback
+
+Commit `2d62327c` refreshes a missing or stale sender notification avatar from
+Matrix membership and profile data. The authenticated owner's visible joined
+room and event determine the sender. The lookup shares a four-second deadline
+across Matrix requests and checks the session generation and room visibility
+again before returning. The composed test verified the membership-to-profile
+fallback, duplicate media suppression, and rejection of an unknown event or
+another owner's request before the lookup. The composed test and strict
+all-target Clippy passed (`01a25b7b-0798-74e1-8a26-3fc8fc9c08f3`). Formatting
+passed and the recorded hashes matched the committed files
+(`01a25b81-bf34-768a-9cf9-91281fa9147a`). The Teams group avatar collage
+remains pending.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Test fixtures surfaced by the native source inventory
 
 The inventory drift review found three files whose only TypeScript consumers
