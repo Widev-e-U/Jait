@@ -7,7 +7,7 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::openai_stream::EventSink,
     runtime::{
-        chat_events::{EventBus, provider_tool_frame},
+        chat_events::{EventBus, ProviderTodoCalls, provider_tool_frame},
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::SqliteTurnStore,
         chat_turn::{TurnConfig, TurnError, TurnProvider, TurnTools},
@@ -2695,6 +2695,7 @@ fn event_sink(
     ws_session_events: Option<(SessionEventSink, String, String)>,
 ) -> EventSink {
     let bytes = Arc::new(AtomicUsize::new(0));
+    let todo_calls = Arc::new(Mutex::new(ProviderTodoCalls::default()));
     Arc::new(move |event| {
         let sender = sender.clone();
         let cancellation = cancellation.clone();
@@ -2704,6 +2705,7 @@ fn event_sink(
         let serial = serial.clone();
         let flags = flags.clone();
         let ws_session_events = ws_session_events.clone();
+        let todo_calls = todo_calls.clone();
         Box::pin(async move {
             // Acquire before spawning, so abandoned waiters cannot queue detached
             // tasks. Once acquired, the task keeps the guard until SQLite replies
@@ -2716,12 +2718,20 @@ fn event_sink(
                     return Err("Chat stream cancelled".into());
                 }
                 let client_frame = provider_tool_frame(&event);
-                let data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
+                let mut data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
+                let todo_items = (data.len() <= limits.event_bytes)
+                    .then(|| todo_calls.lock().unwrap().update(&event))
+                    .flatten();
+                let todo_data = todo_items.as_ref().map(|items| {
+                    format!("data: {}\n\n", json!({"type":"todo_list","items":items}))
+                });
+                let todo_bytes = todo_data.as_ref().map_or(0, String::len);
                 if data.len() > limits.event_bytes
+                    || todo_bytes > limits.event_bytes
                     || bytes
                         .try_update(Ordering::AcqRel, Ordering::Acquire, |bytes| {
                             bytes
-                                .checked_add(data.len())
+                                .checked_add(data.len() + todo_bytes)
                                 .filter(|total| *total <= limits.stream_bytes - 1024)
                         })
                         .is_err()
@@ -2749,7 +2759,11 @@ fn event_sink(
                         _ => None,
                     }
                 });
-                if store.append_stream_event(event).await.is_err() {
+                let saved = match &todo_items {
+                    Some(items) => store.append_provider_todo_result(event, items.clone()).await,
+                    None => store.append_stream_event(event).await,
+                };
+                if saved.is_err() {
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();
                     return Err("Chat stream could not be persisted".into());
@@ -2758,6 +2772,12 @@ fn event_sink(
                     (&ws_session_events, ws_mirror)
                 {
                     ws_sink(owner, session, kind, payload);
+                }
+                if let (Some((ws_sink, owner, session)), Some(items)) = (&ws_session_events, todo_items) {
+                    ws_sink(owner, session, "ui.state-sync", json!({"key":"todo_list","value":items}));
+                }
+                if let Some(todo_data) = todo_data {
+                    data.push_str(&todo_data);
                 }
                 if !flags.delivery_failed.load(Ordering::Acquire) {
                     let delivered = tokio::select! {

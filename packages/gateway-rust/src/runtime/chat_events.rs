@@ -6,6 +6,7 @@
 //! transaction commits: subscribers never observe an event that is not durable,
 //! and never observe a different order than a replay from SQLite.
 use super::chat_turn::TurnEvent;
+use crate::providers::todo_result::extract_todo_result_items;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -40,6 +41,41 @@ pub(crate) fn provider_tool_frame(event: &Value) -> Option<Value> {
         fields.insert("call_id".into(), json!(call_id));
     }
     Some(Value::Object(fields))
+}
+
+/// Keep call metadata for one turn so providers that only return a status can update todos.
+#[derive(Default)]
+pub(crate) struct ProviderTodoCalls(HashMap<String, (Option<String>, Value)>);
+
+impl ProviderTodoCalls {
+    pub(crate) fn update(&mut self, event: &Value) -> Option<Value> {
+        let kind = event["type"].as_str()?;
+        let call_id = event["callId"].as_str().filter(|id| !id.is_empty());
+        let tool = event["tool"].as_str();
+        match kind {
+            "tool.start" => {
+                self.0.insert(
+                    call_id?.to_owned(),
+                    (tool.map(str::to_owned), event["args"].clone()),
+                );
+                None
+            }
+            "tool.result" => {
+                let call = call_id.and_then(|id| self.0.remove(id));
+                if event["ok"] != true {
+                    return None;
+                }
+                let (name, args) = call.as_ref().map_or((tool, &Value::Null), |(name, args)| {
+                    (name.as_deref().or(tool), args)
+                });
+                // Provider-supplied values that cannot be normalized are still ordinary tool results.
+                extract_todo_result_items(name, &event["data"], args)
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Upper bound on concurrently fanned-out sessions; an idle entry is dropped as

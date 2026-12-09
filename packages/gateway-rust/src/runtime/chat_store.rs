@@ -7,7 +7,8 @@ use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::todo_result::extract_todo_result_items;
 use crate::routes::{auth::AuthState, repositories::RepositoryEventSink};
 use crate::services::{
-    thread_activity::append_committed_activity, thread_provider_events::tool_activity,
+    json_state::SessionStateService, thread_activity::append_committed_activity,
+    thread_provider_events::tool_activity,
 };
 use futures_util::future::BoxFuture;
 use rusqlite::{OptionalExtension, params};
@@ -156,6 +157,7 @@ impl ThreadActivity {
         session: &str,
         mut event: Value,
         event_type: &str,
+        provider_todos: Option<&Value>,
     ) -> Result<(Value, Option<Value>), crate::routes::auth::Error> {
         self.require_running(db, owner, session)?;
         if event["type"] == event_type && event["sessionId"].as_str() != Some(session) {
@@ -186,10 +188,17 @@ impl ThreadActivity {
         }
         let (kind, summary, payload) = tool_activity(&event).ok_or("Invalid thread tool event")?;
         let activity = append_committed_activity(db, &self.id, kind, &summary, &payload)?;
-        let todo = if kind == "tool.result"
-            && let Some(items) =
-                extract_todo_result_items(event["tool"].as_str(), &event["data"], &Value::Null)?
-        {
+        let result_items = if kind == "tool.result" && event["ok"] == true {
+            match provider_todos {
+                Some(items) => Some(items.clone()),
+                None => {
+                    extract_todo_result_items(event["tool"].as_str(), &event["data"], &Value::Null)?
+                }
+            }
+        } else {
+            None
+        };
+        let todo = if let Some(items) = result_items {
             let saved = append_committed_activity(
                 db,
                 &self.id,
@@ -377,15 +386,35 @@ impl SqliteTurnStore {
 
     /// Append an ordinary client frame while retaining one terminal frame slot.
     pub(crate) async fn append_stream_event(&self, event: Value) -> Result<(), String> {
-        self.append_stream_frame(event, false).await
+        self.append_stream_frame(event, false, None).await
+    }
+
+    /// Commit the provider result, todo frame, and session state together before fan-out.
+    pub(crate) async fn append_provider_todo_result(
+        &self,
+        event: Value,
+        items: Value,
+    ) -> Result<(), String> {
+        if event["type"] != "tool.result"
+            || event["ok"] != true
+            || event["sessionId"].as_str() != Some(self.session.as_str())
+        {
+            return Err("Invalid provider todo result".into());
+        }
+        self.append_stream_frame(event, false, Some(items)).await
     }
 
     /// Append a final done/error frame, which may use the reserved slot.
     pub(crate) async fn append_stream_terminal(&self, event: Value) -> Result<(), String> {
-        self.append_stream_frame(event, true).await
+        self.append_stream_frame(event, true, None).await
     }
 
-    async fn append_stream_frame(&self, event: Value, terminal: bool) -> Result<(), String> {
+    async fn append_stream_frame(
+        &self,
+        event: Value,
+        terminal: bool,
+        provider_todos: Option<Value>,
+    ) -> Result<(), String> {
         let kind = event.get("type").and_then(Value::as_str);
         if !event.is_object()
             || kind.is_none()
@@ -395,7 +424,11 @@ impl SqliteTurnStore {
         }
         let data =
             serde_json::to_string(&event).map_err(|_| "Stream event could not be encoded")?;
-        if data.len() > MAX_STREAM_EVENT_BYTES {
+        let todo_data = provider_todos
+            .as_ref()
+            .map(|items| json!({"type":"todo_list","items":items}).to_string());
+        let todo_bytes = todo_data.as_ref().map_or(0, String::len);
+        if data.len() > MAX_STREAM_EVENT_BYTES || todo_bytes > MAX_STREAM_EVENT_BYTES {
             return Err("Stream event exceeds persistence limit".into());
         }
         let owner = self.owner.clone();
@@ -460,7 +493,10 @@ impl SqliteTurnStore {
             )?;
             let reserve_count = if terminal { 0 } else { 1 };
             let reserve_bytes = if terminal { 0 } else { MAX_STREAM_EVENT_BYTES as i64 };
-            if count >= MAX_STREAM_EVENTS - reserve_count || bytes + data.len() as i64 > MAX_STREAM_BYTES - reserve_bytes {
+            let added_count = 1 + i64::from(todo_data.is_some());
+            if count + added_count > MAX_STREAM_EVENTS - reserve_count
+                || bytes + (data.len() + todo_bytes) as i64 > MAX_STREAM_BYTES - reserve_bytes
+            {
                 return Err("Stored stream exceeds persistence limits".into());
             }
             let next: i64 = tx.query_row("SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?", [&session], |row| row.get(0))?;
@@ -470,10 +506,14 @@ impl SqliteTurnStore {
                 // terminal's log ID is used as its lifecycle anchor; no request exists.
                 tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id) VALUES(?,?,?,'finished',?,?) ON CONFLICT(turn_id) DO UPDATE SET state='finished', terminal_log_id=excluded.terminal_log_id WHERE session_id=excluded.session_id AND owner_id=excluded.owner_id AND state='started'", params![turn_id, session, owner, next, next])?;
             }
+            if let (Some(items), Some(todo_data)) = (&provider_todos, &todo_data) {
+                tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session, next + 1, STREAM_EVENT_TYPE, todo_data, chrono::Utc::now().timestamp_millis()])?;
+                SessionStateService::new(&tx).set(&session, &serde_json::Map::from_iter([("todo_list".into(), items.clone())]))?;
+            }
             // A provider frame and its manager-thread activity become visible together.
             let activity = match thread_activity {
                 Some((thread, event_type)) => {
-                    let (activity, todo) = thread.append(&tx, &owner, &session, event, event_type)?;
+                    let (activity, todo) = thread.append(&tx, &owner, &session, event, event_type, provider_todos.as_ref())?;
                     thread.events.map(|publish| (publish, activity, todo))
                 }
                 None => None,
@@ -483,6 +523,9 @@ impl SqliteTurnStore {
                 record_project_activity(db, &owner, &session, sink);
             }
             let _ = events.publish_serialized(&session, next, client_data.unwrap_or(data));
+            if let Some(todo_data) = todo_data {
+                let _ = events.publish_serialized(&session, next + 1, todo_data);
+            }
             if let Some((publish, activity, todo)) = activity {
                 publish(&owner, "thread.activity", activity);
                 if let Some(todo) = todo {
@@ -873,9 +916,23 @@ mod tests {
         })
         .await
         .unwrap();
-        assert!(adapter.append_stream_event(result.clone()).await.is_err());
+        assert!(
+            adapter
+                .append_provider_todo_result(result.clone(), json!([]))
+                .await
+                .is_err()
+        );
         assert_eq!(counts().await.unwrap(), (2, 1));
         assert!(received.try_recv().is_err());
+        assert!(
+            auth.with_database(|db| {
+                Ok(SessionStateService::new(db)
+                    .get("session", None)?
+                    .is_empty())
+            })
+            .await
+            .unwrap()
+        );
 
         auth.with_database(|db| {
             db.execute_batch(

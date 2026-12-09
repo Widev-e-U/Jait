@@ -3194,6 +3194,14 @@ while IFS= read -r line; do
           printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Check"}}}}'
           printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ing. "}}}}' ;;
       esac
+      if [ "$2" = todo ]; then
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"todo-ok","kind":"other","title":"TodoWrite","status":"in_progress","rawInput":{"todos":[{"content":"Track provider work","status":"in_progress"}]}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"todo-ok","status":"completed"}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"todo-failed","kind":"other","title":"TodoWrite","status":"in_progress","rawInput":{"todos":[]}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"todo-failed","status":"failed","rawOutput":{"items":[]}}}}'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+        continue
+      fi
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-1","kind":"other","title":"Inspect fixture","status":"in_progress","rawInput":{"fixture":"sample"}}}}\n'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","content":[{"type":"content","content":{"type":"text","text":"Inspecting fixture"}}]}}}'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","status":"completed","rawOutput":{"found":true,"items":[{"id":1,"title":"Inspect fixture","status":"completed","extra":"ignored"}]}}}}\n'
@@ -3670,6 +3678,109 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
             "{requests:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn acp_todo_result_updates_chat_replay_session_state_and_owner_socket() {
+    let gateway =
+        Gateway::start_with(&[("JAIT_ACP_PROVIDERS", fake_acp_providers("todo").to_string())]);
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let mut owner_socket = WsClient::connect(base, &owner).await;
+    let mut stranger_socket = WsClient::connect(base, &stranger).await;
+    owner_socket.until("session.created", WAIT).await.unwrap();
+    stranger_socket
+        .until("session.created", WAIT)
+        .await
+        .unwrap();
+    owner_socket
+        .send(json!({"type":"subscribe","sessionId":session}))
+        .await;
+    owner_socket
+        .until_where(WAIT, |event| {
+            event["type"] == "session.created" && event["sessionId"] == session
+        })
+        .await
+        .expect("owner session subscription acknowledged");
+    stranger_socket
+        .send(json!({"type":"subscribe","sessionId":session}))
+        .await;
+
+    let stream_url = format!("{base}/api/sessions/{session}/events");
+    let live_stream = client
+        .get(&stream_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(live_stream.status(), 200);
+    let (status, events) = acp_turn(
+        &client,
+        base,
+        &owner,
+        &session,
+        "update provider todos",
+        "user-acptodo1",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let items = json!([{"id":0,"title":"Track provider work","status":"in-progress"}]);
+    let expected = json!({"type":"todo_list","items":items});
+    let todo_sequence = |events: &[Value]| -> Vec<Value> {
+        events
+            .iter()
+            .filter(|event| matches!(event["type"].as_str(), Some("tool_result" | "todo_list")))
+            .map(|event| {
+                let mut event = event.clone();
+                event.as_object_mut().unwrap().remove("replay");
+                event
+            })
+            .collect()
+    };
+    let sequence = todo_sequence(&events);
+    assert_eq!(sequence.len(), 3, "{events:?}");
+    assert_eq!(sequence[0]["call_id"], "todo-ok");
+    assert_eq!(sequence[0]["ok"], true);
+    assert_eq!(sequence[1], expected);
+    assert_eq!(sequence[2]["call_id"], "todo-failed");
+    assert_eq!(sequence[2]["ok"], false);
+    assert_eq!(
+        todo_sequence(&read_chat_sse_turn(live_stream).await),
+        sequence
+    );
+    let replay = client
+        .get(&stream_url)
+        .header("Last-Event-ID", "0")
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), 200);
+    assert_eq!(todo_sequence(&read_chat_sse_turn(replay).await), sequence);
+    assert_eq!(
+        session_state(&client, base, &owner, &session).await["todo_list"],
+        items
+    );
+
+    let is_todo =
+        |event: &Value| event["type"] == "ui.state-sync" && event["payload"]["key"] == "todo_list";
+    let update = owner_socket
+        .until_where(WAIT, is_todo)
+        .await
+        .expect("owner receives todo state");
+    assert_eq!(update["sessionId"], session);
+    assert_eq!(update["payload"]["value"], items);
+    assert!(
+        stranger_socket
+            .until_where(Duration::from_millis(250), is_todo)
+            .await
+            .is_none()
+    );
 }
 
 #[tokio::test]
