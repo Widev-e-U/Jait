@@ -245,6 +245,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let presence_calls = Arc::new(AtomicUsize::new(0));
     let sync_phase = Arc::new(AtomicUsize::new(0));
     let sync_phase_fixture = sync_phase.clone();
+    let engineering_joined = Arc::new(AtomicBool::new(true));
+    let sync_engineering_joined = engineering_joined.clone();
+    let leave_engineering = engineering_joined.clone();
+    let membership_requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let join_requests = membership_requests.clone();
+    let room_membership_requests = membership_requests.clone();
     let unread_projection_phase = Arc::new(AtomicUsize::new(0));
     let unread_projection_fixture = unread_projection_phase.clone();
     let unread_clock = chrono::Utc::now().timestamp_millis();
@@ -312,6 +318,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let c = sync_c.clone();
                 let encryption_file = sync_encryption_file.clone();
                 let phase = sync_phase_fixture.load(Ordering::SeqCst);
+                let joined = sync_engineering_joined.load(Ordering::SeqCst);
                 let unread_phase = unread_projection_fixture.load(Ordering::SeqCst);
                 let show_created_room = created_room_fixture.load(Ordering::SeqCst);
                 let mark_remotely = remote_mark_fixture.load(Ordering::SeqCst);
@@ -536,7 +543,53 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             "events": [{"type": "net.jait.hidden", "content": {"hidden": true}}]
                         });
                     }
+                    if !joined {
+                        response["rooms"]["join"].as_object_mut().unwrap().remove("!room1:local");
+                        response["rooms"]["leave"] = json!({"!room1:local": {}});
+                    }
                     axum::Json(response)
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/join/{room}",
+            post(move |AxumPath(room): AxumPath<String>, headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let requests = join_requests.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    assert_eq!(body, json!({}));
+                    requests.lock().unwrap().push(("join".to_owned(), room.clone()));
+                    match room.as_str() {
+                        "!room1:local" => (axum::http::StatusCode::OK, axum::Json(json!({"room_id":room}))),
+                        "!reject:local" => (axum::http::StatusCode::FORBIDDEN, axum::Json(json!({"errcode":"M_FORBIDDEN"}))),
+                        _ => panic!("unexpected join for {room}"),
+                    }
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/rooms/{room}/{action}",
+            post(move |AxumPath((room, action)): AxumPath<(String, String)>, headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let requests = room_membership_requests.clone();
+                let joined = leave_engineering.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    assert_eq!(body, json!({}));
+                    assert_eq!(room, "!room1:local");
+                    let mut requests = requests.lock().unwrap();
+                    let prior = requests.iter().filter(|(kind, _)| kind == &action).count();
+                    let status = match action.as_str() {
+                        "leave" if prior == 1 => axum::http::StatusCode::FORBIDDEN,
+                        "leave" => {
+                            joined.store(false, Ordering::SeqCst);
+                            axum::http::StatusCode::OK
+                        }
+                        "forget" if prior == 0 => axum::http::StatusCode::FORBIDDEN,
+                        "forget" => axum::http::StatusCode::OK,
+                        _ => panic!("unexpected Matrix membership action {action}"),
+                    };
+                    requests.push((action, room));
+                    (status, axum::Json(json!({})))
                 }
             }),
         )
@@ -1148,12 +1201,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(inaccessible.status(), 404);
     assert_eq!(inaccessible.headers()["cache-control"], "no-store");
 
-    for (action, expected) in [
-        ("hide", 404),
-        ("unhide", 200),
-        ("leave", 404),
-        ("join", 200),
-    ] {
+    for (action, expected) in [("hide", 404), ("unhide", 200)] {
         client
             .post(format!("{}/api/messenger/command", gateway.base))
             .bearer_auth(&owner)
@@ -1168,6 +1216,84 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         assert_eq!(preview.status(), expected, "after {action}");
         assert_eq!(preview.headers()["cache-control"], "no-store");
     }
+
+    let membership = |token: &str, action: &str, room_id: &str| {
+        client
+            .post(format!("{}/api/messenger/command", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"action":action,"roomId":room_id}))
+            .send()
+    };
+    let engineering_membership = || async {
+        let response: Value = client
+            .get(&messenger_url)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        response["snapshot"]["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|room| room["id"] == "!room1:local")
+            .map(|room| room["membership"].clone())
+    };
+    assert_eq!(
+        membership(&other, "leave", "!room1:local")
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert!(membership_requests.lock().unwrap().is_empty());
+    delay_sync.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), sync_delayed.notified())
+        .await
+        .expect("a joined sync response must be in flight before leave");
+    assert_eq!(
+        membership(&owner, "leave", "!room1:local")
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_messenger_event(&mut owner_socket, event).await;
+    let before_release = sync_calls.load(Ordering::SeqCst);
+    release_sync.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while sync_calls.load(Ordering::SeqCst) == before_release {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("the next sync must run after the stale response arrives");
+    assert_eq!(engineering_membership().await, None);
+    assert_eq!(notification_image(&owner).await.unwrap().status(), 404);
+    assert_eq!(
+        membership(&owner, "join", "!reject:local")
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        membership(&owner, "join", "!room1:local")
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(engineering_membership().await, None);
+    assert_eq!(notification_image(&owner).await.unwrap().status(), 404);
+    engineering_joined.store(true, Ordering::SeqCst);
+    assert_messenger_event(&mut owner_socket, event).await;
+    assert_eq!(engineering_membership().await, Some(json!("join")));
+    assert_eq!(notification_image(&owner).await.unwrap().status(), 200);
 
     // POST /api/messenger/command (assistantAccess + send + edit + react + read + open)
     let access_cmd: Value = client
@@ -1789,6 +1915,55 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         200
     );
     assert_eq!(projection_read_posts.load(Ordering::SeqCst), 1);
+
+    assert_eq!(
+        membership(&owner, "remove", "!unknown:local")
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        membership(&owner, "remove", "!room1:local")
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(engineering_membership().await, Some(json!("join")));
+    assert_eq!(
+        membership(&owner, "remove", "!room1:local")
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(engineering_membership().await, Some(json!("leave")));
+    assert_eq!(notification_image(&owner).await.unwrap().status(), 404);
+    assert_eq!(
+        membership(&owner, "remove", "!room1:local")
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(engineering_membership().await, None);
+    let requests = membership_requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|(action, room)| (action.as_str(), room.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("leave", "!room1:local"),
+            ("join", "!reject:local"),
+            ("join", "!room1:local"),
+            ("leave", "!room1:local"),
+            ("leave", "!room1:local"),
+            ("forget", "!room1:local"),
+            ("forget", "!room1:local"),
+        ]
+    );
 
     hs_task.abort();
 }

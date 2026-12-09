@@ -283,6 +283,8 @@ struct PersistedSession {
     generation: uuid::Uuid,
     #[serde(skip)]
     command_lock: Arc<AsyncMutex<()>>,
+    #[serde(skip)]
+    membership_revision: u64,
     owner_id: String,
     homeserver: String,
     user_id: String,
@@ -554,6 +556,7 @@ impl NativeMessengerService {
                     (
                         s.owner_id.clone(),
                         s.generation,
+                        s.membership_revision,
                         s.homeserver.clone(),
                         s.access_token.clone(),
                         s.user_id.clone(),
@@ -567,16 +570,17 @@ impl NativeMessengerService {
                 })
                 .collect()
         };
-        for (owner_id, generation, homeserver, access_token, user_id, since) in snapshot {
+        for (owner_id, generation, membership_revision, homeserver, access_token, user_id, since) in
+            snapshot
+        {
             if let Ok(update) = self
                 .fetch_sync(&homeserver, &access_token, &user_id, since.as_deref())
                 .await
             {
                 let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(session) = guard
-                    .get_mut(&owner_id)
-                    .filter(|s| s.generation == generation)
-                {
+                if let Some(session) = guard.get_mut(&owner_id).filter(|s| {
+                    s.generation == generation && s.membership_revision == membership_revision
+                }) {
                     if let Some(next_batch) = update.next_batch {
                         session.next_batch = Some(next_batch);
                     }
@@ -873,6 +877,89 @@ impl NativeMessengerService {
             .filter(|session| session.generation == generation)
             .ok_or(())?;
         Ok(room_id.to_owned())
+    }
+
+    async fn change_room_membership(
+        &self,
+        owner: &str,
+        room_id: &str,
+        action: &str,
+    ) -> Result<(), ()> {
+        let (generation, _command) = self.lock_command(owner).await?;
+        let (base, token, needs_leave) = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions
+                .get(owner)
+                .filter(|session| session.generation == generation)
+                .ok_or(())?;
+            let needs_leave = if action == "remove" {
+                session
+                    .rooms
+                    .iter()
+                    .find(|room| room.id == room_id)
+                    .ok_or(())?
+                    .joined
+            } else {
+                action == "leave"
+            };
+            (
+                format!("{}/_matrix/client/v3", session.homeserver),
+                session.access_token.clone(),
+                needs_leave,
+            )
+        };
+        let encoded_room = encode_uri_component(room_id);
+        let room_endpoint = format!("{base}/rooms/{encoded_room}");
+        if needs_leave {
+            self.post_membership_action(format!("{room_endpoint}/leave"), &token)
+                .await?;
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions
+                .get_mut(owner)
+                .filter(|session| session.generation == generation)
+                .ok_or(())?;
+            // A response fetched before Matrix accepted leave cannot restore membership.
+            session.membership_revision += 1;
+            if action == "leave" {
+                session.rooms.retain(|room| room.id != room_id);
+                self.session_updated(session);
+                return Ok(());
+            }
+            if let Some(room) = session.rooms.iter_mut().find(|room| room.id == room_id) {
+                room.joined = false;
+            }
+            self.session_updated(session);
+        }
+        let endpoint = if action == "join" {
+            format!("{base}/join/{encoded_room}")
+        } else {
+            format!("{room_endpoint}/forget")
+        };
+        self.post_membership_action(endpoint, &token).await?;
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let session = sessions
+            .get_mut(owner)
+            .filter(|session| session.generation == generation)
+            .ok_or(())?;
+        session.membership_revision += 1;
+        if action == "remove" {
+            session.rooms.retain(|room| room.id != room_id);
+            self.session_updated(session);
+        }
+        // Joining becomes visible through the next Matrix sync.
+        Ok(())
+    }
+
+    async fn post_membership_action(&self, url: String, token: &str) -> Result<(), ()> {
+        let response = self
+            .http
+            .post(url)
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        response.status().is_success().then_some(()).ok_or(())
     }
 
     async fn set_room_hidden(&self, owner: &str, room_id: &str, hidden: bool) -> Result<(), ()> {
@@ -1965,6 +2052,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
     let session = PersistedSession {
         generation: uuid::Uuid::new_v4(),
         command_lock: Default::default(),
+        membership_revision: 0,
         owner_id: user.id.clone(),
         homeserver,
         user_id: matrix_user_id,
@@ -3269,7 +3357,27 @@ async fn run_command(
                 ),
             }
         }
-        "join" | "leave" | "remove" | "attachment" => {
+        "join" | "leave" | "remove" => {
+            let Some(room_id) = obj
+                .get("roomId")
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_room_id(s))
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            match state
+                .service
+                .change_room_membership(&user.id, room_id, action)
+                .await
+            {
+                Ok(()) => no_store_json(200, json!({"ok": true})),
+                Err(()) => no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                ),
+            }
+        }
+        "attachment" => {
             let Some(room_id) = obj
                 .get("roomId")
                 .and_then(Value::as_str)
@@ -3288,15 +3396,7 @@ async fn run_command(
                     json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
                 );
             };
-            if let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id) {
-                match action {
-                    "join" => room.joined = true,
-                    "leave" => room.joined = false,
-                    "remove" => {
-                        session.rooms.retain(|r| r.id != room_id);
-                    }
-                    _ => {}
-                }
+            if session.rooms.iter().any(|room| room.id == room_id) {
                 state.service.session_updated(session);
                 return no_store_json(200, json!({ "ok": true }));
             }

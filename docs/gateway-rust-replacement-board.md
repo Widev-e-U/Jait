@@ -1400,6 +1400,22 @@ scoped commit.
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger Matrix membership commands
+
+Join, leave, and remove now send the corresponding Matrix requests using the
+connected owner's session. Join becomes visible when sync reports membership.
+Successful leave invalidates an in-flight sync response that predates the
+homeserver acknowledgement. If remove leaves the room but forget fails, the
+retained room is left and a retry issues only forget.
+
+The composed Messenger regression covers the Matrix request order, rejection,
+delayed sync, room and notification visibility, and owner isolation. The
+regression, formatting, and strict all-target Clippy passed on the same
+hashed Rust inputs (`01a25c4e-58fa-7e61-af81-22286909805b`).
+[TypeScript commands](../packages/gateway/src/services/messenger-service.ts#L1385) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,
