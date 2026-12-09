@@ -130,13 +130,25 @@ pub(super) struct TaskClaims {
 #[serde(rename_all = "camelCase")]
 pub(super) struct VerificationGate {
     pub label: String,
-    pub command: String,
-    #[serde(default = "default_gate_timeout")]
-    pub timeout_seconds: u64,
+    #[serde(flatten)]
+    pub check: VerificationCheck,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(default = "required_gate")]
     pub required: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub(super) enum VerificationCheck {
+    Command {
+        command: String,
+        #[serde(default = "default_gate_timeout")]
+        timeout_seconds: u64,
+    },
+    Artifact {
+        artifact_path: String,
+    },
 }
 
 fn required_gate() -> bool {
@@ -332,7 +344,7 @@ fn parse_verification(
             )));
         };
         if let Some(check) = obj.get("check") {
-            let gate = parse_nested_command_gate(obj, check).map_err(invalid)?;
+            let gate = parse_nested_gate(obj, check).map_err(invalid)?;
             if let Some(id) = &gate.id
                 && !ids.insert(id.clone())
             {
@@ -371,8 +383,10 @@ fn parse_verification(
         };
         gates.push(VerificationGate {
             label,
-            command: command.to_owned(),
-            timeout_seconds,
+            check: VerificationCheck::Command {
+                command: command.to_owned(),
+                timeout_seconds,
+            },
             id: None,
             required: true,
         });
@@ -380,7 +394,7 @@ fn parse_verification(
     Ok(gates)
 }
 
-fn parse_nested_command_gate(
+fn parse_nested_gate(
     gate: &serde_json::Map<String, Value>,
     check: &Value,
 ) -> Result<VerificationGate, String> {
@@ -405,9 +419,53 @@ fn parse_nested_command_gate(
     let check = check
         .as_object()
         .ok_or_else(|| format!("gate {id:?}: check must be an object"))?;
-    if check.get("kind").and_then(Value::as_str) != Some("command") {
-        return Err(format!("gate {id:?}: only command checks are supported"));
+    let check = match check.get("kind").and_then(Value::as_str) {
+        Some("command") => parse_command_check(check, id)?,
+        Some("artifact") => VerificationCheck::Artifact {
+            artifact_path: check
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(normalize_gate_path)
+                .ok_or_else(|| {
+                    format!("gate {id:?}: artifact path must be a project-relative file")
+                })?,
+        },
+        _ => {
+            return Err(format!(
+                "gate {id:?}: only command and artifact checks are supported"
+            ));
+        }
+    };
+    Ok(VerificationGate {
+        label: label.to_owned(),
+        check,
+        id: Some(id.to_owned()),
+        required,
+    })
+}
+
+pub(super) fn normalize_gate_path(raw: &str) -> Option<String> {
+    let path = crate::text::js_trim(raw);
+    if path.encode_utf16().count() > 240
+        || path.starts_with('/')
+        || path.contains(['\\', ':'])
+        || path.bytes().any(|byte| byte < 32)
+        || path.split('/').any(|segment| segment == "..")
+    {
+        return None;
     }
+    let normalized = path
+        .split('/')
+        .filter(|segment| !matches!(*segment, "" | "."))
+        .collect::<Vec<_>>()
+        .join("/");
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+fn parse_command_check(
+    check: &serde_json::Map<String, Value>,
+    id: &str,
+) -> Result<VerificationCheck, String> {
     let command = check
         .get("command")
         .and_then(Value::as_str)
@@ -426,12 +484,9 @@ fn parse_nested_command_gate(
                 format!("gate {id:?} timeoutSeconds must be an integer from 1 to 3600")
             })?,
     };
-    Ok(VerificationGate {
-        label: label.to_owned(),
+    Ok(VerificationCheck::Command {
         command: command.to_owned(),
         timeout_seconds,
-        id: Some(id.to_owned()),
-        required,
     })
 }
 

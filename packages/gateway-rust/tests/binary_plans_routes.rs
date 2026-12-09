@@ -1916,12 +1916,29 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(history["attempts"][0]["id"], first["attemptId"]);
 
     let verification_command = "printf verified > gate-proof.txt";
+    #[cfg(unix)]
+    {
+        let external_file = gateway.directory.join("outside-artifact.txt");
+        std::fs::write(&external_file, "outside repository").unwrap();
+        std::os::unix::fs::symlink(external_file, repository_root.join("unsafe-artifact")).unwrap();
+    }
+    let invalid_artifact = create_plan(json!({
+        "id":"invalid-artifact", "title":"Invalid artifact", "status":"approved", "resources":{},
+        "verification":[{"id":"escape", "label":"Escape", "check":{"kind":"artifact", "path":"../outside-artifact.txt"}}],
+    }))
+    .await;
+    let (status, invalid) = call(M::POST, invalid_artifact, &owner, Some(json!({}))).await;
+    assert_eq!(status, 400, "{invalid}");
+    assert_eq!(invalid["issues"][0]["code"], "invalid_verification");
     let finish = create_plan(json!({
         "id":"finish", "title":"Finish", "status":"approved", "description":"Summarize text", "resources":{},
         "verification":[
             {"kind":"command", "label":"repo check", "command":verification_command},
             {"id":"optional-check", "label":"Optional check", "required":false,
                 "check":{"kind":"command", "command":"printf optional > optional-proof.txt", "timeoutSeconds":5.0}},
+            {"id":"artifact", "label":"Proof file", "check":{"kind":"artifact", "path":"./gate-proof.txt"}},
+            {"id":"unsafe-artifact", "label":"Unsafe file", "required":false,
+                "check":{"kind":"artifact", "path":"unsafe-artifact"}},
         ],
     }))
     .await;
@@ -2018,7 +2035,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     .await;
     assert_eq!(history["attempts"][0]["state"], "passed");
     let outcomes = history["attempts"][0]["verification"].as_array().unwrap();
-    assert_eq!(outcomes.len(), 2);
+    assert_eq!(outcomes.len(), 4);
     assert_eq!(
         outcomes[0],
         json!({
@@ -2034,6 +2051,25 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         outcomes[1]["detail"]
             .as_str()
             .is_some_and(|detail| !detail.is_empty())
+    );
+    assert_eq!(
+        outcomes[2],
+        json!({
+            "gateId":"artifact", "label":"Proof file", "required":true, "passed":true,
+            "detail":"artifact file exists in the repository",
+        })
+    );
+    let unsafe_detail = if cfg!(unix) {
+        "file resolves outside the repository"
+    } else {
+        "artifact could not be verified"
+    };
+    assert_eq!(
+        outcomes[3],
+        json!({
+            "gateId":"unsafe-artifact", "label":"Unsafe file", "required":false, "passed":false,
+            "detail":unsafe_detail,
+        })
     );
     assert!(!repository_root.join("optional-proof.txt").exists());
     assert_eq!(std::fs::read_to_string(proof).unwrap(), "verified");

@@ -2,7 +2,7 @@
 use super::{
     jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
     jait_models::JaitBackend,
-    plan_runs::{PlanRunStore, TextAttempt, TextOutcome},
+    plan_runs::{PlanRunStore, TextAttempt, TextOutcome, VerificationCheck, normalize_gate_path},
     users::UserService,
 };
 use crate::{
@@ -280,10 +280,25 @@ impl PlanWorker {
             if cancelled.is_cancelled() {
                 return TextOutcome::Interrupted(WORKER_STOPPED);
             }
-            let result = self
-                .run_verification_command(attempt.clone(), gate, cancelled)
-                .await
-                .unwrap_or_else(|message| ToolResult::message(false, message));
+            let result = match &gate.check {
+                VerificationCheck::Command {
+                    command,
+                    timeout_seconds,
+                } => {
+                    self.run_verification_command(
+                        attempt.clone(),
+                        command,
+                        *timeout_seconds,
+                        cancelled,
+                    )
+                    .await
+                }
+                VerificationCheck::Artifact { artifact_path } => {
+                    self.run_verification_artifact(attempt.clone(), artifact_path)
+                        .await
+                }
+            }
+            .unwrap_or_else(|message| ToolResult::message(false, message));
             if cancelled.is_cancelled() {
                 return TextOutcome::Interrupted(WORKER_STOPPED);
             }
@@ -318,10 +333,10 @@ impl PlanWorker {
                 if gate.required && !passed {
                     failed_required.push(gate.label.as_str());
                 }
-            } else {
+            } else if let VerificationCheck::Command { command, .. } = &gate.check {
                 results.push(json!({
                     "label": gate.label,
-                    "command": gate.command,
+                    "command": command,
                     "passed": passed,
                     "exitCode": data["exitCode"].as_i64().unwrap_or(-1),
                     "output": detail,
@@ -350,10 +365,45 @@ impl PlanWorker {
         }
     }
 
+    async fn run_verification_artifact(
+        &self,
+        attempt: Arc<TextAttempt>,
+        raw_path: &str,
+    ) -> Result<ToolResult, String> {
+        let path = normalize_gate_path(raw_path)
+            .ok_or_else(|| "gate path must be a repository-relative file".to_owned())?;
+        let root = self
+            .database
+            .run(move |db| Ok(PlanRunStore(db).text_attempt_verification_root(&attempt)?))
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "an owned gateway-local repository is required".to_owned())?;
+        let missing = |_| "artifact could not be verified".to_owned();
+        let root = tokio::fs::canonicalize(root).await.map_err(missing)?;
+        let file = tokio::fs::canonicalize(root.join(&path))
+            .await
+            .map_err(missing)?;
+        if file == root || !file.starts_with(&root) {
+            return Err("file resolves outside the repository".into());
+        }
+        if !tokio::fs::symlink_metadata(file)
+            .await
+            .map_err(missing)?
+            .is_file()
+        {
+            return Err(format!("{path} must be a regular file"));
+        }
+        Ok(ToolResult::message(
+            true,
+            "artifact file exists in the repository",
+        ))
+    }
+
     async fn run_verification_command(
         &self,
         attempt: Arc<TextAttempt>,
-        gate: &super::plan_runs::VerificationGate,
+        command: &str,
+        timeout_seconds: u64,
         cancelled: &ProcessCancellation,
     ) -> Result<ToolResult, String> {
         let admitted = attempt.clone();
@@ -419,12 +469,14 @@ impl PlanWorker {
             cancellation: cancelled.clone(),
             on_output: None,
         };
-        executor.execute(
-            "terminal.run",
-            &json!({"command": gate.command, "timeoutMs": gate.timeout_seconds.clamp(1, 86_400) * 1000}),
-            &context,
-            ExecuteOptions::default(),
-        ).await
+        executor
+            .execute(
+                "terminal.run",
+                &json!({"command": command, "timeoutMs": timeout_seconds.clamp(1, 86_400) * 1000}),
+                &context,
+                ExecuteOptions::default(),
+            )
+            .await
     }
 }
 
