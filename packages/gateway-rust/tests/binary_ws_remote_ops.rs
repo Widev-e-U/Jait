@@ -719,10 +719,7 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
 
     let remote_threads = [
         ("legacy-remote-thread", None),
-        (
-            "remote-thread-with-provider-session",
-            Some("remote-provider-session"),
-        ),
+        ("remote-thread-for-send", Some("send-provider-session")),
     ];
     for (thread_id, provider_session) in remote_threads {
         {
@@ -751,14 +748,49 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             .post(&send_url)
             .bearer_auth(&owner_token)
             .json(&json!({"message": "hello remote provider", "attachments": [image]}));
-        let pending = tokio::spawn(async move { request.send().await.unwrap() });
+        let mut pending = tokio::spawn(async move { request.send().await.unwrap() });
         let remote_session = provider_session.unwrap_or(&session_id);
-        let operation = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        let operation = tokio::select! {
+            operation = ws_wait_type(&mut paired_ws, "provider.op-request") => operation,
+            response = &mut pending => {
+                let response = response.unwrap();
+                let status = response.status();
+                panic!("{thread_id} returned {status} before dispatch: {}", response.text().await.unwrap());
+            }
+        };
         let payload = &operation["payload"];
         assert_eq!(payload["op"], "send-turn");
         assert_eq!(payload["sessionId"], remote_session);
         assert_eq!(payload["providerThreadId"], remote_session);
         assert_eq!(payload["attachments"], json!([image]));
+        if provider_session.is_some() {
+            let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+            assert_eq!(activity["payload"]["threadId"], thread_id);
+            assert_eq!(activity["payload"]["activity"]["payload"]["role"], "user");
+            assert_eq!(
+                activity["payload"]["activity"]["payload"]["fullContent"],
+                "hello remote provider"
+            );
+            let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+            assert_eq!(status["payload"]["threadId"], thread_id);
+            assert_eq!(status["payload"]["status"], "running");
+            let duplicate = http
+                .post(&send_url)
+                .bearer_auth(&owner_token)
+                .json(&json!({"message":"Do not start a second turn"}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(duplicate.status().as_u16(), 409);
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            let persisted: (String, i64) = conn.query_row(
+                "SELECT status, (SELECT count(*) FROM agent_thread_activities WHERE thread_id = ?1)
+                   FROM agent_threads WHERE id = ?1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).unwrap();
+            assert_eq!(persisted, ("running".to_owned(), 1));
+        }
         ws_send(
             &mut paired_ws,
             json!({
@@ -791,6 +823,78 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert_eq!(body["remote"], true);
         assert_eq!(body["sessionId"], remote_session);
         assert_eq!(body["result"]["turnId"], "remote-turn-1");
+        if provider_session.is_some() {
+            for (provider_error, replaced) in [
+                ("Execution blocked: review required", false),
+                ("Provider failed", true),
+                ("Provider failed", false),
+            ] {
+                {
+                    let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+                    conn.execute(
+                        "UPDATE agent_threads SET status = 'completed', provider_session_id = ?2 WHERE id = ?1",
+                        rusqlite::params![thread_id, remote_session],
+                    )
+                    .unwrap();
+                }
+                let request = http
+                    .post(&send_url)
+                    .bearer_auth(&owner_token)
+                    .json(&json!({"message": "Record this even if the provider refuses"}));
+                let mut pending = tokio::spawn(async move { request.send().await.unwrap() });
+                let request = tokio::select! {
+                    request = ws_wait_type(&mut paired_ws, "provider.op-request") => request,
+                    response = &mut pending => {
+                        let response = response.unwrap();
+                        let status = response.status();
+                        panic!("Follow-up for {thread_id} returned {status} before dispatch: {}", response.text().await.unwrap());
+                    }
+                };
+                assert_eq!(request["payload"]["sessionId"], remote_session);
+                let _ = ws_wait_type(&mut owner_ws, "thread.activity").await;
+                let _ = ws_wait_type(&mut owner_ws, "thread.status").await;
+                if replaced {
+                    let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+                    conn.execute(
+                        "UPDATE agent_threads SET provider_session_id = 'replacement' WHERE id = ?1",
+                        [thread_id],
+                    ).unwrap();
+                }
+                ws_send(
+                    &mut paired_ws,
+                    json!({"type":"provider.op-response","payload":{
+                        "requestId": request["payload"]["requestId"], "error":provider_error,
+                    }}),
+                )
+                .await;
+                let response = pending.await.unwrap();
+                assert_eq!(response.status().as_u16(), 502);
+                assert_eq!(
+                    response.json::<Value>().await.unwrap()["error"],
+                    provider_error
+                );
+                if replaced {
+                    let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+                    let active: (String, String) = conn
+                        .query_row(
+                            "SELECT status, provider_session_id FROM agent_threads WHERE id = ?1",
+                            [thread_id],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .unwrap();
+                    assert_eq!(active, ("running".to_owned(), "replacement".to_owned()));
+                    continue;
+                }
+                let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+                let (expected, session) = if provider_error.starts_with("Execution blocked:") {
+                    ("blocked", json!(remote_session))
+                } else {
+                    ("error", Value::Null)
+                };
+                assert_eq!(status["payload"]["status"], expected);
+                assert_eq!(status["payload"]["thread"]["providerSessionId"], session);
+            }
+        }
     }
 
     // A provider event can only write to its current owner and execution node's binding.
@@ -992,6 +1096,18 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     }
 
     let thread_id = "remote-thread-with-provider-session";
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let now = "2026-12-06T10:00:00Z";
+        conn.execute(
+            "INSERT INTO agent_threads (id, user_id, title, provider_id, session_id, provider_session_id,
+                status, execution_node_id, created_at, updated_at)
+             VALUES (?1, ?2, 'Remote Stop', 'claude', ?3, 'remote-provider-session',
+                'idle', 'remote-node-1', ?4, ?4)",
+            rusqlite::params![thread_id, &owner_id, &session_id, now],
+        )
+        .unwrap();
+    }
     let stop_url = format!("{}/api/threads/{thread_id}/stop", gw.base);
     let foreign_stop = http
         .post(&stop_url)

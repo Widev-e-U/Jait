@@ -3,8 +3,9 @@
 //! `tool.op-output`, `tool.background-complete`, `provider.event`).
 use super::{DeliveryScope, FilesystemRequestError, PairedNodeSocket, WsHub, envelope};
 use crate::services::node_permissions::NodeCapability;
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -53,12 +54,15 @@ impl RemoteOpKind {
     }
 }
 
+type ProviderDispatchCheck = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+
 pub(super) struct PendingRemoteOp {
     pub(super) socket: PairedNodeSocket,
     pub(super) capability: NodeCapability,
     pub(super) reply: oneshot::Sender<Result<Value, FilesystemRequestError>>,
     pub(super) kind: RemoteOpKind,
     pub(super) session_id: String,
+    dispatch_check: Option<ProviderDispatchCheck>,
 }
 
 struct RemoteOpGuard<'a> {
@@ -193,6 +197,7 @@ impl WsHub {
             session_id,
             payload,
             timeout,
+            None,
         )
         .await
     }
@@ -224,6 +229,28 @@ impl WsHub {
         .await
     }
 
+    pub(crate) async fn request_bound_provider_turn(
+        &self,
+        user: &str,
+        node: &str,
+        session_id: &str,
+        mut params: Value,
+        dispatch_check: ProviderDispatchCheck,
+    ) -> Result<Value, FilesystemRequestError> {
+        params["op"] = json!("send-turn");
+        self.request_paired_remote_op_with_timeout(
+            user,
+            node,
+            RemoteOpKind::Provider,
+            NodeCapability::Agent,
+            session_id,
+            params,
+            crate::providers::remote_cli::SEND_TURN_TIMEOUT,
+            Some(dispatch_check),
+        )
+        .await
+    }
+
     async fn request_paired_remote_op(
         &self,
         user: &str,
@@ -249,7 +276,7 @@ impl WsHub {
             _ => REMOTE_OP_TIMEOUT,
         };
         self.request_paired_remote_op_with_timeout(
-            user, node, kind, capability, session_id, payload, timeout,
+            user, node, kind, capability, session_id, payload, timeout, None,
         )
         .await
     }
@@ -264,6 +291,7 @@ impl WsHub {
         session_id: &str,
         mut payload: Value,
         timeout: Duration,
+        dispatch_check: Option<ProviderDispatchCheck>,
     ) -> Result<Value, FilesystemRequestError> {
         let request_id = Uuid::new_v4();
         payload["requestId"] = json!(request_id.to_string());
@@ -317,6 +345,7 @@ impl WsHub {
                         reply,
                         kind,
                         session_id: session_id.to_owned(),
+                        dispatch_check,
                     },
                 );
                 RemoteOpGuard {
@@ -330,6 +359,25 @@ impl WsHub {
         })
         .await
         .map_err(|_| kind.timeout())?
+    }
+
+    pub(super) async fn may_deliver_remote_op(&self, client_id: &str, request_id: Uuid) -> bool {
+        let check = {
+            let inner = self.inner.lock().expect("hub state");
+            let Some(pending) = inner.remote_ops.get(&request_id) else {
+                return false;
+            };
+            pending.dispatch_check.clone()
+        };
+        if let Some(check) = check
+            && !check().await
+        {
+            self.finish_remote_op(request_id, Err(FilesystemRequestError::Unavailable));
+            return false;
+        }
+        self.check_remote_op_socket(client_id, request_id)
+            .await
+            .is_some()
     }
 
     pub(super) async fn check_remote_op_socket(

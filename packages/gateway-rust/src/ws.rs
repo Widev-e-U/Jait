@@ -2698,10 +2698,7 @@ impl WsHub {
                     .is_some();
             }
             DeliveryScope::RemoteOp { request_id, .. } => {
-                return self
-                    .check_remote_op_socket(client_id, *request_id)
-                    .await
-                    .is_some();
+                return self.may_deliver_remote_op(client_id, *request_id).await;
             }
             _ => {}
         }

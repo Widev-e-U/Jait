@@ -2131,6 +2131,218 @@ fn thread_repository_device(
         .filter(|device| !device.is_empty() && device != "gateway"))
 }
 
+struct RemoteThreadBinding {
+    owner: String,
+    thread_id: String,
+    chat_session: Option<String>,
+    node: String,
+    provider_session: String,
+}
+
+impl RemoteThreadBinding {
+    fn current_status(&self, db: &rusqlite::Connection) -> rusqlite::Result<Option<String>> {
+        use rusqlite::OptionalExtension;
+        db.query_row(
+            "SELECT status FROM agent_threads AS thread
+             WHERE id = ?1 AND user_id = ?2 AND session_id IS ?3
+               AND execution_node_id = ?4 AND provider_session_id = ?5
+               AND NOT EXISTS (SELECT 1 FROM agent_threads AS other
+                 WHERE other.user_id = thread.user_id AND other.id <> thread.id
+                   AND other.execution_node_id = thread.execution_node_id
+                   AND other.provider_session_id = thread.provider_session_id)",
+            rusqlite::params![
+                self.thread_id,
+                self.owner,
+                self.chat_session,
+                self.node,
+                self.provider_session
+            ],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map(Option::flatten)
+    }
+
+    fn turn_is_current(
+        &self,
+        db: &rusqlite::Connection,
+        started_at: &str,
+        activity_id: &str,
+    ) -> rusqlite::Result<bool> {
+        if self.current_status(db)?.as_deref() != Some("running") {
+            return Ok(false);
+        }
+        db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM agent_threads AS thread
+                 JOIN agent_thread_activities AS admitted ON admitted.thread_id = thread.id
+               WHERE thread.id = ?1 AND thread.updated_at = ?2 AND admitted.id = ?3
+                 AND NOT EXISTS (SELECT 1 FROM agent_thread_activities AS newer
+                   WHERE newer.thread_id = thread.id AND newer.kind = 'message'
+                     AND newer.rowid > admitted.rowid
+                     AND json_extract(CASE WHEN json_valid(newer.payload) THEN newer.payload END, '$.role') = 'user'))",
+            rusqlite::params![self.thread_id, started_at, activity_id],
+            |row| row.get(0),
+        )
+    }
+}
+
+async fn send_bound_remote_thread(
+    state: ChatRoutes,
+    hub: Arc<crate::ws::WsHub>,
+    binding: RemoteThreadBinding,
+    params: Value,
+    (kind, summary, payload): (&'static str, String, Value),
+) -> Response {
+    use crate::{
+        services::{
+            agent_control,
+            node_credentials::NodeCredentialsService,
+            node_permissions::{NodeCapability, NodePermissionsService},
+            thread_activity,
+        },
+        ws::FilesystemRequestError,
+    };
+    if !hub.has_connected_paired_node(&binding.node) {
+        return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+    }
+    let binding = Arc::new(binding);
+    let lookup = binding.clone();
+    let admission = state.auth.with_database(move |db| {
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+        let control = agent_control::AgentControlService::new(&tx, &String::new).get_state(&lookup.owner)?;
+        if control.halted {
+            return Ok::<_, DbError>(Err(response(409, json!(agent_control::agent_halted_body(&control, Some("send-message"))))));
+        }
+        match lookup.current_status(&tx)?.as_deref() {
+            Some("running") => return Ok(Err(response(409, json!({"error":"A turn is already in progress"})))),
+            None => return Ok(Err(response(409, json!({"error":"Thread session changed before sending"})))),
+            _ => {}
+        }
+        if team_handoff_authority::for_thread(&tx, &lookup.owner, &lookup.thread_id)?.is_some() {
+            return Ok(Err(response(403, json!({"error":"The active thread cannot enforce this team handoff's permissions."}))));
+        }
+        if NodeCredentialsService::new(Some(&tx)).owner(&lookup.node)?.as_deref() != Some(lookup.owner.as_str()) {
+            return Ok(Err(response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}))));
+        }
+        if !NodePermissionsService::new(Some(&tx)).is_granted(&lookup.node, NodeCapability::Agent) {
+            return Ok(Err(response(403, json!({"error":"PERMISSION_DENIED"}))));
+        }
+        let summary: String = summary.chars().take(500).collect();
+        let activity = thread_activity::append_committed_activity(&tx, &lookup.thread_id, kind, &summary, &payload)?;
+        let started_at = crate::security::protocols::now_iso8601();
+        thread_recovery::clear_recovery(&tx, &lookup.thread_id)?;
+        thread_recovery::mark_running(&tx, &lookup.thread_id, &lookup.provider_session, &started_at)?;
+        let status = thread_status_event(&tx, &lookup.thread_id, "running", None)?;
+        tx.commit()?;
+        Ok(Ok((started_at, activity, status)))
+    }).await;
+    let (started_at, activity, status) = match admission {
+        Ok(Ok(admission)) => admission,
+        Ok(Err(response)) => return response,
+        Err(_) => return auth::internal_error(),
+    };
+    let activity_id = activity["id"].as_str().unwrap_or_default().to_owned();
+    if let Some(events) = &state.user_events {
+        events(
+            &binding.owner,
+            "thread.activity",
+            json!({"threadId":binding.thread_id,"activity":activity}),
+        );
+        events(&binding.owner, "thread.status", status);
+    }
+    let dispatch_check = {
+        let (auth, binding, started_at, activity_id) = (
+            state.auth.clone(),
+            binding.clone(),
+            started_at.clone(),
+            activity_id.clone(),
+        );
+        Arc::new(move || -> BoxFuture<'static, bool> {
+            let (auth, binding, started_at, activity_id) = (
+                auth.clone(),
+                binding.clone(),
+                started_at.clone(),
+                activity_id.clone(),
+            );
+            Box::pin(async move {
+                auth.with_database(move |db| {
+                    let tx = rusqlite::Transaction::new_unchecked(
+                        db,
+                        rusqlite::TransactionBehavior::Deferred,
+                    )?;
+                    Ok::<_, DbError>(
+                        binding.turn_is_current(&tx, &started_at, &activity_id)?
+                            && !agent_control::AgentControlService::new(&tx, &String::new)
+                                .is_halted(&binding.owner)?
+                            && team_handoff_authority::for_thread(
+                                &tx,
+                                &binding.owner,
+                                &binding.thread_id,
+                            )?
+                            .is_none(),
+                    )
+                })
+                .await
+                .unwrap_or(false)
+            })
+        })
+    };
+    let failure = match hub
+        .request_bound_provider_turn(
+            &binding.owner,
+            &binding.node,
+            &binding.provider_session,
+            params,
+            dispatch_check,
+        )
+        .await
+    {
+        Ok(result) => {
+            return response(
+                200,
+                json!({"ok":true,"remote":true,"nodeId":binding.node,"sessionId":binding.provider_session,"result":result}),
+            );
+        }
+        Err(error) => error,
+    };
+    let (code, error, provider_refused) = match failure {
+        FilesystemRequestError::Remote(error) => (502, error, true),
+        FilesystemRequestError::Permission => (403, "PERMISSION_DENIED".to_owned(), false),
+        _ => (503, "REMOTE_NODE_UNAVAILABLE".to_owned(), false),
+    };
+    let lookup = binding.clone();
+    let reason = error.clone();
+    let status = state.auth.with_database(move |db| {
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+        if !lookup.turn_is_current(&tx, &started_at, &activity_id)? {
+            return Ok::<_, DbError>(None);
+        }
+        let now = crate::security::protocols::now_iso8601();
+        let status = if provider_refused {
+            thread_recovery::mark_error(&tx, &lookup.thread_id, &reason, &now)?;
+            lookup.current_status(&tx)?.unwrap_or_else(|| "error".to_owned())
+        } else {
+            // A transport failure can leave the worker alive. Keep its saved handle for stop.
+            tx.execute("UPDATE agent_threads SET status = 'error', error = ?2, updated_at = ?3 WHERE id = ?1",
+                rusqlite::params![lookup.thread_id, reason, now])?;
+            "error".to_owned()
+        };
+        let event = thread_status_event(&tx, &lookup.thread_id, &status, Some(&reason))?;
+        tx.commit()?;
+        Ok(Some(event))
+    }).await;
+    match status {
+        Ok(Some(status)) => {
+            if let Some(events) = &state.user_events {
+                events(&binding.owner, "thread.status", status);
+            }
+        }
+        Ok(None) => {}
+        Err(_) => return auth::internal_error(),
+    }
+    response(code, json!({"error":error}))
+}
+
 /// Admits one turn on the owned thread's session through the same provider, tool and consent
 /// path as `/api/chat`. The result acknowledges admission. Progress and the outcome reach
 /// clients through the thread status, its activities and the session event stream.
@@ -2254,7 +2466,7 @@ async fn admit_thread_turn(
     }
     if let Some(node) = remote_node {
         let remote_session_id = provider_session_id.as_deref().or(session_id.as_deref());
-        if let (Some(hub), Some(session_id)) = (
+        if let (Some(hub), Some(remote_session)) = (
             state
                 .ws_hub
                 .as_ref()
@@ -2263,8 +2475,8 @@ async fn admit_thread_turn(
         ) {
             let mut params = json!({
                 "threadId": id,
-                "sessionId": session_id,
-                "providerThreadId": session_id,
+                "sessionId": remote_session,
+                "providerThreadId": remote_session,
                 "message": message,
             });
             if let Some(attachments) = body["attachments"].as_array() {
@@ -2272,6 +2484,22 @@ async fn admit_thread_turn(
                 if !images.is_empty() {
                     params["attachments"] = json!(images);
                 }
+            }
+            if action == ThreadAction::Send && provider_session_id.is_some() {
+                let binding = RemoteThreadBinding {
+                    owner: user.id,
+                    thread_id: id,
+                    chat_session: session_id.clone(),
+                    node: node.to_owned(),
+                    provider_session: remote_session.to_owned(),
+                };
+                let activity = thread_message_activity(&body, &message);
+                // The caller can disconnect while the paired provider is still processing the turn.
+                return tokio::spawn(send_bound_remote_thread(
+                    state, hub, binding, params, activity,
+                ))
+                .await
+                .unwrap_or_else(|_| auth::internal_error());
             }
             return match hub
                 .request_provider_op(&user.id, node, "send-turn", params)
@@ -2283,7 +2511,7 @@ async fn admit_thread_turn(
                         "ok": true,
                         "remote": true,
                         "nodeId": node,
-                        "sessionId": session_id,
+                        "sessionId": remote_session,
                         "result": result,
                     }),
                 ),

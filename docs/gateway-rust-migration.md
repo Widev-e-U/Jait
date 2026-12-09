@@ -1,5 +1,19 @@
 # Gateway migration to Rust
 
+## Paired follow-up turn admission — 2026-12-09
+
+`POST /api/threads/:id/send` commits the displayed user message and the
+running state together before dispatching to an explicitly bound paired
+provider. It publishes the activity before the status, as the [TypeScript
+route](../packages/gateway/src/routes/threads.ts) does. Dispatch checks the
+saved thread binding, the owner’s halt state, and the paired socket and agent
+permission. A late provider refusal cannot overwrite an interrupted or
+replaced turn. Explicit provider failures clear the handle, except when the
+provider reports an execution block. An ambiguous transport failure keeps the
+handle so the owner can still request a stop when the node reconnects. The
+[composed WebSocket test](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+also exercises the existing legacy chat-ID route and paired response fields.
+
 ## Paired provider completion — 2026-12-09
 
 A paired provider's turn completion records the thread as completed and keeps
