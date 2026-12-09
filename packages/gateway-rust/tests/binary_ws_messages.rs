@@ -1266,6 +1266,120 @@ async fn surface_lifecycle_events_reach_only_the_owner_through_the_binary() {
     );
 }
 
+/// Drive the same browser RPC boundary as the reference WebSocket control plane.
+#[tokio::test]
+async fn messenger_browser_bridge_binds_replies_to_the_owner_and_honors_revocation() {
+    use jait_gateway::contracts::bounded_json::Utf16Text;
+    use jait_gateway::services::messenger_bridge::MessengerBridge;
+    use jait_gateway::ws::{OpCode, StaticTokenVerifier, WsHub, WsHubConfig, WsIdentity};
+    use std::sync::Arc;
+
+    async fn wait_for_processed_messages(socket: &mut WsClient) {
+        use jait_gateway::ws::{read_frame, write_client_frame};
+        write_client_frame(&mut socket.0, OpCode::Ping, b"processed", [1, 2, 3, 4])
+            .await
+            .unwrap();
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let frame = read_frame(&mut socket.0, 1 << 20).await.unwrap().unwrap();
+                if frame.opcode == OpCode::Pong && frame.payload == b"processed" {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("WebSocket must acknowledge the ping after handling earlier messages");
+    }
+
+    let bridge = Arc::new(MessengerBridge::new());
+    let mut verifier = StaticTokenVerifier::new();
+    for user in ["owner", "other"] {
+        verifier.insert(
+            user,
+            WsIdentity {
+                user_id: user.into(),
+                session_id: None,
+                expires_at: u64::MAX,
+            },
+        );
+    }
+    let hub = Arc::new(WsHub::new(WsHubConfig {
+        token_verifier: Arc::new(verifier),
+        messenger: Some(bridge.clone()),
+        ..WsHubConfig::default()
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let serving = tokio::spawn({
+        let hub = hub.clone();
+        async move {
+            let (owner, _) = listener.accept().await.unwrap();
+            let owner = tokio::spawn({
+                let hub = hub.clone();
+                async move { hub.serve_connection(owner).await.unwrap() }
+            });
+            let (other, _) = listener.accept().await.unwrap();
+            hub.serve_connection(other).await.unwrap();
+            owner.await.unwrap();
+        }
+    });
+    let mut owner_socket = WsClient::connect(&base, "owner").await;
+    let mut other_socket = WsClient::connect(&base, "other").await;
+    for socket in [&mut owner_socket, &mut other_socket] {
+        assert!(socket.until("session.created", WAIT).await.is_some());
+    }
+    owner_socket
+        .send(json!({"type": "messenger.register", "payload": {"enabled": true}}))
+        .await;
+    wait_for_processed_messages(&mut owner_socket).await;
+
+    let command = json!({"action": "status"});
+    let response = bridge.request(Some("owner"), &command, None, None);
+    let message = owner_socket.until("messenger.request", WAIT).await.unwrap();
+    assert_eq!(message["payload"]["command"], command);
+    let request_id = &message["payload"]["requestId"];
+    other_socket
+        .send(json!({"type": "messenger.result", "payload": {
+            "requestId": request_id, "result": {"ok": true, "message": "forged"}
+        }}))
+        .await;
+    wait_for_processed_messages(&mut other_socket).await;
+    assert_eq!(bridge.pending_count(), 1);
+    owner_socket
+        .send(json!({"type": "messenger.result", "payload": {
+            "requestId": request_id, "result": {"ok": true, "message": "connected"}
+        }}))
+        .await;
+    let response = tokio::time::timeout(WAIT, response).await.unwrap().unwrap();
+    assert!(response.ok);
+    assert_eq!(response.message, Utf16Text::from("connected"));
+    assert!(
+        !bridge
+            .request(Some("other"), &command, None, None)
+            .await
+            .unwrap()
+            .ok
+    );
+
+    let revoked = bridge.request(Some("owner"), &command, None, None);
+    assert!(
+        owner_socket
+            .until("messenger.request", WAIT)
+            .await
+            .is_some()
+    );
+    owner_socket
+        .send(json!({"type": "messenger.register", "payload": {"enabled": false}}))
+        .await;
+    let revoked = tokio::time::timeout(WAIT, revoked).await.unwrap().unwrap();
+    assert!(!revoked.ok);
+    assert!(!bridge.has_client("owner"));
+    assert_eq!(bridge.pending_count(), 0);
+
+    hub.stop();
+    tokio::time::timeout(WAIT, serving).await.unwrap().unwrap();
+}
+
 /// Run the production application on a socket so the test can advance its Tokio clock.
 #[cfg(unix)]
 #[tokio::test]
