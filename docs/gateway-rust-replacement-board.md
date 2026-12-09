@@ -1627,6 +1627,25 @@ records focused working-tree evidence.
 [TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger Matrix typing indicators
+
+The standalone Matrix sync loop projects remote typing names in both the room
+summary and selected room. It filters the signed-in user and malformed IDs,
+limits the display to five names, holds short WhatsApp pulses, and clears
+indicators on expiry or sync interruption. Typing stays in memory and change
+notifications are scoped to the Matrix session owner.
+
+The two reference tests passed in `01a25d03-6e43-73bc-8593-dc4e11487ae1`.
+The two Rust unit tests passed in `01a25d16-7004-760e-a1a9-1219f934a8fb` before
+that run's composed check hit an older executable. The rebuilt composed
+Messenger test and strict all-target Clippy passed in
+`01a25d1d-9052-73d0-a8c0-75d12907b3b4`. The bundle exited 1 because five
+other Rust inputs changed. All four files in this typing patch match the
+recorded input hashes at `dc26606b`. This records focused working-tree
+evidence. The governed coverage gate needs a frozen source revision.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

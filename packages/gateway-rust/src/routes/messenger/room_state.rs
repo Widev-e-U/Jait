@@ -32,6 +32,8 @@ struct Bridge {
     key: String,
     user_id: Option<String>,
     teams: bool,
+    #[serde(default)]
+    whatsapp: bool,
     avatar: Option<String>,
 }
 
@@ -85,6 +87,7 @@ impl RoomArtworkState {
                             .and_then(Value::as_str)
                             .map(str::to_owned),
                         teams: is_teams_protocol(&content["protocol"]),
+                        whatsapp: is_whatsapp_protocol(&content["protocol"]),
                         avatar: mxc(content.pointer("/channel/avatar_url")),
                     });
                 }
@@ -138,6 +141,10 @@ impl RoomArtworkState {
                 self.peer(user, counterpart)
                     .and_then(|peer| peer.avatar.as_deref())
             })
+    }
+
+    pub(super) fn is_whatsapp_bridge(&self) -> bool {
+        self.bridges.first().is_some_and(|bridge| bridge.whatsapp)
     }
 
     pub(super) fn member_display_name(&self, user: &str) -> Option<&str> {
@@ -253,6 +260,28 @@ fn mxc(value: Option<&Value>) -> Option<String> {
         .as_str()
         .filter(|url| url.starts_with("mxc://"))
         .map(str::to_owned)
+}
+
+fn is_whatsapp_protocol(protocol: &Value) -> bool {
+    match protocol["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "whatsapp" => true,
+        "telegram"
+        | "signal"
+        | "discord"
+        | "slack"
+        | "msteams"
+        | "teams"
+        | "microsoft-teams"
+        | "go.mau.fi/mautrix-teams" => false,
+        _ => protocol["displayname"]
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case("whatsapp")),
+    }
 }
 
 fn is_teams_protocol(protocol: &Value) -> bool {

@@ -4,9 +4,11 @@ mod attachment;
 mod collage;
 mod room_state;
 mod teams_invites;
+mod typing;
 
 use room_state::RoomArtworkState;
 use teams_invites::{JoinResult, TeamsInvites};
+use typing::RoomTyping;
 
 use super::auth::{self, AuthState};
 use crate::{
@@ -233,6 +235,8 @@ struct LoadedRoom {
     history: Option<HistoryCursor>,
     #[serde(default)]
     artwork: RoomArtworkState,
+    #[serde(skip)]
+    typing: Option<RoomTyping>,
     #[serde(default)]
     events: Vec<LoadedEvent>,
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
@@ -259,6 +263,35 @@ impl RoomReadState {
 type ReplyTargets<'a> = HashMap<&'a str, (&'a LoadedEvent, &'a str)>;
 
 impl LoadedRoom {
+    fn typing_names(&self, now: tokio::time::Instant) -> Vec<Utf16Text> {
+        self.typing
+            .iter()
+            .filter(|typing| typing.expires > now)
+            .flat_map(|typing| typing.users.iter())
+            .take(5)
+            .map(|user| {
+                let name = self
+                    .artwork
+                    .member_display_name(user)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(user);
+                Utf16Text(name.encode_utf16().take(120).collect())
+            })
+            .collect()
+    }
+
+    fn apply_typing(&mut self, updates: Vec<Vec<String>>, now: tokio::time::Instant) -> bool {
+        if !self.joined {
+            return self.typing.take().is_some();
+        }
+        let whatsapp = self.artwork.is_whatsapp_bridge();
+        let mut changed = false;
+        for users in updates {
+            changed |= RoomTyping::update(&mut self.typing, users, whatsapp, now);
+        }
+        changed
+    }
+
     fn establish_read_baseline(&mut self) {
         if self.read_state.position() == 0 {
             self.read_state.marker = self.events.last().map_or(0, |event| event.timestamp);
@@ -454,6 +487,7 @@ struct PersistedSession {
 struct SyncUpdate {
     next_batch: Option<String>,
     rooms: Vec<LoadedRoom>,
+    typing: HashMap<String, Vec<Vec<String>>>,
     departed_rooms: HashSet<String>,
     teams_invites: TeamsInvites,
     direct_rooms: Option<HashMap<String, String>>,
@@ -463,7 +497,17 @@ struct SyncUpdate {
 struct MessengerSnapshot {
     #[serde(flatten)]
     summary: Value,
+    rooms: Vec<ProjectedRoom>,
+    typing: Vec<Utf16Text>,
     messages: Vec<ProjectedMessage>,
+}
+
+#[derive(Serialize)]
+struct ProjectedRoom {
+    #[serde(flatten)]
+    summary: Value,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    typing: Vec<Utf16Text>,
 }
 
 #[derive(Serialize)]
@@ -477,6 +521,8 @@ fn messenger_snapshot(
 ) -> MessengerSnapshot {
     let mut rooms = Vec::new();
     let mut messages = Vec::new();
+    let mut typing = Vec::new();
+    let now = tokio::time::Instant::now();
     let mut has_earlier = false;
     let mut history_limited = false;
     if let Some(session) = session {
@@ -554,7 +600,17 @@ fn messenger_snapshot(
             ) {
                 summary["avatarUrl"] = json!(avatar);
             }
-            rooms.push((timestamp, summary));
+            let room_typing = room.typing_names(now);
+            if is_selected {
+                typing.clone_from(&room_typing);
+            }
+            rooms.push((
+                timestamp,
+                ProjectedRoom {
+                    summary,
+                    typing: room_typing,
+                },
+            ));
         }
         rooms.sort_by_key(|(timestamp, _)| std::cmp::Reverse(*timestamp));
     }
@@ -575,15 +631,18 @@ fn messenger_snapshot(
             "userId": session.user_id,
             "deviceId": session.device_id,
         })),
-        "rooms": rooms.into_iter().map(|(_, summary)| summary).collect::<Vec<_>>(),
         "selectedRoomId": selected_room,
         "hasEarlier": has_earlier,
         "historyLimited": history_limited,
         "notifications": false,
         "assistantAccess": session.is_some_and(|session| session.assistant_access),
-        "typing": [],
     });
-    MessengerSnapshot { summary, messages }
+    MessengerSnapshot {
+        summary,
+        rooms: rooms.into_iter().map(|(_, room)| room).collect(),
+        typing,
+        messages,
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -627,6 +686,7 @@ pub struct NativeMessengerService {
     bridge_cache: Mutex<Option<BridgeCache>>,
     bridge_probe: AsyncMutex<()>,
     refresh_bridge_status: Notify,
+    typing_updated: Notify,
     ws_hub: Weak<Mutex<Option<Arc<WsHub>>>>,
     http: reqwest::Client,
 }
@@ -647,6 +707,7 @@ impl NativeMessengerService {
             bridge_cache: Mutex::new(None),
             bridge_probe: AsyncMutex::new(()),
             refresh_bridge_status: Notify::new(),
+            typing_updated: Notify::new(),
             ws_hub,
             http,
         }
@@ -773,8 +834,12 @@ impl NativeMessengerService {
             }) else {
                 continue;
             };
-            let Ok(update) = update else {
+            let Ok(mut update) = update else {
                 if session.sync_readiness != SyncReadiness::Interrupted {
+                    for room in &mut session.rooms {
+                        room.typing = None;
+                    }
+                    self.typing_updated.notify_one();
                     session.sync_readiness = SyncReadiness::Interrupted;
                     self.notify_owner(&owner_id, MESSENGER_CHANGED);
                 }
@@ -788,12 +853,19 @@ impl NativeMessengerService {
             session.invite_state_synced = true;
             let baselined = session.sync_ticks > 0;
             let mut changed = merge_rooms(&mut session.rooms, update.rooms, baselined);
+            let now = tokio::time::Instant::now();
+            let reschedule_typing = !update.typing.is_empty();
             for room in &mut session.rooms {
                 if (room.joined || room.invited) && update.departed_rooms.contains(&room.id) {
                     room.joined = false;
                     room.invited = false;
                     changed = true;
                 }
+                changed |=
+                    room.apply_typing(update.typing.remove(&room.id).unwrap_or_default(), now);
+            }
+            if reschedule_typing {
+                self.typing_updated.notify_one();
             }
             session
                 .teams_invites
@@ -867,12 +939,51 @@ impl NativeMessengerService {
         tokio::select! {
             _ = stop.wait_cancelled() => {},
             _ = self.run_teams_invites() => {},
+            _ = self.run_typing_expiry() => {},
             _ = async {
                 loop {
                     self.sync_all_once().await;
                     tokio::time::sleep(Duration::from_millis(interval_ms)).await;
                 }
             } => {},
+        }
+    }
+
+    async fn run_typing_expiry(&self) {
+        loop {
+            let next_expiry = {
+                let now = tokio::time::Instant::now();
+                let mut next_expiry: Option<tokio::time::Instant> = None;
+                let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                for session in sessions.values_mut() {
+                    let mut changed = false;
+                    for room in &mut session.rooms {
+                        match room.typing.as_ref().map(|typing| typing.expires) {
+                            Some(expiry) if expiry <= now => {
+                                room.typing = None;
+                                changed = true;
+                            }
+                            Some(expiry) => {
+                                next_expiry =
+                                    Some(next_expiry.map_or(expiry, |next| next.min(expiry)));
+                            }
+                            None => {}
+                        }
+                    }
+                    if changed {
+                        self.notify_owner(&session.owner_id, MESSENGER_CHANGED);
+                    }
+                }
+                next_expiry
+            };
+            if let Some(expiry) = next_expiry {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(expiry) => {},
+                    _ = self.typing_updated.notified() => {},
+                }
+            } else {
+                self.typing_updated.notified().await;
+            }
         }
     }
 
@@ -984,6 +1095,7 @@ impl NativeMessengerService {
         let invites = body.pointer("/rooms/invite").and_then(Value::as_object);
         let departed = body.pointer("/rooms/leave").and_then(Value::as_object);
         let mut rooms = Vec::new();
+        let mut typing = HashMap::new();
         let mut teams_invites = TeamsInvites::default();
         for (joined, room_path, state_path) in [
             (true, "/rooms/join", "/state/events"),
@@ -1047,6 +1159,12 @@ impl NativeMessengerService {
                             Some("m.room.encryption" | "m.room.encrypted")
                         )
                     });
+                if joined {
+                    let updates = typing::from_sync_room(room_val, user_id);
+                    if !updates.is_empty() {
+                        typing.insert(room_id.clone(), updates);
+                    }
+                }
                 rooms.push(LoadedRoom {
                     id: room_id.clone(),
                     name,
@@ -1074,6 +1192,7 @@ impl NativeMessengerService {
                     } else {
                         RoomArtworkState::default()
                     },
+                    typing: None,
                     events,
                     redacted_event_ids,
                 });
@@ -1086,6 +1205,7 @@ impl NativeMessengerService {
         Ok(SyncUpdate {
             next_batch,
             rooms,
+            typing,
             departed_rooms,
             teams_invites,
             direct_rooms: sync_direct_rooms(&body),
@@ -1207,6 +1327,7 @@ impl NativeMessengerService {
             if let Some(room) = session.rooms.iter_mut().find(|room| room.id == room_id) {
                 room.joined = false;
                 room.invited = false;
+                room.typing = None;
             }
             self.session_updated(session);
         }
@@ -2458,8 +2579,10 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         .await;
     let sync_ticks = u64::from(update.is_ok());
     let mut update = update.unwrap_or_default();
+    let now = tokio::time::Instant::now();
     for room in &mut update.rooms {
         room.establish_read_baseline();
+        room.apply_typing(update.typing.remove(&room.id).unwrap_or_default(), now);
     }
 
     let session = PersistedSession {
@@ -2497,6 +2620,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
             .unwrap_or_else(|e| e.into_inner());
         state.service.session_updated(&session);
         guard.insert(user.id.clone(), session);
+        state.service.typing_updated.notify_one();
     }
     no_store_json(200, SnapshotResponse { snapshot })
 }

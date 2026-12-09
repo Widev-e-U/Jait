@@ -251,6 +251,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let presence_calls = Arc::new(AtomicUsize::new(0));
     let sync_phase = Arc::new(AtomicUsize::new(0));
     let sync_phase_fixture = sync_phase.clone();
+    let publish_typing = Arc::new(AtomicBool::new(false));
+    let typing_fixture = publish_typing.clone();
     let release_restart_sync = Arc::new(tokio::sync::Notify::new());
     let release_restart_fixture = release_restart_sync.clone();
     let engineering_joined = Arc::new(AtomicBool::new(true));
@@ -328,6 +330,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let c = sync_c.clone();
                 let encryption_file = sync_encryption_file.clone();
                 let phase = sync_phase_fixture.load(Ordering::SeqCst);
+                let typing_fixture = typing_fixture.clone();
                 let release_restart_fixture = release_restart_fixture.clone();
                 let joined = sync_engineering_joined.load(Ordering::SeqCst);
                 let unread_phase = unread_projection_fixture.load(Ordering::SeqCst);
@@ -704,6 +707,19 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 }] }
                             });
                         }
+                    }
+                    if typing_fixture.swap(false, Ordering::SeqCst) {
+                        response["rooms"]["join"]["!typing:local"] = json!({
+                            "state": {"events": [
+                                {"type": "m.room.name", "state_key": "", "content": {"name": "Typing room"}},
+                                {"type": "m.room.member", "state_key": "@bob:local", "content": {"membership": "join", "displayname": "Bob Typing"}},
+                                {"type": "m.bridge", "state_key": "whatsapp", "content": {"protocol": {"id": "whatsapp"}}}
+                            ]},
+                            "ephemeral": {"events": [
+                                {"type": "m.typing", "content": {"user_ids":["@alice:local", "@bob:local", 9, "@eve:local", "@may:local", "@lee:local", "@uma:local", "@max:local"]}},
+                                {"type": "m.typing", "content": {"user_ids": []}}
+                            ]}
+                        });
                     }
                     axum::Json(response).into_response()
                 }
@@ -2545,8 +2561,85 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .expect("Matrix snapshot should reflect sync readiness")
     };
+    let typing_url = format!("{messenger_url}?roomId=%21typing%3Alocal");
+    let read_typing = async |token: &str| -> Value {
+        client
+            .get(&typing_url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["snapshot"]
+            .clone()
+    };
+    let typing_names = json!([
+        "Bob Typing",
+        "@eve:local",
+        "@may:local",
+        "@lee:local",
+        "@uma:local"
+    ]);
+    let wait_for_typing = async || {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snapshot = read_typing(&owner).await;
+                if snapshot["typing"] == typing_names {
+                    return snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .expect("the short WhatsApp pulse should be visible")
+    };
+    let mut typing_owner_socket = open_messenger_socket(gateway.port, &owner).await;
+    let mut typing_other_socket = open_messenger_socket(gateway.port, &other).await;
+    publish_typing.store(true, Ordering::SeqCst);
+    let typing_snapshot = wait_for_typing().await;
+    let typing_room = typing_snapshot["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["id"] == "!typing:local")
+        .unwrap();
+    assert_eq!(typing_room["typing"], typing_names);
+    assert_eq!(read_typing(&other).await["typing"], json!([]));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            next_messenger_event(&mut typing_owner_socket, event).await;
+            let snapshot = read_typing(&owner).await;
+            if snapshot["typing"] == json!([]) {
+                let room = snapshot["rooms"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|room| room["id"] == "!typing:local")
+                    .unwrap();
+                assert!(room.get("typing").is_none());
+                break;
+            }
+        }
+    })
+    .await
+    .expect("typing expiry should notify the room owner");
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(150),
+            next_messenger_event(&mut typing_other_socket, event)
+        )
+        .await
+        .is_err()
+    );
+
+    publish_typing.store(true, Ordering::SeqCst);
+    wait_for_typing().await;
     sync_phase.store(10, Ordering::SeqCst);
-    let interrupted = wait_for_sync_status(&messenger_url, "reconnecting").await;
+    let interrupted = wait_for_sync_status(&typing_url, "reconnecting").await;
+    assert_eq!(interrupted["snapshot"]["typing"], json!([]));
     assert_eq!(
         interrupted["snapshot"]["error"],
         "Matrix connection interrupted. The gateway is retrying."
