@@ -89,6 +89,7 @@ impl Drop for Gateway {
 #[derive(Clone, Default)]
 struct Model {
     requests: Arc<Mutex<Vec<Value>>>,
+    summary_requests: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Model {
@@ -218,7 +219,22 @@ async fn serve_model(model: Model) -> (String, tokio::task::JoinHandle<()>) {
         "/v1/chat/completions",
         axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
             let model = model.clone();
-            async move { ([("content-type", "text/event-stream")], model.answer(body)) }
+            async move {
+                if body["stream"] == false {
+                    let summary = body["messages"][1]["content"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("User request:\nfollow up please\n"));
+                    model.summary_requests.lock().unwrap().push(body);
+                    return if summary {
+                        axum::response::IntoResponse::into_response(axum::Json(json!({
+                            "choices":[{"message":{"content":"Summary: Answered the follow-up.\nMore detail"}}]
+                        })))
+                    } else {
+                        axum::response::IntoResponse::into_response(axum::http::StatusCode::BAD_GATEWAY)
+                    };
+                }
+                axum::response::IntoResponse::into_response(([("content-type", "text/event-stream")], model.answer(body)))
+            }
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2714,7 +2730,19 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
     assert_eq!(payload["level"], "success");
     assert_eq!(payload["includeToast"], false);
     assert_eq!(payload["title"], "Release review");
-    assert_eq!(payload["body"], "chat queue · Follow-up answered.");
+    assert_eq!(payload["body"], "Answered the follow-up");
+    let summary = model.summary_requests.lock().unwrap()[0].clone();
+    assert_eq!(summary["model"], "test-model");
+    assert_eq!(summary["max_tokens"], 512);
+    assert_eq!(summary["temperature"], 0.2);
+    assert_eq!(summary["messages"][0]["role"], "system");
+    assert_eq!(
+        summary["messages"][1],
+        json!({
+            "role":"user",
+            "content":"User request:\nfollow up please\n\nAssistant response:\nFollow-up answered."
+        })
+    );
     assert!(
         payload["link"]
             .as_str()
@@ -2796,6 +2824,14 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
         snapshot["payload"],
         json!({"notifications": [read], "deliveries": []})
     );
+
+    let (status, events) = chat_send(&client, &base, &owner, &session, "summary unavailable").await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let fallback = ws.until("notification", WAIT).await.unwrap();
+    assert_eq!(fallback["payload"]["title"], "Release review");
+    assert_eq!(fallback["payload"]["body"], "");
+    assert_eq!(model.summary_requests.lock().unwrap().len(), 2);
     model_task.abort();
 }
 

@@ -59,6 +59,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub struct PreparedChat {
     pub config: TurnConfig,
+    pub notification_model: Option<crate::services::jait_llm::ResolvedJaitLlmConfig>,
     pub provider: Arc<dyn TurnProvider>,
     pub tools: Arc<dyn TurnTools>,
 }
@@ -1163,6 +1164,7 @@ async fn start_turn(
     let session_id = input.session_id;
     tokio::spawn(async move {
         let _lease = lease;
+        let task = input.content.clone();
         let result = manager
             .run_prepared(
                 SessionTurn {
@@ -1217,7 +1219,9 @@ async fn start_turn(
             completion(crate::runtime::chat_completion::CompletedChatTurn {
                 owner: owner.clone(),
                 session: session_id.clone(),
+                task,
                 content,
+                model: prepared.notification_model,
             })
             .await;
         }

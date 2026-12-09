@@ -7,57 +7,37 @@
 //! messages still waiting get none. The read state then backs the `root:/chat-notifications`
 //! snapshot and `notification.read` on the socket.
 //!
-//! The reference may ask the chat model for a one-line outcome summary first; this binary
-//! uses the reference's deterministic fallback, the cleaned response preview.
-use std::sync::{Arc, LazyLock, Mutex};
+//! A best-effort model summary supplies the body. If the summary fails, the title is enough.
+use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
-use regex::Regex;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use crate::db::worker::DatabaseWorker;
-use crate::services::mobile_push::MobilePushService;
 use crate::ws::WsHub;
+use crate::{
+    db::worker::DatabaseWorker,
+    execution::process_runner::ProcessCancellation,
+    services::{
+        chat_notification::{NotificationOptions, generate_chat_notification_detail},
+        jait_llm::{ResolvedJaitLlmConfig, call_jait_llm_completion},
+        mobile_push::MobilePushService,
+    },
+};
 
 /// A chat turn that finished without error or cancellation.
 pub(crate) struct CompletedChatTurn {
     pub owner: String,
     pub session: String,
+    pub task: String,
     pub content: String,
+    pub model: Option<ResolvedJaitLlmConfig>,
 }
 
 /// Called once per completed chat turn. The future settles once the notification decision
 /// and its stored state are committed; delivery to phones continues on its own task.
 pub(crate) type CompletionSink =
     Arc<dyn Fn(CompletedChatTurn) -> BoxFuture<'static, ()> + Send + Sync>;
-
-const FALLBACK_BODY: &str = "Agent response finished. Open chat to read it.";
-const PREVIEW_UNITS: usize = 200;
-
-/// The reference's `notificationPreview`: markdown reduced to one short line of text.
-pub(crate) fn notification_preview(value: &str) -> String {
-    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"```[\s\S]*?```").unwrap());
-    static LINK: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"!?\[([^\]]*)\]\([^)]*\)").unwrap());
-    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").unwrap());
-    static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[#*_`~]").unwrap());
-    static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
-    let text = CODE.replace_all(value, " [code] ");
-    let text = LINK.replace_all(&text, "$1");
-    let text = TAG.replace_all(&text, "");
-    let text = MARK.replace_all(&text, "");
-    let text = SPACE.replace_all(&text, " ");
-    // `String.prototype.slice(0, 200)` counts UTF-16 units; a pair is never split here.
-    let mut units = 0;
-    text.trim()
-        .chars()
-        .take_while(|ch| {
-            units += ch.len_utf16();
-            units <= PREVIEW_UNITS
-        })
-        .collect()
-}
 
 /// The reference's `chatNotificationLink`.
 pub(crate) fn chat_notification_link(session: &str, project: Option<&str>) -> String {
@@ -69,11 +49,10 @@ pub(crate) fn chat_notification_link(session: &str, project: Option<&str>) -> St
     format!("/chat?{}", params.finish())
 }
 
-/// Build the notification for a completed turn and store its unread state, or `None`
-/// when the chat gets no notification.
-fn prepare(db: &Connection, turn: &CompletedChatTurn) -> rusqlite::Result<Option<Value>> {
+/// Build the notification for a completed turn unless current chat state suppresses it.
+fn prepare(db: &Connection, owner: &str, session_id: &str) -> rusqlite::Result<Option<Value>> {
     let Some(session) =
-        crate::services::sessions::SessionService::new(db).get(&turn.session, Some(&turn.owner))?
+        crate::services::sessions::SessionService::new(db).get(session_id, Some(owner))?
     else {
         return Ok(None);
     };
@@ -88,49 +67,29 @@ fn prepare(db: &Connection, turn: &CompletedChatTurn) -> rusqlite::Result<Option
     }
     let state = crate::services::json_state::SessionStateService::new(db);
     let queue = state.get(
-        &turn.session,
+        session_id,
         Some(&[crate::routes::chat_queue::QUEUE_KEY.to_owned()]),
     )?;
     if !crate::routes::chat_queue::parse(queue.get(crate::routes::chat_queue::QUEUE_KEY)).is_empty()
     {
         return Ok(None);
     }
-    let project = match session.project_id.as_deref() {
-        Some(id) => crate::services::projects::ProjectService::new(db)
-            .get(id, Some(&turn.owner))?
-            .and_then(|project| project.title),
-        None => None,
-    };
     let title = session
         .name
         .as_deref()
         .map(crate::text::js_trim)
         .filter(|name| !name.is_empty())
         .unwrap_or("Chat");
-    let preview = notification_preview(&turn.content);
-    let detail = if preview.is_empty() {
-        FALLBACK_BODY.to_owned()
-    } else {
-        preview
-    };
-    let body = match project.filter(|title| !title.is_empty()) {
-        Some(project) => format!("{project} · {detail}"),
-        None => detail,
-    };
-    let replace_id = format!("chat-complete:{}", turn.session);
+    let replace_id = format!("chat-complete:{session_id}");
     let id = format!("{replace_id}:{}", uuid::Uuid::new_v4());
-    crate::services::chat_notifications::ChatNotificationsService::new(Some(state)).set(
-        &turn.owner,
-        &json!({"id": id, "sessionId": turn.session, "replaceId": replace_id, "read": false}),
-    )?;
     Ok(Some(json!({
         "id": id,
         "replaceId": replace_id,
         "kind": "completion",
-        "sessionId": turn.session,
-        "link": chat_notification_link(&turn.session, session.project_id.as_deref()),
+        "sessionId": session_id,
+        "link": chat_notification_link(session_id, session.project_id.as_deref()),
         "title": title,
-        "body": body,
+        "body": "",
         "level": "success",
         "includeToast": false,
     })))
@@ -147,12 +106,81 @@ pub(crate) fn completion_sink(
         let hub = hub.clone();
         let push = push.clone();
         Box::pin(async move {
-            let owner = turn.owner.clone();
-            let session = turn.session.clone();
-            // Bounded, so a stalled database cannot hold back the queue drain that follows.
-            let Ok(Ok(Some(notification))) = tokio::time::timeout(
+            let CompletedChatTurn {
+                owner,
+                session,
+                task,
+                content,
+                model,
+            } = turn;
+            let lookup = (owner.clone(), session.clone());
+            let Ok(Ok(Some(mut notification))) = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                database.run(move |db| Ok(prepare(db, &turn)?)),
+                database.run(move |db| Ok(prepare(db, &lookup.0, &lookup.1)?)),
+            )
+            .await
+            else {
+                return;
+            };
+            if let Some(model) = model {
+                let model = &model;
+                let session_id = &session;
+                let detail = generate_chat_notification_detail(
+                    &NotificationOptions {
+                        task,
+                        response: content,
+                        llm: json!(model),
+                    },
+                    |request| async move {
+                        let messages = request
+                            .messages
+                            .into_iter()
+                            .map(|message| {
+                                json!({
+                                    "role": message.role,
+                                    "content": String::from_utf16_lossy(&message.content.0),
+                                })
+                            })
+                            .collect();
+                        call_jait_llm_completion(
+                            model,
+                            messages,
+                            Some(request.max_tokens.into()),
+                            Some(request.temperature),
+                            session_id,
+                            &ProcessCancellation::default(),
+                        )
+                        .await
+                    },
+                )
+                .await;
+                if let Some(detail) = detail {
+                    notification["body"] = json!(String::from_utf16_lossy(&detail.0));
+                }
+            }
+            let store_owner = owner.clone();
+            let state = json!({
+                "id": notification["id"],
+                "sessionId": session,
+                "replaceId": notification["replaceId"],
+                "read": false,
+            });
+            let Ok(Ok(true)) = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                database.run(move |db| {
+                    let session_id = state["sessionId"].as_str().unwrap_or_default();
+                    let current = crate::services::sessions::SessionService::new(db)
+                        .get(session_id, Some(&store_owner))?;
+                    if current.is_none_or(|session| session.status.as_deref() == Some("deleted")) {
+                        return Ok(false);
+                    }
+                    let session_state = crate::services::json_state::SessionStateService::new(db);
+                    crate::services::chat_notifications::ChatNotificationsService::new(Some(
+                        session_state,
+                    ))
+                    .set(&store_owner, &state)?;
+                    Ok(true)
+                }),
             )
             .await
             else {
@@ -226,22 +254,6 @@ pub(crate) fn read_sink(push: Arc<MobilePushService>) -> Arc<dyn Fn(String, Valu
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn preview_matches_the_reference_cleanup() {
-        assert_eq!(
-            notification_preview(
-                "## Done\n\nSee [the file](a.rs) and ```rust\nfn x(){}\n``` **ok** <b>x</b>"
-            ),
-            "Done See the file and [code] ok x"
-        );
-        assert_eq!(notification_preview("   "), "");
-        let long = "é".repeat(300);
-        assert_eq!(notification_preview(&long).chars().count(), 200);
-        // A pair that would cross the limit is left out rather than split.
-        let emoji = format!("{}😀", "a".repeat(199));
-        assert_eq!(notification_preview(&emoji), "a".repeat(199));
-    }
 
     #[test]
     fn link_encodes_like_url_search_params() {

@@ -76,7 +76,8 @@ checks the `secret` session wait and that cancelling the prompt interrupts the c
 A web chat turn that finishes normally now publishes the reference's completion `notification`
 (`runtime/chat_completion.rs`, called from the chat route before the queue drain). The notification has the id
 `chat-complete:<session>:<uuid>`, the replace id `chat-complete:<session>`, a `/chat?sessionId=…&projectId=…` link,
-the trimmed chat name as its title (or `Chat`), and a body of `<project> · <preview>`. It goes to the owner's sockets and,
+the trimmed chat name as its title (or `Chat`), and a one-line body from the turn's configured Jait API model.
+A summary failure leaves the body empty. The notification goes to the owner's sockets and,
 when `JAIT_FIREBASE_SERVICE_ACCOUNT_JSON` is set, to the owner's phones. As in the reference, a cancelled or failed
 turn, a running goal-loop chat and a chat with queued messages get none, and only the id and read state are stored
 (`notification.completion` session state).
@@ -86,9 +87,9 @@ of chats the user can still open. `notification.read` marks the current id read 
 every socket of the owner, then dismisses it on the phones. A malformed request gets `BAD_REQUEST`, and another user's
 chat gets `SESSION_FORBIDDEN`. A stale id or an already-read notification changes nothing.
 
-Not covered: the reference first asks the chat model for a one-line outcome summary. This binary always uses the
-reference's fallback (the cleaned response preview). Persona identity (agent name and avatar) is not added, and loop
-attention notifications (`Loop stopped`, `Loop verification paused`) are not sent.
+ACP turns currently send title-only notifications. Persona identity and loop attention notifications
+(`Loop stopped`, `Loop verification paused`) remain open parity gaps. The native JSON transport replaces
+an unpaired UTF-16 surrogate with the Unicode replacement character at summary truncation boundaries.
 
 Test: `completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary` in
 `tests/binary_thread_turns.rs`.

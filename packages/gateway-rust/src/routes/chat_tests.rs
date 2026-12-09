@@ -98,6 +98,7 @@ impl ChatFactory for TestFactory {
         }
         Box::pin(async {
             Ok(PreparedChat {
+                notification_model: None,
                 config: TurnConfig {
                     model: "configured-model".into(),
                     tools: vec![],

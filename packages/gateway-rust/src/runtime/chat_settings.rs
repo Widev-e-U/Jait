@@ -159,6 +159,7 @@ impl SettingsChatFactory {
         );
         drop(tools);
         Ok(PreparedChat {
+            notification_model: None,
             config: TurnConfig {
                 model: "acp-agent".into(),
                 tools: Vec::new(),
@@ -352,6 +353,7 @@ impl ChatFactory for SettingsChatFactory {
                     system: system_prompt(selection.response_style.as_deref()),
                 }),
                 tools: executor,
+                notification_model: Some(resolved),
             })
         })
     }
