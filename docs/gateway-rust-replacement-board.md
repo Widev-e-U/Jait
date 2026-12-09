@@ -1416,6 +1416,18 @@ contracts in the binary. The scanner evidence establishes route presence.
 [API client](../packages/api-client/src/meeting-recordings.ts#L31) ·
 [Rust mount](../packages/gateway-rust/src/routes/meeting_recordings.rs#L67).
 
+The inventory generator and freshness check passed on a copy of the live
+scanner inputs with the meeting registration counts, note mount and browser
+notification-avatar request reviewed (`01a25bf4-6073-74b0-b3d5-c0297db54f5e`).
+The browser request uses the configured gateway URL with the literal
+`POST /api/messenger/notification-avatar` path. Its matching TypeScript and
+Rust handlers are already present. The generated copy maps all three note
+routes to `routes/meeting_recordings/notes.rs` and leaves them untested until
+composed route evidence is available. The same copy identified two new
+WebSocket rows with Rust source references and no composed test mapping:
+`workspace.context` inbound and `workspace.navigate` outbound.
+[Web notification request](../apps/web/src/lib/messenger/notification-avatar.ts#L35).
+
 ### Test fixtures surfaced by the native source inventory
 
 The inventory drift review found three files whose only TypeScript consumers
