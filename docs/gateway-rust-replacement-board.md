@@ -29,6 +29,15 @@ reconstructed contract tests, and cutover readiness independently.
 Use the [local Rust verification workflow](map/release-deployment-rust.md#local-rust-verification)
 for preflight, queued builds, and frozen validation.
 
+On 2026-12-09, the API inventory freshness check passed on an archived
+`fd0f282f` checkout (`01a259eb-9d3f-731f-a543-622ba8afac20`). The working-tree
+check stopped at eleven unreviewed route candidates in
+`routes/auth-methods.ts::registerAuthMethodRoutes`
+(`01a259ea-121f-7e16-a6eb-ad1741bcefc5`). Review their mounts and client callers
+when reconciling that source. The working-tree governed preflight still found
+430 reference paths against 405 ledger entries and changed reference sources
+(`01a259ec-08f6-7a13-a599-d7a2a259fbdf`).
+
 The source inventory includes these test support files. Keep them available as
 reference evidence and exclude their processes and fixture interfaces from the
 production replacement scope.
@@ -247,10 +256,16 @@ requires at least one verification gate per task and reads the check from the
 nested `check` object. The [TypeScript command verifier](../packages/gateway/src/services/orchestration/command-verifier.ts)
 uses the consent-aware terminal executor in an owned gateway-local repository or
 an isolated task workspace. The [Rust plan parser](../packages/gateway-rust/src/services/plan_runs.rs)
-accepts missing gates and uses a legacy flat command shape. Its
-[worker](../packages/gateway-rust/src/services/plan_worker.rs) starts a shell
-outside the consent executor. Close the authority gap before accepting the
-reference command shape. ACP and saved-agent execution also remain open. The
+accepts missing gates and uses a legacy flat command shape. The guarded
+[worker increment](../packages/gateway-rust/src/services/plan_worker.rs) routes
+these commands through the shared consent executor and rechecks the admitted
+attempt and its owned repository after approval. The composed regression passed
+on archived `199d9721` with the guarded worker patch applied and its source
+hashes recorded (`01a25a10-2133-70f9-bee0-8e8a41abbd98`). The six committed
+files in `28d3b981` match that snapshot byte for byte. The regression verifies
+that the command waits for approval, another user receives a denial, and the approved
+command writes in the registered repository. Reference gate shapes, ACP and
+saved-agent execution remain open. The
 [reference ACP worker](../packages/gateway/src/services/orchestration/acp-worker.ts)
 requires an owner-scoped provider in supervised mode and an isolated write
 worktree, with per-call consent.
@@ -271,8 +286,26 @@ source copies omitted both patches (`01a25a0f-1be5-76b7-ba0a-8883b3979909`).
 The working-tree consent run stopped at `rusqlite` 0.43 migration compile errors
 (`01a259e9-c7b0-737e-81cf-e6f87d2e2033`). Verification of the workflow changes
 requires a build from a snapshot containing the actual changes.
+The [reference event and attention callbacks](../packages/gateway/src/index.ts#L686)
+attach the originating chat to required approvals and link workflow attention to
+that chat. The [web approval reducer](../apps/web/src/lib/pending-approvals.ts)
+uses `originSessionId` on required events and removes a resolved approval by
+`requestId`. It currently uses `sessionId` for reconnect snapshots. The Rust
+socket patch carries the workflow session on consent events, checks workflow
+ownership for live and reconnect delivery, and includes the origin only when
+the workflow owner also owns that chat. The reference resolved broadcast uses
+an empty session envelope. The Rust patch scopes resolution to the owner.
+The HTTP origin-listing regression passed on archived `51640ab1` with the
+exact two files committed in `0a298fc1` (`01a25a12-cabc-70e0-bc81-27497721eef3`).
+It checks that the owner sees the pending request in the origin, that another
+chat does not see it, and that another user cannot read or approve it. The
+separate socket and attention runs are pending.
+
 All 14 reference plan route, restart and workflow consent tests passed with the
 API inventory freshness check in `01a259d9-d6b6-7702-93d5-1de8d79e76a3`.
+All 19 TypeScript command and artifact verifier cases passed on archived
+`fd0f282f` in `01a259f7-2796-7f47-a845-285b161199b0`. The first archive run
+needed the installed workspace dependency links to load the command suite.
 
 ## Preview subscription replay
 
