@@ -1032,6 +1032,49 @@ impl Application {
             gateway_node_platform(),
         ));
         let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
+        let owner_events: crate::routes::threads::ThreadLifecycleSink = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, kind, payload| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_user_event(owner, serde_json::json!({
+                        "type": kind,
+                        "sessionId": "",
+                        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        "payload": payload,
+                    }));
+                }
+            })
+        };
+        let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
+        // Reconcile scheduler state before starting services that retain database ownership.
+        let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
+            auth.worker(),
+            config.project_root.to_string_lossy().into_owned(),
+            super::tools_mount::scheduled_tool_executor(
+                auth.clone(),
+                consent.clone(),
+                config.project_root.clone(),
+                scheduler_stop.clone(),
+            ),
+        );
+        scheduler_options.on_executed = Some({
+            let events = owner_events.clone();
+            Arc::new(move |owner, result| {
+                if let Some(owner) = owner {
+                    let mut payload = result.clone();
+                    payload["type"] = serde_json::json!("scheduler.executed");
+                    events(owner, "session.created", payload);
+                }
+                Ok(())
+            })
+        });
+        let scheduler = crate::scheduler::service::SchedulerService::new(scheduler_options);
+        if let Err(error) = scheduler.reconcile_interrupted_runs().await {
+            auth.shutdown().await?;
+            return Err(error.into());
+        }
         let screen_shares: crate::ws::ScreenShares = Arc::new(Mutex::new(Default::default()));
         let screen_routes = super::channels_mount::screen_share_routes(
             &auth,
@@ -1198,21 +1241,6 @@ impl Application {
                 }
             })
         };
-        let owner_events: crate::routes::threads::ThreadLifecycleSink = {
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, kind, payload| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_user_event(owner, serde_json::json!({
-                        "type": kind,
-                        "sessionId": "",
-                        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                        "payload": payload,
-                    }));
-                }
-            })
-        };
         let session_events: crate::routes::chat::SessionEventSink = {
             let hub = ws_hub.clone();
             Arc::new(
@@ -1354,7 +1382,6 @@ impl Application {
                 omniroute_api_key: std::env::var("OMNIROUTE_API_KEY").unwrap_or_default(),
             },
         });
-        let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Consent requests raise "Waiting for approval" and an attention item for the chat's
         // owner until decided; the bridge stops with the scheduler at shutdown.
         use super::session_waits_host::{ConsentAttentionResolver, ConsentAttentionTarget};
@@ -1395,32 +1422,6 @@ impl Application {
             Some(session_owner),
             scheduler_stop.clone(),
         ) {
-            auth.shutdown().await?;
-            return Err(error.into());
-        }
-        let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
-            auth.worker(),
-            config.project_root.to_string_lossy().into_owned(),
-            super::tools_mount::scheduled_tool_executor(
-                auth.clone(),
-                consent.clone(),
-                config.project_root.clone(),
-                scheduler_stop.clone(),
-            ),
-        );
-        scheduler_options.on_executed = Some({
-            let events = owner_events.clone();
-            Arc::new(move |owner, result| {
-                if let Some(owner) = owner {
-                    let mut payload = result.clone();
-                    payload["type"] = serde_json::json!("scheduler.executed");
-                    events(owner, "session.created", payload);
-                }
-                Ok(())
-            })
-        });
-        let scheduler = crate::scheduler::service::SchedulerService::new(scheduler_options);
-        if let Err(error) = scheduler.reconcile_interrupted_runs().await {
             auth.shutdown().await?;
             return Err(error.into());
         }

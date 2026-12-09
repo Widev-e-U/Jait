@@ -605,7 +605,8 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
     assert_eq!(start_body["run"]["tasks"][0]["taskId"], "step-1");
     assert_eq!(start_body["run"]["tasks"][1]["taskId"], "step-2");
 
-    // Wait for both tasks to complete in order
+    // Wait for both tasks, approving the workflow verification command when it appears.
+    let mut approved_gate = false;
     let finished = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let view: Value = client
@@ -622,12 +623,33 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
             if view["run"]["status"] != "running" {
                 break view;
             }
+            let approvals = view["run"]["pendingApprovals"].as_array().unwrap();
+            if let Some(approval) = approvals.first() {
+                assert!(!approved_gate, "unexpected second approval: {approval}");
+                assert_eq!(approvals.len(), 1);
+                assert_eq!(approval["toolName"], "terminal.run", "{approval}");
+                let id = approval["id"].as_str().unwrap();
+                client
+                    .post(format!("{}/api/consent/{id}/approve", gateway.base))
+                    .bearer_auth(&owner)
+                    .json(&json!({}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap();
+                approved_gate = true;
+            }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
     })
     .await
     .expect("DAG plan run did not finish");
 
+    assert!(
+        approved_gate,
+        "verification command must require workflow consent"
+    );
     assert_eq!(finished["run"]["status"], "passed", "{finished}");
     assert_eq!(
         *order.lock().unwrap(),

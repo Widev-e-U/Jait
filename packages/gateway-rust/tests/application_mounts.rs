@@ -609,7 +609,7 @@ async fn non_loopback_bind_requires_the_explicit_flag() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn code_graph_and_update_are_served_and_authenticated() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
@@ -646,10 +646,12 @@ async fn code_graph_and_update_are_served_and_authenticated() {
     let apply = client
         .post(format!("{base}/api/update/apply"))
         .bearer_auth(&token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body("{")
         .send()
         .await
         .unwrap();
-    assert_ne!(apply.status(), 404);
+    assert_eq!(apply.status(), 400);
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)
         .await
@@ -4123,7 +4125,7 @@ async fn git_generation_uses_saved_model_through_composed_application() {
     let _ = task.await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
@@ -4289,12 +4291,14 @@ async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
     )
     .await;
     assert_eq!(s, 400);
-    let (s, _) = call(
+    let (s, b) = call(
         "/api/git/run-stacked-action",
         serde_json::json!({"cwd": root, "action": "commit_push_pr"}),
     )
     .await;
-    assert_eq!(s, 501);
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["commit"]["status"], "created", "{b}");
+    assert_eq!(b["push"]["status"], "skipped_no_remote", "{b}");
 
     // network, worktree and a repository that is not the caller's project are all refused
     assert!(
@@ -4319,15 +4323,55 @@ async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
         "{b}"
     );
     std::fs::write(root.join("c.txt"), "three\n").unwrap();
-    let (s, b) = call(
+    let head = || {
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        output.stdout
+    };
+    let previous_head = head();
+    let push = tokio::spawn(call(
         "/api/git/run-stacked-action",
         serde_json::json!({"cwd": root, "action": "commit_push", "commitMessage": "feat: add c"}),
-    )
-    .await;
-    assert!(
-        s >= 400,
-        "push must be refused by the git authority: {s} {b}"
-    );
+    ));
+    let request = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let pending: serde_json::Value = client
+                .get(format!("{base}/api/consent/pending"))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(request) = pending["requests"].as_array().unwrap().first() {
+                break request.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .expect("stacked push must request fetch consent before attempting a commit");
+    assert_eq!(request["toolName"], "git.fetch", "{request}");
+    let id = request["id"].as_str().unwrap();
+    client
+        .post(format!("{base}/api/consent/{id}/reject"))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let (s, b) = push.await.unwrap();
+    assert_eq!(s, 403, "{b}");
+    assert_eq!(head(), previous_head);
     let (s, _) = call("/api/git/status", serde_json::json!({"cwd": dir})).await;
     assert_eq!(s, 403, "a directory that is not a project root");
     let (s, _) = call(

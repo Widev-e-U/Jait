@@ -171,24 +171,29 @@ async fn repository_crud_and_strategy_are_owned_through_the_binary() {
     .await;
     assert_eq!(status, 200, "{created}");
     let id = created["repo"]["id"].as_str().unwrap().to_owned();
-    // Ownership is enforced before the forge adapter reports its availability.
-    for (method, suffix) in [
-        (M::GET, ""),
-        (M::GET, "/1"),
-        (M::GET, "/1/diff"),
-        (M::PATCH, "/1"),
-        (M::POST, "/1/comments"),
-        (M::POST, "/1/reviews"),
-        (M::POST, "/1/merge"),
-        (M::POST, "/1/resolve-conflicts"),
+    // Ownership is enforced before the forge adapter inspects the GitHub URL.
+    for (method, suffix, payload) in [
+        (M::GET, "", None),
+        (M::GET, "/1", None),
+        (M::GET, "/1/diff", None),
+        (M::PATCH, "/1", Some(json!({"title":"Updated title"}))),
+        (M::POST, "/1/comments", Some(json!({"body":"Comment"}))),
+        (M::POST, "/1/reviews", Some(json!({"event":"approve"}))),
+        (M::POST, "/1/merge", None),
+        (M::POST, "/1/resolve-conflicts", None),
     ] {
         let path = format!("/api/repos/{id}/pull-requests{suffix}");
-        let owned_status = if method == M::GET { 502 } else { 503 };
-        for (token, expected) in [("", 401), (&other, 404), (&owner, owned_status)] {
-            let (status, body) = call(method.clone(), path.clone(), token.to_owned(), None).await;
+        for (token, expected) in [("", 401), (&other, 404), (&owner, 502)] {
+            let (status, body) = call(
+                method.clone(),
+                path.clone(),
+                token.to_owned(),
+                payload.clone(),
+            )
+            .await;
             assert_eq!(status, expected, "{method} {path}: {body}");
-            if expected == 503 {
-                assert_eq!(body["error"], "GitHub pull request service is unavailable");
+            if expected == 502 {
+                assert_eq!(body["error"], "A github.com repository URL is required");
             }
         }
     }

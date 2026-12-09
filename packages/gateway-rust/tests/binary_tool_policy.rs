@@ -662,10 +662,12 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
     assert_eq!(
         names,
         [
+            "file.batch",
             "file.list",
             "file.patch",
             "file.read",
             "file.write",
+            "skills.propose",
             "terminal.run"
         ],
         "{catalogue}"
