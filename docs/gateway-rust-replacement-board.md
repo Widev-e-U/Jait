@@ -1497,6 +1497,22 @@ and Rust input hash checks passed in `01a25c84-9879-700e-8387-5cc0b7356b98`.
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger sender profiles
+
+The standalone Matrix gateway includes member display names and avatar MXC URLs
+in selected-room messages and authenticated search results. Room summaries
+include the latest sender's profile from the same cached room member state.
+The composed fixture checks all three responses, including Matrix ID fallback
+and an incremental profile update with no new messages.
+
+The composed Messenger regression, formatting, strict all-target Clippy and
+Rust input hashes passed in `01a25c8a-333d-7980-9946-2d3b381ba07d`. All 52
+live TypeScript Messenger service, bridge, notification image and assistant tool
+tests passed in `01a25c8c-abfc-7ccc-8746-ab7d151e7c9c`.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

@@ -93,11 +93,30 @@ impl LoadedEvent {
         }
     }
 
-    fn message_json(&self, body: &str, edited: bool, user_id: &str) -> Value {
+    fn sender_name(&self, room: &LoadedRoom) -> String {
+        let fallback = if self.sender.is_empty() {
+            "Unknown"
+        } else {
+            &self.sender
+        };
+        let name = room
+            .artwork
+            .member_display_name(&self.sender)
+            .unwrap_or(fallback);
+        let mut length = 0;
+        name.chars()
+            .take_while(|character| {
+                length += character.len_utf16();
+                length <= 512
+            })
+            .collect()
+    }
+
+    fn message_json(&self, body: &str, edited: bool, user_id: &str, room: &LoadedRoom) -> Value {
         let encrypted = self.event_type.as_deref() == Some("m.room.encrypted");
         let mut message = json!({
             "id": self.id,
-            "sender": if self.sender.is_empty() { "Unknown" } else { &self.sender },
+            "sender": self.sender_name(room),
             "body": body,
             "timestamp": self.timestamp,
             "own": self.sender == user_id,
@@ -113,6 +132,9 @@ impl LoadedEvent {
         });
         if !self.sender.is_empty() {
             message["senderId"] = json!(self.sender);
+        }
+        if let Some(avatar) = room.artwork.member_avatar(&self.sender).flatten() {
+            message["senderAvatarUrl"] = json!(avatar);
         }
         if let Some(attachment) = &self.attachment {
             message["attachment"] = attachment.clone();
@@ -359,7 +381,7 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
                 };
                 latest = Some((event, body));
                 if is_selected {
-                    messages.push(event.message_json(body, edited, &session.user_id));
+                    messages.push(event.message_json(body, edited, &session.user_id, room));
                 }
             }
             let timestamp = latest.map_or(0, |(event, _)| event.timestamp);
@@ -398,9 +420,12 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
                             && attachment["size"].as_f64().is_none_or(|size| size <= MAX_MEDIA_BYTES as f64),
                     });
                 }
+                summary["latestSender"] = json!(event.sender_name(room));
                 if !event.sender.is_empty() {
-                    summary["latestSender"] = json!(event.sender);
                     summary["latestSenderId"] = json!(event.sender);
+                }
+                if let Some(avatar) = room.artwork.member_avatar(&event.sender).flatten() {
+                    summary["latestSenderAvatarUrl"] = json!(avatar);
                 }
             }
             if let Some(avatar) = room.artwork.room_avatar(
@@ -2757,7 +2782,7 @@ async fn search_messages(
                     json!({
                         "roomId": room.id,
                         "roomName": room.name,
-                        "message": event.message_json(body, edited, &session.user_id),
+                        "message": event.message_json(body, edited, &session.user_id, room),
                     })
                 })
                 .collect::<Vec<_>>()

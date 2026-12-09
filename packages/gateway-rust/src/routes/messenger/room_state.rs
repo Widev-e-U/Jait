@@ -21,6 +21,8 @@ struct Member {
     id: String,
     joined: bool,
     invited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_name: Option<String>,
     avatar: Option<String>,
 }
 
@@ -67,6 +69,10 @@ impl RoomArtworkState {
                         id: key.to_owned(),
                         joined: membership == Some("join"),
                         invited: membership == Some("invite"),
+                        display_name: content
+                            .get("displayname")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                         avatar: mxc(content.get("avatar_url")),
                     });
                 }
@@ -132,6 +138,13 @@ impl RoomArtworkState {
                 self.peer(user, counterpart)
                     .and_then(|peer| peer.avatar.as_deref())
             })
+    }
+
+    pub(super) fn member_display_name(&self, user: &str) -> Option<&str> {
+        self.members
+            .iter()
+            .find(|member| member.id == user)
+            .and_then(|member| member.display_name.as_deref())
     }
 
     pub(super) fn member_avatar(&self, user: &str) -> Option<Option<&str>> {

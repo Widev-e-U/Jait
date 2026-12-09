@@ -423,6 +423,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                     }));
                     if phase == 0 {
                         response["rooms"]["join"]["!attachment-preview:local"] = json!({
+                            "state": { "events": [{
+                                "type": "m.room.member", "state_key": "@bob:local",
+                                "content": {
+                                    "membership": "join", "displayname": "Bob Example",
+                                    "avatar_url": "mxc://local/member-avatar"
+                                }
+                            }] },
                             "timeline": { "events": [
                                 {
                                     "event_id": "$before-preview", "type": "m.room.message",
@@ -1015,6 +1022,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     assert_eq!(attachment_room["latestEventId"], "$preview-photo");
     assert_eq!(attachment_room["preview"], "Deployment photo");
+    assert_eq!(attachment_room["latestSender"], "Bob Example");
+    assert_eq!(attachment_room["latestSenderId"], "@bob:local");
+    assert_eq!(
+        attachment_room["latestSenderAvatarUrl"],
+        "mxc://local/member-avatar"
+    );
     assert_eq!(
         attachment_room["latestAttachment"],
         json!({"name": "Deployment photo", "image": true})
@@ -1085,6 +1098,40 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(other_snap["snapshot"]["messages"], json!([]));
 
     // GET /api/messenger/search
+    let member_search: Value = client
+        .get(format!(
+            "{}/api/messenger/search?query=Deployment%20photo",
+            gateway.base
+        ))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let profile = &member_search["results"][0]["message"];
+    assert_eq!(profile["id"], "$preview-photo");
+    assert_eq!(profile["sender"], "Bob Example");
+    assert_eq!(profile["senderId"], "@bob:local");
+    assert_eq!(profile["senderAvatarUrl"], "mxc://local/member-avatar");
+
+    let attachment_snapshot: Value = client
+        .get(format!(
+            "{messenger_url}?roomId=%21attachment-preview%3Alocal"
+        ))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(&attachment_snapshot["snapshot"]["messages"][1], profile);
     let search: Value = client
         .get(format!(
             "{}/api/messenger/search?query=deploy%20photo",
