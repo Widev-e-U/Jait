@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,7 @@ import { parallelContracts, execute } from './parallel-contracts.mjs';
 
 const artifacts = fileURLToPath(new URL('../../../.jait/artifacts/parallel-contract-tests/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
-function fixture(bodies) {
+function fixture(bodies, names = []) {
   const root = mkdtempSync(join(artifacts, 'run-'));
   mkdirSync(join(root, 'crate'));
   const manifest = join(root, 'crate/Cargo.toml');
@@ -17,7 +17,7 @@ function fixture(bodies) {
   const suites = bodies.map((body, index) => {
     const executable = join(root, 'suite-' + index + '.mjs');
     writeFileSync(executable, '#!/usr/bin/env node\n' + body, { mode: 0o755 });
-    return { reason: 'compiler-artifact', profile: { test: true }, target: { name: 'suite-' + index, kind: ['test'] }, executable };
+    return { reason: 'compiler-artifact', profile: { test: true }, target: { name: names[index] ?? 'suite-' + index, kind: ['test'] }, executable };
   });
   const cargo = join(root, 'fake-cargo.mjs');
   writeFileSync(cargo, '#!/usr/bin/env node\n' + `
@@ -25,9 +25,19 @@ import fs from 'node:fs';
 fs.appendFileSync(${JSON.stringify(join(root, 'builds'))}, JSON.stringify(process.argv.slice(2)) + '\\n');
 for (const suite of ${JSON.stringify(suites)}) console.log(JSON.stringify(suite));
 `, { mode: 0o755 });
-  return { cargo, manifest, root, target: join(root, 'target'), reportRoot: join(root, '.jait/reports') };
+  return { cargo, manifest, root, target: join(root, 'target'), reportRoot: join(root, '.jait/reports'), suites };
 }
-const report = f => JSON.parse(readFileSync(join(f.reportRoot, readdirSync(f.reportRoot)[0], 'report.json'), 'utf8'));
+const report = f => JSON.parse(readFileSync(join(f.reportRoot, readdirSync(f.reportRoot).find(name => name.startsWith('run-')), 'report.json'), 'utf8'));
+function seedTimings(f, durations) {
+  mkdirSync(f.reportRoot, { recursive: true });
+  const value = {
+    format: 1, manifest: f.manifest, target: f.target,
+    suites: Object.fromEntries(durations.map((duration, index) => [
+      JSON.stringify([f.suites[index].target.name, f.suites[index].target.kind]), duration,
+    ])),
+  };
+  writeFileSync(join(f.reportRoot, 'suite-timings.json'), JSON.stringify(value));
+}
 const markerBody = (index, code = '') => `
 import fs from 'node:fs';
 const directory = process.env.FIXTURE;
@@ -65,6 +75,51 @@ test('compiles once and executes every discovered target with exactly three conc
   assert.equal(report(f).discovered, 4);
   assert.equal(report(f).completed, 4);
   assert.equal(report(f).passed, true);
+});
+
+test('slow ordinary suites start early without displacing translated/source-review priorities or omitting new suites', async () => {
+  const f = fixture(
+    Array.from({ length: 5 }, (_, index) => markerBody(index)),
+    ['fast', 'slow', 'tail_static', 'source_review', 'new'],
+  );
+  seedTimings(f, [10, 1000, 1, 1]);
+  assert.equal(await parallelContracts({ ...f, workers: 1, env: { ...process.env, FIXTURE: f.root } }), true);
+  const starts = readFileSync(join(f.root, 'events'), 'utf8').trim().split('\n').filter(line => line.startsWith('start'));
+  assert.deepEqual(starts, ['start 2', 'start 3', 'start 1', 'start 0', 'start 4']);
+  assert.equal(report(f).discovered, 5);
+  assert.equal(report(f).completed, 5);
+});
+
+test('invalid or foreign scheduling hints never hide discovered suites', async () => {
+  for (const invalid of ['{', 'duration', 'target']) {
+    const f = fixture([markerBody(0), markerBody(1)]);
+    seedTimings(f, [10, 1000]);
+    const path = join(f.reportRoot, 'suite-timings.json');
+    const value = JSON.parse(readFileSync(path, 'utf8'));
+    if (invalid === 'duration') value.suites[JSON.stringify(['suite-1', ['test']])] = -1;
+    if (invalid === 'target') value.target += '-another-source';
+    writeFileSync(path, invalid === '{' ? '{' : JSON.stringify(value));
+    assert.equal(await parallelContracts({ ...f, workers: 1, env: { ...process.env, FIXTURE: f.root } }), true);
+    assert.equal(report(f).completed, 2);
+    assert.equal(readFileSync(join(f.root, 'events'), 'utf8'), 'start 0\nend 0\nstart 1\nend 1\n');
+  }
+});
+
+test('failed suites and documentation checks do not replace successful timing hints', async () => {
+  for (const docsFail of [false, true]) {
+    const f = fixture([markerBody(0, docsFail ? '' : 'process.exitCode = 17;')]);
+    if (docsFail) {
+      writeFileSync(f.cargo, readFileSync(f.cargo, 'utf8')
+        .replace("import fs from 'node:fs';", "import fs from 'node:fs'; if (process.argv.includes('--doc')) process.exit(19);")
+        .replace('"kind":["test"]', '"kind":["lib"]'));
+    }
+    seedTimings(f, [100]);
+    const path = join(f.reportRoot, 'suite-timings.json');
+    const before = readFileSync(path, 'utf8');
+    assert.equal(await parallelContracts({ ...f, workers: 1, env: { ...process.env, FIXTURE: f.root } }), false);
+    assert.equal(readFileSync(path, 'utf8'), before);
+    assert.equal(report(f).passed, false);
+  }
 });
 
 function executing(pid) {
@@ -186,7 +241,7 @@ test('real Cargo discovery includes library, integration and documentation tests
   await run(2); // Warm the exact same compilation cache for both measurements.
   const serialMs = await run(1);
   const parallelMs = await run(2);
-  const evidence = readdirSync(f.reportRoot).map(name => join(f.reportRoot, name));
+  const evidence = readdirSync(f.reportRoot).filter(name => name.startsWith('run-')).map(name => join(f.reportRoot, name));
   for (const directory of evidence) {
     const result = JSON.parse(readFileSync(join(directory, 'report.json'), 'utf8'));
     assert.equal(result.discovered, 3);
@@ -200,6 +255,68 @@ test('real Cargo discovery includes library, integration and documentation tests
     serialMs, parallelMs,
   }, null, 2) + '\n');
   console.log('Controlled Rust fixture: serial ' + serialMs + 'ms; parallel ' + parallelMs + 'ms; evidence: ' + join(f.root, 'benchmark.json'));
+});
+
+test('real Cargo scheduling learns the long tail without adding workers or dropping tests', {
+  skip: !existsSync(join(homedir(), '.cargo/bin/cargo')),
+}, async () => {
+  const f = fixture([]);
+  const cargo = join(homedir(), '.cargo/bin/cargo');
+  // Cargo can emit warm artifacts in any order. Fix only discovery order so
+  // both measurements exercise the same known long-tail input and real binaries.
+  f.cargo = join(f.root, 'ordered-cargo.mjs');
+  writeFileSync(f.cargo, `#!/usr/bin/env node
+    import { spawnSync } from 'node:child_process';
+    const result = spawnSync(${JSON.stringify(cargo)}, process.argv.slice(2), { encoding: 'utf8' });
+    if (result.error) throw result.error;
+    process.stderr.write(result.stderr);
+    const events = result.stdout.trim().split('\\n').filter(Boolean).map(JSON.parse);
+    events.sort((a, b) => (a.target?.name ?? '').localeCompare(b.target?.name ?? ''));
+    for (const event of events) console.log(JSON.stringify(event));
+    process.exitCode = result.status ?? 1;
+  `, { mode: 0o755 });
+  mkdirSync(join(f.root, 'crate/tests'));
+  writeFileSync(f.manifest, '[package]\nname = "jait-schedule-fixture"\nversion = "0.1.0"\nedition = "2024"\n');
+  writeFileSync(join(f.root, 'crate/Cargo.lock'), 'version = 4\n[[package]]\nname = "jait-schedule-fixture"\nversion = "0.1.0"\n');
+  for (const [name, milliseconds] of [['first', 450], ['second', 450], ['third_slow', 1350]]) {
+    writeFileSync(join(f.root, 'crate/tests/' + name + '.rs'), `
+      #[test] fn isolated() {
+        use std::{fs::OpenOptions, io::Write};
+        let mut events = OpenOptions::new().create(true).append(true)
+          .open(std::env::var("FIXTURE").unwrap() + "/events").unwrap();
+        writeln!(events, "${name}").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(${milliseconds}));
+      }
+    `);
+  }
+  const run = async () => {
+    writeFileSync(join(f.root, 'events'), '');
+    const started = Date.now();
+    assert.equal(await parallelContracts({
+      ...f, workers: 2, env: { ...process.env, FIXTURE: f.root, CARGO_NET_OFFLINE: 'true' },
+    }), true);
+    return { ms: Date.now() - started, starts: readFileSync(join(f.root, 'events'), 'utf8').trim().split('\n') };
+  };
+  await run();
+  rmSync(join(f.reportRoot, 'suite-timings.json'), { force: true });
+  const discoveryOrder = await run();
+  const learnedOrder = await run();
+  assert.equal(discoveryOrder.starts.at(-1), 'third_slow');
+  assert.equal(learnedOrder.starts[0], 'third_slow');
+  assert.deepEqual([...learnedOrder.starts].sort(), ['first', 'second', 'third_slow']);
+  const runs = readdirSync(f.reportRoot).filter(name => name.startsWith('run-'));
+  for (const name of runs) {
+    const value = JSON.parse(readFileSync(join(f.reportRoot, name, 'report.json'), 'utf8'));
+    assert.equal(value.discovered, 3);
+    assert.equal(value.completed, 3);
+    assert.equal(value.passed, true);
+    assert.equal(value.workers, 2);
+  }
+  writeFileSync(join(f.root, 'scheduling-benchmark.json'), JSON.stringify({
+    scope: 'Warm real Cargo fixture with controlled artifact order: three integration suites (450ms, 450ms, 1350ms), two workers in both runs. Only artifact order is fixed to reproduce a long tail; all compilation and test execution are real. Not a full-suite or compiler-throughput benchmark.',
+    discoveryOrder, learnedOrder,
+  }, null, 2) + '\n');
+  console.log('Controlled Cargo scheduling: discovery ' + discoveryOrder.ms + 'ms; learned ' + learnedOrder.ms + 'ms; evidence: ' + join(f.root, 'scheduling-benchmark.json'));
 });
 
 test('documentation tests follow successful library tests', async () => {

@@ -68,6 +68,26 @@ five-second job occupying test/binary admission, elapsed check time fell from
 not faster Rust compilation or full-suite throughput; the cold baseline check
 still took 3m51s. Compiler and publication serialization are retained.
 
+The full contract command (`node tests/contract/run.mjs test`) learns suite
+durations from successful runs and starts slow ordinary suites earlier on later
+runs. Translated/source-review priorities and worker/thread bounds are unchanged.
+Every executable still comes from fresh Cargo discovery; timing hints never
+skip tests, compilation or documentation checks. Focused `--test` commands are
+unchanged.
+
+Hints live in `.jait/artifacts/contract-parallel/suite-timings.json`, scoped to
+the manifest and target directory. The first run uses discovery order. Missing
+hints do not block tests; invalid or incompatible hints warn and use discovery
+order. Failed/cancelled runs and failed documentation checks do not replace the
+last successful timings. Removing this one file resets the learned ordering.
+
+A controlled warm Cargo fixture with three real test binaries and two workers
+completed in 1.95 s in discovery order and 1.50 s with learned ordering; a second
+run measured 1.93 s and 1.48 s. The fixture fixes artifact-message order to
+reproduce a long tail, with identical compilation and tests in both cases.
+These results measure scheduling overhead and tail reduction, not raw compiler
+speed or a measured improvement for the entire Jait contract suite.
+
 A `jait_gateway` compile peaks near 7 GB, so two at once exhaust the host's
 memory and both stall for hours. `packages/gateway-rust/tooling/rustc-queue.sh`
 admits one at a time per main checkout, whatever worktree, frozen copy or target

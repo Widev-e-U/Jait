@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, createWriteStream, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { writeEvidence } from './run-evidence.mjs';
 
 function groupSignal(child, signal) {
   try {
@@ -93,6 +94,24 @@ function testArtifacts(line, suites) {
   }
 }
 
+const timingKey = suite => JSON.stringify([suite.name, suite.kind]);
+
+function suiteTimings(path, manifest, target) {
+  let value;
+  try { value = JSON.parse(readFileSync(path, 'utf8')); }
+  catch (error) {
+    if (error.code !== 'ENOENT') console.error('[contracts] Ignoring unreadable scheduling hints: ' + error.message);
+    return {};
+  }
+  if (value?.format !== 1 || value.manifest !== manifest || value.target !== target
+    || !value.suites || typeof value.suites !== 'object' || Array.isArray(value.suites)
+    || Object.values(value.suites).some(duration => !Number.isFinite(duration) || duration < 0)) {
+    console.error('[contracts] Ignoring incompatible scheduling hints: ' + path);
+    return {};
+  }
+  return value.suites;
+}
+
 /** No test is omitted: discovery comes from Cargo's complete --no-run artifact stream. */
 export async function parallelContracts({
   cargo, manifest, target, root, env = process.env, workers = 3, testThreads = 4,
@@ -124,11 +143,14 @@ export async function parallelContracts({
     if (build.code !== 0 || build.cancelled) throw new Error('Contract compilation failed; see ' + join(directory, 'build.log'));
     if (discoveryError) throw new Error('Malformed Cargo artifact stream: ' + discoveryError);
     if (!suites.length) throw new Error('Cargo emitted no test executables; refusing an empty passing run');
+    const timings = suiteTimings(join(reportRoot, 'suite-timings.json'), manifest, target);
     // Start the expensive translated/source-review targets early to shorten the critical path.
     const priority = suite => ['tail_static', 'source_review'].indexOf(suite.name);
     const queue = suites.map((suite, index) => ({ ...suite, index })).sort((a, b) => {
       const rank = s => priority(s) < 0 ? 2 : priority(s);
-      return rank(a) - rank(b) || a.index - b.index;
+      return rank(a) - rank(b)
+        || (timings[timingKey(b)] ?? 0) - (timings[timingKey(a)] ?? 0)
+        || a.index - b.index;
     });
     console.error('[contracts] Running ' + suites.length + ' test executables with ' + workers + ' workers, ' + testThreads + ' threads per ordinary suite; 8 for translated tests');
     const work = async () => {
@@ -162,6 +184,16 @@ export async function parallelContracts({
         cwd: root, env: childEnv, log: join(directory, 'doctests.log'), signal: controller.signal,
       });
       passed = docs.code === 0 && !docs.cancelled;
+    }
+    if (passed) {
+      try {
+        writeEvidence(join(reportRoot, 'suite-timings.json'), {
+          format: 1, manifest, target,
+          suites: Object.fromEntries(results.map(result => [timingKey(suites[result.index]), result.durationMs])),
+        });
+      } catch (error) {
+        console.error('[contracts] Could not save scheduling hints: ' + error.message);
+      }
     }
     return passed;
   } finally {
