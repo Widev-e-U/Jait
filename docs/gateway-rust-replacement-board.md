@@ -1317,6 +1317,23 @@ save and reload, and replay (`01a25bab-72e7-7ddd-bd91-4aee24fb7f06`).
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger Matrix replacements
+
+Commit `c3044539` sends Matrix replacement events for the caller's own text
+and notices. The selected edit has the same sender as its original and uses
+the newest replacement timestamp. Redacting the newest replacement falls
+back to the next surviving edit. The original retains its ID and timestamp.
+
+The composed Messenger regression, formatting, and strict all-target Clippy
+passed (`01a25bbe-9fab-71e5-8aac-e0bac316d6db`). The recorded hashes matched at
+commit (`01a25bc8-06f4-7121-bc0e-1b44ac3fe85a`). The isolated projection check
+covered same-sender validation, ordering, and redaction fallback
+(`01a25bbd-8d45-7fd7-a500-bdc99c656967`). Legacy persisted events without a
+Matrix message type still require verified type data before an outgoing edit.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Open Messenger snapshot and search response differences
 
 The web Messenger store consumes `snapshot.session`, `snapshot.status` and the
