@@ -806,17 +806,24 @@ impl HostState {
                         handle.send_turn(&*resolver, &message)?;
                         Ok(json!({ "ok": true }))
                     }
-                    "stop" => {
+                    "stop" | "stop-session" => {
                         let session_id = params
                             .get("providerThreadId")
                             .or_else(|| params.get("sessionId"))
                             .and_then(Value::as_str)
                             .unwrap_or_default();
-                        if let Some(handle) = self.handles.lock().get(session_id).cloned() {
+                        let mut handles = self.handles.lock();
+                        let handle = handles.remove(session_id);
+                        let stopped = handle.is_some();
+                        if let Some(handle) = handle {
                             handle.stop();
                         }
                         self.runners.mark_dead(session_id);
-                        Ok(json!({ "ok": true }))
+                        if op == "stop-session" {
+                            Ok(json!({ "ok": true, "stopped": stopped }))
+                        } else {
+                            Ok(json!({ "ok": true }))
+                        }
                     }
                     "alive-sessions" | "list" => Ok(json!(self.runners.alive_ids())),
                     other => Err(format!("unsupported provider-op: {other}")),
@@ -2972,11 +2979,21 @@ exit 2
             "rpc responses are never echoed as provider lines: {gateway:?}"
         );
 
-        st.dispatch(
-            "desktop:provider-op",
-            &[json!("stop"), json!({"providerThreadId": "sess-glue-1"})],
-        )
-        .expect("stop ok");
+        let stopped = st
+            .dispatch(
+                "desktop:provider-op",
+                &[json!("stop-session"), json!({"sessionId": "sess-glue-1"})],
+            )
+            .expect("stop-session ok");
+        assert_eq!(stopped, json!({ "ok": true, "stopped": true }));
+        let repeated = st
+            .dispatch(
+                "desktop:provider-op",
+                &[json!("stop-session"), json!({"sessionId": "sess-glue-1"})],
+            )
+            .expect("repeated stop-session ok");
+        assert_eq!(repeated, json!({ "ok": true, "stopped": false }));
+        assert!(st.runner_handle("sess-glue-1").is_err());
         let after = wait_for(
             &events,
             |(ch, p)| ch == "gateway:event" && p["type"] == "provider.stopped",

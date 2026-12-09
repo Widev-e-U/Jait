@@ -2595,6 +2595,10 @@ and checks the node credential and agent grant before dispatch. If the node
 is offline or reports that it no longer tracks the stale session, the route
 can clear recovery. The same composed test restarts the binary and checks the
 offline path, grant denial, and a recovery record replaced during the request.
+The [desktop provider dispatcher](../apps/desktop/crates/jait-desktop-glue/src/lib.rs)
+accepts the `stop-session` operation sent by both gateways. Its runner test
+checks the acknowledgement for a tracked session and a repeat request after
+the handle has been removed. The legacy `stop` alias retains its response shape.
 
 For running threads with a persisted remote provider session, the composed
 Rust gateway decodes remote message and tool frames with the remote CLI adapter's
