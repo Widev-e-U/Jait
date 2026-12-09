@@ -37,6 +37,22 @@ check stopped at eleven unreviewed route candidates in
 when reconciling that source. The working-tree governed preflight still found
 430 reference paths against 405 ledger entries and changed reference sources
 (`01a259ec-08f6-7a13-a599-d7a2a259fbdf`).
+The live rerun `01a25a2e-4ab9-7d4e-97e9-2484aeea71f7` reproduced both
+failures. The eleven candidates in the working-tree sign-in change are
+client-facing routes. `GET /api/auth/methods` provides capabilities to the
+login and settings screens. A configured browser origin enables account-method
+listing and the five passkey routes for enrollment, deletion and login.
+A configured OIDC provider enables the four routes for starting login, linking,
+unlinking and receiving the provider callback. The Rust auth router has no
+corresponding mounts. The reference suite covers origin and password checks,
+challenge consumption, account linking and login, callback verification and
+provider endpoint restrictions. The working-tree reference change needs a
+recorded baseline before these candidates can enter the governed inventory.
+[TypeScript route registration](../packages/gateway/src/routes/auth-methods.ts) ·
+[Reference tests](../packages/gateway/src/routes/auth-methods.test.ts) ·
+[Web login consumer](../apps/web/src/components/auth/alternate-sign-in.tsx) ·
+[Web settings consumer](../apps/web/src/components/settings/SignInMethods.tsx) ·
+[Rust auth router](../packages/gateway-rust/src/routes/auth.rs).
 
 The source inventory includes these test support files. Keep them available as
 reference evidence and exclude their processes and fixture interfaces from the
@@ -256,7 +272,7 @@ requires at least one verification gate per task and reads the check from the
 nested `check` object. The [TypeScript command verifier](../packages/gateway/src/services/orchestration/command-verifier.ts)
 uses the consent-aware terminal executor in an owned gateway-local repository or
 an isolated task workspace. The [Rust plan parser](../packages/gateway-rust/src/services/plan_runs.rs)
-accepts missing gates and uses a legacy flat command shape. The guarded
+accepts missing gates and previously accepted only a legacy flat command shape. The guarded
 [worker increment](../packages/gateway-rust/src/services/plan_worker.rs) routes
 these commands through the shared consent executor and rechecks the admitted
 attempt and its owned repository after approval. The composed regression passed
@@ -264,8 +280,16 @@ on archived `199d9721` with the guarded worker patch applied and its source
 hashes recorded (`01a25a10-2133-70f9-bee0-8e8a41abbd98`). The six committed
 files in `28d3b981` match that snapshot byte for byte. The regression verifies
 that the command waits for approval, another user receives a denial, and the approved
-command writes in the registered repository. Reference gate shapes, ACP and
-saved-agent execution remain open. The
+command writes in the registered repository. `01931863` adds the TypeScript
+nested command shape and the `gateId`, `required`, `passed` and `detail`
+fields to its recorded outcome. Stored flat command gates retain their default
+timeout and result shape. The composed binary test in
+`01a25a2d-650a-7086-9f9a-aa84b7e387d7` passed on archived `6dccf2bc` with the
+three files from `01931863` copied and compared. The legacy command still
+waits for owner approval and writes inside the registered repository. A rejected
+optional nested command records a failed gate, writes no file and leaves the
+task passed. Artifact, content, JSON and review checks, isolated workspaces, ACP
+and saved-agent execution remain open. The
 [reference ACP worker](../packages/gateway/src/services/orchestration/acp-worker.ts)
 requires an owner-scoped provider in supervised mode and an isolated write
 worktree, with per-call consent.
