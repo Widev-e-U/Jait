@@ -223,8 +223,8 @@ async fn assert_notification_jpeg(
 async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
     let sync_calls = Arc::new(AtomicUsize::new(0));
     let presence_calls = Arc::new(AtomicUsize::new(0));
-    let teams_sync_phase = Arc::new(AtomicUsize::new(0));
-    let teams_sync_fixture = teams_sync_phase.clone();
+    let sync_phase = Arc::new(AtomicUsize::new(0));
+    let sync_phase_fixture = sync_phase.clone();
     let teams_profiles = Arc::new(AtomicUsize::new(0));
     let teams_profile_fixture = teams_profiles.clone();
     let blue_avatar = Arc::new({
@@ -251,6 +251,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let sync_encryption_file = encryption_file.clone();
     let encrypted_fixture = Arc::new(encrypted_image);
     let artwork_fixture = artwork.clone();
+    let send_started = Arc::new(tokio::sync::Notify::new());
+    let release_send = Arc::new(tokio::sync::Notify::new());
+    let send_started_fixture = send_started.clone();
+    let release_send_fixture = release_send.clone();
     let logout_calls = Arc::new(AtomicUsize::new(0));
     let new_message = Arc::new(AtomicBool::new(false));
     let delay_sync = Arc::new(AtomicBool::new(false));
@@ -284,7 +288,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             get(move || {
                 let c = sync_c.clone();
                 let encryption_file = sync_encryption_file.clone();
-                let teams_phase = teams_sync_fixture.load(Ordering::SeqCst);
+                let phase = sync_phase_fixture.load(Ordering::SeqCst);
                 let message_fixture = message_fixture.clone();
                 let delay_fixture = delay_fixture.clone();
                 let delayed_fixture = delayed_fixture.clone();
@@ -343,7 +347,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             }
                         }
                     });
-                    if teams_phase == 0 {
+                    if phase == 0 {
                         response["rooms"]["join"]["!teams:local"] = json!({
                             "state": { "events": [
                                 { "type": "m.bridge", "state_key": "teams", "content": {
@@ -363,10 +367,39 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 "content": { "msgtype": "m.text", "body": "Teams group message" }
                             }] }
                         });
-                    } else if teams_phase == 3 {
+                    } else if phase >= 3 {
                         response["rooms"]["leave"] = json!({ "!teams:local": {} });
+                        let rooms = &mut response["rooms"]["join"];
+                        let timeline = &mut rooms["!room1:local"]["timeline"]["events"];
+                        if phase == 4 {
+                            let original = timeline[0].clone();
+                            let mut marked = original.clone();
+                            marked["event_id"] = json!("$redacted-original");
+                            marked["unsigned"] = json!({"redacted_because": {}});
+                            *timeline = json!([
+                                {
+                                    "event_id": "$late-redaction",
+                                    "type": "m.room.redaction",
+                                    "content": { "redacts": "$ev1" }
+                                },
+                                marked,
+                            ]);
+                            rooms["!other:local"] = json!({ "timeline": { "events": [original] } });
+                        } else if phase == 5 {
+                            timeline.as_array_mut().unwrap().push(json!({
+                                "event_id": "$after-redaction",
+                                "type": "m.room.message",
+                                "content": { "msgtype": "m.text", "body": "After redaction" }
+                            }));
+                        } else if phase == 6 {
+                            timeline.as_array_mut().unwrap().push(json!({
+                                "event_id": "$redact-send",
+                                "type": "m.room.redaction",
+                                "redacts": "$redacted-send"
+                            }));
+                        }
                     } else {
-                        let content = if teams_phase == 1 {
+                        let content = if phase == 1 {
                             json!({ "@alpha:local": ["!teams:local"] })
                         } else {
                             json!({})
@@ -393,8 +426,17 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         )
         .route(
             "/_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}",
-            put(|AxumPath((_room, txn)): AxumPath<(String, String)>| async move {
-                axum::Json(json!({ "event_id": format!("$sent-{txn}") }))
+            put(move |AxumPath((_room, txn)): AxumPath<(String, String)>, axum::Json(body): axum::Json<Value>| {
+                let send_started = send_started_fixture.clone();
+                let release_send = release_send_fixture.clone();
+                async move {
+                    if body["body"] == "Redacted before acknowledgement" {
+                        send_started.notify_one();
+                        release_send.notified().await;
+                        return axum::Json(json!({ "event_id": "$redacted-send" }));
+                    }
+                    axum::Json(json!({ "event_id": format!("$sent-{txn}") }))
+                }
             }),
         )
         .route(
@@ -923,20 +965,117 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert!(blue[2] > blue[0] + 100, "Beta sorts into the right tile");
     assert_eq!(teams_profiles.load(Ordering::SeqCst), 1);
 
-    teams_sync_phase.store(1, Ordering::SeqCst);
+    sync_phase.store(1, Ordering::SeqCst);
     assert_messenger_event(&mut owner_socket, event).await;
     assert_notification_jpeg(teams_avatar(&owner).await.unwrap(), (192, 96)).await;
     assert_eq!(teams_profiles.load(Ordering::SeqCst), 1);
 
-    teams_sync_phase.store(2, Ordering::SeqCst);
+    sync_phase.store(2, Ordering::SeqCst);
     assert_messenger_event(&mut owner_socket, event).await;
     assert_notification_jpeg(teams_avatar(&owner).await.unwrap(), (192, 192)).await;
     assert_eq!(teams_profiles.load(Ordering::SeqCst), 2);
 
-    teams_sync_phase.store(3, Ordering::SeqCst);
+    sync_phase.store(3, Ordering::SeqCst);
     assert_messenger_event(&mut owner_socket, event).await;
     assert_eq!(teams_avatar(&owner).await.unwrap().status(), 404);
     assert_eq!(teams_profiles.load(Ordering::SeqCst), 2);
+
+    assert_notification_jpeg(notification_image(&owner).await.unwrap(), (384, 256)).await;
+    sync_phase.store(4, Ordering::SeqCst);
+    assert_messenger_event(&mut owner_socket, event).await;
+    for event_id in ["$ev1", "$redacted-original", "$late-redaction"] {
+        let preview = client
+            .post(&notification_image_url)
+            .bearer_auth(&owner)
+            .json(&json!({"roomId": "!room1:local", "eventId": event_id}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(preview.status(), 404, "redacted preview {event_id}");
+        assert_eq!(preview.headers()["cache-control"], "no-store");
+        assert_eq!(sender_avatar(&owner, event_id).await.unwrap().status(), 404);
+        assert_eq!(room_avatar(event_id).await.unwrap().status(), 404);
+    }
+    let other_room_preview = client
+        .post(&notification_image_url)
+        .bearer_auth(&owner)
+        .json(&json!({"roomId": "!other:local", "eventId": "$ev1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_notification_jpeg(other_room_preview, (384, 256)).await;
+
+    sync_phase.store(5, Ordering::SeqCst);
+    assert_messenger_event(&mut owner_socket, event).await;
+    assert_eq!(notification_image(&owner).await.unwrap().status(), 404);
+    let snapshot: Value = client
+        .get(&messenger_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let messages = snapshot["snapshot"]["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["id"] == "!room1:local")
+        .unwrap()["messages"]
+        .as_array()
+        .unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message["id"] == "$after-redaction")
+    );
+    assert!(messages.iter().all(|message| message["id"] != "$ev1"));
+
+    let pending_send = client
+        .post(format!("{}/api/messenger/command", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"action": "send", "roomId": "!room1:local", "text": "Redacted before acknowledgement"}));
+    let pending_send = tokio::spawn(pending_send.send());
+    tokio::time::timeout(Duration::from_secs(5), send_started.notified())
+        .await
+        .expect("Matrix received the outbound send");
+    sync_phase.store(6, Ordering::SeqCst);
+    assert_messenger_event(&mut owner_socket, event).await;
+    release_send.notify_one();
+    pending_send
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let snapshot: Value = client
+        .get(&messenger_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let room = snapshot["snapshot"]["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["id"] == "!room1:local")
+        .unwrap();
+    assert!(
+        room["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|message| message["id"] != "$redacted-send")
+    );
 
     hs_task.abort();
 }

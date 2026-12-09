@@ -89,6 +89,17 @@ struct LoadedRoom {
     artwork: RoomArtworkState,
     #[serde(default)]
     events: Vec<LoadedEvent>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    redacted_event_ids: HashSet<String>,
+}
+
+impl LoadedRoom {
+    fn notification_event(&self, event_id: &str) -> Option<&LoadedEvent> {
+        if !self.joined || self.hidden || self.redacted_event_ids.contains(event_id) {
+            return None;
+        }
+        self.events.iter().find(|event| event.id == event_id)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -540,11 +551,18 @@ impl NativeMessengerService {
                     }
                 }
                 let mut events = Vec::new();
+                let mut redacted_event_ids = HashSet::new();
                 if let Some(timeline) = room_val
                     .pointer("/timeline/events")
                     .and_then(Value::as_array)
                 {
                     for ev in timeline {
+                        if let Some(target) = redaction_target(ev).filter(|id| !id.is_empty()) {
+                            redacted_event_ids.insert(target.to_owned());
+                        }
+                        if ev["type"] == "m.room.redaction" {
+                            continue;
+                        }
                         let id = ev
                             .get("event_id")
                             .and_then(Value::as_str)
@@ -586,6 +604,7 @@ impl NativeMessengerService {
                         });
                     }
                 }
+                events.retain(|event| !redacted_event_ids.contains(&event.id));
                 rooms.push(LoadedRoom {
                     id: room_id.clone(),
                     name,
@@ -596,6 +615,7 @@ impl NativeMessengerService {
                     read_event_id: None,
                     artwork: RoomArtworkState::from_sync_room(room_val),
                     events,
+                    redacted_event_ids,
                 });
             }
         }
@@ -717,10 +737,7 @@ impl NativeMessengerService {
             .is_some_and(|session| {
                 session.generation == generation
                     && session.rooms.iter().any(|room| {
-                        room.id == room_id
-                            && room.joined
-                            && !room.hidden
-                            && room.events.iter().any(|event| event.id == event_id)
+                        room.id == room_id && room.notification_event(event_id).is_some()
                     })
             })
     }
@@ -932,7 +949,15 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
                 changed = true;
             }
             changed |= cur.artwork.merge(room.artwork);
+            let previous_redaction_count = cur.redacted_event_ids.len();
+            cur.redacted_event_ids.extend(room.redacted_event_ids);
+            changed |= cur.redacted_event_ids.len() != previous_redaction_count;
+            cur.events
+                .retain(|event| !cur.redacted_event_ids.contains(&event.id));
             for ev in room.events {
+                if cur.redacted_event_ids.contains(&ev.id) {
+                    continue;
+                }
                 if let Some(current) = cur.events.iter_mut().find(|e| e.id == ev.id) {
                     if current.notification_image != ev.notification_image {
                         current.notification_image = ev.notification_image;
@@ -1812,12 +1837,29 @@ async fn restore_keys(
     no_store_json(200, json!({ "ok": true }))
 }
 
+fn redaction_target(event: &Value) -> Option<&str> {
+    if event["type"] == "m.room.redaction" {
+        return event
+            .get("redacts")
+            .filter(|value| !value.is_null())
+            .or_else(|| event.pointer("/content/redacts"))
+            .and_then(Value::as_str);
+    }
+    let reason = event.pointer("/unsigned/redacted_because")?;
+    if !match reason {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64().is_some_and(|number| number != 0.0),
+        Value::String(value) => !value.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    } {
+        return None;
+    }
+    event.get("event_id")?.as_str()
+}
+
 fn notification_image_reference(event: &Value) -> Option<NotificationImage> {
-    if event.get("type")?.as_str()? != "m.room.message"
-        || event
-            .pointer("/unsigned/redacted_because")
-            .is_some_and(|value| !value.is_null())
-    {
+    if event.get("type")?.as_str()? != "m.room.message" {
         return None;
     }
     let content = event.get("content")?;
@@ -1990,11 +2032,8 @@ async fn notification_avatar(
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         sessions.get(&user.id).and_then(|session| {
-            let room = session
-                .rooms
-                .iter()
-                .find(|r| r.id == room_id && r.joined && !r.hidden)?;
-            let event = room.events.iter().find(|event| event.id == event_id)?;
+            let room = session.rooms.iter().find(|r| r.id == room_id)?;
+            let event = room.notification_event(event_id)?;
             let counterpart = session.direct_rooms.get(room_id).map(String::as_str);
             let cached = if room_avatar {
                 room.artwork
@@ -2126,10 +2165,8 @@ async fn notification_image(
             let event = session
                 .rooms
                 .iter()
-                .find(|r| r.id == room_id && r.joined && !r.hidden)?
-                .events
-                .iter()
-                .find(|e| e.id == event_id)?;
+                .find(|r| r.id == room_id)?
+                .notification_event(event_id)?;
             let image = event.notification_image.clone()?;
             Some((
                 session.homeserver.clone(),
@@ -2336,7 +2373,9 @@ async fn run_command(
                     .get_mut(&user.id)
                     .filter(|s| s.generation == generation)
                 {
-                    if let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id) {
+                    if let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id)
+                        && !room.redacted_event_ids.contains(&event_id)
+                    {
                         room.events.push(LoadedEvent {
                             id: event_id.clone(),
                             sender: matrix_user,
@@ -2483,6 +2522,7 @@ async fn run_command(
                 read_event_id: None,
                 artwork: RoomArtworkState::default(),
                 events: Vec::new(),
+                redacted_event_ids: HashSet::new(),
             });
             state.service.session_updated(session);
             no_store_json(200, json!({ "ok": true, "roomId": room_id }))
