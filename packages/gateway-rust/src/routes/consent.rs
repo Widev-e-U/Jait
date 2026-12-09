@@ -24,6 +24,9 @@ use std::sync::Arc;
 /// The host supplies ControlAccess::session, including owned thread fallback.
 /// Missing stores must deny access, rather than infer ownership from reachability.
 pub type ConsentOwnership = Arc<dyn Fn(&str, &str) -> Result<bool, String> + Send + Sync>;
+/// Returns the owned workflow sessions whose approvals appear in an origin chat.
+pub type ConsentOriginWorkflows =
+    Arc<dyn Fn(&str, &str) -> Result<Vec<String>, String> + Send + Sync>;
 /// `(user, request id, approve, reason)`; true when this call resolved the request.
 pub type ConsentClaim =
     Arc<dyn Fn(&str, &str, bool, Option<String>) -> Result<bool, String> + Send + Sync>;
@@ -190,6 +193,7 @@ pub struct ConsentRoutes {
     pub owns_session: ConsentOwnership,
     /// Adds virtual workflow sessions to request reads and individual HTTP decisions.
     pub owns_workflow_session: Option<ConsentOwnership>,
+    pub origin_workflows: Option<ConsentOriginWorkflows>,
     pub audit: ConsentAudit,
     /// Decides under the host's ownership lease so a revocation cannot slip in between
     /// the ownership check and the decision. Without it, decisions use the manager
@@ -302,7 +306,33 @@ impl ConsentRoutes {
                 }
             }
             ["api", "consent", "pending", session] if method == Method::GET => {
-                json!({"requests":self.manager.list_pending(Some(session)).iter().map(|r| r.snapshot()).collect::<Vec<_>>()})
+                let pending = self.manager.list_pending(None);
+                let mut requests = Vec::new();
+                let mut workflows = Vec::new();
+                for entry in pending {
+                    let request = entry.snapshot();
+                    if request.session_id == *session {
+                        requests.push(
+                            serde_json::to_value(request).map_err(|error| error.to_string())?,
+                        );
+                    } else if request.session_id.starts_with("workflow:") {
+                        workflows.push(request);
+                    }
+                }
+                if let Some(origin_workflows) = &self.origin_workflows
+                    && !workflows.is_empty()
+                {
+                    let owned = origin_workflows(session, &user)?;
+                    for request in workflows {
+                        if owned.contains(&request.session_id) {
+                            let mut mirrored =
+                                serde_json::to_value(request).map_err(|error| error.to_string())?;
+                            mirrored["originSessionId"] = json!(session);
+                            requests.push(mirrored);
+                        }
+                    }
+                }
+                json!({"requests": requests})
             }
             ["api", "consent", id] => {
                 let Some(req) = self.manager.get_request(id) else {
@@ -605,6 +635,7 @@ mod owned_snapshot_tests {
             manager: manager.clone(),
             owns_session: Arc::new(|session, user| Ok(session == user)),
             owns_workflow_session: None,
+            origin_workflows: None,
             audit: Arc::new(move |_| {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
@@ -655,6 +686,7 @@ mod owned_snapshot_tests {
                 manager: manager.clone(),
                 owns_session: Arc::new(move |_, _| Ok(observed.swap(false, Ordering::SeqCst))),
                 owns_workflow_session: None,
+                origin_workflows: None,
                 audit: Arc::new(|_| Ok(())),
                 claim: None,
                 batch_claim: None,
@@ -708,6 +740,7 @@ mod owned_snapshot_tests {
             manager: manager.clone(),
             owns_session: Arc::new(move |_, _| Ok(observed.swap(false, Ordering::SeqCst))),
             owns_workflow_session: None,
+            origin_workflows: None,
             audit: Arc::new(|_| Ok(())),
             claim: None,
             batch_claim: None,
@@ -747,6 +780,7 @@ mod owned_snapshot_tests {
             manager: manager.clone(),
             owns_session: Arc::new(|session, user| Ok(session == user)),
             owns_workflow_session: None,
+            origin_workflows: None,
             audit: Arc::new(move |event| {
                 sink.lock().unwrap().push(event);
                 Ok(())

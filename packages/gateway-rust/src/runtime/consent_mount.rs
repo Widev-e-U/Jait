@@ -5,7 +5,10 @@
 use crate::{
     routes::{
         auth::AuthState,
-        consent::{ConsentAudit, ConsentBatchClaim, ConsentClaim, ConsentOwnership, ConsentRoutes},
+        consent::{
+            ConsentAudit, ConsentBatchClaim, ConsentClaim, ConsentOriginWorkflows,
+            ConsentOwnership, ConsentRoutes,
+        },
     },
     runtime::blocking::BlockingLane,
     security::{
@@ -57,6 +60,28 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
                     worker.run(move |db| Ok(owns_workflow_consent_session(db, &session, &user)?)),
                 )
                 .map_err(|e| e.to_string())
+        })
+    };
+    let origin_workflows: ConsentOriginWorkflows = {
+        let worker = auth.worker();
+        let runtime = tokio::runtime::Handle::current();
+        Arc::new(move |origin, user| {
+            let (origin, user) = (origin.to_owned(), user.to_owned());
+            runtime
+                .block_on(worker.run(move |db| {
+                    let mut query = db.prepare(
+                        "SELECT 'workflow:' || r.id FROM orchestration_runs r
+                         WHERE r.user_id = ?1
+                         AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = ?2 AND s.user_id = ?1)
+                         AND CASE WHEN json_valid(r.definition)
+                             THEN json_extract(r.definition, '$.originSessionId') = ?2 END",
+                    )?;
+                    let workflows = query
+                        .query_map(rusqlite::params![user, origin], |row| row.get(0))?
+                        .collect::<rusqlite::Result<Vec<String>>>()?;
+                    Ok(workflows)
+                }))
+                .map_err(|error| error.to_string())
         })
     };
     let audit: ConsentAudit = Arc::new(|event| {
@@ -176,6 +201,7 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
         manager,
         owns_session,
         owns_workflow_session: Some(owns_workflow_session),
+        origin_workflows: Some(origin_workflows),
         audit,
         claim: Some(claim),
         batch_claim: Some(batch_claim),
@@ -264,8 +290,16 @@ mod tests {
         let owner = users.create_user("owner", "owner-password").unwrap();
         let other = users.create_user("other", "other-password").unwrap();
         db.execute(
-            "INSERT INTO orchestration_runs (id, user_id, title, status, max_workers, definition, created_at, updated_at) VALUES ('run', ?1, 'Run', 'running', 1, '{}', '2026-01-01', '2026-01-01')",
+            "INSERT INTO sessions (id, user_id, created_at, last_active_at, status)
+             VALUES ('origin', ?1, '2026-01-01', '2026-01-01', 'active'),
+                    ('other-chat', ?1, '2026-01-01', '2026-01-01', 'active')",
             [&owner.id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_runs (id, user_id, title, status, max_workers, definition, created_at, updated_at)
+             VALUES ('run', ?1, 'Run', 'running', 1, ?2, '2026-01-01', '2026-01-01')",
+            rusqlite::params![owner.id, json!({"originSessionId": "origin"}).to_string()],
         ).unwrap();
         let secret = "consent-workflow-test";
         let token = |user: &crate::services::users::UserRecord| {
@@ -334,6 +368,22 @@ mod tests {
         let (status, pending_body) = call("GET", "/api/consent/pending", Some(&owner_token)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(pending_body["requests"][0]["id"], id);
+        let origin_path = "/api/consent/pending/origin";
+        let (status, body) = call("GET", origin_path, Some(&owner_token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["requests"][0]["id"], id);
+        assert_eq!(body["requests"][0]["sessionId"], "workflow:run");
+        assert_eq!(body["requests"][0]["originSessionId"], "origin");
+        assert_eq!(
+            call("GET", origin_path, Some(&other_token)).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call("GET", "/api/consent/pending/other-chat", Some(&owner_token))
+                .await
+                .1,
+            json!({"requests": []})
+        );
         assert_eq!(
             call("GET", "/api/consent/count", Some(&other_token))
                 .await
