@@ -288,8 +288,22 @@ timeout and result shape. The composed binary test in
 three files from `01931863` copied and compared. The legacy command still
 waits for owner approval and writes inside the registered repository. A rejected
 optional nested command records a failed gate, writes no file and leaves the
-task passed. Artifact, content, JSON and review checks, isolated workspaces, ACP
-and saved-agent execution remain open. The
+task passed. The full composed plan and meeting suite passed all 11 cases
+serially on that snapshot (`01a25a35-cc31-7d91-ab15-ac538eb59ff4`). Two cases
+timed out at account registration in the parallel run
+(`01a25a30-4724-7b1c-a033-45208e60e5f6`).
+
+The [reference verifier dispatcher](../packages/gateway/src/services/orchestration/command-verifier.ts)
+routes command, file and review checks separately. The
+[file verifier](../packages/gateway/src/services/orchestration/artifact-verifier.ts)
+checks the owned repository or task workspace. It checks metadata for artifact
+gates and reads up to 4 MiB for content and JSON gates. The
+[JSON schema subset](../packages/gateway/src/services/orchestration/json-schema-lite.ts)
+bounds schema depth and validation errors. The
+[review verifier](../packages/gateway/src/services/orchestration/review-verifier.ts)
+uses the consent-aware in-process worker with read-only tools. The Rust text
+worker's artifact candidate is under composed verification. Content, JSON and
+review checks, isolated workspaces, ACP and saved-agent execution remain open. The
 [reference ACP worker](../packages/gateway/src/services/orchestration/acp-worker.ts)
 requires an owner-scoped provider in supervised mode and an isolated write
 worktree, with per-call consent.
