@@ -357,8 +357,7 @@ async fn voice_routes_through_the_binary() {
         }))
         .route("/chat/completions", post(|| async {
             Json(json!({"choices":[{"message":{"content":"## Summary"},"finish_reason":"stop"}]}))
-        }))
-        .route("/vault/Meetings/{file}", axum::routing::put(|| async { axum::http::StatusCode::NO_CONTENT }));
+        }));
     let speech = tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
     let (st, b) = call(
         M::PUT,
@@ -366,8 +365,7 @@ async fn voice_routes_through_the_binary() {
         owner.clone(),
         Some(json!({
             "parakeetUrl":format!("http://{address}"), "nemotronUrl":format!("http://{address}"),
-            "nemotronModel":"nemotron", "obsidianUrl":format!("http://{address}"),
-            "obsidianVault":"Test Vault", "obsidianToken":"fixture-token",
+            "nemotronModel":"nemotron",
         })),
     )
     .await;
@@ -803,4 +801,125 @@ async fn voice_endpoints_require_authentication_through_binary() {
             .unwrap();
         assert_eq!(response.status(), 401, "{method} {path}");
     }
+}
+
+#[tokio::test]
+async fn wake_review_honors_account_settings_and_rate_limit_through_binary() {
+    use axum::{Json, Router, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let reviews = Arc::new(AtomicUsize::new(0));
+    let stub_reviews = reviews.clone();
+    let stub = Router::new().route(
+        "/chat/completions",
+        post(move || {
+            let stub_reviews = stub_reviews.clone();
+            async move {
+                stub_reviews.fetch_add(1, Ordering::SeqCst);
+                let answer =
+                    json!({"address": {"type": "choice", "choice": "yes", "confidence": 0.85}});
+                Json(json!({"choices": [{"message": {"content": answer.to_string()}}]}))
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let registered = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let wake_url = format!("{}/api/voice/wake-candidate", gateway.base);
+    for (media_type, body, status, code) in [
+        (
+            "application/json",
+            "{".to_owned(),
+            400,
+            "FST_ERR_CTP_INVALID_JSON_BODY",
+        ),
+        (
+            "application/json",
+            json!({"transcript": "a".repeat(4096)}).to_string(),
+            413,
+            "FST_ERR_CTP_BODY_TOO_LARGE",
+        ),
+        (
+            "application/octet-stream",
+            "{}".to_owned(),
+            415,
+            "FST_ERR_CTP_INVALID_MEDIA_TYPE",
+        ),
+    ] {
+        let response = client
+            .post(&wake_url)
+            .bearer_auth(token)
+            .header(reqwest::header::CONTENT_TYPE, media_type)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.json::<Value>().await.unwrap()["code"], code);
+    }
+    let settings = |disabled_tools: Value| {
+        client.patch(format!("{}/api/auth/settings", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"api_keys":{"SYSTEM_ONE_BASE_URL":format!("http://{address}")}, "disabled_tools":disabled_tools}))
+            .send()
+    };
+    let wake = |transcript: &str| {
+        client
+            .post(&wake_url)
+            .bearer_auth(token)
+            .json(&json!({"transcript":transcript}))
+            .send()
+    };
+    let reviewed = |transcript: &str| {
+        let pending = wake(transcript);
+        async move {
+            pending
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+
+    assert_eq!(
+        settings(json!(["decision.evaluate"]))
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(reviewed("Hey Jay").await, json!({"activate":false}));
+    assert_eq!(reviews.load(Ordering::SeqCst), 0);
+
+    assert_eq!(settings(json!([])).await.unwrap().status(), 200);
+    assert_eq!(reviewed("Hey Jay").await, json!({"activate":true}));
+    assert_eq!(
+        reviewed("Hey Jay, are you there?").await,
+        json!({"activate":false})
+    );
+    assert_eq!(reviews.load(Ordering::SeqCst), 1);
+    server.abort();
 }
