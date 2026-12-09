@@ -7313,7 +7313,7 @@ fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_294_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
         r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_294_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":1},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalled","negate":false,"optional":true},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"completion","title":"Response ready · Fix goal"}},{"matcher":"toBe","negate":false,"expected":1}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":1},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalled","negate":false,"optional":true},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"completion","title":"Fix goal"}},{"matcher":"toBe","negate":false,"expected":1}]"#,
     );
 }
 
@@ -7456,7 +7456,7 @@ fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each0() 
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
         r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each0"#,
-        r#"[{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"Assistant response:"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"ok"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_observed":0},{"__jait_matcher":"objectContaining","value":{"kind":"completion","body":{"__jait_observed":1}}}],"hybrid":true}]"#,
+        r#"[{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"Assistant response:"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"ok"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_observed":0},{"__jait_matcher":"objectContaining","value":{"kind":"completion","title":"Notification Session","body":{"__jait_observed":1}}}],"hybrid":true}]"#,
     );
 }
 
@@ -7466,7 +7466,7 @@ fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each1() 
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
         r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each1"#,
-        r#"[{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"Assistant response:"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"ok"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_observed":0},{"__jait_matcher":"objectContaining","value":{"kind":"completion","body":{"__jait_observed":1}}}],"hybrid":true}]"#,
+        r#"[{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"Assistant response:"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"ok"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_observed":0},{"__jait_matcher":"objectContaining","value":{"kind":"completion","title":"Notification Session","body":{"__jait_observed":1}}}],"hybrid":true}]"#,
     );
 }
 

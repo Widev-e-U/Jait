@@ -424,7 +424,7 @@ await (async()=>{
       });
       __jait_capture(2, (response.statusCode));
       await vi.waitFor(() => __jait_capture(3, (sendChatCompleted.mock.calls)));
-      __jait_capture(4, (sendChatCompleted.mock.calls), ([user.id,failSummary ? "ok" : "Confirmed the connection works"]));
+      __jait_capture(4, (sendChatCompleted.mock.calls), ([user.id,failSummary ? "" : "Confirmed the connection works"]));
     } finally {
       await app.close();
       sqlite.close();
@@ -615,7 +615,7 @@ await (async()=>{
       });
       __jait_capture(2, (response.statusCode));
       await vi.waitFor(() => __jait_capture(3, (sendChatCompleted.mock.calls)));
-      __jait_capture(4, (sendChatCompleted.mock.calls), ([user.id,failSummary ? "ok" : "Confirmed the connection works"]));
+      __jait_capture(4, (sendChatCompleted.mock.calls), ([user.id,failSummary ? "" : "Confirmed the connection works"]));
     } finally {
       await app.close();
       sqlite.close();
