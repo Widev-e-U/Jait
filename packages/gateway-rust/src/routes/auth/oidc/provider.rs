@@ -519,3 +519,62 @@ impl<'a> IdToken<'a> {
 fn decode(value: &str) -> Result<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(value).map_err(|_| InvalidResponse)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aws_lc_rs::{rand::SystemRandom, rsa::KeySize, signature::KeyPair};
+    use rsa::pkcs1::{RsaPublicKeyRef, der::Decode};
+    use serde_json::json;
+
+    #[test]
+    fn verifies_rs256_with_jwk_components_and_default_discovery_algorithm() {
+        let issuer = "https://identity.example.test";
+        let discovery = Discovery {
+            issuer: issuer.into(),
+            authorization_endpoint: format!("{issuer}/authorize"),
+            token_endpoint: format!("{issuer}/token"),
+            jwks_uri: format!("{issuer}/jwks"),
+            id_token_signing_alg_values_supported: None,
+            authorization_response_iss_parameter_supported: false,
+        };
+        let settings = OidcSettings {
+            issuer: issuer.into(),
+            client_id: "client".into(),
+            client_secret: "unused".into(),
+            label: None,
+            endpoint_hosts: vec![],
+        };
+        let key = signature::RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
+        let public_key = RsaPublicKeyRef::from_der(key.public_key().as_ref()).unwrap();
+        let keys = KeySet {
+            keys: vec![json!({
+                "kid": "provider-key",
+                "kty": "RSA",
+                "alg": "RS256",
+                "n": URL_SAFE_NO_PAD.encode(public_key.modulus.as_bytes()),
+                "e": URL_SAFE_NO_PAD.encode(public_key.public_exponent.as_bytes()),
+            })],
+        };
+        let header = json!({"alg":"RS256", "kid":"provider-key"});
+        let claims = json!({"iss":issuer, "sub":"subject", "aud":"client",
+            "nonce":"nonce", "iat":100, "exp":160});
+        let signed = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string()),
+        );
+        let mut signature_bytes = vec![0; key.public_modulus_len()];
+        key.sign(
+            &signature::RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            signed.as_bytes(),
+            &mut signature_bytes,
+        )
+        .unwrap();
+        let raw = format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature_bytes));
+        let token = IdToken::parse(&raw, &discovery).unwrap();
+        assert_eq!(token.subject(&settings, "nonce", 120.0).unwrap(), "subject");
+        assert!(token.verify(&keys).is_ok());
+    }
+}

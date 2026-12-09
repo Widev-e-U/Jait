@@ -29,6 +29,7 @@ struct FixtureState {
     wrong_key: bool,
     exchanges: usize,
     token_fields: serde_json::Map<String, Value>,
+    token_endpoint: Option<&'static str>,
 }
 
 fn fixture(state: Arc<Mutex<FixtureState>>) -> Provider {
@@ -48,7 +49,7 @@ fn fixture(state: Arc<Mutex<FixtureState>>) -> Provider {
                 json!({
                     "issuer": ISSUER,
                     "authorization_endpoint": "https://identity.example.test/authorize?provider=fixture",
-                    "token_endpoint": "https://tokens.example.test/token",
+                    "token_endpoint": state.token_endpoint.unwrap_or("https://tokens.example.test/token"),
                     "jwks_uri": "https://tokens.example.test/jwks",
                     "id_token_signing_alg_values_supported": ["EdDSA"],
                     "authorization_response_iss_parameter_supported": true,
@@ -374,4 +375,32 @@ async fn oidc_callback_validates_optional_provider_token_fields() {
             1
         );
     }
+}
+
+#[tokio::test]
+async fn oidc_discovery_rejects_untrusted_endpoints_and_recovers() {
+    let (router, fixture, _, _, _) = setup();
+    for endpoint in [
+        "https://unlisted.example.test/token",
+        "http://tokens.example.test/token",
+        "https://user@tokens.example.test/token",
+        "https://tokens.example.test/token#fragment",
+    ] {
+        fixture.lock().unwrap().token_endpoint = Some(endpoint);
+        let response = call(&router, Method::POST, START, None, None, None).await;
+        assert_eq!(response.status(), 502, "{endpoint}");
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"detail":"The sign-in provider is unavailable"})
+        );
+    }
+    fixture.lock().unwrap().token_endpoint = None;
+    Started::read(
+        call(&router, Method::POST, START, None, None, None).await,
+        &fixture,
+    )
+    .await;
 }
