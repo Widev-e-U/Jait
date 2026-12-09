@@ -1155,6 +1155,29 @@ both settings tools wired through the authenticated account and consent paths.
 [Tool implementation](../packages/gateway/src/tools/settings-tools.ts) ·
 [Reference MCP tests](../packages/gateway/src/routes/mcp-settings.test.ts).
 
+### Voice workspace WebSocket frames
+
+Commit `576a1eb5` adds `workspace.context` and `workspace.navigate` to the
+standalone voice socket. The composed test sends a workspace context from the
+browser, checks the tool result against the authenticated owner's project and
+active chat, and checks that navigation returns to the calling browser. It also
+covers an invalid page and inaccessible identifiers. All five composed voice
+WebSocket tests passed (`01a25b4f-ca18-70c8-8054-118d57701eae`). Formatting and
+strict Clippy for all targets passed with the same five changed Rust files
+(`01a25b5a-054a-7b5f-beb7-77dbd6b9cd07`).
+
+The inventory snapshot with the in-progress TypeScript service, shared frame
+types, and browser handler mapped both frames to the composed fixture. Inventory
+freshness and 38 inventory tests passed in that snapshot
+(`01a25b5b-1d42-7dc7-b737-cfffad414062`). The evidence mapping is saved in
+`.jait/artifacts/voice-workspace-binary-aEQvr6/workspace-evidence.patch` for
+integration with the reference changes. `session.closed` remains a
+shared declaration with no reference sender or client handler. The live native
+preflight found 430 reference inventory paths against 405 ledger entries and
+stale source hashes (`01a25b5b-8ba4-70b4-be92-3da490b817cc`).
+[Workspace handlers](../packages/gateway-rust/src/runtime/voice_assistant_ws/workspace.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_voice_assistant_ws.rs).
+
 ### Voice wake review
 
 The standalone application mounts the Rust wake review handler with authenticated
