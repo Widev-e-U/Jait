@@ -64,7 +64,16 @@ service, and fixture files matching the committed change
 (`01a25a49-64e3-7ac8-8106-59fb567a365a`). Inventory freshness and all 12 route
 scanner tests passed after mapping the fixture
 (`01a25a58-f5ec-7466-884f-f9a655e36ee8`). The inventory now lists 11 missing
-HTTP routes, all for sign-in methods. The remaining WebSocket row is
+HTTP parity gaps, all for sign-in methods. Nine routes are absent. The two
+mounted GET routes return no-store responses. Account methods lists stored
+passkey summaries for the signed-in user and reports no configured OIDC link.
+Discovery reports both methods as unavailable until their sign-in flows are
+usable. Both rows are marked incomplete in the inventory. All four standalone
+auth tests passed against the matching Rust diff
+(`01a25a6a-87b4-7f2f-a78b-9023fd3f5a3a`). The inventory freshness check
+and all 12 route scanner tests passed (`01a25a6c-4152-7822-b315-f131277ebe7f`).
+The completeness assertion still reports all eleven sign-in gaps
+(`01a25a6b-3494-7662-b93c-3f64722ffb10`). The remaining WebSocket row is
 `session.closed`, which appears only in the shared event type declaration. The
 reference has no sender and the reviewed clients have no handler. It stays
 visible as a candidate with that disposition. Inventory freshness and all 21
@@ -82,14 +91,19 @@ The sign-in SQL schema is already in the embedded Rust plan as migration 91.
 Regenerating against the live reference changed only the source digest. The
 freshness check passed for all 91 definitions
 (`01a25a5c-22f8-7dd8-bd26-bcc468e62153`). Rust still needs account-method
-storage operations and both protocol flows. Passkey verification consumes its
+writes, issuer-scoped identity storage operations, and both protocol flows.
+Passkey verification consumes its
 challenge even on failure, stores the credential public key as base64url and
 compares the previous signature counter before updating it. OIDC links use the
 issuer and subject pair, with at most one identity per issuer and Jait account.
 The reference checks state, nonce and ID token signatures, restricts discovery
 and provider endpoints to configured HTTPS hosts, and rejects redirects on
 server-side requests. Login, registration and refresh use the same session
-issuer, with a Secure cookie when `JAIT_AUTH_ORIGIN` is HTTPS.
+issuer, with a Secure cookie when `JAIT_AUTH_ORIGIN` is HTTPS. Rust applies
+that policy to the existing session routes in `449e31e2`. All three composed
+auth tests passed against the matching diff
+(`01a25a5e-bb89-764d-92e6-7c3f5c30dac5`). The four focused TypeScript auth
+suites passed all 23 tests on `449e31e2` (`01a25a6b-4f61-7fc6-b21b-f7be79219c92`).
 [Migration 91](../packages/gateway/src/db/migrations.ts#L1896) ·
 [Reference account-method storage](../packages/gateway/src/services/users.ts#L108) ·
 [Reference session issuer](../packages/gateway/src/routes/auth.ts#L59).

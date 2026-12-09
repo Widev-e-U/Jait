@@ -300,7 +300,12 @@ const FAIL_CLOSED = new Set([]);
 const FAIL_CLOSED_ROUTES = new Set([]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
-const INCOMPLETE_ROUTES = new Set([]);
+// Account methods can list stored passkeys. Discovery and OIDC link status
+// remain incomplete until the configured authentication flows are mounted.
+const INCOMPLETE_ROUTES = new Set([
+  'GET /api/auth/account-methods',
+  'GET /api/auth/methods',
+]);
 
 // --- Rust routes (axum) ---
 const rustRoutes = new Set();

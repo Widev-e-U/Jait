@@ -2,7 +2,8 @@
   "summary": {
     "httpTotal": 497,
     "native-tested": 486,
-    "missing": 11,
+    "missing": 9,
+    "mounted-incomplete": 2,
     "nativeRouteReferencePct": 97.8,
     "nativeTested": 678,
     "nativeTestedDenominator": 690,
@@ -849,8 +850,9 @@
       "nodeFiles": [
         "routes/auth-methods.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
+      "status": "mounted-incomplete",
+      "testPathReference": true,
+      "rustFile": "routes/auth.rs",
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -877,8 +879,9 @@
       "nodeFiles": [
         "routes/auth-methods.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
+      "status": "mounted-incomplete",
+      "testPathReference": true,
+      "rustFile": "routes/auth.rs",
       "binaryTests": [],
       "rustStatus": "missing"
     },

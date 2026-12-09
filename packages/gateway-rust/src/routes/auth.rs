@@ -162,6 +162,8 @@ impl AuthState {
             .route("/api/auth/logout", post(handle))
             .route("/api/auth/refresh", post(handle))
             .route("/api/auth/invitations", post(handle))
+            .route("/api/auth/methods", get(sign_in_methods))
+            .route("/api/auth/account-methods", get(account_methods))
             .route("/api/auth/me", get(handle))
             .route("/api/auth/settings", get(handle).patch(handle))
             .route("/api/auth/settings/archive", delete(handle))
@@ -208,6 +210,36 @@ pub(crate) fn internal_error() -> Response {
         json!({"statusCode":500,"error":"Internal Server Error","message":"Internal Server Error"}),
     )
 }
+fn methods_response(body: Value) -> Response {
+    let mut result = response(200, body);
+    result.headers_mut().insert(
+        header::CACHE_CONTROL,
+        "no-store".parse().expect("fixed header"),
+    );
+    result
+}
+
+async fn sign_in_methods(State(state): State<AuthState>, headers: HeaderMap) -> Response {
+    if !state.origin_allowed(&headers) {
+        return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
+    }
+    methods_response(json!({"passkeys":false,"oidc":null}))
+}
+
+async fn account_methods(State(state): State<AuthState>, headers: HeaderMap) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(result) => return *result,
+    };
+    match state
+        .with_database(move |db| Ok(UserService::new(db).list_passkeys(&user.id)?))
+        .await
+    {
+        Ok(passkeys) => methods_response(json!({"passkeys":passkeys,"oidcLinked":false})),
+        Err(error) => database_failure(&error),
+    }
+}
+
 fn cookie_value(headers: &HeaderMap) -> Option<String> {
     // fastify-cookie keeps the first occurrence and decodes percent encoding.
     for header in headers.get_all(header::COOKIE) {

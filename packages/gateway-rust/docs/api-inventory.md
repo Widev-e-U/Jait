@@ -8,7 +8,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 497,
   "native-tested": 486,
-  "missing": 11,
+  "missing": 9,
+  "mounted-incomplete": 2,
   "nativeRouteReferencePct": 97.8,
   "nativeTested": 678,
   "nativeTestedDenominator": 690,
@@ -94,9 +95,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/architecture` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/architecture.ts |
 | GET | `/api/assistants/profiles` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
 | GET | `/api/assistants/profiles/:id` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
-| GET | `/api/auth/account-methods` | missing | missing |  | routes/auth-methods.ts |
+| GET | `/api/auth/account-methods` | missing | mounted-incomplete |  | routes/auth-methods.ts |
 | GET | `/api/auth/me` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
-| GET | `/api/auth/methods` | missing | missing |  | routes/auth-methods.ts |
+| GET | `/api/auth/methods` | missing | mounted-incomplete |  | routes/auth-methods.ts |
 | GET | `/api/auth/oidc/callback` | missing | missing |  | routes/auth-methods.ts |
 | GET | `/api/auth/settings` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | GET | `/api/auth/settings/env-status` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |

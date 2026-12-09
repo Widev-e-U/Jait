@@ -452,3 +452,75 @@ fn sign_in_origin_requires_https_or_localhost_and_no_url_components() {
         assert!(configure(origin).is_err(), "{origin}");
     }
 }
+
+#[tokio::test]
+async fn sign_in_method_reads_advertise_available_methods_and_scope_passkeys() {
+    let gateway = Gateway::start_with_env(&[("JAIT_AUTH_ORIGIN", "https://jait.example.test")]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let discovery = client.get(url("/api/auth/methods")).send().await.unwrap();
+    assert_eq!(discovery.status(), 200);
+    assert_eq!(
+        discovery.headers()[reqwest::header::CACHE_CONTROL],
+        "no-store"
+    );
+    assert_eq!(
+        discovery.json::<Value>().await.unwrap(),
+        json!({"passkeys":false,"oidc":null})
+    );
+
+    let account = url("/api/auth/account-methods");
+    let denied = client.get(&account).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap(),
+        json!({"detail":"login_required"})
+    );
+
+    let registered = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(registered.status(), 200);
+    let registered: Value = registered.json().await.unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let other = jait_gateway::services::users::UserService::new(&db)
+            .create_user("other", "other-pass-123")
+            .unwrap();
+        let owner_id = registered["user"]["id"].as_str().unwrap();
+        for (id, user_id) in [("owner-key", owner_id), ("other-key", other.id.as_str())] {
+            db.execute(
+                "INSERT INTO auth_passkeys (id, user_id, public_key, counter, label, created_at)\n                 VALUES (?, ?, 'fixture-key', 7, 'Security key', '2026-01-02T03:04:05.000Z')",
+                [id, user_id],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO auth_oidc_identities (issuer, subject, user_id) VALUES (?, ?, ?)",
+            ["https://accounts.example.test", "fixture-subject", owner_id],
+        )
+        .unwrap();
+    }
+    let listed = client
+        .get(&account)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), 200);
+    assert_eq!(listed.headers()[reqwest::header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        listed.json::<Value>().await.unwrap(),
+        json!({
+            "passkeys":[{"id":"owner-key","label":"Security key","createdAt":"2026-01-02T03:04:05.000Z"}],
+            "oidcLinked":false
+        })
+    );
+}

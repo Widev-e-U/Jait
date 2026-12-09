@@ -14,6 +14,13 @@ pub struct UserRecord {
     pub created_at: String,
     pub updated_at: String,
 }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PasskeySummary {
+    id: String,
+    label: String,
+    created_at: String,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UserSettings {
@@ -211,6 +218,20 @@ impl<'a> UserService<'a> {
                 row_user,
             )
             .optional()
+    }
+    pub(crate) fn list_passkeys(&self, user_id: &str) -> rusqlite::Result<Vec<PasskeySummary>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT id, label, created_at FROM auth_passkeys WHERE user_id = ?")?;
+        statement
+            .query_map([user_id], |row| {
+                Ok(PasskeySummary {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    created_at: row.get(2)?,
+                })
+            })?
+            .collect()
     }
     pub fn find_by_username(&self, name: &str) -> rusqlite::Result<Option<UserRecord>> {
         self.db
