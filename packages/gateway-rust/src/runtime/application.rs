@@ -7,7 +7,7 @@ use crate::{
     routes::{
         architecture::ArchitectureRoutes,
         assistant_profiles::AssistantProfileRoutes,
-        auth::AuthState,
+        auth::{AuthState, OidcSettings},
         calendar::CalendarRoutes,
         chat::{ChatFactory, ChatRoutes},
         environment::EnvironmentRoutes,
@@ -48,6 +48,7 @@ pub struct ApplicationConfig {
     pub jwt_secret: String,
     pub cors_origin: String,
     pub auth_origin: Option<String>,
+    pub auth_oidc: Option<OidcSettings>,
     pub health: Option<HealthConfig>,
     /// Built web UI directory served on the gateway port; `None` serves no UI.
     pub web_root: Option<PathBuf>,
@@ -75,6 +76,7 @@ impl ApplicationConfig {
             auth_origin: lookup("JAIT_AUTH_ORIGIN")
                 .map(|value| crate::text::js_trim(&value).to_owned())
                 .filter(|value| !value.is_empty()),
+            auth_oidc: OidcSettings::from_lookup(&lookup),
             // Provider activation is separate; do not imply configured model execution.
             health: None,
             web_root: lookup("JAIT_WEB_DIR")
@@ -105,6 +107,11 @@ impl ApplicationConfig {
             {
                 return Err(error.into());
             }
+        }
+        if self.auth_origin.is_some()
+            && let Some(oidc) = &self.auth_oidc
+        {
+            oidc.validate()?;
         }
         if self
             .web_root
@@ -981,6 +988,7 @@ impl Application {
         auth.auth_origin = config
             .auth_origin
             .map(|origin| origin.trim_end_matches('/').to_owned());
+        auth.configure_oidc(config.auth_oidc);
         // The settings page lists the tools this gateway can really run, the same set `/api/tools` offers.
         auth.tools = Some(
             super::chat_tools::project_tool_definitions()
@@ -2671,6 +2679,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -2732,6 +2741,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -2783,6 +2793,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -2845,6 +2856,7 @@ mod ownership_tests {
                     jwt_secret: "fixture-secret".into(),
                     cors_origin: String::new(),
                     auth_origin: None,
+                    auth_oidc: None,
                     web_root: None,
                     health: None,
                 },
@@ -2916,6 +2928,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -2981,6 +2994,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3074,6 +3088,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3261,6 +3276,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3319,6 +3335,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3383,6 +3400,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3541,6 +3559,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3737,6 +3756,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3861,6 +3881,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3919,6 +3940,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3969,6 +3991,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -4035,6 +4058,7 @@ mod ownership_tests {
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
                 auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -4073,6 +4097,7 @@ mod ownership_tests {
             jwt_secret: "fixture-secret".into(),
             cors_origin: String::new(),
             auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         };

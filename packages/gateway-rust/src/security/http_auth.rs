@@ -39,6 +39,8 @@ pub fn is_public_api_path(path: &str) -> bool {
         "/api/auth/login"
             | "/api/auth/register"
             | "/api/auth/methods"
+            | "/api/auth/oidc/start"
+            | "/api/auth/oidc/callback"
             | "/api/auth/refresh"
             | "/api/mobile/discovery"
             | "/api/email/oauth/callback"

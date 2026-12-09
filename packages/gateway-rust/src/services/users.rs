@@ -229,6 +229,71 @@ impl<'a> UserService<'a> {
             )
             .optional()
     }
+    pub(crate) fn has_oidc_link(&self, user_id: &str, issuer: &str) -> rusqlite::Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM auth_oidc_identities WHERE user_id = ? AND issuer = ?)",
+            [user_id, issuer],
+            |row| row.get(0),
+        )
+    }
+    pub(crate) fn find_oidc_user(
+        &self,
+        issuer: &str,
+        subject: &str,
+    ) -> rusqlite::Result<Option<UserRecord>> {
+        self.db
+            .query_row(
+                "SELECT users.id, users.username, users.created_at, users.updated_at
+             FROM auth_oidc_identities JOIN users ON users.id = auth_oidc_identities.user_id
+             WHERE issuer = ? AND subject = ?",
+                params![issuer, subject],
+                row_user,
+            )
+            .optional()
+    }
+
+    pub(crate) fn link_oidc_user(
+        &self,
+        issuer: &str,
+        subject: &str,
+        user_id: &str,
+        verified_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        // Both issuer/subject and issuer/account are unique. Linking the same identity is idempotent.
+        self.db
+            .execute(
+                "INSERT INTO auth_oidc_identities(issuer, subject, user_id)
+             SELECT ?1, ?2, id FROM users WHERE id = ?3 AND password_hash = ?4
+             ON CONFLICT(issuer, subject) DO UPDATE SET user_id = excluded.user_id
+                 WHERE auth_oidc_identities.user_id = excluded.user_id
+             ON CONFLICT DO NOTHING",
+                params![issuer, subject, user_id, verified_hash],
+            )
+            .map(|rows| rows == 1)
+    }
+
+    pub(crate) fn unlink_oidc_user(
+        &self,
+        issuer: &str,
+        user_id: &str,
+        verified_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        let transaction = self.db.unchecked_transaction()?;
+        let verified = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND password_hash = ?)",
+            params![user_id, verified_hash],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if verified {
+            transaction.execute(
+                "DELETE FROM auth_oidc_identities WHERE issuer = ? AND user_id = ?",
+                params![issuer, user_id],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(verified)
+    }
+
     pub(crate) fn list_passkeys(&self, user_id: &str) -> rusqlite::Result<Vec<PasskeySummary>> {
         let mut statement = self
             .db

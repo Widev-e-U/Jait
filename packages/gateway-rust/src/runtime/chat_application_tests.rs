@@ -77,6 +77,7 @@ async fn start(
             jwt_secret: "fixture-signing-secret".into(),
             cors_origin: String::new(),
             auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         },

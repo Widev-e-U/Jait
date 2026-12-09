@@ -36,6 +36,7 @@ fn config(path: &Path) -> ApplicationConfig {
         jwt_secret: "application-fixture-secret".into(),
         cors_origin: String::new(),
         auth_origin: None,
+        auth_oidc: None,
         health: None,
         web_root: None,
     }

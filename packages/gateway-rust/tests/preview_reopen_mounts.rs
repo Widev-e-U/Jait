@@ -19,6 +19,7 @@ async fn reopen_is_auth_gated_validated_and_owner_scoped() {
             jwt_secret: "reopen-secret".into(),
             cors_origin: String::new(),
             auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         },

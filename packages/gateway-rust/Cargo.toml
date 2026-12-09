@@ -33,6 +33,7 @@ aes-gcm = "0.10"
 hex = "0.4"
 subtle = "2.6"
 rsa = "0.10"
+aws-lc-rs = { version = "1.18", default-features = false, features = ["non-fips"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 base64 = "0.22"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }

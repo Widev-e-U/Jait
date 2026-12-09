@@ -2,6 +2,66 @@
   "version": 1,
   "http": [
     {
+      "method": "GET",
+      "path": "/api/auth/methods",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/account-methods",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/oidc/start",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oidc/callback",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/oidc/link",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/oidc/link",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/auth/passkeys/register/options",
       "tests": [

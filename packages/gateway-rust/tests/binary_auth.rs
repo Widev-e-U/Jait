@@ -842,3 +842,213 @@ async fn passkey_ceremonies_persist_the_credential_and_require_fresh_verified_as
     assert_eq!(saved().1, 8);
     assert_eq!(replay.send().await.unwrap().status(), 401);
 }
+
+#[tokio::test]
+async fn oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link() {
+    let issuer = "https://login.example.test/tenant";
+    let gateway = Gateway::start_with_env(&[
+        ("JAIT_AUTH_ORIGIN", "https://jait.example.test"),
+        ("JAIT_OIDC_ISSUER", issuer),
+        ("JAIT_OIDC_CLIENT_ID", "test-client"),
+        ("JAIT_OIDC_CLIENT_SECRET", "test-client-secret"),
+        ("JAIT_OIDC_LABEL", " Entra ID "),
+    ]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let discovery = client.get(url("/api/auth/methods")).send().await.unwrap();
+    assert_eq!(discovery.status(), 200);
+    assert_eq!(
+        discovery.headers()[reqwest::header::CACHE_CONTROL],
+        "no-store"
+    );
+    assert_eq!(
+        discovery.json::<Value>().await.unwrap(),
+        json!({"passkeys":true,"oidc":{"label":"Entra ID","icon":"microsoft"}})
+    );
+    let registered = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let owner = registered["user"]["id"].as_str().unwrap();
+    for (linked_issuer, linked) in [("https://other.example.test", false), (issuer, true)] {
+        {
+            let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+            db.execute(
+                "INSERT INTO auth_oidc_identities (issuer, subject, user_id) VALUES (?, ?, ?)",
+                [linked_issuer, "test-subject", owner],
+            )
+            .unwrap();
+        }
+        let response = client
+            .get(url("/api/auth/account-methods"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.headers()[reqwest::header::CACHE_CONTROL],
+            "no-store"
+        );
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"passkeys":[],"oidcLinked":linked})
+        );
+    }
+}
+
+#[tokio::test]
+async fn oidc_routes_enforce_origin_authentication_and_issuer_scope() {
+    let issuer = "https://identity.example.test/tenant";
+    let origin = "https://jait.example.test";
+    let gateway = Gateway::start_with_env(&[
+        ("JAIT_AUTH_ORIGIN", origin),
+        ("CORS_ORIGIN", origin),
+        ("JAIT_OIDC_ISSUER", issuer),
+        ("JAIT_OIDC_CLIENT_ID", "test-client"),
+        ("JAIT_OIDC_CLIENT_SECRET", "test-client-secret"),
+    ]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let callback = client
+        .get(url("/api/auth/oidc/callback?code=unsolicited&state=unused"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(callback.status(), 303);
+    assert_eq!(
+        callback.headers()[reqwest::header::LOCATION],
+        "/?sign-in=failed"
+    );
+    assert_eq!(
+        callback.headers()[reqwest::header::CACHE_CONTROL],
+        "no-store"
+    );
+    assert_eq!(
+        callback.headers()[reqwest::header::REFERRER_POLICY],
+        "no-referrer"
+    );
+    assert!(!callback.headers().contains_key(reqwest::header::SET_COOKIE));
+
+    let rejected = client
+        .post(url("/api/auth/oidc/start"))
+        .header(reqwest::header::ORIGIN, "https://other.example.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), 403);
+    assert_eq!(
+        rejected.json::<Value>().await.unwrap(),
+        json!({"error":"ORIGIN_FORBIDDEN"})
+    );
+    let wrong_sign_in_origin = client
+        .post(url("/api/auth/oidc/start"))
+        .header(reqwest::header::ORIGIN, "tauri://localhost")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_sign_in_origin.status(), 403);
+    assert_eq!(
+        wrong_sign_in_origin.headers()[reqwest::header::CACHE_CONTROL],
+        "no-store"
+    );
+    assert_eq!(
+        wrong_sign_in_origin.json::<Value>().await.unwrap(),
+        json!({"detail":"Invalid sign-in origin"})
+    );
+    let anonymous = client
+        .post(url("/api/auth/oidc/link"))
+        .header(reqwest::header::ORIGIN, origin)
+        .json(&json!({"password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), 401);
+    assert_eq!(
+        anonymous.json::<Value>().await.unwrap(),
+        json!({"detail":"login_required"})
+    );
+    let anonymous_wrong_sign_in_origin = client
+        .delete(url("/api/auth/oidc/link"))
+        .header(reqwest::header::ORIGIN, "tauri://localhost")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous_wrong_sign_in_origin.status(), 401);
+
+    let registered = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let owner = registered["user"]["id"].as_str().unwrap();
+    for linked_issuer in [issuer, "https://other.example.test"] {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.execute(
+            "INSERT INTO auth_oidc_identities (issuer, subject, user_id) VALUES (?, ?, ?)",
+            [linked_issuer, "test-subject", owner],
+        )
+        .unwrap();
+    }
+    for method in [reqwest::Method::POST, reqwest::Method::DELETE] {
+        let incorrect = client
+            .request(method, url("/api/auth/oidc/link"))
+            .header(reqwest::header::ORIGIN, origin)
+            .bearer_auth(token)
+            .json(&json!({"password":"incorrect password"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(incorrect.status(), 403);
+        assert_eq!(
+            incorrect.json::<Value>().await.unwrap(),
+            json!({"detail":"Incorrect password"})
+        );
+    }
+    for _ in 0..2 {
+        let unlinked = client
+            .delete(url("/api/auth/oidc/link"))
+            .header(reqwest::header::ORIGIN, origin)
+            .bearer_auth(token)
+            .json(&json!({"password":"owner-pass-123"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unlinked.status(), 204);
+        assert_eq!(
+            unlinked.headers()[reqwest::header::CACHE_CONTROL],
+            "no-store"
+        );
+    }
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let still_linked: String = db
+        .query_row(
+            "SELECT issuer FROM auth_oidc_identities WHERE user_id = ?",
+            [owner],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(still_linked, "https://other.example.test");
+}

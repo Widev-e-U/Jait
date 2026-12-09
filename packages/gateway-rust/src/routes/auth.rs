@@ -1,5 +1,9 @@
 //! Account HTTP adapter. Database work and password derivation run off async workers.
+mod oidc;
 mod passkeys;
+mod sign_in;
+
+pub use oidc::OidcSettings;
 
 use crate::{
     db::worker::{DatabaseError, DatabaseWorker},
@@ -78,7 +82,8 @@ pub struct AuthState {
     secret: Arc<String>,
     pub cors_origin: String,
     pub(crate) auth_origin: Option<String>,
-    passkey_attempts: passkeys::Attempts,
+    oidc: Option<Arc<oidc::Provider>>,
+    sign_in_attempts: sign_in::Attempts,
     pub env_set: BTreeMap<String, bool>,
     pub tools: Option<Vec<ToolSettingsInfo>>,
 }
@@ -115,11 +120,18 @@ impl AuthState {
             secret: Arc::new(secret),
             cors_origin: String::new(),
             auth_origin: None,
-            passkey_attempts: passkeys::Attempts::default(),
+            oidc: None,
+            sign_in_attempts: sign_in::Attempts::default(),
             env_set: BTreeMap::new(),
             tools: None,
         }
     }
+    pub(crate) fn configure_oidc(&mut self, settings: Option<OidcSettings>) {
+        if self.auth_origin.is_some() {
+            self.oidc = settings.map(|settings| Arc::new(oidc::Provider::new(settings)));
+        }
+    }
+
     pub(crate) fn resolve_user(&self, headers: &HeaderMap) -> Option<AuthUser> {
         auth_user(headers, &self.secret)
     }
@@ -196,6 +208,20 @@ impl AuthState {
         } else {
             router
         };
+        let router = if self.oidc.is_some() {
+            router.merge(
+                Router::new()
+                    .route("/api/auth/oidc/start", post(oidc::start))
+                    .route("/api/auth/oidc/callback", get(oidc::callback))
+                    .route("/api/auth/oidc/link", post(oidc::link).delete(oidc::unlink))
+                    .route_layer(axum::middleware::from_fn_with_state(
+                        self.clone(),
+                        oidc::guard,
+                    )),
+            )
+        } else {
+            router
+        };
         router.with_state(self)
     }
 }
@@ -252,20 +278,32 @@ async fn sign_in_methods(State(state): State<AuthState>, headers: HeaderMap) -> 
     if !state.origin_allowed(&headers) {
         return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
     }
-    methods_response(json!({"passkeys":state.auth_origin.is_some(),"oidc":null}))
+    let oidc = state.oidc.as_ref().map(|provider| provider.appearance());
+    methods_response(json!({"passkeys":state.auth_origin.is_some(),"oidc":oidc}))
 }
 
 async fn account_methods(State(state): State<AuthState>, headers: HeaderMap) -> Response {
     let user = match require_user(&state, &headers).await {
         Ok(user) => user,
-        Err(result) => return *result,
+        Err(result) => return no_store(*result),
     };
+    let oidc = state.oidc.clone();
     match state
-        .with_database(move |db| Ok(UserService::new(db).list_passkeys(&user.id)?))
+        .with_database(move |db| {
+            let users = UserService::new(db);
+            let passkeys = users.list_passkeys(&user.id)?;
+            let linked = match oidc {
+                Some(oidc) => users.has_oidc_link(&user.id, oidc.issuer())?,
+                None => false,
+            };
+            Ok((passkeys, linked))
+        })
         .await
     {
-        Ok(passkeys) => methods_response(json!({"passkeys":passkeys,"oidcLinked":false})),
-        Err(error) => database_failure(&error),
+        Ok((passkeys, linked)) => {
+            methods_response(json!({"passkeys":passkeys,"oidcLinked":linked}))
+        }
+        Err(error) => no_store(database_failure(&error)),
     }
 }
 

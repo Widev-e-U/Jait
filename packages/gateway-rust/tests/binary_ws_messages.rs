@@ -1290,6 +1290,7 @@ async fn application_idle_reaper_stops_the_terminal_and_notifies_only_its_owner(
             jwt_secret: "isolated-terminal-reaper-secret".into(),
             cors_origin: String::new(),
             auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         },

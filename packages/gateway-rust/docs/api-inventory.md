@@ -7,13 +7,11 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 497,
-  "native-tested": 491,
-  "missing": 4,
-  "mounted-incomplete": 2,
-  "nativeRouteReferencePct": 98.8,
-  "nativeTested": 683,
+  "native-tested": 497,
+  "nativeRouteReferencePct": 100,
+  "nativeTested": 689,
   "nativeTestedDenominator": 690,
-  "nativeTestedPct": 98.99,
+  "nativeTestedPct": 99.86,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -28,9 +26,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 36,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 491,
+    "native-tested": 497,
     "native-untested": 0,
-    "missing": 6
+    "missing": 0
   },
   "wsRustStatus": {
     "native-tested": 156,
@@ -55,7 +53,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | ALL | `/preview/:previewToken/proxy/:port/*` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary` | server.ts |
 | DELETE | `/api/agents/:agentId/github-app` | native-tested | native-tested | `tests/binary_agent_github_apps.rs::agent_github_app_routes_and_intake_work_through_the_binary`, `tests/binary_github_app_routes.rs::github_app_connections_and_intake_are_persisted_and_owner_scoped` | routes/agent-github-apps.ts |
 | DELETE | `/api/assistants/profiles/:id` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
-| DELETE | `/api/auth/oidc/link` | missing | missing |  | routes/auth-methods.ts |
+| DELETE | `/api/auth/oidc/link` | native-tested | native-tested | `tests/binary_auth.rs::oidc_routes_enforce_origin_authentication_and_issuer_scope` | routes/auth-methods.ts |
 | DELETE | `/api/auth/passkeys/:id` | native-tested | native-tested | `tests/binary_auth.rs::sign_in_method_reads_advertise_available_methods_and_scope_passkeys` | routes/auth-methods.ts |
 | DELETE | `/api/auth/settings/archive` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | DELETE | `/api/calendar/accounts/:id` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
@@ -95,10 +93,10 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/architecture` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/architecture.ts |
 | GET | `/api/assistants/profiles` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
 | GET | `/api/assistants/profiles/:id` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
-| GET | `/api/auth/account-methods` | missing | mounted-incomplete |  | routes/auth-methods.ts |
+| GET | `/api/auth/account-methods` | native-tested | native-tested | `tests/binary_auth.rs::oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link` | routes/auth-methods.ts |
 | GET | `/api/auth/me` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
-| GET | `/api/auth/methods` | missing | mounted-incomplete |  | routes/auth-methods.ts |
-| GET | `/api/auth/oidc/callback` | missing | missing |  | routes/auth-methods.ts |
+| GET | `/api/auth/methods` | native-tested | native-tested | `tests/binary_auth.rs::oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link` | routes/auth-methods.ts |
+| GET | `/api/auth/oidc/callback` | native-tested | native-tested | `tests/binary_auth.rs::oidc_routes_enforce_origin_authentication_and_issuer_scope` | routes/auth-methods.ts |
 | GET | `/api/auth/settings` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | GET | `/api/auth/settings/env-status` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | GET | `/api/auth/settings/tools` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
@@ -311,8 +309,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/auth/invitations` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/login` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/logout` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
-| POST | `/api/auth/oidc/link` | missing | missing |  | routes/auth-methods.ts |
-| POST | `/api/auth/oidc/start` | missing | missing |  | routes/auth-methods.ts |
+| POST | `/api/auth/oidc/link` | native-tested | native-tested | `tests/binary_auth.rs::oidc_routes_enforce_origin_authentication_and_issuer_scope` | routes/auth-methods.ts |
+| POST | `/api/auth/oidc/start` | native-tested | native-tested | `tests/binary_auth.rs::oidc_routes_enforce_origin_authentication_and_issuer_scope` | routes/auth-methods.ts |
 | POST | `/api/auth/passkeys/login/options` | native-tested | native-tested | `tests/binary_auth.rs::passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions` | routes/auth-methods.ts |
 | POST | `/api/auth/passkeys/login/verify` | native-tested | native-tested | `tests/binary_auth.rs::passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions` | routes/auth-methods.ts |
 | POST | `/api/auth/passkeys/register/options` | native-tested | native-tested | `tests/binary_auth.rs::passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions` | routes/auth-methods.ts |

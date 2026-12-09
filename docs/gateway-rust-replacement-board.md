@@ -122,6 +122,39 @@ remain open.
 [Chromium contract](../tests/e2e/sign-in-methods.spec.ts#L8) ·
 [Composed auth contract](../packages/gateway-rust/tests/binary_auth.rs).
 
+Rust now mounts all four configured OIDC routes. The two discovery routes
+report the configured provider appearance and the current issuer's account
+link. The composed auth suite passed all seven tests with the request guards
+in TypeScript order, and both signed-provider fixtures passed
+(`01a25abc-f45e-79c8-87ae-29388726d6e1`). The reference sign-in suite passed all eleven tests
+(`01a25abe-f022-7ec5-8a30-7fea3273fab4`). The two-gateway differential matched
+discovery, callback redirects and headers, gateway and route origin rejection,
+and authentication error precedence. Each gateway saw the other's unlink after
+restarting against the same migration 91 database. The test kept a separate
+issuer's link intact (`01a25ac0-7eda-7629-870a-97aba4a80300`). Positive signed
+callbacks use an in-process provider fixture. The binary differential exercises
+the HTTP boundary and persisted state. Inventory freshness and all 74 inventory
+tests passed (`01a25ac1-0371-757a-9be1-b1859c1f0ff9`). The generated inventory
+maps all 497 HTTP routes and all 36 background services to binary tests. The
+WebSocket inventory retains `session.closed` as the declaration-only candidate
+reviewed above. A follow-up differential still identifies origin and session
+error precedence differences on passkey routes and an unauthenticated account
+methods cache header difference (`01a25ac4-5239-7de1-95d0-7f5cc7cff592`).
+
+Both gateways reject redirects and require configured HTTPS provider hosts.
+Rust also rejects nonpublic DNS answers, pins each connection to the checked
+addresses, skips environment proxies and caps provider responses at 1 MiB.
+These restrictions apply only to server-to-provider traffic. The web client
+continues to consume the same authorization URL and callback status. Rust also
+checks that the reauthenticated password hash is still current at the link or
+unlink write. A password change while the provider page is open requires the
+user to restart the linking flow. The issuer, ownership, stale-password and
+idempotency SQL checks passed (`01a25ab4-d77a-7e79-8ec2-dfa71cd1f578`).
+[TypeScript OIDC provider and routes](../packages/gateway/src/routes/auth-methods.ts) ·
+[Rust provider transport](../packages/gateway-rust/src/routes/auth/oidc/provider.rs) ·
+[Rust identity storage](../packages/gateway-rust/src/services/users.rs) ·
+[Web settings client](../apps/web/src/components/settings/SignInMethods.tsx).
+
 The sign-in SQL schema is already in the embedded Rust plan as migration 91.
 Regenerating against the live reference changed only the source digest. The
 freshness check passed for all 91 definitions

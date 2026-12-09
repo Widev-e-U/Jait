@@ -35,6 +35,7 @@ async fn dev_file_and_preview_file_are_scoped_to_owned_projects() {
             jwt_secret: SECRET.into(),
             cors_origin: String::new(),
             auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         },

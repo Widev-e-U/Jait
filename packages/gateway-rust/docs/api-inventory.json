@@ -1,13 +1,11 @@
 {
   "summary": {
     "httpTotal": 497,
-    "native-tested": 491,
-    "missing": 4,
-    "mounted-incomplete": 2,
-    "nativeRouteReferencePct": 98.8,
-    "nativeTested": 683,
+    "native-tested": 497,
+    "nativeRouteReferencePct": 100,
+    "nativeTested": 689,
     "nativeTestedDenominator": 690,
-    "nativeTestedPct": 98.99,
+    "nativeTestedPct": 99.86,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -22,9 +20,9 @@
     "backgroundServices": 36,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 491,
+      "native-tested": 497,
       "native-untested": 0,
-      "missing": 6
+      "missing": 0
     },
     "wsRustStatus": {
       "native-tested": 156,
@@ -154,10 +152,16 @@
       "nodeFiles": [
         "routes/auth-methods.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/auth.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -856,11 +860,16 @@
       "nodeFiles": [
         "routes/auth-methods.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/auth.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -885,11 +894,16 @@
       "nodeFiles": [
         "routes/auth-methods.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/auth.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -897,10 +911,16 @@
       "nodeFiles": [
         "routes/auth-methods.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/auth.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -4628,10 +4648,16 @@
       "nodeFiles": [
         "routes/auth-methods.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/auth.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4639,10 +4665,16 @@
       "nodeFiles": [
         "routes/auth-methods.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/auth.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
