@@ -1,5 +1,19 @@
 # Gateway migration to Rust
 
+## Paired thread interruption — 2026-12-09
+
+`POST /api/threads/:id/interrupt` uses the saved provider session and the owner's
+paired node agent grant. The gateway records interruption before asking the
+node to stop its provider session and retains the handle, as in the
+[TypeScript route](../packages/gateway/src/routes/threads.ts) and its
+[remote adapter](../packages/gateway/src/providers/remote-cli-provider.ts).
+A failed stop restores the running state only while the same binding is still
+current. A successful response for a superseded binding returns a conflict to
+avoid updating the replacement session or cancelling its deliveries. The
+[composed WebSocket test](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+checks the owner boundary, grant revocation, provider failure, the replacement
+race, and the status event after confirmed interruption.
+
 ## Remote provider startup options — 2026-12-09
 
 The paired WebSocket relay and the Rust remote CLI adapter share the 90-second

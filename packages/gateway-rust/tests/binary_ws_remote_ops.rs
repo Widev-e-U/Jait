@@ -992,6 +992,106 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         }
     }
 
+    let interrupt_url = format!("{}/api/threads/{thread_id}/interrupt", gw.base);
+    for (token, expected) in [(&foreign_token, 404), (&owner_token, 409)] {
+        let response = tokio::select! {
+            response = http.post(&interrupt_url).bearer_auth(token).send() => response.unwrap(),
+            frame = ws_wait_type(&mut paired_ws, "provider.op-request") => {
+                panic!("interrupt without authority or a session reached the node: {frame}");
+            }
+        };
+        assert_eq!(response.status().as_u16(), expected);
+    }
+
+    let set_running = |session: &str| {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "UPDATE agent_threads SET provider_session_id = ?1, status = 'running', error = 'previous error'
+             WHERE id = ?2",
+            rusqlite::params![session, thread_id],
+        )
+        .unwrap();
+    };
+    set_running("interrupt-session");
+    ws_send(
+        &mut owner_ws,
+        json!({"type":"nodes.update-permissions", "payload": {
+            "nodeId":"remote-node-1", "grants":{"agent":false}
+        }}),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+    let response = tokio::select! {
+        response = http.post(&interrupt_url).bearer_auth(&owner_token).send() => response.unwrap(),
+        frame = ws_wait_type(&mut paired_ws, "provider.op-request") => {
+            panic!("interrupt reached a node without the agent grant: {frame}");
+        }
+    };
+    assert_eq!(response.status().as_u16(), 403);
+    assert_eq!(
+        binding(),
+        ("running".into(), Some("interrupt-session".into()))
+    );
+    ws_send(
+        &mut owner_ws,
+        json!({"type":"nodes.update-permissions", "payload": {
+            "nodeId":"remote-node-1", "grants":{"agent":true}
+        }}),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+
+    for (stopped, replacement, expected) in [
+        (false, None, 500),
+        (true, Some("next-interrupt-session"), 409),
+        (true, None, 200),
+    ] {
+        let (_, session) = binding();
+        let session = session.unwrap();
+        let interrupt = tokio::spawn(http.post(&interrupt_url).bearer_auth(&owner_token).send());
+        let frame = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        assert_eq!(frame["payload"]["op"], "stop-session");
+        assert_eq!(frame["payload"]["sessionId"], session);
+        assert_eq!(binding(), ("interrupted".into(), Some(session.clone())));
+        if let Some(replacement) = replacement {
+            set_running(replacement);
+        }
+        ws_send(
+            &mut paired_ws,
+            json!({"type":"provider.op-response", "payload": {
+                "requestId":frame["payload"]["requestId"], "result":{"stopped":stopped}
+            }}),
+        )
+        .await;
+        let response = interrupt.await.unwrap().unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        if expected == 200 {
+            assert_eq!(response.json::<Value>().await.unwrap(), json!({"ok":true}));
+            assert_eq!(binding(), ("interrupted".into(), Some(session.clone())));
+            let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+            assert_eq!(status["payload"]["threadId"], thread_id);
+            assert_eq!(status["payload"]["status"], "interrupted");
+            assert_eq!(status["payload"]["thread"]["providerSessionId"], session);
+        } else {
+            assert_eq!(
+                binding(),
+                (
+                    "running".into(),
+                    Some(replacement.unwrap_or(&session).into())
+                )
+            );
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            let error: String = conn
+                .query_row(
+                    "SELECT error FROM agent_threads WHERE id = ?1",
+                    [thread_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(error, "previous error");
+        }
+    }
+
     // Drain any unrelated initial node events on foreign_ws and verify none of owner's private relay frames leaked.
     while let Ok(Some(Ok(Message::Text(text)))) =
         tokio::time::timeout(Duration::from_millis(200), foreign_ws.next()).await

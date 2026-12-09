@@ -8735,7 +8735,8 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_thread_routes.rs",
-        "packages/gateway-rust/tests/binary_thread_turns.rs"
+        "packages/gateway-rust/tests/binary_thread_turns.rs",
+        "packages/gateway-rust/tests/binary_ws_remote_ops.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"

@@ -1340,40 +1340,6 @@ async fn get_thread(
     }
 }
 
-/// An owned thread with its provider session handle. Native provider sessions
-/// are not started by this gateway yet, so a recorded session cannot be
-/// stopped or interrupted here; those requests fail closed instead of
-/// pretending the provider was reached.
-/// The owner's thread as stored, or the response that refuses it.
-async fn owned_thread(
-    state: &ThreadRoutes,
-    id: String,
-    headers: &axum::http::HeaderMap,
-) -> Result<Value, Response> {
-    let user = auth::require_user(&state.auth, headers)
-        .await
-        .map_err(|response| *response)?;
-    let user_id = user.id.clone();
-    run(state, move |conn| select_owned_thread(conn, &id, &user_id))
-        .await
-        .map_err(|response| *response)?
-        .ok_or_else(|| error_response(404, "Thread not found"))
-}
-
-/// An owned thread with its provider session handle. Native provider sessions
-/// are not started by this gateway yet, so a recorded session cannot be
-/// stopped or interrupted here; those requests fail closed instead of
-/// pretending the provider was reached.
-async fn owned_session(
-    state: &ThreadRoutes,
-    id: String,
-    headers: &axum::http::HeaderMap,
-) -> Result<(String, Option<String>), Response> {
-    let thread = owned_thread(state, id.clone(), headers).await?;
-    let session = thread["providerSessionId"].as_str().map(str::to_owned);
-    Ok((id, session))
-}
-
 /// The `thread.status` payload Node broadcasts: `{threadId, status, thread?, error?}`, where the
 /// thread is the stored row after the write.
 pub(crate) fn thread_status_event(
@@ -1532,13 +1498,122 @@ async fn interrupt_thread(
     State(state): State<ThreadRoutes>,
     request: Request,
 ) -> Response {
-    match owned_session(&state, id, &request.headers().clone()).await {
-        Err(response) => response,
-        Ok((_, None)) => error_response(409, "Thread has no active session"),
-        Ok((_, Some(_))) => error_response(
-            400,
-            "Provider session control is unavailable in this gateway",
-        ),
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    // Finish the provider request and its persistence even if the HTTP caller disconnects.
+    match tokio::spawn(interrupt_remote_thread(state, id, user.id)).await {
+        Ok(response) => response,
+        Err(_) => auth::internal_error(),
+    }
+}
+
+async fn interrupt_remote_thread(state: ThreadRoutes, id: String, owner: String) -> Response {
+    let hub = state
+        .ws_hub
+        .as_ref()
+        .and_then(|slot| slot.lock().ok()?.clone());
+    let hub_available = hub.is_some();
+    let lookup = id.clone();
+    let owner_lookup = owner.clone();
+    let started = run(&state, move |conn| {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let Some(thread) = select_owned_thread(&tx, &lookup, &owner_lookup)? else {
+            return Ok(Err((404, "Thread not found")));
+        };
+        let Some(session) = thread["providerSessionId"].as_str().filter(|id| !id.is_empty()) else {
+            return Ok(Err((409, "Thread has no active session")));
+        };
+        let Some(node) = thread["executionNodeId"]
+            .as_str()
+            .filter(|node| hub_available && *node != "gateway" && !node.is_empty())
+        else {
+            return Ok(Err((400, "Provider session control is unavailable in this gateway")));
+        };
+        let (node, session) = (node.to_owned(), session.to_owned());
+        let interrupted_at = if thread["status"] == "running" {
+            let now = now_iso();
+            // The desktop can emit a terminal provider event before acknowledging this request.
+            crate::services::thread_recovery::clear_recovery(&tx, &lookup)?;
+            tx.execute(
+                "UPDATE agent_threads SET status = 'interrupted', error = NULL, updated_at = ?2 WHERE id = ?1",
+                params![lookup, now],
+            )?;
+            Some(now)
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok(Ok((thread, node, session, interrupted_at)))
+    })
+    .await;
+    let (thread, node, session, interrupted_at) = match started {
+        Ok(Ok(started)) => started,
+        Ok(Err((status, error))) => return error_response(status, error),
+        Err(response) => return *response,
+    };
+    let Some(hub) = hub else {
+        return auth::internal_error();
+    };
+    let result = hub
+        .request_provider_op(&owner, &node, "stop-session", json!({"sessionId": session}))
+        .await;
+    let stopped = matches!(&result, Ok(value) if value["stopped"] != false);
+    if let Some(interrupted_at) = interrupted_at {
+        let owner_lookup = owner.clone();
+        let payload = run(&state, move |conn| {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            let Some(current) = select_owned_thread(&tx, &id, &owner_lookup)? else {
+                return Ok(None);
+            };
+            if ["sessionId", "providerSessionId", "executionNodeId"]
+                .iter()
+                .any(|&field| current[field] != thread[field])
+                || current["status"] != "interrupted"
+                || current["updatedAt"] != interrupted_at
+            {
+                return Ok(None);
+            }
+            let payload = if stopped {
+                tx.execute(
+                    "UPDATE team_room_deliveries SET status = 'cancelled', error = ?2
+                     WHERE session_id = ?1 AND status = 'queued'",
+                    params![id, crate::services::thread_recovery::CANCELLED_DELIVERY_ERROR],
+                )?;
+                Some(thread_status_event(&tx, &id, "interrupted", None)?)
+            } else {
+                tx.execute(
+                    "UPDATE agent_threads SET status = 'running', error = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![id, thread["error"].as_str(), now_iso()],
+                )?;
+                None
+            };
+            tx.commit()?;
+            Ok(payload)
+        })
+        .await;
+        match payload {
+            Ok(Some(payload)) => {
+                if let Some(lifecycle) = &state.lifecycle {
+                    lifecycle(&owner, "thread.status", payload);
+                } else if let Some(events) = &state.events {
+                    events("thread.status", payload);
+                }
+            }
+            Ok(None) if stopped => {
+                return error_response(409, "Thread session changed while interrupting");
+            }
+            Ok(None) => {}
+            Err(response) => return *response,
+        }
+    }
+    match result {
+        _ if stopped => json_response(200, json!({"ok":true})),
+        Err(FilesystemRequestError::Permission) => {
+            error_response(403, "Remote node agent permission denied")
+        }
+        _ => error_response(500, "Failed to interrupt provider session"),
     }
 }
 
