@@ -29,6 +29,7 @@ pub enum Effect {
     Provider(Value),
     Client(Value),
     SaveTranscript(TranscriptMessage),
+    WorkspaceContext(Value),
     Tool {
         call_id: String,
         name: String,
@@ -120,6 +121,11 @@ impl RealtimeSession {
         }
         let mut effects = vec![];
         match kind(event) {
+            "workspace.context" => {
+                if let Some(context) = event.get("context") {
+                    effects.push(Effect::WorkspaceContext(context.clone()));
+                }
+            }
             "audio" => {
                 let audio = event
                     .get("data")

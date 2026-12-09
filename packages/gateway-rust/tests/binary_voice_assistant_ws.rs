@@ -845,3 +845,150 @@ async fn voice_assistant_persists_ordered_transcripts_for_the_owner() {
         );
     }
 }
+
+#[tokio::test]
+async fn voice_assistant_scopes_workspace_context_and_navigation_to_the_calling_browser() {
+    let (realtime_url, _, mut upstreams) = mock_realtime().await;
+    let gateway = Gateway::start(&realtime_url);
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let owner = register(&http, &gateway.base, "owner", None).await;
+    let post = |path: &str, token: &str, body: Value| {
+        http.post(format!("{}{path}", gateway.base))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+    };
+    let invite: Value = post("/api/auth/invitations", &owner, json!({}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other = register(
+        &http,
+        &gateway.base,
+        "other",
+        Some(invite["invitation"].clone()),
+    )
+    .await;
+    http.patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"owner-key"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let project: Value = post(
+        "/api/projects",
+        &owner,
+        json!({"title":"Owner project","rootPath":gateway.directory,"nodeId":"gateway"}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let session: Value = post(
+        "/api/sessions",
+        &owner,
+        json!({"name":"Owner chat","projectId":project["id"],"projectPath":gateway.directory}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let other_project: Value = post(
+        "/api/projects",
+        &other,
+        json!({"title":"Private project","rootPath":gateway.directory,"nodeId":"gateway"}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let other_session: Value = post("/api/sessions", &other, json!({"name":"Private chat","projectId":other_project["id"],"projectPath":gateway.directory}))
+        .await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    http.patch(format!(
+        "{}/api/sessions/{}/state",
+        gateway.base,
+        session["id"].as_str().unwrap()
+    ))
+    .bearer_auth(&owner)
+    .json(&json!({"chat.provider":"codex","chat.cliModels":{"codex":"test-model"}}))
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+
+    let (mut client, mut upstream, update) =
+        open_session(&gateway.base, &owner, &mut upstreams).await;
+    let tools = update["session"]["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["name"] == "get_workspace_context")
+    );
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["name"] == "navigate_workspace")
+    );
+    let current_workspace =
+        json!({"page":"chat","projectId":project["id"],"sessionId":session["id"]});
+    let owned_context = json!({"page":"chat","title":"Chat",
+        "project":{"id":project["id"],"title":"Owner project"},
+        "chat":{"id":session["id"],"title":"Owner chat","providerId":"codex","model":"test-model"}})
+    .to_string();
+    let cannot_navigate = "This page cannot be opened in the calling client.";
+    for (index, (context, name, arguments, navigation, result)) in [
+        (None, "get_workspace_context", json!({}), None, "This client did not share its current Jait page.".to_owned()),
+        (None, "navigate_workspace", json!({"page":"settings"}), None, cannot_navigate.to_owned()),
+        (Some(current_workspace.clone()), "get_workspace_context", json!({}), None, owned_context.clone()),
+        (Some(json!({"page":"https://example.test","projectId":null,"sessionId":null})), "get_workspace_context", json!({}), None, owned_context),
+        (Some(json!({"page":"chat","projectId":other_project["id"],"sessionId":other_session["id"]})), "get_workspace_context", json!({}), None, json!({"page":"chat","title":"Chat","project":null,"chat":null}).to_string()),
+        (Some(json!({"page":"agents","projectId":null,"sessionId":session["id"]})), "get_workspace_context", json!({}), None, json!({"page":"agents","title":"Agents","project":null,"chat":null}).to_string()),
+        (None, "navigate_workspace", json!({"page":"https://example.test"}), None, cannot_navigate.to_owned()),
+        (None, "navigate_workspace", json!({"page":"settings"}), Some("settings"), "Requested navigation to Settings.".to_owned()),
+    ].into_iter().enumerate() {
+        if let Some(context) = context {
+            send(&mut client, json!({"type":"workspace.context","context":context})).await;
+            // Fence the browser input before using it from the independent provider socket.
+            send(&mut client, json!({"type":"audio","data":"AAA="})).await;
+            assert_eq!(next_json(&mut upstream).await, json!({"type":"input_audio_buffer.append","audio":"AAA="}));
+        }
+        let call_id = format!("workspace-{index}");
+        send(&mut upstream, json!({"type":"response.function_call_arguments.done","call_id":call_id,"name":name,"arguments":arguments.to_string()})).await;
+        assert_eq!(next_json(&mut client).await, json!({"type":"tool_call","name":name,"status":"running"}));
+        assert_eq!(next_json(&mut client).await, json!({"type":"status","status":"thinking"}));
+        if let Some(page) = navigation {
+            assert_eq!(next_json(&mut client).await, json!({"type":"workspace.navigate","page":page}));
+        }
+        let completion = next_json(&mut client).await;
+        assert_eq!(completion["type"], "tool_call");
+        assert_eq!(completion["name"], name);
+        assert_eq!(completion["status"], "completed");
+        let actual_result = completion["result"].as_str().unwrap();
+        if result.starts_with('{') {
+            assert_eq!(serde_json::from_str::<Value>(actual_result).unwrap(), serde_json::from_str::<Value>(&result).unwrap());
+        } else {
+            assert_eq!(actual_result, result);
+        }
+        assert_eq!(next_json(&mut upstream).await, json!({"type":"conversation.item.create","item":{"type":"function_call_output","call_id":call_id,"output":actual_result}}));
+        assert_eq!(next_json(&mut upstream).await, json!({"type":"response.create"}));
+        send(&mut upstream, json!({"type":"response.done"})).await;
+        assert_eq!(next_json(&mut client).await, json!({"type":"status","status":"listening"}));
+    }
+}

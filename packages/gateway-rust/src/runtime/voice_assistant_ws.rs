@@ -5,7 +5,7 @@
 //! translates frames in both directions.
 //!
 //! The host saves finalized turns to an owner-scoped "GPT Live" chat. The
-//! native voice tool catalogue currently offers `stop_voice`.
+//! host also supports inspecting the active workspace and navigating the browser.
 use crate::{
     app_config::AppConfig,
     routes::auth::AuthState,
@@ -15,8 +15,7 @@ use crate::{
     voice_assistant::{
         TranscriptMessage,
         config::{self, DEFAULT_REALTIME_URL, Identity, SessionConfig},
-        relay::{self, Input, RelayIo, RelayTools, ToolCall},
-        tools::ToolSchema,
+        relay::{self, Input, RelayIo},
     },
     ws::{HandshakeRequest, WsHub},
 };
@@ -37,6 +36,8 @@ use tokio_tungstenite::{
         protocol::{CloseFrame, Role, WebSocketConfig},
     },
 };
+
+mod workspace;
 
 pub const VOICE_ASSISTANT_PATH: &str = "/ws/voice-assistant";
 /// The relay refuses frames over 1 MiB; leave room for the JSON envelope.
@@ -135,13 +136,14 @@ impl VoiceAssistantHost {
         else {
             return reject(&mut client, "Unauthorized", 4001, "Unauthorized").await;
         };
-        let connection = match config::authorize(Some(user), keys, &self.config, &tools()) {
-            Ok(connection) => connection,
-            Err((4002, message)) => {
-                return reject(&mut client, message, 4002, "Not configured").await;
-            }
-            Err((code, message)) => return reject(&mut client, message, code, message).await,
-        };
+        let connection =
+            match config::authorize(Some(user), keys, &self.config, &workspace::tool_schemas()) {
+                Ok(connection) => connection,
+                Err((4002, message)) => {
+                    return reject(&mut client, message, 4002, "Not configured").await;
+                }
+                Err((code, message)) => return reject(&mut client, message, code, message).await,
+            };
         let Some(provider) = connect(&connection.provider_url, &connection.api_key).await else {
             return reject(
                 &mut client,
@@ -152,12 +154,13 @@ impl VoiceAssistantHost {
             .await;
         };
         let remaining = expires_at.saturating_sub(current_timestamp());
+        let tools = workspace::ConnectionTools::new(&self.auth, &connection.user.id);
         let mut io = Io {
             client,
             provider,
             transcript: TranscriptWriter {
                 host: &self,
-                owner: connection.user.id,
+                owner: connection.user.id.clone(),
                 chat_id: None,
             },
             expires: tokio::time::Instant::now() + Duration::from_secs(remaining),
@@ -165,7 +168,7 @@ impl VoiceAssistantHost {
             close: None,
         };
         let outcome = tokio::select! {
-            result = relay::run(&mut io, &StopVoiceOnly, connection.session_update) => Some(result),
+            result = relay::run(&mut io, &tools, connection.session_update) => Some(result),
             _ = stopped(&mut stop) => None,
         };
         let (code, reason, error) = match outcome {
@@ -210,31 +213,6 @@ fn socket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME_BYTES))
         .max_frame_size(Some(MAX_FRAME_BYTES))
-}
-
-fn tools() -> Vec<ToolSchema> {
-    vec![ToolSchema {
-        kind: "function".into(),
-        name: "stop_voice".into(),
-        description: "Stop/end the voice assistant session. Use when the user says goodbye, asks you to stop, or says they're done talking.".into(),
-        parameters: json!({"type":"object","properties":{},"required":[]}),
-    }]
-}
-
-struct StopVoiceOnly;
-impl RelayTools for StopVoiceOnly {
-    fn announcements(&self) -> Vec<String> {
-        vec![]
-    }
-    fn cancel_all(&self) {}
-    fn execute(&self, call: ToolCall) -> VoiceFuture<'_, String> {
-        Box::pin(async move {
-            Ok(match call.name.as_str() {
-                "stop_voice" => "__STOP_VOICE__".into(),
-                name => format!("Unknown tool: {name}"),
-            })
-        })
-    }
 }
 
 type Provider = WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
