@@ -440,6 +440,89 @@ async fn session_events_reach_only_the_owner_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(event["payload"]["session"]["name"], "renamed");
+
+    let settings = json!({
+        "chat.provider":"codex",
+        "chat.cliModels":{"codex":"test-model"},
+        "chat.reasoningEffort":"high",
+        "chat.providerRuntimeMode":"acp",
+    });
+    let mut parent_state = settings.clone();
+    parent_state["draft"] = json!("parent draft");
+    let response = client
+        .patch(url(&format!("/api/sessions/{id}/state")))
+        .bearer_auth(owner)
+        .json(&parent_state)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let fork = format!("/api/sessions/{id}/fork");
+    for (token, status) in [(owner, 400), (other, 404)] {
+        let response = client
+            .post(url(&format!("{fork}?kind=unknown")))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        if token == owner {
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({
+                    "error":"VALIDATION_ERROR", "details":"Unknown fork kind",
+                })
+            );
+        }
+    }
+    for (query, kind, name) in [
+        ("", "question", "Question · renamed"),
+        ("?kind=manual", "manual", "Fork · renamed"),
+    ] {
+        let response = client
+            .post(url(&format!("{fork}{query}")))
+            .bearer_auth(owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 201);
+        let branch: Value = response.json().await.unwrap();
+        let metadata: Value = serde_json::from_str(branch["metadata"].as_str().unwrap()).unwrap();
+        assert_eq!(branch["name"], name);
+        assert_eq!(
+            metadata["branch"],
+            json!({
+                "kind":kind, "parentSessionId":id, "forkedAt":branch["createdAt"],
+            })
+        );
+        let event = owner_socket
+            .until("chat.created", Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(
+            event,
+            json!({
+                "type":"chat.created", "sessionId":"", "timestamp":branch["createdAt"],
+                "payload":{"projectId":null,"session":branch},
+            })
+        );
+        let branch_id = branch["id"].as_str().unwrap();
+        let response = client
+            .get(url(&format!("/api/sessions/{branch_id}/state")))
+            .bearer_auth(owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.json::<Value>().await.unwrap(), settings);
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let count = db.query_row(
+            "SELECT count(*) FROM audit_log WHERE session_id=? AND action_type='session.fork' AND status='executed' AND consent_method='auto'",
+            [branch_id], |row| row.get::<_, i64>(0),
+        ).unwrap();
+        assert_eq!(count, 1);
+    }
     assert!(
         other_socket
             .until("chat.created", Duration::from_millis(300))

@@ -245,7 +245,12 @@ fn truthy_id(id: Option<&str>) -> Option<&str> {
 fn value_string(body: &Value, key: &str) -> Option<String> {
     body[key].as_str().map(String::from)
 }
-fn new_audit(db: &rusqlite::Connection, now: &str, id: &str, kind: &str) -> Result<(), Error> {
+pub(super) fn new_audit(
+    db: &rusqlite::Connection,
+    now: &str,
+    id: &str,
+    kind: &str,
+) -> Result<(), Error> {
     AuditWriter::with_time(db, now).write(AuditEntry {
         session_id: Some(id.into()),
         action_id: crate::db::identifiers::uuidv7().to_string(),

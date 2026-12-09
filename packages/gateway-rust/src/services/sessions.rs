@@ -506,6 +506,16 @@ impl<'a> SessionService<'a> {
         user: &str,
         live: Option<&LiveSnapshot>,
     ) -> rusqlite::Result<Option<SessionRecord>> {
+        self.fork_with_kind(source_id, user, false, live)
+    }
+
+    pub(crate) fn fork_with_kind(
+        &self,
+        source_id: &str,
+        user: &str,
+        manual: bool,
+        live: Option<&LiveSnapshot>,
+    ) -> rusqlite::Result<Option<SessionRecord>> {
         let Some(source) = self.get(source_id, Some(user))? else {
             return Ok(None);
         };
@@ -514,19 +524,29 @@ impl<'a> SessionService<'a> {
         let mut metadata = self
             .metadata(source_id, Some(user))?
             .expect("existing session");
-        // A question branch never inherits the parent's autonomous loop.
+        // A branch never inherits the parent's autonomous loop.
         if metadata.get().starts_with('{') {
             let mut object: RawObject =
                 serde_json::from_str(metadata.get()).map_err(|_| rusqlite::Error::InvalidQuery)?;
             object.remove("loop");
             metadata = raw_json(&serde_json::to_string(&object).expect("metadata object"));
         }
+        let (kind, prefix) = if manual {
+            ("manual", "Fork")
+        } else {
+            ("question", "Question")
+        };
+        let source_name = crate::text::js_trim(source.name.as_deref().unwrap_or(""));
+        let source_name = if source_name.is_empty() {
+            "Chat"
+        } else {
+            source_name
+        };
+        let name = format!("{prefix} · {source_name}");
         raw_property(
             &mut metadata,
             "branch",
-            raw_json(
-                &json!({"kind":"question","parentSessionId":source.id,"forkedAt":now}).to_string(),
-            ),
+            raw_json(&json!({"kind":kind,"parentSessionId":source.id,"forkedAt":now}).to_string()),
         )?;
         // Capture before opening the write transaction, matching the immutable reference snapshot.
         let mut statement=self.db.prepare("SELECT role,content,tool_calls,segments,context_flow,thinking,persona,created_at FROM messages WHERE session_id=? ORDER BY created_at,id")?;
@@ -552,7 +572,7 @@ impl<'a> SessionService<'a> {
         }
         let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO sessions(id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata) VALUES(?,?,?,?,?,?,?,?,'active',?)",
-            params![id,user,source.project_id,format!("Question · {}",{let s=crate::text::js_trim(source.name.as_deref().unwrap_or(""));if s.is_empty() {"Chat"} else {s}}),source.project_path,now,now,now,metadata.get()])?;
+            params![id,user,source.project_id,name,source.project_path,now,now,now,metadata.get()])?;
         for row in rows {
             let message_id = crate::db::identifiers::uuidv7().to_string();
             tx.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,context_flow,thinking,persona,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",

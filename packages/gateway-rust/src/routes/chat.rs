@@ -20,6 +20,7 @@ use crate::{
         http_auth::AuthUser,
     },
     services::{
+        json_state::SessionStateService,
         projects::{local_execution_allowed, normalize_root},
         repositories::RepositoryService,
         sessions::{SessionFilter, SessionRecord, SessionService},
@@ -3673,8 +3674,7 @@ async fn session_loop_control(
         Err(_) => auth::internal_error(),
     }
 }
-/// Branch a session. Live streaming snapshots and the `chat.created` user
-/// broadcast are not wired here; the branch is the durable persisted state.
+/// Branch a session from its durable state. Live streaming snapshots are pending.
 async fn session_fork(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
@@ -3687,25 +3687,79 @@ async fn session_fork(
     if !valid_session(&session) {
         return response(400, json!({"error":"INVALID_SESSION"}));
     }
+    let mut kinds = url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
+        .filter_map(|(key, value)| (key == "kind").then_some(value));
+    let manual = match (kinds.next().as_deref(), kinds.next()) {
+        (None, _) => Some(false),
+        (Some("manual"), None) => Some(true),
+        _ => None,
+    };
     let owner = user.id.clone();
     let activity = state.project_activity.clone();
     let forked = state
         .auth
         .with_database(move |db| {
-            let branch = SessionService::new(db).fork(&session, &owner, None)?;
-            if let Some(project) = branch.as_ref().and_then(|b| b.project_id.as_deref()) {
-                let _ = crate::services::projects::ProjectService::new(db)
-                    .touch_and_publish(project, activity.as_ref());
+            let sessions = SessionService::new(db);
+            let Some(manual) = manual else {
+                return Ok(if sessions.get(&session, Some(&owner))?.is_some() {
+                    Err("Unknown fork kind")
+                } else {
+                    Ok(None)
+                });
+            };
+            let branch = sessions.fork_with_kind(&session, &owner, manual, None)?;
+            if let Some(branch) = &branch {
+                let initialize = || -> Result<(), auth::Error> {
+                    let settings = SessionStateService::new(db);
+                    let keys = [
+                        "chat.provider",
+                        "chat.cliModels",
+                        "chat.reasoningEffort",
+                        "chat.providerRuntimeMode",
+                    ]
+                    .map(str::to_owned);
+                    settings.set(&branch.id, &settings.get(&session, Some(&keys))?)?;
+                    super::sessions::new_audit(db, &branch.created_at, &branch.id, "fork")?;
+                    if let Some(project) = &branch.project_id {
+                        crate::services::projects::ProjectService::new(db)
+                            .touch_and_publish(project, activity.as_ref())?;
+                    }
+                    Ok(())
+                };
+                if let Err(error) = initialize() {
+                    eprintln!(
+                        "Failed to initialize fork settings or audit for {}: {error}",
+                        branch.id
+                    );
+                }
             }
-            Ok(branch)
+            Ok(Ok(branch))
         })
         .await;
     match forked {
-        Ok(Some(branch)) => response(201, serde_json::to_value(branch).unwrap_or(Value::Null)),
-        Ok(None) => response(
+        Ok(Ok(Some(branch))) => {
+            if let Some(hub) = state
+                .ws_hub
+                .as_ref()
+                .and_then(|slot| slot.lock().ok().and_then(|slot| slot.clone()))
+            {
+                hub.broadcast_user_event(
+                    &user.id,
+                    json!({
+                        "type":"chat.created",
+                        "sessionId":"",
+                        "timestamp":branch.created_at,
+                        "payload":{"projectId":branch.project_id,"session":branch},
+                    }),
+                );
+            }
+            response(201, json!(branch))
+        }
+        Ok(Ok(None)) => response(
             404,
             json!({"error":"NOT_FOUND","details":"Session not found"}),
         ),
+        Ok(Err(details)) => response(400, json!({"error":"VALIDATION_ERROR","details":details})),
         Err(_) => auth::internal_error(),
     }
 }
