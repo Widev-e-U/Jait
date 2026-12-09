@@ -1357,6 +1357,14 @@ contracts. [HTTP route](../packages/gateway/src/routes/messenger.ts#L239) ·
 [Web provider](../apps/web/src/components/messenger/messenger-provider.tsx) ·
 [Browser assistant transport](../apps/web/src/lib/messenger/assistant-transport.ts) ·
 [Reference WebSocket test](../packages/gateway/src/ws.test.ts#L183).
+The live TypeScript service and WebSocket suites passed all 98 tests
+(`01a25bd9-71aa-7648-9269-3f109d8b8e62`). The Rust application constructs the
+browser bridge and a separate HTTP service. The host-port Messenger service
+already contains room projection and pagination logic, but the live HTTP
+service imports only its URI and homeserver helpers. Reuse shared logic as the
+service is wired and verify gateway-owned assistant dispatch in the binary.
+[Application composition](../packages/gateway-rust/src/runtime/application.rs#L2018) ·
+[Host-port service](../packages/gateway-rust/src/services/messenger_service.rs).
 
 The web Messenger store consumes `snapshot.session`, `snapshot.status`, the
 selected room's top-level `snapshot.messages`, and room membership and numeric
@@ -1370,6 +1378,20 @@ fetching Matrix history. The reference keeps a `prev_batch` cursor and derives
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts#L581) ·
 [Web store](../apps/web/src/lib/messenger/gateway-store.ts#L237) ·
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs).
+
+### Meeting Notes inventory drift
+
+The working-tree scanner expects 17 meeting registrations and finds 20. The
+three additional routes list, read, and update meeting notes. The route and
+client scanners identified those three HTTP methods and counted 20 dynamic
+client sites (`01a25bda-00a2-7b30-a547-13473e7276cd`). The working-tree web
+component calls all three methods, and the Rust meeting router merges the
+corresponding note router. Refresh the reviewed counts and mounted-source
+mapping with the meeting source integration and verify the owner and revision
+contracts in the binary. The scanner evidence establishes route presence.
+[TypeScript registrations](../packages/gateway/src/routes/meeting-recordings.ts#L141) ·
+[API client](../packages/api-client/src/meeting-recordings.ts#L31) ·
+[Rust mount](../packages/gateway-rust/src/routes/meeting_recordings.rs#L67).
 
 ### Test fixtures surfaced by the native source inventory
 
