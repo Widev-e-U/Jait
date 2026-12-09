@@ -1713,7 +1713,12 @@ mod tests {
         let mut seen: Vec<(&str, &str)> = ROUTE_TABLE.to_vec();
         seen.sort_unstable();
         seen.dedup();
-        assert_eq!(seen.len(), 19, "duplicate method+path pair");
+        assert_eq!(seen.len(), ROUTE_TABLE.len(), "duplicate method+path pair");
+        assert_eq!(seen.len(), 20);
+        assert!(ROUTE_TABLE.contains(&(
+            "POST",
+            "/api/provider-usage/codex/{account_id}/reset-credit"
+        )));
         assert!(ROUTE_TABLE.contains(&("GET", "/api/provider-accounts")));
         assert!(ROUTE_TABLE.contains(&("POST", "/api/provider-accounts/{id}/opencode-go")));
         assert!(ROUTE_TABLE.contains(&("GET", "/api/provider-usage/summary")));

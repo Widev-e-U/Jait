@@ -1798,7 +1798,7 @@ agentControl,browserWorkflows,browserWorkflowRuns"
     #[test]
     fn column_and_index_inventory_matches_source() {
         let columns = all_columns();
-        assert_eq!(columns.len(), 455);
+        assert_eq!(columns.len(), 457);
         let extra: Vec<&TableIndex> = TABLES.iter().flat_map(|table| table.extra.iter()).collect();
         assert_eq!(extra.len(), 71);
         let kind_count = |kind: IndexKind| extra.iter().filter(|entry| entry.kind == kind).count();
@@ -1819,7 +1819,7 @@ agentControl,browserWorkflows,browserWorkflowRuns"
     #[test]
     fn column_modifiers_match_source() {
         let columns = all_columns();
-        assert_eq!(columns.iter().filter(|(_, c)| c.not_null).count(), 293);
+        assert_eq!(columns.iter().filter(|(_, c)| c.not_null).count(), 294);
         assert_eq!(columns.iter().filter(|(_, c)| c.unique).count(), 2);
         assert_eq!(columns.iter().filter(|(_, c)| c.doc.is_some()).count(), 91);
         assert_eq!(
@@ -1827,7 +1827,7 @@ agentControl,browserWorkflows,browserWorkflowRuns"
                 .iter()
                 .filter(|(_, c)| matches!(c.default, Some(ColumnDefault::Text(_))))
                 .count(),
-            45
+            46
         );
         // the two `.unique()` columns
         let unique: Vec<(&str, &str)> = columns
