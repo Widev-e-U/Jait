@@ -1366,6 +1366,14 @@ service is wired and verify gateway-owned assistant dispatch in the binary.
 [Application composition](../packages/gateway-rust/src/runtime/application.rs#L2018) ·
 [Host-port service](../packages/gateway-rust/src/services/messenger_service.rs).
 
+Commit `45fd4146` verifies the browser bridge directly over real WebSockets.
+The regression covers owner registration, rejection of a different user's
+reply, delivery of the owner's reply and access revocation. The focused run
+passed (`01a25bdf-8297-7ed7-bb4b-437c281f84d7`) and the tested hashes matched
+at commit (`01a25bed-186b-7549-a99e-8992056c31a7`). This test starts the Rust
+WebSocket hub directly. The composed assistant dispatcher still needs its own
+contract evidence.
+
 The web Messenger store consumes `snapshot.session`, `snapshot.status`, the
 selected room's top-level `snapshot.messages`, and room membership and numeric
 unread counts. Commit `45acd57c` aligns the envelope and selected timeline.
