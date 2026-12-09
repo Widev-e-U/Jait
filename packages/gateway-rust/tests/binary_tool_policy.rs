@@ -1336,3 +1336,149 @@ async fn project_revocation_stops_running_terminal_effect() {
     tokio::time::sleep(Duration::from_secs(10).saturating_sub(started_at.elapsed())).await;
     assert!(!original_root.join("finished").exists());
 }
+
+#[tokio::test]
+async fn mcp_user_question_reaches_owner_and_cannot_resume_in_another_session() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let registered: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let create_session = || async {
+        let session: Value = client
+            .post(url("/api/sessions"))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        session["id"].as_str().unwrap().to_owned()
+    };
+    let session_id = create_session().await;
+    let other_session_id = create_session().await;
+    let mcp = |session: &str, method: &str, params: Value| {
+        client
+            .post(url("/mcp"))
+            .bearer_auth(token)
+            .header("x-jait-session-id", session)
+            .json(&json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params}))
+    };
+    let listed: Value = mcp(&session_id, "tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "user_ask")
+    );
+    let call = mcp(
+        &session_id,
+        "tools/call",
+        json!({
+            "name":"user_ask", "arguments":{"questions":[{
+                "id":"choice", "header":"Choice", "question":"Which option?", "allowFreeformInput":true
+            }]}
+        }),
+    );
+    let question = tokio::spawn(async move {
+        call.send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    });
+    let mut pending_url = reqwest::Url::parse(&url("/api/user-questions/requests")).unwrap();
+    pending_url
+        .query_pairs_mut()
+        .append_pair("sessionId", &session_id);
+    let request_id = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let pending: Value = client
+                .get(pending_url.clone())
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(id) = pending["requests"][0]["id"].as_str() {
+                break id.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("MCP question appears in the owner's session");
+    let wrong_session: Value = mcp(
+        &other_session_id,
+        "tools/call",
+        json!({
+            "name":"user_ask", "arguments":{"requestId":request_id}
+        }),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(wrong_session["result"]["isError"], true, "{wrong_session}");
+    assert!(
+        wrong_session
+            .to_string()
+            .contains("not found for this user and session")
+    );
+    client
+        .post(url(&format!(
+            "/api/user-questions/requests/{request_id}/submit"
+        )))
+        .bearer_auth(token)
+        .json(&json!({"answers":{"choice":{"freeText":"fixture answer"}}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let answered = question.await.unwrap();
+    assert_eq!(answered["result"]["isError"], false, "{answered}");
+    let tool_result: Value =
+        serde_json::from_str(answered["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        tool_result["data"]["answers"]["choice"]["freeText"],
+        "fixture answer"
+    );
+}

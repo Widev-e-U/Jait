@@ -1680,6 +1680,7 @@ impl Application {
                 super::channels_mount::mcp_routes(
                     &auth,
                     consent.clone(),
+                    questions.clone(),
                     config.project_root.clone(),
                     Some(calendar_tools),
                 )

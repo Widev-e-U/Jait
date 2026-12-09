@@ -1419,6 +1419,7 @@ struct ProjectMcpTools {
     auth: crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
+    questions: crate::services::input_requests::UserQuestionService,
     calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
 }
 
@@ -1443,16 +1444,19 @@ impl ProjectMcpTools {
     fn new(
         auth: crate::routes::auth::AuthState,
         consent: crate::security::consent_manager::ConsentManager,
+        questions: crate::services::input_requests::UserQuestionService,
         project_root: std::path::PathBuf,
         calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
     ) -> Result<Self, String> {
         let descriptors = super::chat_tools::project_tool_definitions()?
             .iter()
+            .chain(std::iter::once(crate::tools::user_ask::metadata()))
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
                     "file.read" | "file.list" | "file.stat" | "jait.link" | "jait.catalog"
-                    | "tools.list" | "tools.search" | "calendar_list" | "calendar_events" => "read",
+                    | "tools.list" | "tools.search" | "calendar_list" | "calendar_events"
+                    | "user.ask" => "read",
                     "terminal.run" => "execute",
                     _ => "write",
                 };
@@ -1472,6 +1476,7 @@ impl ProjectMcpTools {
             auth,
             consent,
             descriptors,
+            questions,
             calendar,
         })
     }
@@ -1546,7 +1551,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 &user_id,
                 &session_id,
                 self.consent.clone(),
-                None,
+                Some(self.questions.clone()),
                 disabled_tools,
                 None,
                 self.calendar.clone(),
@@ -1587,6 +1592,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
 pub fn mcp_routes(
     auth: &crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
+    questions: crate::services::input_requests::UserQuestionService,
     project_root: std::path::PathBuf,
     calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
 ) -> Result<axum::Router, String> {
@@ -1595,6 +1601,7 @@ pub fn mcp_routes(
             .with_tools(std::sync::Arc::new(ProjectMcpTools::new(
                 auth.clone(),
                 consent,
+                questions,
                 project_root.clone(),
                 calendar,
             )?))
