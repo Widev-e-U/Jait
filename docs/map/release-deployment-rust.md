@@ -184,3 +184,10 @@ Failed contract suites print the same final 8,000 UTF-16 units while reading at
 most 32,000 bytes of the log, rather than loading an arbitrarily large file.
 Complete logs remain available at the reported paths. This bounds failure-report
 I/O and allocation without shortening test waits or changing failure status.
+
+POSIX process-group cleanup checks for exit during its existing 300 ms TERM
+grace, returning promptly once the group is gone instead of always sleeping.
+Resistant groups still receive the full grace before KILL and retain the
+one-second post-KILL deadline, using a monotonic clock. A controlled cooperative
+descendant fixture completed cleanup 19-21 ms after its TERM handler, versus
+300-302 ms before; this is not a compiler or full-suite speed measurement.

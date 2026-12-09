@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { closeSync, createWriteStream, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { writeEvidence } from './run-evidence.mjs';
 
@@ -34,14 +35,21 @@ function groupExists(child) {
   if (process.platform === 'win32') return false;
   try { process.kill(-child.pid, 0); return true; } catch { return false; }
 }
+async function waitForGroupExit(child, timeoutMs) {
+  const deadline = performance.now() + timeoutMs;
+  while (groupExists(child)) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return false;
+    await delay(Math.min(20, remaining));
+  }
+  return true;
+}
 async function drain(child) {
   if (!groupExists(child)) return;
   groupSignal(child, 'SIGTERM');
-  await delay(300);
-  if (!groupExists(child)) return;
+  if (await waitForGroupExit(child, 300)) return;
   groupSignal(child, 'SIGKILL');
-  const deadline = Date.now() + 1000;
-  while (groupExists(child) && Date.now() < deadline) await delay(20);
+  await waitForGroupExit(child, 1000);
 }
 
 /** Each child owns a process group; abort also reaches signal-resistant descendants. */

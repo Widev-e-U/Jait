@@ -206,6 +206,108 @@ function executing(pid) {
     return true;
   } catch { return false; }
 }
+
+function virtualCleanupGroup(t, exitOn) {
+  const original = process.kill;
+  const signals = [];
+  let present = true, signalled;
+  const term = new Promise(resolve => { signalled = resolve; });
+  t.mock.method(process, 'kill', (pid, signal) => {
+    if (pid >= 0) return original(pid, signal);
+    if (signal === 0) {
+      if (!present) throw Object.assign(new Error('group exited'), { code: 'ESRCH' });
+      return true;
+    }
+    signals.push({ signal, at: performance.now() });
+    if (signal === exitOn) present = false;
+    if (signal === 'SIGTERM') signalled();
+    return true;
+  });
+  return { term, signals };
+}
+
+test('cleanup finishes without another event-loop delay when TERM has already removed the group', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const f = fixture([]);
+  const group = virtualCleanupGroup(t, 'SIGTERM');
+  let completed = false;
+  const result = execute(process.execPath, ['-e', ''], {
+    cwd: f.root, env: process.env, log: join(f.root, 'clean.log'), signal: new AbortController().signal,
+  }).then(value => { completed = true; return value; });
+  try {
+    await group.term;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(completed, true, 'an already absent group must not pay the fixed grace sleep');
+  } finally { await result; }
+  assert.deepEqual(group.signals.map(value => value.signal), ['SIGTERM']);
+});
+
+test('cleanup retains the full TERM grace before KILL for a resistant group', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const f = fixture([]);
+  const group = virtualCleanupGroup(t, 'SIGKILL');
+  const result = await execute(process.execPath, ['-e', ''], {
+    cwd: f.root, env: process.env, log: join(f.root, 'resistant.log'), signal: new AbortController().signal,
+  });
+  assert.equal(result.code, 0);
+  assert.deepEqual(group.signals.map(value => value.signal), ['SIGTERM', 'SIGKILL']);
+  assert.ok(group.signals[1].at - group.signals[0].at >= 299, 'resistant children retain their 300ms TERM grace');
+});
+
+test('real cooperative descendants are stopped promptly without weakening cleanup', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const f = fixture([]);
+  t.after(() => {
+    for (let index = 0; index < 3; index++) {
+      const path = join(f.root, `sample-${index}-pid`);
+      if (!existsSync(path)) continue;
+      const pid = Number(readFileSync(path, 'utf8'));
+      if (!executing(pid)) continue;
+      try { process.kill(pid, 'SIGKILL'); }
+      catch (error) { if (error.code !== 'ESRCH') throw error; }
+    }
+  });
+  const descendant = `
+    const fs = require('node:fs');
+    const prefix = process.env.FIXTURE + '/' + process.env.LABEL;
+    process.on('SIGTERM', () => { fs.writeFileSync(prefix + '-stopped', String(Date.now())); process.exit(0); });
+    fs.writeFileSync(prefix + '-ready', '');
+    setInterval(() => {}, 1000);
+  `;
+  const leader = join(f.root, 'leader.mjs');
+  writeFileSync(leader, `
+    import {spawn} from 'node:child_process';
+    import fs from 'node:fs';
+    const prefix = process.env.FIXTURE + '/' + process.env.LABEL;
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], {stdio:'ignore'});
+    fs.writeFileSync(prefix + '-pid', String(child.pid));
+    const ready = setInterval(() => {
+      if (fs.existsSync(prefix + '-ready')) { clearInterval(ready); process.exit(0); }
+    }, 5);
+  `);
+  const samples = [];
+  for (let index = 0; index < 3; index++) {
+    const label = 'sample-' + index;
+    const started = performance.now();
+    const result = await execute(process.execPath, [leader], {
+      cwd: f.root, env: { ...process.env, FIXTURE: f.root, LABEL: label },
+      log: join(f.root, label + '.log'), signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(result.code, 0, JSON.stringify(result));
+    assert.equal(executing(Number(readFileSync(join(f.root, label + '-pid'), 'utf8'))), false);
+    const stoppedAt = Number(readFileSync(join(f.root, label + '-stopped'), 'utf8'));
+    samples.push({ totalMs: performance.now() - started, afterTermMs: Date.now() - stoppedAt });
+  }
+  writeFileSync(join(f.root, 'cleanup-benchmark.json'), JSON.stringify({
+    scope: 'Three controlled Node leaders leave one cooperative descendant each; all descendants confirmed stopped. Not a compiler or full-suite benchmark.',
+    samples,
+  }, null, 2) + '\n');
+  console.log('Cooperative cleanup fixture: ' + JSON.stringify(samples) + '; evidence: ' + join(f.root, 'cleanup-benchmark.json'));
+});
+
 test('a failing suite cancels resistant peers and their descendants and never starts queued suites', {
   skip: process.platform === 'win32',
 }, async () => {
