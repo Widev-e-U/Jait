@@ -1,5 +1,15 @@
 # Gateway migration to Rust
 
+## Paired provider session binding — 2026-12-09
+
+A paired thread's chat ID cannot authorize a provider operation. The composed
+`binary_ws_remote_ops` test sends a turn for a paired thread with a valid chat
+ID and no provider session and checks for HTTP 409 without a WebSocket provider
+operation. This matches the TypeScript `/api/threads/:id/send` guard for an
+idle thread in `packages/gateway/src/routes/threads.ts`. A completed thread in
+that state needs a fresh provider session. Rust returns the same HTTP 503 as
+its paired start route until scoped paired startup is available.
+
 ## Paired provider errors — 2026-12-09
 
 A paired provider error records the activity and thread status together. An

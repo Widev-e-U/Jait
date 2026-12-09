@@ -2465,14 +2465,27 @@ async fn admit_thread_turn(
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
     if let Some(node) = remote_node {
-        let remote_session_id = provider_session_id.as_deref().or(session_id.as_deref());
-        if let (Some(hub), Some(remote_session)) = (
-            state
-                .ws_hub
-                .as_ref()
-                .and_then(|slot| slot.lock().ok().and_then(|g| g.clone())),
-            remote_session_id.filter(|s| valid_session(s)),
-        ) {
+        let Some(remote_session) = provider_session_id.as_deref().filter(|s| valid_session(s))
+        else {
+            return match action {
+                ThreadAction::Steer => response(
+                    409,
+                    json!({"error":"CONFLICT","details":"No running thread session to steer"}),
+                ),
+                ThreadAction::Send if status != "completed" => response(
+                    409,
+                    json!({"error":"Thread has no active session — use /start instead"}),
+                ),
+                // The reference restarts completed threads via /start. This
+                // gateway cannot open a new paired provider session yet.
+                _ => response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"})),
+            };
+        };
+        if let Some(hub) = state
+            .ws_hub
+            .as_ref()
+            .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+        {
             let mut params = json!({
                 "threadId": id,
                 "sessionId": remote_session,
@@ -2485,7 +2498,7 @@ async fn admit_thread_turn(
                     params["attachments"] = json!(images);
                 }
             }
-            if action == ThreadAction::Send && provider_session_id.is_some() {
+            if action == ThreadAction::Send {
                 let binding = RemoteThreadBinding {
                     owner: user.id,
                     thread_id: id,
