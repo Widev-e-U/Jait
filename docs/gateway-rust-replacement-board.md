@@ -1334,17 +1334,38 @@ Matrix message type still require verified type data before an outgoing edit.
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
-### Open Messenger snapshot and search response differences
+### Messenger search and snapshot contracts
 
-The web Messenger store consumes `snapshot.session`, `snapshot.status` and the
-selected room's top-level `snapshot.messages`. It also reads room membership and
-numeric unread counts. The Rust snapshot currently exposes connection fields at
-the snapshot root and puts the timeline under each room and `activeRoom`. Its
-room records expose `joined` and boolean `unread`. The Rust composed test
-currently asserts that native response shape. The TypeScript search service
-returns hits shaped as `{ roomId, roomName, message }`. The Rust direct-session
-search route returns the event fields on each hit itself. These are client-facing
-contract gaps even when the corresponding route handlers pass composed tests.
+The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,
+roomName, message }` envelope, accepts one trimmed query, skips unreadable
+encrypted events, sorts matches newest first, and returns at most 50 hits.
+The 46 TypeScript Messenger service tests passed with the reference fixture in
+`5862908c` (`01a25bcf-4412-7ff1-9786-93b42b8fcb31`). The composed Rust test,
+formatting, and strict all-target Clippy passed
+(`01a25bd2-82e4-721e-92e3-78517ba17775`), and the Rust input hashes matched
+at commit (`01a25bd5-8581-7edc-96a4-516d8bf18fdb`). This test covers a loaded
+Matrix session, including duplicate query validation, Unicode matching, and
+the result limit.
+
+The TypeScript inbox HTTP route searches the owner's gateway-owned Matrix
+connection. The production web provider constructs `GatewayMessengerStore`.
+The older `bindMessengerAssistant` helper has only test callers. Its search
+response contains `data.messages`, while the Rust-only HTTP fallback reads
+`data.results` and can return flat records. Remove the fallback from the inbox
+route and verify the assistant bridge separately through its WebSocket and tool
+contracts. [HTTP route](../packages/gateway/src/routes/messenger.ts#L239) ·
+[Web provider](../apps/web/src/components/messenger/messenger-provider.tsx) ·
+[Browser assistant transport](../apps/web/src/lib/messenger/assistant-transport.ts) ·
+[Reference WebSocket test](../packages/gateway/src/ws.test.ts#L183).
+
+The web Messenger store consumes `snapshot.session`, `snapshot.status`, the
+selected room's top-level `snapshot.messages`, and room membership and numeric
+unread counts. The envelope change is under composed verification. Remaining
+snapshot behavior includes bridge source and membership metadata, read receipts
+and unread counts, timeline pagination, and reconnect and error transitions.
+The current native `earlier` action returns success for a known room without
+fetching Matrix history. The reference keeps a `prev_batch` cursor and derives
+`hasEarlier` and `historyLimited` from the cursor and timeline size.
 [Shared snapshot contract](../packages/shared/src/messenger.ts#L207) ·
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts#L581) ·
 [Web store](../apps/web/src/lib/messenger/gateway-store.ts#L237) ·
