@@ -4,6 +4,48 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.996](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.996) — 2026-12-09
+
+- Include the Rust build queue in the deployment workflow assertion — 974f1345
+- Update state batching and mobile navigation test fixtures — 51c6fd8b
+- Integrate the Tauri desktop header with page sidebars — 18313c8f
+- feat(gateway-rust): port mobile push notification metadata — 21247b3d
+- perf(gateway-rust): reuse reference transpilation across isolated calls — 14ea7003
+- perf(gateway-rust): finish cooperative process cleanup promptly — 609b6c85
+- perf(gateway-rust): filter focused parallel regression cases — 7081e04f
+- perf(gateway-rust): bound failed-suite log tail reads — 9853ab25
+- perf(gateway-rust): honor contract compiler job requests — fdc68a3a
+- perf(gateway-rust): allow focused parallel contract suites — fc5ee56a
+- perf(gateway-rust): share constrained build memory safeguards — 201392fd
+- perf(gateway-rust): schedule slow contract suites earlier — 6dbeacc4
+- perf(gateway-rust): let metadata checks bypass test execution waits — 88abc3ba
+- Serialize jait_gateway compiles across Rust runners and gates — 98fd6140
+- Reconcile Rust API inventory with live route mounts — 453529ed
+- Persist Rust attention notification receipts — ddc2d367
+- Include notification deliveries in Rust WebSocket snapshots — b247e30c
+- fix(gateway-rust): map project collection dispatch candidates — dfdd91e4
+- feat(gateway-rust): handle mobile receipts and standalone root — 1c8d4d6a
+- fix(gateway-rust): inventory scoped preview mounts and Android clients — 6d7de128
+- feat(gateway-rust): report owner chat usage history — 8d9c351d
+- feat(gateway-rust): manage and match meeting voice profiles — 76fe1f7a
+- feat(gateway-rust): enroll owner voices from dictation — 4f0b36ad
+- Persist meeting dictation voice labels in the Rust gateway — 976ac5dd
+- Keep the selected project chat on reload — 081f233a
+- feat(gateway-rust): list meeting summary models from the saved endpoint — edfb8bd2
+- Match the voice transcription success response — b5ad9a18
+- Inventory the mounted meeting recording routes — ec0e6537
+- Integrate Wyoming route verification and refresh its API locations — 848c74b1
+- Use the configured Wyoming endpoint for voice health checks — 19f48f43
+- Integrate desktop and contract compatibility fixes from v0.1.995 staging — 4a743ae8
+- Integrate pending Jait working tree changes — cf86c7b8
+- fix(gateway-rust): validate STT provider before transport availability — 4f10f522
+- Route owner chat dictation to saved Parakeet in Rust — d9bcb5b9
+- Match Codex reset-credit Unicode request validation — 6408dbb2
+- Capture managed preview console messages and page errors — a2557ad7
+- Capture approved managed preview network events — 6225ff0a
+
+Integrates the Tauri title bar with page sidebars and brings notifications into the shared desktop header.
+
 ## [v0.1.995](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.995) — 2026-12-08
 
 - Retain the managed preview Chromium attachment across actions — d325e386
