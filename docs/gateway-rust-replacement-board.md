@@ -1368,6 +1368,21 @@ upstream plaintext send both before and after the encrypted room arrives
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger room visibility
+
+Hide and unhide write `net.jait.hidden` room account data as the connected Matrix
+user. The native route applies the flag after the homeserver acknowledges the
+write and merges subsequent room account-data updates. Sync batches that omit
+this account-data event preserve the saved flag.
+
+The composed Messenger regression covers owner scoping, hide and unhide,
+upstream rejection, remote synchronization, and notification-image visibility
+(`01a25c33-7a13-7f2d-b310-005181e0ca3d`).
+[TypeScript sync](../packages/gateway/src/services/messenger-service.ts#L1146) ·
+[TypeScript command](../packages/gateway/src/services/messenger-service.ts#L1484) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

@@ -131,7 +131,7 @@ struct LoadedRoom {
     #[serde(default)]
     unread: bool,
     #[serde(default)]
-    hidden: bool,
+    hidden: Option<bool>,
     #[serde(default)]
     avatar_mxc: Option<String>,
     #[serde(default)]
@@ -167,7 +167,7 @@ impl LoadedRoom {
     }
 
     fn notification_event(&self, event_id: &str) -> Option<&LoadedEvent> {
-        if !self.joined || self.hidden || self.redacted_event_ids.contains(event_id) {
+        if !self.joined || self.hidden == Some(true) || self.redacted_event_ids.contains(event_id) {
             return None;
         }
         self.events
@@ -277,7 +277,7 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
                 "network": "",
                 "unread": u8::from(room.unread),
                 "markedUnread": room.unread,
-                "hidden": room.hidden,
+                "hidden": room.hidden.unwrap_or_default(),
                 "membership": if room.joined { "join" } else { "leave" },
                 "encrypted": room.encrypted.unwrap_or_else(|| room.events.iter().any(|event| event.event_type.as_deref() == Some("m.room.encrypted"))),
                 "timestamp": timestamp,
@@ -703,7 +703,16 @@ impl NativeMessengerService {
                     joined: true,
                     encrypted: Some(encrypted),
                     unread: false,
-                    hidden: false,
+                    hidden: room_val
+                        .pointer("/account_data/events")
+                        .and_then(Value::as_array)
+                        .and_then(|events| {
+                            events
+                                .iter()
+                                .rev()
+                                .find(|event| event["type"] == "net.jait.hidden")
+                        })
+                        .map(|event| event["content"]["hidden"].as_bool().unwrap_or_default()),
                     avatar_mxc: room_avatar,
                     read_event_id: None,
                     history: room_val
@@ -730,13 +739,20 @@ impl NativeMessengerService {
         })
     }
 
-    async fn open_direct_room(&self, owner: &str, target_user: &str) -> Result<String, ()> {
+    async fn lock_command(
+        &self,
+        owner: &str,
+    ) -> Result<(uuid::Uuid, tokio::sync::OwnedMutexGuard<()>), ()> {
         let (generation, command_lock) = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = sessions.get(owner).ok_or(())?;
             (session.generation, session.command_lock.clone())
         };
-        let _command = command_lock.lock().await;
+        Ok((generation, command_lock.lock_owned().await))
+    }
+
+    async fn open_direct_room(&self, owner: &str, target_user: &str) -> Result<String, ()> {
+        let (generation, _command) = self.lock_command(owner).await?;
         let (endpoint, access_token) = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = sessions
@@ -786,6 +802,53 @@ impl NativeMessengerService {
             .filter(|session| session.generation == generation)
             .ok_or(())?;
         Ok(room_id.to_owned())
+    }
+
+    async fn set_room_hidden(&self, owner: &str, room_id: &str, hidden: bool) -> Result<(), ()> {
+        let (generation, _command) = self.lock_command(owner).await?;
+        let (url, token) = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions
+                .get(owner)
+                .filter(|session| session.generation == generation)
+                .ok_or(())?;
+            if !session.rooms.iter().any(|room| room.id == room_id) {
+                return Err(());
+            }
+            (
+                format!(
+                    "{}/_matrix/client/v3/user/{}/rooms/{}/account_data/net.jait.hidden",
+                    session.homeserver,
+                    encode_uri_component(&session.user_id),
+                    encode_uri_component(room_id)
+                ),
+                session.access_token.clone(),
+            )
+        };
+        let response = self
+            .http
+            .put(url)
+            .bearer_auth(token)
+            .json(&json!({"hidden": hidden}))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let session = sessions
+            .get_mut(owner)
+            .filter(|session| session.generation == generation)
+            .ok_or(())?;
+        let room = session
+            .rooms
+            .iter_mut()
+            .find(|room| room.id == room_id)
+            .ok_or(())?;
+        room.hidden = Some(hidden);
+        self.session_updated(session);
+        Ok(())
     }
 
     async fn load_earlier(&self, owner: &str, room_id: &str) -> Result<(), ()> {
@@ -1314,6 +1377,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
             }
             if !cur.joined {
                 cur.joined = true;
+                changed = true;
+            }
+            if room.hidden.is_some() && room.hidden != cur.hidden {
+                cur.hidden = room.hidden;
                 changed = true;
             }
             let encrypted = cur.encrypted.max(room.encrypted);
@@ -2889,7 +2956,27 @@ async fn run_command(
                 ),
             }
         }
-        "join" | "leave" | "unread" | "remove" | "hide" | "unhide" | "read" | "attachment" => {
+        "hide" | "unhide" => {
+            let Some(room_id) = obj
+                .get("roomId")
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_room_id(s))
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            match state
+                .service
+                .set_room_hidden(&user.id, room_id, action == "hide")
+                .await
+            {
+                Ok(()) => no_store_json(200, json!({"ok": true})),
+                Err(()) => no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                ),
+            }
+        }
+        "join" | "leave" | "unread" | "remove" | "read" | "attachment" => {
             let Some(room_id) = obj
                 .get("roomId")
                 .and_then(Value::as_str)
@@ -2920,8 +3007,6 @@ async fn run_command(
                             .and_then(Value::as_str)
                             .map(str::to_owned);
                     }
-                    "hide" => room.hidden = true,
-                    "unhide" => room.hidden = false,
                     "remove" => {
                         session.rooms.retain(|r| r.id != room_id);
                     }

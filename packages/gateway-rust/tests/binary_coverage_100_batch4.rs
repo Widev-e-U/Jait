@@ -228,6 +228,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let created_room_fixture = show_created_room.clone();
     let unrelated_sends = Arc::new(AtomicUsize::new(0));
     let unrelated_sends_fixture = unrelated_sends.clone();
+    let hidden_writes = Arc::new(AtomicUsize::new(0));
+    let hidden_writes_fixture = hidden_writes.clone();
+    let hide_remotely = Arc::new(AtomicBool::new(false));
+    let hide_remotely_fixture = hide_remotely.clone();
     let history_calls = Arc::new(AtomicUsize::new(0));
     let history_fixture = history_calls.clone();
     let presence_calls = Arc::new(AtomicUsize::new(0));
@@ -298,6 +302,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let encryption_file = sync_encryption_file.clone();
                 let phase = sync_phase_fixture.load(Ordering::SeqCst);
                 let show_created_room = created_room_fixture.load(Ordering::SeqCst);
+                let hide_remotely = hide_remotely_fixture.load(Ordering::SeqCst);
                 let message_fixture = message_fixture.clone();
                 let delay_fixture = delay_fixture.clone();
                 let delayed_fixture = delayed_fixture.clone();
@@ -479,7 +484,33 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             ]}
                         });
                     }
+                    if show_created_room && hide_remotely {
+                        response["rooms"]["join"]["!server-generated:local"]["account_data"] = json!({
+                            "events": [{"type": "net.jait.hidden", "content": {"hidden": true}}]
+                        });
+                    }
                     axum::Json(response)
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/user/{user}/rooms/{room}/account_data/net.jait.hidden",
+            put(move |AxumPath((user, room)): AxumPath<(String, String)>, headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let calls = hidden_writes_fixture.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    assert_eq!(user, "@alice:local");
+                    if room == "!room1:local" {
+                        assert!(body["hidden"].is_boolean());
+                        return axum::http::StatusCode::OK;
+                    }
+                    assert_eq!(room, "!server-generated:local");
+                    let write = calls.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(body, json!({"hidden": write != 1}));
+                    if write == 2 {
+                        return axum::http::StatusCode::FORBIDDEN;
+                    }
+                    axum::http::StatusCode::OK
                 }
             }),
         )
@@ -1488,6 +1519,52 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(snapshot["selectedRoomId"], "!server-generated:local");
     assert_eq!(send_to_created().await.unwrap().status(), 400);
     assert_eq!(unrelated_sends.load(Ordering::SeqCst), 0);
+
+    let hide_command = |token, action| {
+        client
+            .post(&command_url)
+            .bearer_auth(token)
+            .json(&json!({"action":action,"roomId":"!server-generated:local"}))
+            .send()
+    };
+    let read_hidden = || async {
+        let result: Value = client
+            .get(&messenger_url)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        result["snapshot"]["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|room| room["id"] == "!server-generated:local")
+            .unwrap()["hidden"]
+            .clone()
+    };
+    assert_eq!(hide_command(&other, "hide").await.unwrap().status(), 400);
+    assert_eq!(hidden_writes.load(Ordering::SeqCst), 0);
+    for (action, hidden) in [("hide", true), ("unhide", false)] {
+        assert_eq!(hide_command(&owner, action).await.unwrap().status(), 200);
+        assert_messenger_event(&mut owner_socket, event).await;
+        assert_eq!(read_hidden().await, hidden);
+    }
+    assert_eq!(hide_command(&owner, "hide").await.unwrap().status(), 400);
+    assert_eq!(read_hidden().await, false);
+    assert_eq!(hidden_writes.load(Ordering::SeqCst), 3);
+    hide_remotely.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while read_hidden().await != true {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("Matrix sync applied the remote hidden flag");
 
     hs_task.abort();
 }
