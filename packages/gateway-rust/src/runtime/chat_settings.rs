@@ -16,6 +16,7 @@ use crate::{
         acp_provider::AcpProviderConfig,
         openai_stream::{EventSink, OpenAiHttp, ParsedStream, StreamFailure},
         registry::ProviderRegistry,
+        remote_cli::{RemoteCliProvider, StartSessionOptions},
     },
     routes::auth::AuthState,
     routes::chat::{ChatFactory, PrepareError, PreparedChat, TurnSelection},
@@ -23,6 +24,8 @@ use crate::{
     services::{
         jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
         jait_models::JaitBackend,
+        projects::ProjectService,
+        provider_accounts::ProviderAccountService,
         sessions::SessionRecord,
         users::UserService,
     },
@@ -31,7 +34,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
@@ -45,7 +48,11 @@ fn system_prompt(response_style: Option<&str>) -> String {
     }
 }
 
+type ChatHubSlot = Mutex<Option<Arc<crate::ws::WsHub>>>;
+
 pub struct SettingsChatFactory {
+    remote_hub: Weak<ChatHubSlot>,
+    accounts: Option<ProviderAccountService>,
     auth: AuthState,
     consent: ConsentManager,
     project_root: std::path::PathBuf,
@@ -80,6 +87,8 @@ impl SettingsChatFactory {
     /// `consent` is the queue the consent routes serve, so approvals reach waiting tool calls.
     pub fn new(auth: AuthState, consent: ConsentManager, project_root: std::path::PathBuf) -> Self {
         Self {
+            remote_hub: Weak::new(),
+            accounts: None,
             auth,
             consent,
             project_root,
@@ -91,6 +100,16 @@ impl SettingsChatFactory {
             terminals: None,
             calendar: None,
         }
+    }
+
+    pub(super) fn with_remote_providers(
+        mut self,
+        hub: Weak<ChatHubSlot>,
+        accounts: ProviderAccountService,
+    ) -> Self {
+        self.remote_hub = hub;
+        self.accounts = Some(accounts);
+        self
     }
 
     pub(super) fn with_acp_mcp(mut self, access: Arc<super::chat_acp::AcpMcpAccess>) -> Self {
@@ -197,6 +216,149 @@ impl SettingsChatFactory {
         })
     }
 
+    async fn provider_location(
+        &self,
+        user: &AuthUser,
+        session: &SessionRecord,
+    ) -> Result<(String, Option<String>), PrepareError> {
+        let (node, root) = if let Some(project_id) = &session.project_id {
+            let (project_id, user_id) = (project_id.clone(), user.id.clone());
+            let project = self
+                .auth
+                .with_database(move |db| {
+                    Ok(ProjectService::new(db).get(&project_id, Some(&user_id))?)
+                })
+                .await
+                .map_err(|_| PrepareError::Unavailable)?
+                .ok_or_else(|| PrepareError::refused(409, "PROJECT_UNAVAILABLE"))?;
+            (project.node_id, project.root_path)
+        } else {
+            let node = session
+                .metadata
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .and_then(|metadata| metadata["chat"]["nodeId"].as_str().map(str::to_owned));
+            (node, None)
+        };
+        let node = node
+            .as_deref()
+            .map(crate::text::js_trim)
+            .filter(|node| !node.is_empty())
+            .unwrap_or("gateway")
+            .to_owned();
+        Ok((node, root))
+    }
+
+    async fn registered_provider_turn(
+        &self,
+        user: &AuthUser,
+        session: &SessionRecord,
+        provider_id: &str,
+        selection: &TurnSelection,
+        disabled_tools: HashSet<String>,
+    ) -> Result<PreparedChat, PrepareError> {
+        let (node, root) = self.provider_location(user, session).await?;
+        let unavailable = || PrepareError::refused(409, "PROVIDER_UNAVAILABLE");
+        let registry = self.providers.as_ref();
+        let registered = registry.and_then(|registry| registry.get_for_user(provider_id, &user.id));
+        // A private account ID owned by someone else cannot be treated as an advertised type.
+        if registered.is_none()
+            && registry.is_some_and(|registry| registry.get(provider_id).is_some())
+        {
+            return Err(PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED"));
+        }
+        let info = registered
+            .as_ref()
+            .map(|provider| provider.info())
+            .unwrap_or_default();
+        let account = if let Some(accounts) = &self.accounts {
+            accounts
+                .get(provider_id.to_owned(), user.id.clone())
+                .await
+                .map_err(|_| PrepareError::Unavailable)?
+        } else {
+            None
+        };
+        let account_node = account
+            .as_ref()
+            .map(|account| account.node_id.as_str())
+            .or_else(|| info["executionNodeId"].as_str())
+            .or_else(|| {
+                self.acp_definitions
+                    .iter()
+                    .find(|definition| definition.config.id == provider_id)
+                    .and_then(|definition| definition.config.execution_node_id.as_deref())
+            })
+            .map(crate::text::js_trim)
+            .filter(|node| !node.is_empty());
+        if account_node.is_some_and(|account| account != node) {
+            return Err(unavailable());
+        }
+        if node == "gateway" {
+            return self
+                .registered_acp_turn(user, session, provider_id, selection, disabled_tools)
+                .await;
+        }
+
+        // This path sends no local tools, host paths or gateway credentials to the paired peer.
+        let hub = self
+            .remote_hub
+            .upgrade()
+            .and_then(|slot| slot.lock().expect("chat hub").clone())
+            .ok_or_else(unavailable)?;
+        let transport = hub
+            .remote_provider_transport(&user.id, &node)
+            .await
+            .map_err(|error| {
+                if matches!(error, crate::ws::FilesystemRequestError::Permission) {
+                    PrepareError::refused(403, "PROVIDER_PERMISSION_DENIED")
+                } else {
+                    unavailable()
+                }
+            })?;
+        let provider = RemoteCliProvider::new(
+            transport,
+            node,
+            provider_id.to_owned(),
+            account.map(|account| account.provider_type).or_else(|| {
+                info["providerType"]
+                    .as_str()
+                    .filter(|kind| !kind.is_empty())
+                    .map(str::to_owned)
+            }),
+        );
+        if !provider.check_availability() {
+            return Err(unavailable());
+        }
+        Ok(PreparedChat {
+            config: TurnConfig {
+                model: provider_id.to_owned(),
+                tools: Vec::new(),
+                max_rounds: 1,
+                max_tool_calls: 1,
+                max_history_bytes: 1024 * 1024,
+                max_tool_result_bytes: 16 * 1024,
+                timeout: Duration::from_secs(600),
+            },
+            provider: Arc::new(super::chat_remote::RemoteModel {
+                provider,
+                options: StartSessionOptions {
+                    thread_id: session.id.clone(),
+                    working_directory: root
+                        .filter(|path| !crate::text::js_trim(path).is_empty())
+                        .unwrap_or_else(|| ".".into()),
+                    mode: "supervised".into(),
+                    model: selection.model.clone(),
+                    reasoning_effort: selection.reasoning_effort.clone(),
+                    env: None,
+                    mcp_servers: None,
+                },
+                response_style: selection.response_style.clone(),
+            }),
+            tools: Arc::new(super::chat_config::NoTools),
+        })
+    }
+
     /// A provider the owner can use on this gateway, chosen by its id. It must be an ACP agent the
     /// operator defined, visible to this owner, and available now.
     async fn registered_acp_turn(
@@ -278,7 +440,7 @@ impl ChatFactory for SettingsChatFactory {
             let api_keys: HashMap<String, String> = settings.api_keys.into_iter().collect();
             if let Some(provider) = selection.provider.as_deref() {
                 return self
-                    .registered_acp_turn(&user, &session, provider, &selection, disabled_tools)
+                    .registered_provider_turn(&user, &session, provider, &selection, disabled_tools)
                     .await;
             }
             if api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp") {

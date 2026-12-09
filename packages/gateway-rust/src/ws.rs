@@ -9,7 +9,7 @@ mod remote_ops;
 
 pub use filesystem_requests::FilesystemRequestError;
 use filesystem_requests::{FilesystemRead, PendingFilesystemRead};
-use remote_ops::{PendingRemoteOp, RemoteOpKind};
+use remote_ops::{PendingRemoteOp, RemoteOpKind, RemoteProviderSubscription};
 
 use crate::{
     runtime::node_ws::GATEWAY_NODE_ID,
@@ -1273,7 +1273,7 @@ pub struct WsClientSnapshot {
     pub dropped: u64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct PairedNodeSocket {
     node_id: String,
     user_id: String,
@@ -1304,6 +1304,7 @@ struct HubInner {
     node_updates: HashMap<uuid::Uuid, PendingNodeUpdate>,
     filesystem_reads: HashMap<uuid::Uuid, PendingFilesystemRead>,
     remote_ops: HashMap<uuid::Uuid, PendingRemoteOp>,
+    provider_subscriptions: HashMap<String, RemoteProviderSubscription>,
     architecture_renders: HashMap<String, (String, oneshot::Sender<Result<(), String>>)>,
     stopped: bool,
 }
@@ -2969,6 +2970,7 @@ impl WsHub {
             inner.node_updates.clear();
             inner.filesystem_reads.clear();
             inner.remote_ops.clear();
+            inner.provider_subscriptions.clear();
             inner.architecture_renders.clear();
         }
         let _ = self.shutdown.send("gateway shutting down".into());
@@ -3058,6 +3060,9 @@ impl WsHub {
         inner
             .remote_ops
             .retain(|_, pending| pending.socket.client_id != id);
+        inner
+            .provider_subscriptions
+            .retain(|_, subscription| subscription.socket.client_id != id);
         if let Some(nodes) = &self.config.nodes {
             for (node, filesystem_owner) in nodes.disconnect_client(id) {
                 if let Some(control) = &self.config.screen_control {
@@ -4800,6 +4805,10 @@ async fn handle_paired_node_registration(
                 inner.remote_ops.retain(|_, pending| {
                     pending.socket.node_id != node.id || pending.socket.client_id == client_id
                 });
+                inner.provider_subscriptions.retain(|_, subscription| {
+                    subscription.socket.node_id != node.id
+                        || subscription.socket.client_id == client_id
+                });
                 if let Some(registration) = filesystem_registration {
                     WsHub::enqueue_node_event(
                         &mut inner,
@@ -5003,6 +5012,11 @@ async fn handle_node_message(
                                     }
                                 }
                                 other => {
+                                    if other == NodeCapability::Agent {
+                                        inner.provider_subscriptions.retain(|_, subscription| {
+                                            subscription.socket.node_id != node_id
+                                        });
+                                    }
                                     for (_, pending) in inner.remote_ops.extract_if(|_, pending| {
                                         pending.socket.node_id == node_id
                                             && pending.capability == other

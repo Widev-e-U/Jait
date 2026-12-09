@@ -1123,6 +1123,7 @@ impl Application {
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_acp_mcp(acp_mcp_access.clone())
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
+                .with_remote_providers(Arc::downgrade(&ws_hub), provider_directory.accounts())
                 .with_questions(questions.clone())
                 .with_calendar(calendar_tools.clone())
                 // Only Unix builds attach a local terminal runtime to the routes.

@@ -697,3 +697,321 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         );
     }
 }
+
+async fn pair_cli_peer(base: &str, owner: &str, id: &str) -> (WsStream, String) {
+    let mut issuer = ws_connect(base, Some(owner)).await;
+    assert_eq!(
+        ws_recv_json(&mut issuer).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut issuer,
+        json!({"type":"node.hello","payload":{
+            "id":id,"name":id,"platform":"linux","role":"remote","pairCredential":true
+        }}),
+    )
+    .await;
+    let credential = ws_wait_type(&mut issuer, "node.credential").await["payload"]["credential"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (connect_cli_peer(base, &credential, id).await, credential)
+}
+
+async fn connect_cli_peer(base: &str, credential: &str, id: &str) -> WsStream {
+    let mut peer = ws_connect(base, Some(credential)).await;
+    assert_eq!(
+        ws_recv_json(&mut peer).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut peer,
+        json!({"type":"node.hello","payload":{
+            "id":id,"name":id,"platform":"linux","role":"remote",
+            "capabilities":{"surfaces":["filesystem"],"providers":["codex"]}
+        }}),
+    )
+    .await;
+    ws_send(
+        &mut peer,
+        json!({"type":"fs.register-node","payload":{
+            "id":id,"name":id,"platform":"linux","providers":["codex"],"confirmRegistration":true
+        }}),
+    )
+    .await;
+    ws_wait_type(&mut peer, "node.registration").await;
+    peer
+}
+
+async fn cli_grant(browser: &mut WsStream, node: &str, granted: bool) {
+    ws_send(
+        browser,
+        json!({"type":"nodes.update-permissions","payload":{
+            "nodeId":node,"grants":{"agent":granted}
+        }}),
+    )
+    .await;
+    ws_wait_type(browser, "nodes.permissions").await;
+}
+
+async fn cli_response(peer: &mut WsStream, request: &Value, result: Value) {
+    ws_send(
+        peer,
+        json!({"type":"provider.op-response","payload":{
+            "requestId":request["payload"]["requestId"],"result":result
+        }}),
+    )
+    .await;
+}
+
+async fn cli_event(peer: &mut WsStream, adapter_id: &Value, event: Value) {
+    ws_send(
+        peer,
+        json!({"type":"provider.event","payload":{"sessionId":adapter_id,"event":event}}),
+    )
+    .await;
+}
+
+// The gateway reads frames serially on this connection before acknowledging the ping.
+async fn assert_peer_processed_frames(peer: &mut WsStream) {
+    let barrier = b"provider-peer-barrier".as_slice();
+    peer.send(Message::Ping(barrier.into())).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(frame) = peer.next().await {
+            if matches!(frame.unwrap(), Message::Pong(payload) if &payload[..] == barrier) {
+                return;
+            }
+        }
+        panic!("provider peer disconnected before its pong");
+    })
+    .await
+    .expect("provider peer did not acknowledge the ping");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn personal_chat_streams_only_the_selected_paired_cli_peer_through_the_binary() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner, owner_id, foreign) = register_owner_and_foreign(&http, &gw.base).await;
+    let (mut selected, credential) = pair_cli_peer(&gw.base, &owner, "chat-device").await;
+    let (mut other, _) = pair_cli_peer(&gw.base, &owner, "other-chat-device").await;
+    let (_foreign_peer, _) = pair_cli_peer(&gw.base, &foreign, "foreign-chat-device").await;
+    let mut browser = ws_connect(&gw.base, Some(&owner)).await;
+    assert_eq!(
+        ws_recv_json(&mut browser).await["payload"]["authenticated"],
+        true
+    );
+    cli_grant(&mut browser, "chat-device", true).await;
+    cli_grant(&mut browser, "other-chat-device", true).await;
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "INSERT INTO provider_accounts (id, user_id, provider_type, node_id, label, created_at, updated_at)
+             VALUES ('chat-account', ?1, 'codex', 'chat-device', 'Chat account', '2026-01-01', '2026-01-01')",
+            [&owner_id],
+        ).unwrap();
+    }
+    let create = http
+        .post(format!("{}/api/sessions", gw.base))
+        .bearer_auth(&owner);
+    let chat = http
+        .post(format!("{}/api/chat", gw.base))
+        .bearer_auth(&owner);
+    let session: Value = create
+        .try_clone()
+        .unwrap()
+        .json(&json!({"name":"Remote CLI"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = &session["id"];
+    let session_id = session_id.as_str().expect("created session ID");
+    let select = http
+        .patch(format!("{}/api/sessions/{session_id}", gw.base))
+        .bearer_auth(&owner);
+    let response = select
+        .try_clone()
+        .unwrap()
+        .json(&json!({"nodeId":"foreign-chat-device"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    select
+        .try_clone()
+        .unwrap()
+        .json(&json!({"nodeId":"other-chat-device"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let request = json!({"sessionId":session_id,"content":"hello remote","provider":"chat-account","runtimeMode":"supervised"});
+    let response = chat
+        .try_clone()
+        .unwrap()
+        .json(&request)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 409);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["error"],
+        "PROVIDER_UNAVAILABLE"
+    );
+    let selection = select
+        .json(&json!({"nodeId":"chat-device"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        selection.status().is_success(),
+        "{}",
+        selection.text().await.unwrap()
+    );
+    let turn = tokio::spawn(chat.try_clone().unwrap().json(&request).send());
+    let start = ws_wait_type(&mut selected, "provider.op-request").await;
+    assert_eq!(start["payload"]["op"], "start-session");
+    assert_eq!(start["payload"]["providerType"], "codex");
+    assert_eq!(start["payload"]["providerId"], "chat-account");
+    assert_eq!(start["payload"]["mode"], "supervised");
+    assert_eq!(start["payload"]["workingDirectory"], ".");
+    let adapter_id = &start["payload"]["sessionId"];
+    assert_ne!(adapter_id.as_str(), Some(session_id));
+    cli_response(
+        &mut selected,
+        &start,
+        json!({"providerThreadId":"provider-thread"}),
+    )
+    .await;
+    let send = ws_wait_type(&mut selected, "provider.op-request").await;
+    assert_eq!(send["payload"]["op"], "send-turn");
+    assert_eq!(send["payload"]["sessionId"], *adapter_id);
+    assert_eq!(send["payload"]["providerThreadId"], "provider-thread");
+    assert_eq!(send["payload"]["message"], "hello remote");
+    cli_event(
+        &mut other,
+        adapter_id,
+        json!({"type":"token","content":"wrong device"}),
+    )
+    .await;
+    cli_event(
+        &mut other,
+        adapter_id,
+        json!({"type":"provider.turn-completed"}),
+    )
+    .await;
+    assert_peer_processed_frames(&mut other).await;
+    cli_event(
+        &mut selected,
+        adapter_id,
+        json!({"type":"token","content":"remote answer"}),
+    )
+    .await;
+    cli_event(
+        &mut selected,
+        adapter_id,
+        json!({"type":"provider.turn-completed"}),
+    )
+    .await;
+    cli_response(&mut selected, &send, json!({})).await;
+    let response = turn
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        response.contains("remote answer") && response.contains("\"type\":\"done\""),
+        "{response}"
+    );
+    assert!(!response.contains("wrong device"), "{response}");
+    let stop = ws_wait_type(&mut selected, "provider.op-request").await;
+    assert_eq!(stop["payload"]["op"], "stop-session");
+    assert_eq!(stop["payload"]["sessionId"], *adapter_id);
+    cli_response(&mut selected, &stop, json!({"stopped":true})).await;
+
+    let cancel = http
+        .post(format!("{}/api/sessions/{session_id}/cancel", gw.base))
+        .bearer_auth(&owner)
+        .json(&json!({}));
+    for after_ack in [false, true] {
+        let cancelled = tokio::spawn(chat.try_clone().unwrap().json(&request).send());
+        let start = ws_wait_type(&mut selected, "provider.op-request").await;
+        assert_eq!(start["payload"]["op"], "start-session");
+        if after_ack {
+            cli_response(&mut selected, &start, json!({})).await;
+            let send = ws_wait_type(&mut selected, "provider.op-request").await;
+            assert_eq!(send["payload"]["op"], "send-turn");
+            cli_response(&mut selected, &send, json!({})).await;
+            assert_peer_processed_frames(&mut selected).await;
+        }
+
+        let response = cancel.try_clone().unwrap().send().await.unwrap();
+        assert_eq!(response.json::<Value>().await.unwrap()["cancelled"], true);
+        let response = cancelled.await.unwrap().unwrap().text().await.unwrap();
+        assert!(response.contains("\"cancelled\":true"), "{response}");
+        if !after_ack {
+            cli_response(&mut selected, &start, json!({})).await;
+        }
+        let stop = ws_wait_type(&mut selected, "provider.op-request").await;
+        assert_eq!(stop["payload"]["op"], "stop-session");
+        assert_eq!(stop["payload"]["sessionId"], start["payload"]["sessionId"]);
+        cli_response(&mut selected, &stop, json!({"stopped":true})).await;
+    }
+
+    let replaced = tokio::spawn(chat.try_clone().unwrap().json(&request).send());
+    let start = ws_wait_type(&mut selected, "provider.op-request").await;
+    assert_eq!(start["payload"]["op"], "start-session");
+    cli_response(&mut selected, &start, json!({})).await;
+    let send = ws_wait_type(&mut selected, "provider.op-request").await;
+    cli_response(&mut selected, &send, json!({})).await;
+    assert_peer_processed_frames(&mut selected).await;
+    let mut replacement = connect_cli_peer(&gw.base, &credential, "chat-device").await;
+    cli_event(
+        &mut replacement,
+        &start["payload"]["sessionId"],
+        json!({"type":"token","content":"after reconnect"}),
+    )
+    .await;
+    let response = replaced.await.unwrap().unwrap().text().await.unwrap();
+    assert!(response.contains("\"type\":\"error\""), "{response}");
+    assert!(!response.contains("after reconnect"), "{response}");
+
+    let blocked = tokio::spawn(chat.try_clone().unwrap().json(&request).send());
+    let mut selected = replacement;
+    let start = ws_wait_type(&mut selected, "provider.op-request").await;
+    cli_response(
+        &mut selected,
+        &start,
+        json!({"providerThreadId":"provider-thread-2"}),
+    )
+    .await;
+    let send = ws_wait_type(&mut selected, "provider.op-request").await;
+    assert_eq!(send["payload"]["op"], "send-turn");
+    cli_response(&mut selected, &send, json!({})).await;
+    assert_peer_processed_frames(&mut selected).await;
+    cli_grant(&mut browser, "chat-device", false).await;
+    cli_event(
+        &mut selected,
+        &start["payload"]["sessionId"],
+        json!({"type":"token","content":"after revoke"}),
+    )
+    .await;
+    let response = blocked.await.unwrap().unwrap().text().await.unwrap();
+    assert!(response.contains("\"type\":\"error\""), "{response}");
+    assert!(!response.contains("after revoke"), "{response}");
+    let response = chat.json(&request).send().await.unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+}

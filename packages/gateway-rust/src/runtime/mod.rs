@@ -22,6 +22,7 @@ pub mod channels_host;
 pub mod channels_mount;
 pub mod chat_acp;
 pub(crate) mod chat_completion;
+mod chat_remote;
 pub mod chat_settings;
 pub mod chat_terminal;
 pub mod chat_tools;

@@ -2,9 +2,17 @@
 //! and owner-scoped streaming/event forwarding (`terminal.output`, `terminal.exit`,
 //! `tool.op-output`, `tool.background-complete`, `provider.event`).
 use super::{DeliveryScope, FilesystemRequestError, PairedNodeSocket, WsHub, envelope};
+use crate::execution::process_runner::ProcessCancellation;
+use crate::providers::remote_cli::{
+    OperationFuture, RemoteEventHandler, RemoteProviderTransport, Unsubscribe,
+};
 use crate::services::node_permissions::NodeCapability;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{
+    collections::hash_map::Entry,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -61,6 +69,106 @@ pub(super) struct PendingRemoteOp {
     pub(super) session_id: String,
 }
 
+pub(super) struct RemoteProviderSubscription {
+    pub(super) socket: PairedNodeSocket,
+    handler: RemoteEventHandler,
+    lifetime: ProcessCancellation,
+}
+
+impl Drop for RemoteProviderSubscription {
+    fn drop(&mut self) {
+        self.lifetime.cancel();
+    }
+}
+
+struct PairedProviderTransport {
+    hub: Weak<WsHub>,
+    socket: PairedNodeSocket,
+}
+
+impl RemoteProviderTransport for PairedProviderTransport {
+    fn providers(&self, node: &str) -> Option<Vec<String>> {
+        let hub = self.hub.upgrade()?;
+        let inner = hub.inner.lock().expect("hub state");
+        if self.socket.node_id != node || !hub.paired_socket_current(&inner, &self.socket) {
+            return None;
+        }
+        hub.config
+            .nodes
+            .as_ref()?
+            .paired_node(node, &self.socket.client_id)
+            .map(|state| state.capabilities.providers)
+    }
+
+    fn operation<'a>(
+        &'a self,
+        node: &'a str,
+        operation: &'a str,
+        mut params: Value,
+        timeout: Duration,
+    ) -> OperationFuture<'a> {
+        Box::pin(async move {
+            let unavailable = || "Remote provider device is unavailable".to_owned();
+            let hub = self.hub.upgrade().ok_or_else(unavailable)?;
+            if node != self.socket.node_id || !params.is_object() {
+                return Err(unavailable());
+            }
+            params["op"] = json!(operation);
+            let session_id = params["sessionId"].as_str().unwrap_or_default().to_owned();
+            hub.request_paired_remote_op_with_timeout(
+                &self.socket.user_id,
+                node,
+                RemoteOpKind::Provider,
+                NodeCapability::Agent,
+                &session_id,
+                params,
+                timeout,
+                Some(&self.socket),
+            )
+            .await
+            .map_err(|error| match error {
+                FilesystemRequestError::Unavailable => unavailable(),
+                FilesystemRequestError::Permission => "Remote device has no Agent grant".into(),
+                FilesystemRequestError::Busy => "Remote device is busy".into(),
+                other => other.message(node),
+            })
+        })
+    }
+
+    fn subscribe(
+        &self,
+        session_id: &str,
+        handler: RemoteEventHandler,
+        lifetime: ProcessCancellation,
+    ) -> Result<Unsubscribe, String> {
+        let unavailable = || "Remote provider device is unavailable".to_owned();
+        let hub = self.hub.upgrade().ok_or_else(unavailable)?;
+        let mut inner = hub.inner.lock().expect("hub state");
+        if !hub.paired_socket_current(&inner, &self.socket) {
+            return Err(unavailable());
+        }
+        let Entry::Vacant(entry) = inner.provider_subscriptions.entry(session_id.to_owned()) else {
+            return Err("Remote provider session is already subscribed".into());
+        };
+        entry.insert(RemoteProviderSubscription {
+            socket: self.socket.clone(),
+            handler,
+            lifetime,
+        });
+        let hub = self.hub.clone();
+        let session_id = session_id.to_owned();
+        Ok(Box::new(move || {
+            if let Some(hub) = hub.upgrade() {
+                hub.inner
+                    .lock()
+                    .expect("hub state")
+                    .provider_subscriptions
+                    .remove(&session_id);
+            }
+        }))
+    }
+}
+
 struct RemoteOpGuard<'a> {
     hub: &'a WsHub,
     request_id: Uuid,
@@ -104,6 +212,34 @@ impl WsHub {
             .ok_or(FilesystemRequestError::Unavailable)?
             .capability_target(user.to_owned(), node.to_owned(), capability)
             .await
+    }
+
+    pub(crate) async fn remote_provider_transport(
+        self: &Arc<Self>,
+        user: &str,
+        node: &str,
+    ) -> Result<Arc<dyn RemoteProviderTransport>, FilesystemRequestError> {
+        let client_id = self
+            .capability_target(user, node, NodeCapability::Agent)
+            .await?;
+        let inner = self.inner.lock().expect("hub state");
+        let client = inner
+            .clients
+            .get(&client_id)
+            .ok_or(FilesystemRequestError::Unavailable)?;
+        let socket = PairedNodeSocket {
+            user_id: user.to_owned(),
+            node_id: node.to_owned(),
+            client_id,
+            generation: client.generation,
+        };
+        if !self.paired_socket_current(&inner, &socket) {
+            return Err(FilesystemRequestError::Unavailable);
+        }
+        Ok(Arc::new(PairedProviderTransport {
+            hub: Arc::downgrade(self),
+            socket,
+        }))
     }
 
     pub(crate) async fn request_terminal_op(
@@ -175,6 +311,7 @@ impl WsHub {
             session_id,
             payload,
             timeout,
+            None,
         )
         .await
     }
@@ -221,7 +358,7 @@ impl WsHub {
             REMOTE_OP_TIMEOUT
         };
         self.request_paired_remote_op_with_timeout(
-            user, node, kind, capability, session_id, payload, timeout,
+            user, node, kind, capability, session_id, payload, timeout, None,
         )
         .await
     }
@@ -236,6 +373,7 @@ impl WsHub {
         session_id: &str,
         mut payload: Value,
         timeout: Duration,
+        bound_socket: Option<&PairedNodeSocket>,
     ) -> Result<Value, FilesystemRequestError> {
         let request_id = Uuid::new_v4();
         payload["requestId"] = json!(request_id.to_string());
@@ -256,7 +394,9 @@ impl WsHub {
                     client_id: client_id.clone(),
                     generation,
                 };
-                if !self.paired_socket_current(&inner, &socket) {
+                if bound_socket.is_some_and(|expected| expected != &socket)
+                    || !self.paired_socket_current(&inner, &socket)
+                {
                     return Err(FilesystemRequestError::Unavailable);
                 }
                 if inner.remote_ops.len() >= MAX_PENDING_REMOTE_OPS
@@ -535,11 +675,23 @@ impl WsHub {
         {
             return;
         }
-        {
+        let adapter_event = {
             let inner = self.inner.lock().expect("hub state");
             if !self.paired_socket_current(&inner, &socket) {
                 return;
             }
+            inner
+                .provider_subscriptions
+                .get(session_id)
+                .map(|subscription| {
+                    (subscription.socket == socket).then(|| subscription.handler.clone())
+                })
+        };
+        if let Some(handler) = adapter_event {
+            if let Some(handler) = handler {
+                handler(session_id, event.clone());
+            }
+            return;
         }
         let frame = envelope(
             "session.event",

@@ -242,7 +242,7 @@ fn transcript(body: &Value) -> String {
 
 /// The prompt text for a turn: the transcript, led by the response style block when the user chose
 /// a style. The agent sees the style on every turn, because each turn starts a new session.
-fn prompt_text(body: &Value, response_style: Option<&str>) -> String {
+pub(super) fn prompt_text(body: &Value, response_style: Option<&str>) -> String {
     let text = transcript(body);
     match crate::prompts::response_style_block(response_style) {
         Some(block) => format!("{block}\n\n{text}"),

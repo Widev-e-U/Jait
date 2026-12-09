@@ -88,7 +88,7 @@ fn turn_prompt(base: &str, response_style: Option<&str>) -> String {
         None => base.to_owned(),
     }
 }
-struct NoTools;
+pub(super) struct NoTools;
 impl TurnTools for NoTools {
     fn execute<'a>(
         &'a self,
