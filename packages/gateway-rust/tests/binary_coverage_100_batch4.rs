@@ -347,6 +347,28 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             }
                         }
                     });
+                    let timeline = response["rooms"]["join"]["!room1:local"]["timeline"]["events"]
+                        .as_array_mut().unwrap();
+                    for (id, sender, timestamp, body) in [
+                        ("$latest-edit", "@bob:local", 3000, "Latest replacement"),
+                        ("$older-edit", "@bob:local", 2000, "Older replacement"),
+                        ("$foreign-edit", "@mallory:local", 4000, "Foreign replacement"),
+                    ] {
+                        timeline.push(json!({
+                            "event_id": id, "type": "m.room.message", "sender": sender,
+                            "origin_server_ts": timestamp,
+                            "content": {
+                                "msgtype": "m.text", "body": format!("* {body}"),
+                                "m.new_content": { "msgtype": "m.text", "body": body },
+                                "m.relates_to": { "rel_type": "m.replace", "event_id": "$bob-text" },
+                            },
+                        }));
+                    }
+                    timeline.push(json!({
+                        "event_id": "$bob-text", "type": "m.room.message", "sender": "@bob:local",
+                        "origin_server_ts": 1000,
+                        "content": { "msgtype": "m.text", "body": "Original text" },
+                    }));
                     if phase == 0 {
                         response["rooms"]["join"]["!teams:local"] = json!({
                             "state": { "events": [
@@ -397,6 +419,11 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 "type": "m.room.redaction",
                                 "redacts": "$redacted-send"
                             }));
+                            timeline.as_array_mut().unwrap().push(json!({
+                                "event_id": "$redact-edit",
+                                "type": "m.room.redaction",
+                                "redacts": "$latest-edit"
+                            }));
                         }
                     } else {
                         let content = if phase == 1 {
@@ -434,6 +461,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         send_started.notify_one();
                         release_send.notified().await;
                         return axum::Json(json!({ "event_id": "$redacted-send" }));
+                    }
+                    if body["body"] == "* corrected" {
+                        assert_eq!(body["msgtype"], "m.text");
+                        assert_eq!(body["m.new_content"], json!({"msgtype":"m.text","body":"corrected"}));
+                        assert_eq!(body["m.relates_to"]["rel_type"], "m.replace");
+                        assert!(body["m.relates_to"]["event_id"].as_str().unwrap().starts_with("$sent-"));
+                        return axum::Json(json!({ "event_id": "$own-edit" }));
                     }
                     axum::Json(json!({ "event_id": format!("$sent-{txn}") }))
                 }
@@ -561,6 +595,20 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(connected["snapshot"]["connected"], true);
     assert_eq!(connected["snapshot"]["userId"], "@alice:local");
     assert_eq!(connected["snapshot"]["rooms"][0]["id"], "!room1:local");
+    let messages = connected["snapshot"]["rooms"][0]["messages"]
+        .as_array()
+        .unwrap();
+    let original = messages
+        .iter()
+        .find(|message| message["id"] == "$bob-text")
+        .unwrap();
+    assert_eq!(original["body"], "Latest replacement");
+    assert_eq!(original["edited"], true);
+    assert_eq!(original["timestamp"], 1000);
+    assert!(messages.iter().all(|message| !matches!(
+        message["id"].as_str(),
+        Some("$latest-edit" | "$older-edit" | "$foreign-edit")
+    )));
 
     assert_messenger_event(&mut owner_socket, event).await;
 
@@ -849,6 +897,43 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_messenger_event(&mut owner_socket, event).await;
     let sent_event_id = send_cmd["eventId"].as_str().unwrap().to_owned();
 
+    let command_url = format!("{}/api/messenger/command", gateway.base);
+    for (caller, target) in [(&owner, "$bob-text"), (&other, sent_event_id.as_str())] {
+        let denied = client
+            .post(&command_url)
+            .bearer_auth(caller)
+            .json(
+                &json!({"action":"edit","roomId":"!room1:local","eventId":target,"text":"denied"}),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 400);
+    }
+    let edited: Value = client.post(&command_url).bearer_auth(&owner)
+        .json(&json!({"action":"edit","roomId":"!room1:local","eventId":sent_event_id,"text":"corrected"}))
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(edited, json!({"ok":true,"eventId":"$own-edit"}));
+    assert_messenger_event(&mut owner_socket, event).await;
+    let results: Value = client
+        .get(format!(
+            "{}/api/messenger/search?query=corrected",
+            gateway.base
+        ))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let results = results["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["eventId"], sent_event_id);
+    assert_eq!(results[0]["body"], "corrected");
+
     let react_cmd: Value = client
         .post(format!("{}/api/messenger/command", gateway.base))
         .bearer_auth(&owner)
@@ -1076,6 +1161,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             .iter()
             .all(|message| message["id"] != "$redacted-send")
     );
+    let original = room["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["id"] == "$bob-text")
+        .unwrap();
+    assert_eq!(original["body"], "Older replacement");
 
     hs_task.abort();
 }

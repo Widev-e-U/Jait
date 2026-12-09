@@ -55,6 +55,10 @@ struct LoadedEvent {
     sender: String,
     body: String,
     timestamp: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaces: Option<String>,
     #[serde(default)]
     edited: bool,
     #[serde(default)]
@@ -98,7 +102,36 @@ impl LoadedRoom {
         if !self.joined || self.hidden || self.redacted_event_ids.contains(event_id) {
             return None;
         }
-        self.events.iter().find(|event| event.id == event_id)
+        self.events
+            .iter()
+            .find(|event| event.id == event_id && event.replaces.is_none())
+    }
+
+    fn messages(&self) -> impl Iterator<Item = (&LoadedEvent, &str, bool)> {
+        let mut edits = HashMap::<(&str, &str), &LoadedEvent>::new();
+        for event in &self.events {
+            if let Some(target) = event.replaces.as_deref()
+                && !event.sender.is_empty()
+                && !self.redacted_event_ids.contains(&event.id)
+            {
+                let selected = edits
+                    .entry((target, event.sender.as_str()))
+                    .or_insert(event);
+                if event.timestamp >= selected.timestamp {
+                    *selected = event;
+                }
+            }
+        }
+        self.events
+            .iter()
+            .filter(|event| {
+                event.replaces.is_none() && !self.redacted_event_ids.contains(&event.id)
+            })
+            .map(move |event| {
+                let replacement = edits.get(&(event.id.as_str(), event.sender.as_str()));
+                let body = replacement.map_or(event.body.as_str(), |edit| edit.body.as_str());
+                (event, body, event.edited || replacement.is_some())
+            })
     }
 }
 
@@ -147,15 +180,14 @@ impl PersistedSession {
             .filter(|r| !r.hidden)
             .map(|r| {
                 let messages: Vec<Value> = r
-                    .events
-                    .iter()
-                    .map(|e| {
+                    .messages()
+                    .map(|(e, body, edited)| {
                         json!({
                             "id": e.id,
                             "sender": e.sender,
-                            "body": e.body,
+                            "body": body,
                             "timestamp": e.timestamp,
-                            "edited": e.edited,
+                            "edited": edited,
                             "reactions": e.reactions,
                         })
                     })
@@ -176,11 +208,12 @@ impl PersistedSession {
                     "id": r.id,
                     "name": r.name,
                     "joined": r.joined,
-                    "messages": r.events.iter().map(|e| json!({
+                    "messages": r.messages().map(|(e, body, edited)| json!({
                         "id": e.id,
                         "sender": e.sender,
-                        "body": e.body,
+                        "body": body,
                         "timestamp": e.timestamp,
+                        "edited": edited,
                     })).collect::<Vec<_>>(),
                 })
             })
@@ -576,11 +609,40 @@ impl NativeMessengerService {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_owned();
-                        let body_text = ev
-                            .pointer("/content/body")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned();
+                        let is_replacement = ev
+                            .pointer("/content/m.relates_to/rel_type")
+                            .is_some_and(|relation| relation == "m.replace");
+                        let (body_text, replaces) = if is_replacement {
+                            let Some(target) = ev
+                                .pointer("/content/m.relates_to/event_id")
+                                .and_then(Value::as_str)
+                                .filter(|target| !target.is_empty())
+                            else {
+                                continue;
+                            };
+                            let Some(body) = ev
+                                .pointer("/content/m.new_content/body")
+                                .and_then(Value::as_str)
+                                .filter(|_| ev["type"] == "m.room.message")
+                            else {
+                                continue;
+                            };
+                            (body, Some(target.to_owned()))
+                        } else {
+                            (
+                                ev.pointer("/content/body")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(""),
+                                None,
+                            )
+                        };
+                        let message_type = (ev["type"] == "m.room.message")
+                            .then(|| {
+                                ev.pointer("/content/msgtype")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .flatten();
                         let ts = ev
                             .get("origin_server_ts")
                             .and_then(Value::as_i64)
@@ -595,8 +657,10 @@ impl NativeMessengerService {
                         events.push(LoadedEvent {
                             id,
                             sender,
-                            body: body_text,
+                            body: body_text.to_owned(),
                             timestamp: ts,
+                            message_type,
+                            replaces,
                             edited: false,
                             reactions: Vec::new(),
                             avatar_mxc,
@@ -961,6 +1025,20 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
                 if let Some(current) = cur.events.iter_mut().find(|e| e.id == ev.id) {
                     if current.notification_image != ev.notification_image {
                         current.notification_image = ev.notification_image;
+                        changed = true;
+                    }
+                    if current.message_type != ev.message_type {
+                        current.message_type = ev.message_type;
+                        changed = true;
+                    }
+                    if ev.replaces.is_some()
+                        && (current.replaces != ev.replaces
+                            || current.timestamp != ev.timestamp
+                            || current.body != ev.body)
+                    {
+                        current.replaces = ev.replaces;
+                        current.timestamp = ev.timestamp;
+                        current.body = ev.body;
                         changed = true;
                     }
                 } else {
@@ -1721,14 +1799,14 @@ async fn search_messages(
             let needle = query.to_ascii_lowercase();
             let mut hits = Vec::new();
             for room in &session.rooms {
-                for ev in &room.events {
-                    if ev.body.to_ascii_lowercase().contains(&needle) {
+                for (ev, body, _) in room.messages() {
+                    if body.to_ascii_lowercase().contains(&needle) {
                         hits.push(json!({
                             "roomId": room.id,
                             "roomName": room.name,
                             "eventId": ev.id,
                             "sender": ev.sender,
-                            "body": ev.body,
+                            "body": body,
                             "timestamp": ev.timestamp,
                         }));
                     }
@@ -2294,7 +2372,7 @@ async fn run_command(
             state.service.session_updated(session);
             no_store_json(200, json!({ "ok": true, "assistantAccess": enabled }))
         }
-        "send" => {
+        "send" | "edit" => {
             let Some(room_id) = obj
                 .get("roomId")
                 .and_then(Value::as_str)
@@ -2310,22 +2388,54 @@ async fn run_command(
             else {
                 return no_store_json(400, json!({"error": "Invalid Messenger action."}));
             };
+            let replaces = if action == "edit" {
+                let Some(event_id) = obj
+                    .get("eventId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty() && id.len() <= 512)
+                else {
+                    return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+                };
+                Some(event_id)
+            } else {
+                None
+            };
             let target = {
                 let guard = state
                     .service
                     .sessions
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                guard.get(&user.id).map(|s| {
-                    (
-                        s.generation,
-                        s.homeserver.clone(),
-                        s.access_token.clone(),
-                        s.user_id.clone(),
-                    )
+                guard.get(&user.id).and_then(|session| {
+                    let message_type = if let Some(original_id) = replaces {
+                        let room = session
+                            .rooms
+                            .iter()
+                            .find(|room| room.id == room_id && room.joined)?;
+                        let original = room.events.iter().find(|event| {
+                            event.id == original_id
+                                && event.replaces.is_none()
+                                && event.sender == session.user_id
+                                && !room.redacted_event_ids.contains(original_id)
+                        })?;
+                        original
+                            .message_type
+                            .as_deref()
+                            .filter(|kind| matches!(*kind, "m.text" | "m.notice"))?
+                    } else {
+                        "m.text"
+                    };
+                    Some((
+                        session.generation,
+                        session.homeserver.clone(),
+                        session.access_token.clone(),
+                        session.user_id.clone(),
+                        message_type.to_owned(),
+                    ))
                 })
             };
-            let Some((generation, homeserver, access_token, matrix_user)) = target else {
+            let Some((generation, homeserver, access_token, matrix_user, message_type)) = target
+            else {
                 return no_store_json(
                     400,
                     json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
@@ -2337,12 +2447,22 @@ async fn run_command(
                 encode_uri_component(room_id),
                 encode_uri_component(&txn)
             );
+            let content = if let Some(original_id) = replaces {
+                json!({
+                    "msgtype": message_type,
+                    "body": format!("* {text}"),
+                    "m.new_content": { "msgtype": message_type, "body": text },
+                    "m.relates_to": { "rel_type": "m.replace", "event_id": original_id },
+                })
+            } else {
+                json!({"msgtype": message_type, "body": text})
+            };
             let resp = state
                 .service
                 .http
                 .put(&url)
                 .bearer_auth(&access_token)
-                .json(&json!({ "msgtype": "m.text", "body": text }))
+                .json(&content)
                 .send()
                 .await;
             let Ok(res) = resp else {
@@ -2375,12 +2495,15 @@ async fn run_command(
                 {
                     if let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id)
                         && !room.redacted_event_ids.contains(&event_id)
+                        && !room.events.iter().any(|event| event.id == event_id)
                     {
                         room.events.push(LoadedEvent {
                             id: event_id.clone(),
                             sender: matrix_user,
                             body: text.to_owned(),
                             timestamp: chrono::Utc::now().timestamp_millis(),
+                            message_type: Some(message_type),
+                            replaces: replaces.map(str::to_owned),
                             edited: false,
                             reactions: Vec::new(),
                             avatar_mxc: room.avatar_mxc.clone(),
@@ -2391,57 +2514,6 @@ async fn run_command(
                 }
             }
             no_store_json(200, json!({ "ok": true, "eventId": event_id }))
-        }
-        "edit" => {
-            let Some(room_id) = obj
-                .get("roomId")
-                .and_then(Value::as_str)
-                .filter(|s| is_valid_room_id(s))
-            else {
-                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
-            };
-            let Some(event_id) = obj
-                .get("eventId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty() && s.len() <= 512)
-            else {
-                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
-            };
-            let Some(text) = obj
-                .get("text")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= 10_000)
-            else {
-                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
-            };
-            let mut guard = state
-                .service
-                .sessions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let Some(session) = guard.get_mut(&user.id) else {
-                return no_store_json(
-                    400,
-                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
-                );
-            };
-            let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id) else {
-                return no_store_json(
-                    400,
-                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
-                );
-            };
-            let Some(ev) = room.events.iter_mut().find(|e| e.id == event_id) else {
-                return no_store_json(
-                    400,
-                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
-                );
-            };
-            ev.body = text.to_owned();
-            ev.edited = true;
-            state.service.session_updated(session);
-            no_store_json(200, json!({ "ok": true }))
         }
         "react" => {
             let Some(room_id) = obj
@@ -2481,7 +2553,11 @@ async fn run_command(
                 .rooms
                 .iter_mut()
                 .find(|r| r.id == room_id)
-                .and_then(|r| r.events.iter_mut().find(|e| e.id == event_id))
+                .and_then(|r| {
+                    r.events
+                        .iter_mut()
+                        .find(|e| e.id == event_id && e.replaces.is_none())
+                })
             {
                 ev.reactions.push(key.to_owned());
                 state.service.session_updated(session);
