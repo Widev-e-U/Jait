@@ -95,7 +95,7 @@ impl Recording {
 pub struct MeetingJobStore<'a>(pub &'a Connection);
 
 impl MeetingJobStore<'_> {
-    fn find(&self, owner: &str, id: &str) -> rusqlite::Result<Option<Recording>> {
+    pub(super) fn find(&self, owner: &str, id: &str) -> rusqlite::Result<Option<Recording>> {
         self.0
             .query_row(
                 "SELECT * FROM meeting_recordings WHERE user_id = ? AND id = ?",

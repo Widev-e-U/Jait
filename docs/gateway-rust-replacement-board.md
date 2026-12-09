@@ -207,6 +207,27 @@ throughout the serial run.
 [Rust route group](../packages/gateway-rust/src/routes/meeting_recordings.rs) ·
 [Meeting client](../packages/api-client/src/meeting-recordings.ts).
 
+The native route inventory maps all 18 meeting routes, including the
+[participant voice routes](../packages/gateway-rust/src/routes/meeting_recordings/participant_voices.rs).
+The [TypeScript job lifecycle](../packages/gateway/src/meetings/jobs.ts) maps to
+[Rust job storage](../packages/gateway-rust/src/services/meeting_jobs.rs) and the
+[supervised worker](../packages/gateway-rust/src/services/meeting_worker.rs).
+The [TypeScript endpoint adapter](../packages/gateway/src/meetings/endpoints.ts)
+maps to the [Rust meeting service](../packages/gateway-rust/src/services/meeting_recordings.rs).
+These three TypeScript inputs still need governed ledger entries.
+
+Each processing run uses one settings snapshot from admission through the
+vault write. Saving a reviewed transcript, retrying a failed job, and restart
+recovery read current settings. Speaker collection checks the current owner,
+opt-in, endpoint, and enrollment before storing any candidate. The composed
+[meeting job test](../packages/gateway-rust/tests/binary_plans_routes.rs)
+changes the vault endpoint and token during summarization, then verifies where
+the active run, retry, and restart send the note. Rust also rejects corrupt
+stored chunk offsets before calling the speech adapter. The test injects the
+corruption into storage after a valid owner upload to exercise recovery while
+preserving the public upload contract. The three composed meeting tests passed
+in `01a259bc-f754-794f-8e4a-ac9735a0fb26`.
+
 ## Preview subscription replay
 
 The reference sends the current preview to a newly subscribed chat socket after

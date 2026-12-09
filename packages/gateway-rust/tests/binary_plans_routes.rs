@@ -1316,7 +1316,10 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let transcribed = Arc::new(AtomicUsize::new(0));
     let summarized = Arc::new(AtomicUsize::new(0));
-    let writes = Arc::new(AtomicUsize::new(0));
+    let original_writes = Arc::new(AtomicUsize::new(0));
+    let updated_writes = Arc::new(AtomicUsize::new(0));
+    let summary_started = Arc::new(tokio::sync::Notify::new());
+    let release_summary = Arc::new(tokio::sync::Notify::new());
     let (save_started, started) = tokio::sync::oneshot::channel();
     let save_started = Arc::new(std::sync::Mutex::new(Some(save_started)));
     let mock = Router::new()
@@ -1331,6 +1334,8 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
         }))
         .route("/chat/completions", post({
             let count = summarized.clone();
+            let summary_started = summary_started.clone();
+            let release_summary = release_summary.clone();
             move |Json(request): Json<Value>| async move {
                 assert_eq!(request["model"], "meeting-fixture");
                 let system = &request["messages"][0];
@@ -1341,24 +1346,35 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
                 let user: Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
                 assert_eq!(user["transcriptExcerpt"], "Reviewed content");
                 count.fetch_add(1, SeqCst);
+                summary_started.notify_one();
+                release_summary.notified().await;
                 Json(json!({"choices":[{"message":{"content":"# Summary\nReviewed meeting."},"finish_reason":"stop"}]}))
             }
         }))
         .route("/vault/Meetings/{file}", put({
-            let writes = writes.clone();
+            let writes = original_writes.clone();
             move |Path(file): Path<String>, headers: HeaderMap, body: String| async move {
                 assert_eq!(file, format!("2026-11-29 Meeting {id}.md"));
                 assert_eq!(headers["authorization"], "Bearer meeting-token");
                 assert_eq!(headers["content-type"], "text/markdown; charset=utf-8");
                 assert!(body.contains("## Summary\nReviewed meeting."));
                 assert!(body.ends_with("## Transcript\n\n    Reviewed content\n"));
-                match writes.fetch_add(1, SeqCst) {
-                    0 => StatusCode::SERVICE_UNAVAILABLE,
-                    1 => {
-                        save_started.lock().unwrap().take().unwrap().send(()).unwrap();
-                        std::future::pending().await
-                    }
-                    _ => StatusCode::NO_CONTENT,
+                writes.fetch_add(1, SeqCst);
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        }))
+        .route("/updated/vault/Meetings/{file}", put({
+            let writes = updated_writes.clone();
+            move |Path(file): Path<String>, headers: HeaderMap, body: String| async move {
+                assert_eq!(file, format!("2026-11-29 Meeting {id}.md"));
+                assert!(body.ends_with("## Transcript\n\n    Reviewed content\n"));
+                if writes.fetch_add(1, SeqCst) == 0 {
+                    assert_eq!(headers["authorization"], "Bearer retry-token");
+                    save_started.lock().unwrap().take().unwrap().send(()).unwrap();
+                    std::future::pending().await
+                } else {
+                    assert_eq!(headers["authorization"], "Bearer restart-token");
+                    StatusCode::NO_CONTENT
                 }
             }
         }));
@@ -1510,8 +1526,30 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), summary_started.notified())
+        .await
+        .unwrap();
+    let update_obsidian = |token: &str, vault: &str| {
+        let mut settings = settings.clone();
+        settings["obsidianUrl"] = json!(format!("{endpoint}/updated"));
+        settings["obsidianToken"] = json!(token);
+        settings["obsidianVault"] = json!(vault);
+        client
+            .put(url(&gateway.base, "settings"))
+            .bearer_auth(&owner)
+            .json(&settings)
+            .send()
+    };
+    update_obsidian("retry-token", "Retry Vault")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    release_summary.notify_one();
     let failed = wait_for(&gateway.base, "failed").await;
     assert_eq!(failed["error"], "Obsidian could not save the note.");
+    assert_eq!(original_writes.load(SeqCst), 1);
+    assert_eq!(updated_writes.load(SeqCst), 0);
     assert!(failed.get("transcript").is_none());
     client
         .post(format!("{jobs}/{id}/retry"))
@@ -1526,6 +1564,11 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
         .unwrap()
         .unwrap();
     assert_eq!(wait_for(&gateway.base, "saving").await["id"], id);
+    update_obsidian("restart-token", "Restart Vault")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     gateway.restart();
     let complete = wait_for(&gateway.base, "complete").await;
     assert_eq!(
@@ -1535,13 +1578,14 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
     assert_eq!(
         complete["noteUrl"],
         format!(
-            "obsidian://open?vault=Test%20Vault&file=Meetings%2F2026-11-29%20Meeting%20{id}.md"
+            "obsidian://open?vault=Restart%20Vault&file=Meetings%2F2026-11-29%20Meeting%20{id}.md"
         )
     );
     assert!(complete.get("transcript").is_none() && complete.get("error").is_none());
     assert_eq!(transcribed.load(SeqCst), 1);
     assert_eq!(summarized.load(SeqCst), 1);
-    assert_eq!(writes.load(SeqCst), 3);
+    assert_eq!(original_writes.load(SeqCst), 1);
+    assert_eq!(updated_writes.load(SeqCst), 2);
 
     let jobs = url(&gateway.base, "jobs");
     client
@@ -1596,6 +1640,48 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
             .await
             .unwrap()["id"],
         id
+    );
+    client
+        .post(&jobs)
+        .bearer_auth(&owner)
+        .json(&input(another))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    client
+        .put(format!("{jobs}/{another}/audio"))
+        .bearer_auth(&owner)
+        .json(&json!({"offset":0,"audio":"YWJj"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    // Simulate a bad persisted chunk without relaxing the upload contract.
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE meeting_recording_chunks SET byte_offset = 1 WHERE recording_id = ?",
+            [another],
+        )
+        .unwrap(),
+        1
+    );
+    client
+        .post(format!("{jobs}/{another}/submit"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let corrupt = wait_for(&gateway.base, "failed").await;
+    assert_eq!(corrupt["id"], another);
+    assert_eq!(
+        corrupt["error"],
+        "Parakeet could not transcribe this recording."
     );
     assert_eq!(transcribed.load(SeqCst), 1);
     fixture.abort();
