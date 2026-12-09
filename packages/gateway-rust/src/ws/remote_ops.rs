@@ -250,6 +250,26 @@ impl WsHub {
         .await
     }
 
+    pub(crate) async fn request_bound_provider_stop(
+        &self,
+        user: &str,
+        node: &str,
+        session_id: &str,
+        dispatch_check: ProviderDispatchCheck,
+    ) -> Result<Value, FilesystemRequestError> {
+        self.request_paired_remote_op_with_timeout(
+            user,
+            node,
+            RemoteOpKind::Provider,
+            NodeCapability::Agent,
+            session_id,
+            json!({"op": "stop-session", "sessionId": session_id}),
+            crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
+            Some(dispatch_check),
+        )
+        .await
+    }
+
     async fn request_paired_remote_op(
         &self,
         user: &str,

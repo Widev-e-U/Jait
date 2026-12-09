@@ -991,7 +991,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1983
+        "line": 1998
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -1013,7 +1013,8 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
-        "packages/gateway-rust/tests/binary_misc_routes.rs"
+        "packages/gateway-rust/tests/binary_misc_routes.rs",
+        "packages/gateway-rust/tests/binary_ws_remote_ops.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
@@ -1039,7 +1040,8 @@
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
-        "packages/gateway-rust/tests/binary_thread_routes.rs"
+        "packages/gateway-rust/tests/binary_thread_routes.rs",
+        "packages/gateway-rust/tests/binary_ws_remote_ops.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
@@ -1065,7 +1067,8 @@
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
-        "packages/gateway-rust/tests/binary_thread_routes.rs"
+        "packages/gateway-rust/tests/binary_thread_routes.rs",
+        "packages/gateway-rust/tests/binary_ws_remote_ops.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"

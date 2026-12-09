@@ -1353,6 +1353,126 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         }
     }
 
+    // Seed independent workers for the owner-wide halt, including a foreign owner and a
+    // failed stop on the same node. Existing thread fixtures are used again after restart.
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "UPDATE agent_threads SET status = 'idle' WHERE user_id = ?1 AND status IN ('running', 'blocked')",
+            [&owner_id],
+        )
+        .unwrap();
+        let foreign_id: String = conn
+            .query_row(
+                "SELECT id FROM users WHERE username = 'foreign'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        for (id, owner, status, node) in [
+            ("halt-running", &owner_id, "running", "remote-node-1"),
+            ("halt-blocked", &owner_id, "blocked", "remote-node-1"),
+            ("halt-rebound", &owner_id, "running", "remote-node-1"),
+            ("halt-disconnected", &owner_id, "running", "another-node"),
+            ("halt-foreign", &foreign_id, "running", "remote-node-1"),
+        ] {
+            conn.execute(
+                "INSERT INTO agent_threads (id, user_id, title, provider_id, provider_session_id,
+                    status, execution_node_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?1, 'claude', ?1, ?3, ?4, '2026-12-06T10:00:00Z', '2026-12-06T10:00:00Z')",
+                rusqlite::params![id, owner, status, node],
+            )
+            .unwrap();
+        }
+    }
+    let halt = tokio::spawn(
+        http.post(format!("{}/api/agent-control/halt", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({"reason":"Stop paired work"}))
+            .send(),
+    );
+    let mut dispatched = std::collections::BTreeSet::new();
+    for _ in 0..3 {
+        let stop = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        let payload = &stop["payload"];
+        assert_eq!(payload["op"], "stop-session");
+        let handle = payload["sessionId"].as_str().unwrap();
+        assert!(dispatched.insert(handle.to_owned()));
+        let control: Value = http
+            .get(format!("{}/api/agent-control", gw.base))
+            .bearer_auth(&owner_token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(control["state"]["halted"], true);
+        if handle == "halt-rebound" {
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            conn.execute(
+                "UPDATE agent_threads SET provider_session_id = 'halt-replacement' WHERE id = 'halt-rebound'",
+                [],
+            )
+            .unwrap();
+        }
+        ws_send(&mut paired_ws, json!({
+            "type": "provider.op-response",
+            "payload": {"requestId": payload["requestId"], "result": {"stopped": handle != "halt-blocked"}},
+        })).await;
+    }
+    assert_eq!(
+        dispatched,
+        ["halt-blocked", "halt-rebound", "halt-running"]
+            .map(str::to_owned)
+            .into()
+    );
+    let response: Value = tokio::select! {
+        biased;
+        extra = ws_wait_type(&mut paired_ws, "provider.op-request") => panic!("Unexpected halt stop: {extra}"),
+        result = halt => result.unwrap().unwrap().error_for_status().unwrap().json().await.unwrap(),
+    };
+    assert_eq!(response["stopped"], 2);
+    assert_eq!(response["state"]["halted"], true);
+    let errors = response["stopError"].as_str().unwrap();
+    assert!(errors.contains("halt-blocked:"), "{errors}");
+    assert!(errors.contains("halt-disconnected:"), "{errors}");
+    let event = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(event["payload"]["threadId"], "halt-running");
+    assert_eq!(event["payload"]["status"], "interrupted");
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        for (id, status, handle) in [
+            ("halt-running", "interrupted", None),
+            ("halt-blocked", "blocked", Some("halt-blocked")),
+            ("halt-rebound", "running", Some("halt-replacement")),
+            ("halt-disconnected", "running", Some("halt-disconnected")),
+            ("halt-foreign", "running", Some("halt-foreign")),
+        ] {
+            let state: (String, Option<String>) = conn
+                .query_row(
+                    "SELECT status, provider_session_id FROM agent_threads WHERE id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                state,
+                (status.to_owned(), handle.map(str::to_owned)),
+                "{id}"
+            );
+        }
+        conn.execute("DELETE FROM agent_threads WHERE id LIKE 'halt-%'", [])
+            .unwrap();
+    }
+    http.post(format!("{}/api/agent-control/resume", gw.base))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
     // Drain any unrelated initial node events on foreign_ws and verify none of owner's private relay frames leaked.
     while let Ok(Some(Ok(Message::Text(text)))) =
         tokio::time::timeout(Duration::from_millis(200), foreign_ws.next()).await

@@ -2425,6 +2425,14 @@ activation remains separate. The full source-bound gate controls the checkpoint.
 
 ## Owner-wide emergency stop continuation — 2026-10-20
 
+The composed Rust gateway now includes running and blocked paired provider
+workers in the owner's emergency halt. It persists the halt before dispatch,
+checks the saved thread binding and live paired-agent grant before delivery,
+and records a successful stop only against the original binding. A failed or
+unreachable worker is reported in `stopError` while other workers can stop.
+The composed WebSocket test checks foreign-owner isolation, a refused stop,
+a disconnected node and preservation of a replacement binding.
+
 Native agent control now persists owner-wide halt/resume state and executes teardown
 with the original callback, error and timestamp semantics. Cancellation during
 teardown leaves the halt durable. Six native tests include file-backed restart;

@@ -1478,7 +1478,7 @@ impl Application {
                         })
                     })
                 })
-                .with_thread_lifecycle(owner_events)
+                .with_thread_lifecycle(owner_events.clone())
                 .with_turn_cancel(turn_cancel.clone())
                 .with_ws_hub(ws_hub.clone())
                 .with_pr_runner({
@@ -1619,7 +1619,6 @@ impl Application {
                     .router(),
             )
             .merge({
-                // Other agent runtimes remain unavailable, so halt still reports a partial stop.
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
                 let halt_chat = chat.clone();
                 let halt_plans = plan_worker.clone();
@@ -1653,13 +1652,24 @@ impl Application {
                 });
                 let halt_auth = auth.clone();
                 let halt_worker = plan_worker.clone();
+                let halt_hub = ws_hub.clone();
+                let thread_events = owner_events.clone();
                 routes.stop_running = std::sync::Arc::new(move |owner| {
                     let halt_auth = halt_auth.clone();
                     let halt_worker = halt_worker.clone();
+                    let halt_hub = halt_hub.lock().ok().and_then(|slot| slot.clone());
+                    let thread_events = thread_events.clone();
                     Box::pin(async move {
+                        let paired_owner = owner.clone();
+                        let paired_auth = halt_auth.clone();
+                        let stop_paired = async move {
+                            crate::routes::threads::halt_paired_threads(
+                                &paired_auth, halt_hub, &paired_owner, &thread_events,
+                            ).await
+                        };
                         let now = chrono::Utc::now()
                             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                        let stopped = halt_auth
+                        let stop_local = halt_auth
                             .with_database(move |db| {
                                 let mut count: u64 = 0;
                                 // Stop running chat loops persisted in sessions.metadata.
@@ -1701,12 +1711,17 @@ impl Application {
                                     count += 1;
                                 }
                                 Ok(count)
-                            })
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        Ok(crate::services::agent_control::AgentStopResult::Count(
-                            stopped as f64,
-                        ))
+                            });
+                        let (local, paired) = tokio::join!(stop_local, stop_paired);
+                        let (mut stopped, mut errors) = paired.unwrap_or_else(|error| (0, vec![error]));
+                        match local {
+                            Ok(count) => stopped += count,
+                            Err(error) => errors.push(error.to_string()),
+                        }
+                        Ok(crate::services::agent_control::AgentStopResult::Details {
+                            stopped: stopped as f64,
+                            errors,
+                        })
                     })
                 });
                 routes.router()
