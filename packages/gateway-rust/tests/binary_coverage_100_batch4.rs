@@ -222,6 +222,12 @@ async fn assert_notification_jpeg(
 #[tokio::test]
 async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
     let sync_calls = Arc::new(AtomicUsize::new(0));
+    let create_room_calls = Arc::new(AtomicUsize::new(0));
+    let create_room_fixture = create_room_calls.clone();
+    let show_created_room = Arc::new(AtomicBool::new(false));
+    let created_room_fixture = show_created_room.clone();
+    let unrelated_sends = Arc::new(AtomicUsize::new(0));
+    let unrelated_sends_fixture = unrelated_sends.clone();
     let history_calls = Arc::new(AtomicUsize::new(0));
     let history_fixture = history_calls.clone();
     let presence_calls = Arc::new(AtomicUsize::new(0));
@@ -291,6 +297,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let c = sync_c.clone();
                 let encryption_file = sync_encryption_file.clone();
                 let phase = sync_phase_fixture.load(Ordering::SeqCst);
+                let show_created_room = created_room_fixture.load(Ordering::SeqCst);
                 let message_fixture = message_fixture.clone();
                 let delay_fixture = delay_fixture.clone();
                 let delayed_fixture = delayed_fixture.clone();
@@ -360,13 +367,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             "content": { "msgtype": "m.text", "body": "CAFÉ timeline" }
                         }));
                     }
-                    for (id, kind) in [("$search-encrypted", "m.room.encrypted"), ("$search-state", "m.room.topic")] {
-                        timeline.push(json!({
-                            "event_id": id, "type": kind, "sender": "@bob:local",
-                            "origin_server_ts": 6000,
-                            "content": { "body": "CAFÉ timeline" }
-                        }));
-                    }
+                    timeline.push(json!({
+                        "event_id": "$search-state", "type": "m.room.topic", "sender": "@bob:local",
+                        "origin_server_ts": 6000, "content": { "body": "CAFÉ timeline" }
+                    }));
                     for (id, sender, timestamp, body) in [
                         ("$latest-edit", "@bob:local", 3000, "Latest replacement"),
                         ("$older-edit", "@bob:local", 2000, "Older replacement"),
@@ -388,6 +392,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         "content": { "msgtype": "m.text", "body": "Original text" },
                     }));
                     if phase == 0 {
+                        response["rooms"]["join"]["!encrypted:local"] = json!({
+                            "timeline": { "events": [{
+                                "event_id": "$search-encrypted", "type": "m.room.encrypted",
+                                "sender": "@bob:local", "origin_server_ts": 6000,
+                                "content": { "body": "CAFÉ timeline" }
+                            }] }
+                        });
                         response["rooms"]["join"]["!teams:local"] = json!({
                             "state": { "events": [
                                 { "type": "m.bridge", "state_key": "teams", "content": {
@@ -451,7 +462,45 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         };
                         response["account_data"] = json!({ "events": [{ "type": "m.direct", "content": content }] });
                     }
+                    if phase >= 7 {
+                        response["rooms"]["join"]["!room1:local"]["state"]["events"] = json!([
+                            { "type": "m.room.name", "state_key": "", "content": { "name": "Engineering Direct" } },
+                            { "type": "m.room.member", "state_key": "@alice:local", "content": { "membership": "join" } },
+                            { "type": "m.room.member", "state_key": "@bob:local", "content": { "membership": "join" } }
+                        ]);
+                    }
+                    if show_created_room {
+                        response["rooms"]["join"]["!server-generated:local"] = json!({
+                            "state": {"events": [
+                                { "type": "m.room.name", "content": { "name": "Carol" } },
+                                { "type": "m.room.encryption", "state_key": "", "content": {
+                                    "algorithm": "m.megolm.v1.aes-sha2"
+                                } }
+                            ]}
+                        });
+                    }
                     axum::Json(response)
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/createRoom",
+            post(move |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let calls = create_room_fixture.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    assert_eq!(body, json!({
+                        "is_direct": true,
+                        "invite": ["@carol:local"],
+                        "preset": "trusted_private_chat",
+                        "initial_state": [{
+                            "type": "m.room.encryption",
+                            "state_key": "",
+                            "content": {"algorithm": "m.megolm.v1.aes-sha2"}
+                        }]
+                    }));
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    axum::Json(json!({"room_id":"!server-generated:local"}))
                 }
             }),
         )
@@ -499,7 +548,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         )
         .route(
             "/_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}",
-            put(move |AxumPath((_room, txn)): AxumPath<(String, String)>, axum::Json(body): axum::Json<Value>| {
+            put(move |AxumPath((room, txn)): AxumPath<(String, String)>, axum::Json(body): axum::Json<Value>| {
+                if room != "!room1:local" {
+                    unrelated_sends_fixture.fetch_add(1, Ordering::SeqCst);
+                }
                 let send_started = send_started_fixture.clone();
                 let release_send = release_send_fixture.clone();
                 async move {
@@ -649,9 +701,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert!(connected["session"]["accessToken"].is_null());
     assert_eq!(connected["selectedRoomId"], Value::Null);
     assert_eq!(connected["messages"], json!([]));
-    assert_eq!(connected["rooms"][0]["id"], "!room1:local");
-    assert_eq!(connected["rooms"][0]["membership"], "join");
-    assert_eq!(connected["rooms"][0]["unread"], 0);
+    let engineering = connected["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["id"] == "!room1:local")
+        .expect("Engineering room is present in the initial snapshot");
+    assert_eq!(engineering["membership"], "join");
+    assert_eq!(engineering["unread"], 0);
 
     let selected: Value = client
         .get(&selected_room_url)
@@ -668,13 +725,22 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(selected["selectedRoomId"], "!room1:local");
     assert_eq!(selected["hasEarlier"], true);
     assert_eq!(selected["historyLimited"], false);
+    let encrypted: Value = client
+        .get(format!("{messenger_url}?roomId=%21encrypted%3Alocal"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let encrypted = &encrypted["snapshot"]["messages"][0];
+    assert_eq!(encrypted["id"], "$search-encrypted");
+    assert_eq!(encrypted["unableToDecrypt"], true);
+
     let messages = selected["messages"].as_array().unwrap();
-    assert!(
-        messages
-            .iter()
-            .any(|message| message["id"] == "$search-encrypted"
-                && message["unableToDecrypt"] == true)
-    );
     let original = messages
         .iter()
         .find(|message| message["id"] == "$bob-text")
@@ -1321,6 +1387,107 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .find(|message| message["id"] == "$bob-text")
         .unwrap();
     assert_eq!(original["body"], "Older replacement");
+
+    let wait_for_room = |room_id: &'static str, name: &'static str| {
+        let client = &client;
+        let messenger_url = &messenger_url;
+        let owner = &owner;
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let response: Value = client
+                        .get(messenger_url)
+                        .bearer_auth(owner)
+                        .send()
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    if let Some(room) = response["snapshot"]["rooms"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|room| room["id"] == room_id && room["name"] == name)
+                    {
+                        break room.clone();
+                    }
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("Matrix sync did not apply room {room_id} ({name})"))
+        }
+    };
+    sync_phase.store(7, Ordering::SeqCst);
+    wait_for_room("!room1:local", "Engineering Direct").await;
+    let open = |token, matrix_user| {
+        client
+            .post(&command_url)
+            .bearer_auth(token)
+            .json(&json!({"action": "open", "userId": matrix_user}))
+            .send()
+    };
+    assert_eq!(
+        open(&other, "@carol:local").await.unwrap().status(),
+        reqwest::StatusCode::BAD_REQUEST
+    );
+    let reused: Value = open(&owner, "@bob:local")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reused, json!({"ok": true, "roomId": "!room1:local"}));
+    assert_eq!(create_room_calls.load(Ordering::SeqCst), 0);
+    assert_messenger_event(&mut owner_socket, event).await;
+    let created: Value = open(&owner, "@carol:local")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        created,
+        json!({"ok": true, "roomId": "!server-generated:local"})
+    );
+    assert_eq!(create_room_calls.load(Ordering::SeqCst), 1);
+    assert_messenger_event(&mut owner_socket, event).await;
+
+    let send_to_created = || {
+        client.post(&command_url)
+        .bearer_auth(&owner)
+        .json(&json!({"action":"send","roomId":"!server-generated:local","text":"Private message"}))
+        .send()
+    };
+    assert_eq!(send_to_created().await.unwrap().status(), 400);
+    show_created_room.store(true, Ordering::SeqCst);
+    let created = wait_for_room("!server-generated:local", "Carol").await;
+    assert_eq!(created["encrypted"], true);
+    assert_eq!(created["membership"], "join");
+    let selected: Value = client
+        .get(format!(
+            "{messenger_url}?roomId=%21server-generated%3Alocal"
+        ))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let snapshot = &selected["snapshot"];
+    assert_eq!(snapshot["selectedRoomId"], "!server-generated:local");
+    assert_eq!(send_to_created().await.unwrap().status(), 400);
+    assert_eq!(unrelated_sends.load(Ordering::SeqCst), 0);
 
     hs_task.abort();
 }

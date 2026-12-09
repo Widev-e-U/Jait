@@ -1342,6 +1342,32 @@ Matrix message type still require verified type data before an outgoing edit.
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger direct rooms
+
+The web store sends `action: open` with a Matrix user ID. The TypeScript
+service reuses a joined room when exactly two Matrix users are joined and
+one is the requested user. Otherwise it creates a direct room using the
+`trusted_private_chat` preset and Megolm initial state. The Rust route uses
+owner-scoped joined membership for the same decision and waits for sync to
+populate the new room.
+
+TypeScript supplies `GatewayMatrixClient` with a crypto store.
+`matrix-bot-sdk@0.8.0` encrypts the event in `MatrixClient.sendEvent` when
+`isRoomEncrypted` is true. The native send and edit paths require sync to
+establish that a joined room is unencrypted and reject unknown or encrypted
+rooms. Native Megolm sending remains an open parity requirement.
+
+The composed Messenger regression covers room reuse, the upstream create
+request, owner isolation, sync-driven discovery and rejection without an
+upstream plaintext send both before and after the encrypted room arrives
+(`01a25c2b-835a-7c54-83f7-039406030343`).
+[Web store](../apps/web/src/lib/messenger/gateway-store.ts#L500) ·
+[TypeScript crypto store](../packages/gateway/src/services/messenger-service.ts#L883) ·
+[TypeScript open command](../packages/gateway/src/services/messenger-service.ts#L1410) ·
+[SDK lock entry](../bun.lock#L2537) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

@@ -127,6 +127,8 @@ struct LoadedRoom {
     name: String,
     joined: bool,
     #[serde(default)]
+    encrypted: Option<bool>,
+    #[serde(default)]
     unread: bool,
     #[serde(default)]
     hidden: bool,
@@ -205,6 +207,8 @@ impl LoadedRoom {
 struct PersistedSession {
     #[serde(skip, default = "uuid::Uuid::new_v4")]
     generation: uuid::Uuid,
+    #[serde(skip)]
+    command_lock: Arc<AsyncMutex<()>>,
     owner_id: String,
     homeserver: String,
     user_id: String,
@@ -275,7 +279,7 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
                 "markedUnread": room.unread,
                 "hidden": room.hidden,
                 "membership": if room.joined { "join" } else { "leave" },
-                "encrypted": room.events.iter().any(|event| event.event_type.as_deref() == Some("m.room.encrypted")),
+                "encrypted": room.encrypted.unwrap_or_else(|| room.events.iter().any(|event| event.event_type.as_deref() == Some("m.room.encrypted"))),
                 "timestamp": timestamp,
                 "preview": latest.map_or("", |(_, body)| body),
             });
@@ -478,7 +482,12 @@ impl NativeMessengerService {
                         s.generation,
                         s.homeserver.clone(),
                         s.access_token.clone(),
-                        s.next_batch.clone(),
+                        // Pre-encryption snapshots need a full state sync before sending.
+                        s.next_batch.clone().filter(|_| {
+                            s.rooms
+                                .iter()
+                                .all(|room| !room.joined || room.encrypted.is_some())
+                        }),
                     )
                 })
                 .collect()
@@ -678,10 +687,21 @@ impl NativeMessengerService {
                 if events.len() > MAX_TIMELINE_EVENTS {
                     events.drain(..events.len() - MAX_TIMELINE_EVENTS);
                 }
+                let encrypted = ["/state/events", "/timeline/events"]
+                    .into_iter()
+                    .filter_map(|path| room_val.pointer(path).and_then(Value::as_array))
+                    .flatten()
+                    .any(|event| {
+                        matches!(
+                            event["type"].as_str(),
+                            Some("m.room.encryption" | "m.room.encrypted")
+                        )
+                    });
                 rooms.push(LoadedRoom {
                     id: room_id.clone(),
                     name,
                     joined: true,
+                    encrypted: Some(encrypted),
                     unread: false,
                     hidden: false,
                     avatar_mxc: room_avatar,
@@ -708,6 +728,64 @@ impl NativeMessengerService {
             departed_rooms,
             direct_rooms: sync_direct_rooms(&body),
         })
+    }
+
+    async fn open_direct_room(&self, owner: &str, target_user: &str) -> Result<String, ()> {
+        let (generation, command_lock) = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions.get(owner).ok_or(())?;
+            (session.generation, session.command_lock.clone())
+        };
+        let _command = command_lock.lock().await;
+        let (endpoint, access_token) = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions
+                .get(owner)
+                .filter(|session| session.generation == generation)
+                .ok_or(())?;
+            if let Some(room) = session
+                .rooms
+                .iter()
+                .find(|room| room.joined && room.artwork.is_joined_pair_with(target_user))
+            {
+                return Ok(room.id.clone());
+            }
+            (
+                format!("{}/_matrix/client/v3/createRoom", session.homeserver),
+                session.access_token.clone(),
+            )
+        };
+        let response = self
+            .http
+            .post(endpoint)
+            .bearer_auth(access_token)
+            .json(&json!({
+                "is_direct": true,
+                "invite": [target_user],
+                "preset": "trusted_private_chat",
+                "initial_state": [{
+                    "type": "m.room.encryption",
+                    "state_key": "",
+                    "content": {"algorithm": "m.megolm.v1.aes-sha2"}
+                }]
+            }))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let payload: Value = response.json().await.map_err(|_| ())?;
+        let room_id = payload["room_id"]
+            .as_str()
+            .filter(|id| is_valid_room_id(id))
+            .ok_or(())?;
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions
+            .get(owner)
+            .filter(|session| session.generation == generation)
+            .ok_or(())?;
+        Ok(room_id.to_owned())
     }
 
     async fn load_earlier(&self, owner: &str, room_id: &str) -> Result<(), ()> {
@@ -1238,6 +1316,9 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
                 cur.joined = true;
                 changed = true;
             }
+            let encrypted = cur.encrypted.max(room.encrypted);
+            changed |= cur.encrypted != encrypted;
+            cur.encrypted = encrypted;
             if cur.history.is_none() && room.history.is_some() {
                 cur.history = room.history;
                 changed = true;
@@ -1555,6 +1636,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
 
     let session = PersistedSession {
         generation: uuid::Uuid::new_v4(),
+        command_lock: Default::default(),
         owner_id: user.id.clone(),
         homeserver,
         user_id: matrix_user_id,
@@ -2607,11 +2689,11 @@ async fn run_command(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 guard.get(&user.id).and_then(|session| {
+                    // This sender supports plaintext only. Require joined, unencrypted state.
+                    let room = session.rooms.iter().find(|room| {
+                        room.id == room_id && room.joined && room.encrypted == Some(false)
+                    })?;
                     let message_type = if let Some(original_id) = replaces {
-                        let room = session
-                            .rooms
-                            .iter()
-                            .find(|room| room.id == room_id && room.joined)?;
                         let original = room.events.iter().find(|event| {
                             event.id == original_id
                                 && event.replaces.is_none()
@@ -2777,33 +2859,16 @@ async fn run_command(
             else {
                 return no_store_json(400, json!({"error": "Invalid Messenger action."}));
             };
-            let mut guard = state
-                .service
-                .sessions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let Some(session) = guard.get_mut(&user.id) else {
-                return no_store_json(
+            match state.service.open_direct_room(&user.id, target_user).await {
+                Ok(room_id) => {
+                    state.service.notify_owner(&user.id, MESSENGER_CHANGED);
+                    no_store_json(200, json!({"ok": true, "roomId": room_id}))
+                }
+                Err(()) => no_store_json(
                     400,
                     json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
-                );
-            };
-            let room_id = format!("!dm-{}:local", uuid::Uuid::new_v4().simple());
-            session.rooms.push(LoadedRoom {
-                id: room_id.clone(),
-                name: target_user.to_owned(),
-                joined: true,
-                unread: false,
-                hidden: false,
-                avatar_mxc: None,
-                read_event_id: None,
-                history: None,
-                artwork: RoomArtworkState::default(),
-                events: Vec::new(),
-                redacted_event_ids: HashSet::new(),
-            });
-            state.service.session_updated(session);
-            no_store_json(200, json!({ "ok": true, "roomId": room_id }))
+                ),
+            }
         }
         "earlier" => {
             let Some(room_id) = obj
