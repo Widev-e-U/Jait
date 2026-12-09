@@ -309,12 +309,19 @@ export async function dispatch(call: any): Promise<unknown> {
     try {
       const subject=await import(specifier);
       const {default:Fastify}=await import('../../../packages/gateway/node_modules/fastify/fastify.js');app=Fastify();
-      subject.registerMessengerRoutes(app,{jwtSecret:'messenger-fixture-secret'},{setGatewayHandler:(handler:unknown)=>hooks.push(typeof handler)});
+      const availabilityHooks: string[] = [];
+      subject.registerMessengerRoutes(app, {jwtSecret:'messenger-fixture-secret'}, {
+        setGatewayHandler: (handler: unknown) => hooks.push(typeof handler),
+        setAvailability: (handler: unknown) => availabilityHooks.push(typeof handler),
+      });
       const {signAuthToken}=await import(new URL('packages/gateway/src/security/http-auth.ts',new URL('../../../', import.meta.url)).href);
       const headers=call.auth===false?{}:{authorization:'Bearer '+await signAuthToken({id:call.owner??'owner',username:'fixture'},'messenger-fixture-secret')};
       const response=await app.inject({method:call.method??'GET',url:call.url??'/api/messenger',headers,payload:call.body});
       const result={status:response.statusCode,body:response.json(),cache:response.headers['cache-control']??null};
       await app.close();app=null;
+      if (availabilityHooks.join(',') !== 'function,undefined') {
+        throw new Error('Messenger bridge availability must be registered and released');
+      }
       return{...result,requests,hooks};
     }finally{if(app)await app.close();mock.restore();}
   }
