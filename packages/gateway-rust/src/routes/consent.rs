@@ -188,6 +188,8 @@ pub struct ConsentRoutes {
     pub auth: AuthState,
     pub manager: ConsentManager,
     pub owns_session: ConsentOwnership,
+    /// Adds virtual workflow sessions to request reads and individual HTTP decisions.
+    pub owns_workflow_session: Option<ConsentOwnership>,
     pub audit: ConsentAudit,
     /// Decides under the host's ownership lease so a revocation cannot slip in between
     /// the ownership check and the decision. Without it, decisions use the manager
@@ -223,6 +225,13 @@ impl ConsentRoutes {
             .route("/api/trust", get(handle))
             .with_state(self)
     }
+    fn owns_workflow_consent(&self, session: &str, user: &str) -> Result<bool, String> {
+        match &self.owns_workflow_session {
+            Some(owns_workflow) => owns_workflow(session, user),
+            None => Ok(false),
+        }
+    }
+
     fn run(
         &self,
         method: Method,
@@ -249,9 +258,18 @@ impl ConsentRoutes {
             let Some(req) = self.manager.get_request(id).map(|r| r.snapshot()) else {
                 return Ok(not_found(None));
             };
-            if req.status != ConsentStatus::Pending || !(self.owns_session)(&req.session_id, &user)?
-            {
+            if req.status != ConsentStatus::Pending {
                 return Ok(not_found(None));
+            }
+            if !(self.owns_session)(&req.session_id, &user)? {
+                if !self.owns_workflow_consent(&req.session_id, &user)? {
+                    return Ok(not_found(None));
+                }
+                if p.get(3) == Some(&"approve-all") {
+                    return Ok(not_found(Some(
+                        "Consent request not found or already resolved",
+                    )));
+                }
             }
         }
         if let Some(session) = session
@@ -271,7 +289,9 @@ impl ConsentRoutes {
                 let mut requests = vec![];
                 for entry in self.manager.list_pending(None) {
                     let req = entry.snapshot();
-                    if (self.owns_session)(&req.session_id, &user)? {
+                    if (self.owns_session)(&req.session_id, &user)?
+                        || self.owns_workflow_consent(&req.session_id, &user)?
+                    {
                         requests.push(req);
                     }
                 }
@@ -421,7 +441,7 @@ impl crate::ws::WsConsentControl for ConsentRoutes {
         approve: bool,
         reason: Option<String>,
     ) -> Result<bool, String> {
-        // Same gate as the HTTP preHandler: only a pending request in an owned session.
+        // WebSocket decisions require an owned stored session.
         let Some(req) = self.manager.get_request(request_id).map(|r| r.snapshot()) else {
             return Ok(false);
         };
@@ -584,6 +604,7 @@ mod owned_snapshot_tests {
             .unwrap(),
             manager: manager.clone(),
             owns_session: Arc::new(|session, user| Ok(session == user)),
+            owns_workflow_session: None,
             audit: Arc::new(move |_| {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
@@ -633,6 +654,7 @@ mod owned_snapshot_tests {
                 .unwrap(),
                 manager: manager.clone(),
                 owns_session: Arc::new(move |_, _| Ok(observed.swap(false, Ordering::SeqCst))),
+                owns_workflow_session: None,
                 audit: Arc::new(|_| Ok(())),
                 claim: None,
                 batch_claim: None,
@@ -685,6 +707,7 @@ mod owned_snapshot_tests {
             .unwrap(),
             manager: manager.clone(),
             owns_session: Arc::new(move |_, _| Ok(observed.swap(false, Ordering::SeqCst))),
+            owns_workflow_session: None,
             audit: Arc::new(|_| Ok(())),
             claim: None,
             batch_claim: None,
@@ -723,6 +746,7 @@ mod owned_snapshot_tests {
             .unwrap(),
             manager: manager.clone(),
             owns_session: Arc::new(|session, user| Ok(session == user)),
+            owns_workflow_session: None,
             audit: Arc::new(move |event| {
                 sink.lock().unwrap().push(event);
                 Ok(())

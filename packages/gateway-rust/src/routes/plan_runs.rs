@@ -1,6 +1,7 @@
 //! Authenticated lifecycle and inspection routes for persisted plan runs.
 use super::auth::{self, AuthState, response};
 use crate::runtime::plan_integration::{IntegrationError, PlanIntegration};
+use crate::security::control_access::owns_workflow_consent_session;
 use crate::services::{
     agent_control::DEFAULT_HALTED_MESSAGE,
     plan_runs::{
@@ -9,7 +10,6 @@ use crate::services::{
     },
     plan_templates,
     plan_worker::{PlanRunEvents, PlanWorker},
-    sessions::SessionService,
 };
 use axum::{
     Json, Router,
@@ -294,10 +294,7 @@ fn attach_pending_approvals(
     let (Some(consent), Some(worker_session)) = (consent, run["workerSessionId"].as_str()) else {
         return Ok(());
     };
-    if SessionService::new(db)
-        .get(worker_session, Some(owner))?
-        .is_none()
-    {
+    if !owns_workflow_consent_session(db, worker_session, owner)? {
         return Ok(());
     }
     let approvals = consent

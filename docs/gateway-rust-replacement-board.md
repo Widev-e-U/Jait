@@ -260,11 +260,15 @@ resolves workflow session ownership from the run for consent decisions. This
 keeps the normal session authority for chats, terminals and WebSockets.
 [Rust's HTTP consent listing](../packages/gateway-rust/src/runtime/consent_mount.rs)
 and [SQLite decision lease](../packages/gateway-rust/src/security/control_access.rs)
-need a consent-specific workflow owner check before a native verifier can expose
-and resolve approvals. The execution path also needs to recheck the admitted
-attempt and its owned repository after approval, with the attempt's cancellation
-token reaching the terminal executor. The reference checks owner-only read and
-approval in the [workflow consent route suite](../packages/gateway/src/routes/consent-workflow.test.ts).
+resolve the workflow owner for consent reads and decisions, including mobile
+decisions. Stored chat sessions retain their session ownership checks. The
+reference checks owner-only read and approval in the
+[workflow consent route suite](../packages/gateway/src/routes/consent-workflow.test.ts).
+The isolated Rust workflow consent run on `fd0f282f` with its committed lockfile
+passed 129 focused unit tests, 16 composed integration tests, and strict
+all-targets Clippy (`01a259ef-d4b6-749b-a292-b65e9d801d0a`). The working-tree run
+stopped at `rusqlite` 0.43 migration compile errors
+(`01a259e9-c7b0-737e-81cf-e6f87d2e2033`).
 All 14 reference plan route, restart and workflow consent tests passed with the
 API inventory freshness check in `01a259d9-d6b6-7702-93d5-1de8d79e76a3`.
 

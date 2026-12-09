@@ -113,7 +113,10 @@ impl Queue {
                 worker
                     .run(move |db| {
                         Ok(claim_owned_consent(
-                            &SqliteConsentOwnership { db },
+                            &SqliteConsentOwnership {
+                                db,
+                                allow_workflows: false,
+                            },
                             &manager,
                             &user,
                             &id,

@@ -10,7 +10,10 @@ use crate::{
     runtime::blocking::BlockingLane,
     security::{
         consent_manager::{ConsentManager, DecisionVia, finalize_decision_batch},
-        control_access::{SqliteConsentOwnership, claim_owned_consent, claim_owned_consent_batch},
+        control_access::{
+            SqliteConsentOwnership, claim_owned_consent, claim_owned_consent_batch,
+            owns_workflow_consent_session,
+        },
     },
     services::sessions::SessionService,
 };
@@ -44,6 +47,18 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
             })
             .map_err(|e| e.to_string())
     });
+    let owns_workflow_session: ConsentOwnership = {
+        let worker = auth.worker();
+        let runtime = tokio::runtime::Handle::current();
+        Arc::new(move |session, user| {
+            let (session, user) = (session.to_owned(), user.to_owned());
+            runtime
+                .block_on(
+                    worker.run(move |db| Ok(owns_workflow_consent_session(db, &session, &user)?)),
+                )
+                .map_err(|e| e.to_string())
+        })
+    };
     let audit: ConsentAudit = Arc::new(|event| {
         eprintln!("consent audit: {event}");
         Ok(())
@@ -72,7 +87,10 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
                         worker
                             .run(move |db| {
                                 claim_owned_consent(
-                                    &SqliteConsentOwnership { db },
+                                    &SqliteConsentOwnership {
+                                        db,
+                                        allow_workflows: true,
+                                    },
                                     &manager,
                                     &user,
                                     &id,
@@ -117,7 +135,10 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
                             worker
                                 .run(move |db| {
                                     claim_owned_consent_batch(
-                                        &SqliteConsentOwnership { db },
+                                        &SqliteConsentOwnership {
+                                            db,
+                                            allow_workflows: false,
+                                        },
                                         &manager,
                                         &user,
                                         &session,
@@ -154,6 +175,7 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
         auth: auth.clone(),
         manager,
         owns_session,
+        owns_workflow_session: Some(owns_workflow_session),
         audit,
         claim: Some(claim),
         batch_claim: Some(batch_claim),
@@ -219,6 +241,137 @@ mod tests {
         assert!(decide("owner", false).await);
         assert_eq!(manager.pending_count(), 0);
         assert!(!decide("owner", true).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn workflow_consent_is_visible_and_individually_decidable_only_by_its_owner() {
+        use crate::{
+            db::migrate_database,
+            security::http_auth::{AuthUser, sign_auth_token},
+            services::users::UserService,
+            ws::WsConsentControl,
+        };
+        use axum::{
+            body::{Body, to_bytes},
+            http::{Request, StatusCode},
+        };
+        use serde_json::{Value, json};
+        use tower::ServiceExt;
+
+        let db = Connection::open_in_memory().unwrap();
+        migrate_database(&db).unwrap();
+        let users = UserService::new(&db);
+        let owner = users.create_user("owner", "owner-password").unwrap();
+        let other = users.create_user("other", "other-password").unwrap();
+        db.execute(
+            "INSERT INTO orchestration_runs (id, user_id, title, status, max_workers, definition, created_at, updated_at) VALUES ('run', ?1, 'Run', 'running', 1, '{}', '2026-01-01', '2026-01-01')",
+            [&owner.id],
+        ).unwrap();
+        let secret = "consent-workflow-test";
+        let token = |user: &crate::services::users::UserRecord| {
+            sign_auth_token(
+                &AuthUser {
+                    id: user.id.clone(),
+                    username: user.username.clone(),
+                },
+                secret,
+            )
+            .unwrap()
+        };
+        let owner_token = token(&owner);
+        let other_token = token(&other);
+        let auth = AuthState::new(db, secret.into()).unwrap();
+        let manager = ConsentManager::default();
+        let mut pending = manager
+            .request_consent(RequestConsent {
+                action_id: "attempt".into(),
+                tool_name: "terminal.run".into(),
+                summary: "Verify workspace".into(),
+                preview: Default::default(),
+                risk: Risk::High,
+                policy: ConsentRequestPolicy {
+                    consent_level: ConsentLevel::Always,
+                    description: "test".into(),
+                    known_tool: true,
+                    source: PolicySource::Profile,
+                },
+                session_id: "workflow:run".into(),
+                timeout_ms: Some(10_000.0),
+            })
+            .unwrap();
+        let id = pending.id.clone();
+        let routes = composed_consent_routes(&auth, manager.clone());
+        let http = routes.clone().router();
+        let call = |method: &str, path: &str, token: Option<&str>| {
+            let mut request = Request::builder().method(method).uri(path);
+            if let Some(token) = token {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            let request = request.body(Body::empty()).unwrap();
+            let http = http.clone();
+            async move {
+                let response = http.oneshot(request).await.unwrap();
+                let status = response.status();
+                let body = to_bytes(response.into_body(), 65_536).await.unwrap();
+                (status, serde_json::from_slice::<Value>(&body).unwrap())
+            }
+        };
+
+        let request_path = format!("/api/consent/{id}");
+        let approve_path = format!("{request_path}/approve");
+        assert_eq!(
+            call("GET", &request_path, None).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call("GET", &request_path, Some(&other_token)).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            call("POST", &approve_path, Some(&other_token)).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let (status, pending_body) = call("GET", "/api/consent/pending", Some(&owner_token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(pending_body["requests"][0]["id"], id);
+        assert_eq!(
+            call("GET", "/api/consent/count", Some(&other_token))
+                .await
+                .1,
+            json!({"count":0})
+        );
+        assert_eq!(
+            call("GET", &request_path, Some(&owner_token)).await.0,
+            StatusCode::OK
+        );
+        for (method, path) in [
+            ("GET", "/api/consent/pending/workflow:run".to_owned()),
+            (
+                "POST",
+                "/api/consent/pending/workflow:run/approve-all".to_owned(),
+            ),
+            ("POST", format!("{request_path}/approve-all")),
+        ] {
+            assert_eq!(
+                call(method, &path, Some(&owner_token)).await.0,
+                StatusCode::NOT_FOUND,
+                "{path}"
+            );
+        }
+        let request_id = id.clone();
+        assert!(
+            !tokio::task::spawn_blocking(move || {
+                routes.decide(&owner.id, &request_id, true, None).unwrap()
+            })
+            .await
+            .unwrap()
+        );
+        assert_eq!(manager.pending_count(), 1);
+        let (status, body) = call("POST", &approve_path, Some(&owner_token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"ok":true,"decision":"approved"}));
+        assert!(pending.wait().await.unwrap().approved);
+        assert_eq!(manager.pending_count(), 0);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
