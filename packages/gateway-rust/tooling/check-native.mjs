@@ -74,7 +74,7 @@ function fingerprint(known, credited) {
     'packages/gateway-rust/tooling/parallel-contracts.mjs', 'packages/gateway-rust/tooling/parallel-contracts.test.mjs',
     'tests/contract/run.mjs', 'tests/contract/tooling/test_native_validation_output.py',
     'tests/contract/tooling/test_native_inventory_metadata.py', 'tests/contract/tooling/test_native_validation_lock.py',
-    'tests/contract/Cargo.toml', 'tests/contract/Cargo.lock', 'tests/contract/src/internal_driver.rs', 'tests/contract/drivers/internals.ts',
+    'tests/contract/Cargo.toml', 'tests/contract/Cargo.lock', 'tests/contract/src/internal_driver.rs', 'tests/contract/tests/internal_driver_transport.rs', 'tests/contract/drivers/internals.ts',
     // Supplementary deployment regression; not additional component credit.
     'scripts/local-deploy.mjs', 'scripts/local-deploy.sh', 'scripts/local-deploy.test.mjs',
     'tests/contract/drivers/localdeploy.ts', 'tests/contract/tests/local_deploy_pipeline.rs', 'tests/contract/tests/local_deploy_host.rs',
@@ -97,7 +97,7 @@ if (!preflightOnly) {
 
 async function validate(run) {
   const sourceDigest = sha256(JSON.stringify(sources));
-  const targets = [...new Set([...credited.flatMap(component => component.targets), 'local_deploy_pipeline', 'local_deploy_host'])];
+  const targets = [...new Set([...credited.flatMap(component => component.targets), 'internal_driver_transport', 'local_deploy_pipeline', 'local_deploy_host'])];
   const commands = validationCommands(root, targets, fullContracts);
   const checks = [];
   writeEvidence(join(run.directory, 'sources.json'), sources);

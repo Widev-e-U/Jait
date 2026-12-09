@@ -180,6 +180,22 @@ under `.jait/artifacts/gateway-rust/native-progress/runs/`. Read `run.json` and
 `validation.log` after a terminal disconnect before starting a replacement run.
 A completed gate also publishes `native-progress/report.json` for existing consumers.
 
+The internal TypeScript differential driver shares Bun's source-validated
+transpiler cache at `.jait/artifacts/contract-bun-cache` within each source root.
+It caches compiled code only: every call still starts a fresh Bun process with
+its own HOME, temporary directory and application state. Frozen source roots keep
+separate caches. Cache paths must be physical directories; on Unix the cache is
+private (`0700`). Preparation errors are reported rather than silently bypassed.
+Remove a cache only while its reference processes are stopped.
+
+The focused `internal_driver_transport` gate checks concurrent callers, runtime
+isolation, cache permissions, symlink rejection and source edits with restored
+timestamps. A live connected-node reference probe with nine alternating
+measurements returned identical JSON and measured 661 ms median with fresh
+per-call caches versus 545 ms with shared transpilation. Each uncached call
+recreated 36 cache files; this is reference-startup evidence, not a Rust compiler
+or full-suite speed measurement. Other reference transports are unchanged.
+
 Failed contract suites print the same final 8,000 UTF-16 units while reading at
 most 32,000 bytes of the log, rather than loading an arbitrarily large file.
 Complete logs remain available at the reported paths. This bounds failure-report
