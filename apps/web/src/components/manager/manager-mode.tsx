@@ -30,7 +30,7 @@ export function ManagerMode({ currentPage, onPageChange, isMobile, children, acc
         />
       )}
       {!isMobile && currentPage === 'threads' && repositoriesPanel && (
-        <aside aria-label="Repositories" className="flex w-64 shrink-0 flex-col overflow-hidden border-r bg-background">
+        <aside data-desktop-side-panel aria-label="Repositories" className="flex w-64 shrink-0 flex-col overflow-hidden border-r bg-background">
           {repositoriesPanel}
         </aside>
       )}

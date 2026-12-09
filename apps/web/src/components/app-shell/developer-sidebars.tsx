@@ -196,6 +196,7 @@ export function DeveloperSidebars({
       {showSidebar && sidebarView === 'projects' && !isMobile && (
         <aside
           data-browser-sidebar
+          data-desktop-side-panel
           ref={sidebarRef}
           tabIndex={-1}
           onBlur={onBlur}

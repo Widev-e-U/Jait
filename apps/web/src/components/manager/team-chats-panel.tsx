@@ -51,13 +51,13 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
   const membersFor = (room: TeamRoom) => room.memberIds ? agents.filter(agent => room.memberIds!.includes(agent.id)) : teamMembers(room.rootAgentId, agents)
   const missingRoom = !loading && !error && !!selectedId && !selected
   return <section aria-label="Team chats" className={`flex min-h-0 min-w-0 flex-1 ${isMobile ? 'flex-col' : ''}`}>
-    <aside aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'max-h-[34%] w-full border-b' : 'w-80 border-r'}`}>
+    <aside data-desktop-side-panel aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'max-h-[34%] w-full border-b' : 'w-80 border-r'}`}>
       <header className="flex min-h-11 items-center gap-2 border-b px-3">
         {onClose && <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Back to chat" onClick={onClose}><ArrowLeft className="h-4 w-4" /></Button>}
         <MessagesSquare className="h-4 w-4 text-muted-foreground" /><h1 className="section-title flex-1">Team Chats</h1>
         <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="New team chat" onClick={openCreate}><Plus className="h-4 w-4" /></Button>
       </header>
-      <label className="relative m-3"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><input aria-label="Search team chats" placeholder="Search team chats" value={search} onChange={event => setSearch(event.target.value)} className="h-9 w-full rounded-md border bg-background pl-8 pr-2 text-sm" /></label>
+      <label data-desktop-no-drag className="relative m-3"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><input aria-label="Search team chats" placeholder="Search team chats" value={search} onChange={event => setSearch(event.target.value)} className="h-9 w-full rounded-md border bg-background pl-8 pr-2 text-sm" /></label>
       <nav aria-label="Team chat list" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
         {loading && <p className="px-2 text-sm text-muted-foreground">Loading team chats…</p>}
         {missingRoom && <p role="status" className="px-2 text-sm text-muted-foreground">This team room is unavailable.</p>}

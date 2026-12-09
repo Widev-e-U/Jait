@@ -439,7 +439,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     finally { setBusy(false) }
   }
 
-  return <section className={`${chatFullscreen && selected && tab === 'chat' ? 'fixed inset-0 z-50' : 'min-h-0 flex-1'} relative flex min-w-0 flex-col overflow-hidden bg-background`}>
+  return <section className={`${chatFullscreen && selected && tab === 'chat' ? 'fixed inset-x-0 bottom-0 top-[var(--app-content-top,0px)] z-50' : 'relative min-h-0 flex-1'} flex min-w-0 flex-col overflow-hidden bg-background`}>
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3">
       <h1 className="workspace-title flex items-center gap-2"><UsersRound className="size-icon-md shrink-0 text-muted-foreground" />Agents</h1>
       <span className="hidden text-xs text-muted-foreground sm:inline">{agents.length} people</span>
@@ -447,7 +447,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
         <Button size="sm" variant={organizationView === 'graph' ? 'secondary' : 'ghost'} aria-pressed={organizationView === 'graph'} onClick={() => { setOrganizationView('graph');  }}>Graph</Button>
         <Button size="sm" variant={organizationView === 'list' ? 'secondary' : 'ghost'} aria-pressed={organizationView === 'list'} onClick={() => { setOrganizationView('list');  }}>List</Button>
 
-        <Button size="sm" className={window.jaitDesktop ? 'mr-36' : undefined} onClick={() => { setCreating({ ...newPersonaAgentDraft(), skillIds: availableSkills.map((skill) => skill.id), usesAllSkills: true }) }}><Plus className="h-4 w-4 sm:mr-1" /><span className="sr-only sm:not-sr-only">New agent</span></Button>
+        <Button size="sm" onClick={() => { setCreating({ ...newPersonaAgentDraft(), skillIds: availableSkills.map((skill) => skill.id), usesAllSkills: true }) }}><Plus className="h-4 w-4 sm:mr-1" /><span className="sr-only sm:not-sr-only">New agent</span></Button>
       </div>
     </header>
     <div className="relative flex min-h-0 flex-1">

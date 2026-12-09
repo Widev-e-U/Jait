@@ -119,12 +119,12 @@ export function VoiceSidebarControl({ collapsed, voiceOverlayOpen, canStartVoice
 type VoiceCallPanelProps = Pick<VoiceHeaderControlsBaseProps,
   'voiceOverlayOpen' | 'setVoiceOverlayOpen' | 'voiceAssistant' | 'startVoiceSession' | 'isDesktop'> & {
   isMobile: boolean
-  hasDesktopTitlebar?: boolean
+  hasDesktopHeader?: boolean
 }
 
-export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopTitlebar, ...controls }: VoiceCallPanelProps) {
+export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopHeader, ...controls }: VoiceCallPanelProps) {
   // The mobile header starts at top-2 and is h-10. Clip the animation below it.
-  const top = controls.isMobile ? 'top-12' : hasDesktopTitlebar ? 'top-8' : 'top-0'
+  const top = controls.isMobile ? 'top-12' : hasDesktopHeader ? 'top-[var(--desktop-header-height)]' : 'top-0'
   return (
     <div className={`pointer-events-none fixed inset-x-0 ${top} z-[45] flex justify-center overflow-hidden px-2 pb-4 pt-2`}>
       <AnimatePresence>

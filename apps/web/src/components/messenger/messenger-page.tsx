@@ -155,7 +155,7 @@ function MessengerConversationList({ children, className, onHide }: { children: 
   }, [])
   useEffect(() => finishDrag, [finishDrag])
 
-  return <aside aria-label="Conversations" style={{ '--list-w': width + 'px' } as CSSProperties} className={className + 'relative w-full shrink-0 flex-col border-r md:w-[var(--list-w)]'}>
+  return <aside data-desktop-side-panel aria-label="Conversations" style={{ '--list-w': width + 'px' } as CSSProperties} className={className + 'relative w-full shrink-0 flex-col border-r md:w-[var(--list-w)]'}>
     <div role="separator" aria-label="Resize conversations list" aria-orientation="vertical" aria-valuemin={LIST_MIN} aria-valuemax={LIST_MAX} aria-valuenow={width} tabIndex={0}
       className="sash-handle absolute inset-y-0 right-0 z-20 hidden w-3 translate-x-1/2 cursor-col-resize touch-none outline-none md:block"
       onKeyDown={event => {

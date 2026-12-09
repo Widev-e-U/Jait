@@ -182,7 +182,7 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
   }
 
   return (
-    <aside data-browser-sidebar aria-label="Workspace sidebar" className={`flex ${collapsed ? 'w-14' : 'w-56'} shrink-0 flex-col overflow-hidden border-r bg-background px-2 py-3 transition-[width] duration-200 ease-out motion-reduce:transition-none`}>
+    <aside data-browser-sidebar data-desktop-side-panel="navigation" aria-label="Workspace sidebar" className={`flex ${collapsed ? 'w-14' : 'w-56'} shrink-0 flex-col overflow-hidden border-r bg-background px-2 py-3 transition-[width] duration-200 ease-out motion-reduce:transition-none`}>
       <div className="mb-3 flex h-9 shrink-0 items-center overflow-hidden">
         <div className="flex w-[207px] shrink-0 items-center justify-between pr-1">
           <Tooltip>

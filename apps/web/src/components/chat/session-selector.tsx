@@ -939,7 +939,7 @@ export function SessionSelector({
           {touchDrag.active.source.label}
         </div>
       )}
-      <div className={`flex ${isMobile ? 'h-11' : SIDEBAR_HEADER_HEIGHT} shrink-0 items-center gap-1.5 border-b bg-muted/60 px-2`}>
+      <div data-desktop-no-drag className={`flex ${isMobile ? 'h-11' : SIDEBAR_HEADER_HEIGHT} shrink-0 items-center gap-1.5 border-b bg-muted/60 px-2`}>
         {searchLoading && normalizedSearchQuery
           ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
           : <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}

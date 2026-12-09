@@ -5,6 +5,7 @@
 @layer base {
   :root {
     color-scheme: light;
+    --desktop-header-height: 52px;
     --motion-feedback: 120ms;
     --motion-exit: 140ms;
     --motion-overlay: 180ms;
@@ -864,5 +865,32 @@ html.is-dragging-row-resize {
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* The Tauri toolbar owns the bell when it is present in the app shell. */
+body:has([data-desktop-titlebar]) [data-notification-corner] {
+  display: none;
+}
+
+[data-desktop-shell] {
+  --app-content-top: var(--desktop-header-height);
+}
+
+/* The left columns extend into the title bar while the page content stays below it. */
+[data-desktop-shell] [data-desktop-panel-layout] {
+  overflow: visible;
+}
+
+[data-desktop-shell] [data-desktop-side-panel='navigation'] {
+  position: relative;
+  margin-top: calc(-1 * var(--desktop-header-height));
+}
+
+/* Leave room for the title and caption buttons alongside wide, resizable panels. */
+@media (min-width: 1024px) {
+  [data-desktop-shell] [data-desktop-side-panel]:not([data-desktop-side-panel='navigation']) {
+    margin-top: calc(-1 * var(--desktop-header-height));
+    background-color: hsl(var(--background));
   }
 }

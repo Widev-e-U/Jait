@@ -143,7 +143,7 @@ export function NotificationCornerControls({ top }: { top: number }) {
   if (count === 0) return null
 
   return (
-    <div className="fixed right-4 z-[101] flex items-center" style={{ top }}>
+    <div data-notification-corner className="fixed right-4 z-[101] flex items-center" style={{ top }}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
@@ -163,7 +163,7 @@ export function NotificationCornerControls({ top }: { top: number }) {
   )
 }
 
-/** Mobile header: bell with unread count opening the same notification popover. */
+/** App header bell with an unread count and notification popover. */
 export function NotificationBell({ className }: { className?: string }) {
   const count = useNotifications().length
   const [open, setOpen] = useState(false)
@@ -179,7 +179,7 @@ export function NotificationBell({ className }: { className?: string }) {
             className,
           )}
         >
-          <Bell className="h-4 w-4" />
+          <Bell className="h-4 w-4" aria-hidden />
           {count > 0 && (
             <span
               className="absolute right-0 top-1.5 min-w-4 rounded-full border border-border bg-secondary px-1 text-center text-[10px] font-semibold leading-4 text-foreground tabular-nums"
