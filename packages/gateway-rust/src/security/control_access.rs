@@ -126,6 +126,35 @@ pub(crate) fn owns_workflow_consent_session(
     )
 }
 
+pub(crate) struct WorkflowConsentOwner {
+    pub(crate) user_id: String,
+    pub(crate) origin_session_id: Option<String>,
+}
+
+/// Resolve the workflow owner and a chat link the same owner can access.
+pub(crate) fn workflow_consent_owner(
+    db: &rusqlite::Connection,
+    session: &str,
+) -> rusqlite::Result<Option<WorkflowConsentOwner>> {
+    use rusqlite::OptionalExtension;
+
+    let Some(run) = session
+        .strip_prefix("workflow:")
+        .filter(|run| !run.is_empty())
+    else {
+        return Ok(None);
+    };
+    db.query_row(
+        "SELECT r.user_id, s.id FROM orchestration_runs r
+         LEFT JOIN sessions s ON s.user_id = r.user_id AND s.id =
+             CASE WHEN json_valid(r.definition) THEN json_extract(r.definition, '$.originSessionId') END
+         WHERE r.id = ?1 AND r.user_id IS NOT NULL AND r.user_id <> ''",
+        [run],
+        |row| Ok(WorkflowConsentOwner { user_id: row.get(0)?, origin_session_id: row.get(1)? }),
+    )
+    .optional()
+}
+
 /// SQLite ownership authority for claims executed on the database worker. An
 /// immediate transaction prevents other SQLite writers from changing ownership
 /// until the claim is made. Sessions, agent_threads and orchestration_runs must

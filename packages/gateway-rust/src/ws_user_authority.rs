@@ -227,6 +227,32 @@ impl WsUserAuthority {
         .await
     }
 
+    pub(crate) async fn workflow_consent_owner(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::security::control_access::WorkflowConsentOwner> {
+        let session_id = session_id.to_owned();
+        tokio::time::timeout(
+            self.timeout,
+            self.database.run(move |db| {
+                Ok(crate::security::control_access::workflow_consent_owner(
+                    db,
+                    &session_id,
+                )?)
+            }),
+        )
+        .await
+        .ok()?
+        .ok()?
+    }
+
+    pub(crate) async fn workflow_consent_owned(&self, user_id: &str, session_id: &str) -> bool {
+        self.check_session(user_id, session_id, |db, user, session| {
+            crate::security::control_access::owns_workflow_consent_session(db, session, user)
+        })
+        .await
+    }
+
     pub(crate) async fn can_access_chat(&self, user_id: &str, session_id: &str) -> bool {
         self.check_session(user_id, session_id, chat_accessible)
             .await

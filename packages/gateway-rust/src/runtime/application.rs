@@ -1331,20 +1331,36 @@ impl Application {
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Consent requests raise "Waiting for approval" and an attention item for the chat's
         // owner until decided; the bridge stops with the scheduler at shutdown.
-        let session_owner: super::session_waits_host::SessionOwner = {
+        use super::session_waits_host::{ConsentAttentionResolver, ConsentAttentionTarget};
+        let session_owner: ConsentAttentionResolver = {
             let auth = auth.clone();
             Arc::new(move |session: String| {
                 let auth = auth.clone();
                 Box::pin(async move {
                     auth.with_database(move |db| {
-                        Ok(crate::services::sessions::SessionService::new(db)
-                            .get(&session, None)?)
+                        if session.starts_with("workflow:") {
+                            let owner = crate::security::control_access::workflow_consent_owner(
+                                db, &session,
+                            )?;
+                            return Ok(owner.map_or_else(
+                                ConsentAttentionTarget::default,
+                                |owner| ConsentAttentionTarget {
+                                    user_id: Some(owner.user_id),
+                                    origin_session_id: owner.origin_session_id,
+                                },
+                            ));
+                        }
+                        let user_id = crate::services::sessions::SessionService::new(db)
+                            .get(&session, None)?
+                            .and_then(|record| record.user_id)
+                            .filter(|user| !user.is_empty());
+                        Ok(ConsentAttentionTarget {
+                            user_id,
+                            origin_session_id: None,
+                        })
                     })
                     .await
-                    .ok()
-                    .flatten()
-                    .and_then(|record| record.user_id)
-                    .filter(|user| !user.is_empty())
+                    .unwrap_or_default()
                 })
             })
         };
