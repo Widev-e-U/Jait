@@ -422,6 +422,24 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         "content": { "msgtype": "m.text", "body": "Original text" },
                     }));
                     if phase == 0 {
+                        response["rooms"]["join"]["!attachment-preview:local"] = json!({
+                            "timeline": { "events": [
+                                {
+                                    "event_id": "$before-preview", "type": "m.room.message",
+                                    "sender": "@bob:local", "origin_server_ts": 1700000002000i64,
+                                    "content": { "msgtype": "m.text", "body": "Before the attachment" }
+                                },
+                                {
+                                    "event_id": "$preview-photo", "type": "m.room.message",
+                                    "sender": "@bob:local", "origin_server_ts": 1700000001500i64,
+                                    "content": {
+                                        "msgtype": "m.image", "body": "Deployment photo",
+                                        "filename": "  Deployment\t photo  ", "url": "mxc://local/img1",
+                                        "info": { "mimetype": "image/jpeg" }
+                                    }
+                                }
+                            ] }
+                        });
                         response["rooms"]["invite"]["!invited:local"] = json!({
                             "invite_state": { "events": [
                                 { "type": "m.room.name", "state_key": "", "content": { "name": "Pending invitation" } },
@@ -983,11 +1001,24 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     assert_eq!(invited["membership"], "invite");
     assert_eq!(invited["name"], "Pending invitation");
+    assert_eq!(invited["preview"], "Invitation");
     let engineering = rooms
         .iter()
         .find(|room| room["id"] == "!room1:local")
         .expect("Engineering room is present in the initial snapshot");
     assert_eq!(engineering["membership"], "join");
+    assert_eq!(engineering["latestEventId"], "$bob-text");
+    assert!(engineering.get("latestAttachment").is_none());
+    let attachment_room = rooms
+        .iter()
+        .find(|room| room["id"] == "!attachment-preview:local")
+        .unwrap();
+    assert_eq!(attachment_room["latestEventId"], "$preview-photo");
+    assert_eq!(attachment_room["preview"], "Deployment photo");
+    assert_eq!(
+        attachment_room["latestAttachment"],
+        json!({"name": "Deployment photo", "image": true})
+    );
     let encrypted = rooms
         .iter()
         .find(|room| room["id"] == "!encrypted:local")
@@ -2146,6 +2177,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     sync_phase.store(8, Ordering::SeqCst);
     let accepted = wait_for_room("!invited:local", "Accepted invitation").await;
     assert_eq!(accepted["membership"], "join");
+    assert_eq!(accepted["preview"], "No messages yet");
 
     let declined = wait_for_room("!declined:local", "Decline invitation").await;
     assert_eq!(declined["membership"], "invite");

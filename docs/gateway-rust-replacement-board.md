@@ -1482,6 +1482,21 @@ in `01a25c64-3aa8-7a6c-f181f49c55e8`.
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger room previews
+
+The standalone Matrix snapshot follows timeline order when selecting the latest
+visible event. Pending invitations use `Invitation` and empty joined rooms use
+`No messages yet`. An attachment summary follows the latest visible event and
+uses a whitespace-normalized filename and the existing image size limit.
+
+The composed Messenger regression covers both empty-room previews, the latest
+attachment with out-of-order timestamps, and omission when a text message
+follows an attachment. The regression, formatting, strict all-target Clippy,
+and Rust input hash checks passed in `01a25c84-9879-700e-8387-5cc0b7356b98`.
+[TypeScript summary](../packages/gateway/src/services/messenger-service.ts#L1206) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

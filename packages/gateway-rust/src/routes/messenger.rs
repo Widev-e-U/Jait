@@ -15,7 +15,7 @@ use crate::{
     services::messenger_service::{
         MessageAttachment, encode_uri_component, messenger_homeserver, route_validation,
     },
-    text::js_trim,
+    text::{js_trim, js_whitespace},
     ws::WsHub,
 };
 use axum::{
@@ -374,10 +374,30 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
                 "membership": if room.joined { "join" } else if room.invited { "invite" } else { "leave" },
                 "encrypted": room.encrypted.unwrap_or_else(|| room.events.iter().any(|event| event.event_type.as_deref() == Some("m.room.encrypted"))),
                 "timestamp": timestamp,
-                "preview": latest.map_or("", |(_, body)| body),
+                "preview": latest.map_or(
+                    if room.invited { "Invitation" } else { "No messages yet" },
+                    |(_, body)| body,
+                ),
             });
             if let Some((event, _)) = latest {
                 summary["latestEventId"] = json!(event.id);
+                if let Some(attachment) = &event.attachment {
+                    let name: String = attachment["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .split(js_whitespace)
+                        .filter(|word| !word.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(500)
+                        .collect();
+                    summary["latestAttachment"] = json!({
+                        "name": name,
+                        "image": attachment["image"] == true
+                            && attachment["size"].as_f64().is_none_or(|size| size <= MAX_MEDIA_BYTES as f64),
+                    });
+                }
                 if !event.sender.is_empty() {
                     summary["latestSender"] = json!(event.sender);
                     summary["latestSenderId"] = json!(event.sender);
