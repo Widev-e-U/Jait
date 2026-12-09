@@ -1791,6 +1791,11 @@ impl HostState {
             env.extend(self.provider_account_env(provider_id, &provider)?);
         }
         let mut spec = core::providers::to_runner_spec(&session_id, &req, &cwd, &mode, env);
+        spec.reasoning_effort = params
+            .get("reasoningEffort")
+            .and_then(Value::as_str)
+            .filter(|effort| !effort.is_empty())
+            .map(str::to_owned);
         spec.mcp_servers = serde_json::from_value(
             params
                 .get("mcpServers")
@@ -2837,20 +2842,26 @@ exit 2
     }
 
     #[test]
-    fn provider_start_forwards_mcp_servers_to_codex_thread() {
+    fn provider_start_forwards_mcp_servers_and_reasoning_to_codex() {
         if !bash_available() {
             return;
         }
         let dir = temp_dir();
         let script = write_fake_codex(&dir);
-        let capture = dir.join("thread-start.json");
+        let thread_capture = dir.join("thread-start.json");
+        let turn_capture = dir.join("turn-start.json");
         let source = std::fs::read_to_string(&script).unwrap();
         std::fs::write(
             &script,
-            source.replace(
-                "thread/start)",
-                "thread/start)\n      printf '%s' \"$line\" > \"$MCP_CAPTURE\"",
-            ),
+            source
+                .replace(
+                    "thread/start)",
+                    "thread/start)\n      printf '%s' \"$line\" > \"$MCP_CAPTURE\"",
+                )
+                .replace(
+                    "turn/start)",
+                    "turn/start)\n      printf '%s' \"$line\" > \"$TURN_CAPTURE\"",
+                ),
         )
         .unwrap();
         let st = state();
@@ -2860,7 +2871,11 @@ exit 2
             json!("start-session"), json!({
                 "providerType": "codex", "sessionId": "mcp-session",
                 "workingDirectory": dir.to_string_lossy(),
-                "env": { "MCP_CAPTURE": capture.to_string_lossy() },
+                "reasoningEffort": "high",
+                "env": {
+                    "MCP_CAPTURE": thread_capture.to_string_lossy(),
+                    "TURN_CAPTURE": turn_capture.to_string_lossy()
+                },
                 "mcpServers": [
                     { "name": "jait_core", "transport": "http", "url": url,
                       "headers": { "X-Test": "quoted \"value\"" } },
@@ -2882,7 +2897,10 @@ exit 2
         )
         .unwrap();
         let request: Value =
-            serde_json::from_str(&std::fs::read_to_string(capture).unwrap()).unwrap();
+            serde_json::from_str(&std::fs::read_to_string(thread_capture).unwrap()).unwrap();
+        let turn_request: Value =
+            serde_json::from_str(&std::fs::read_to_string(turn_capture).unwrap()).unwrap();
+        assert_eq!(turn_request["params"]["effort"], "high");
         assert_eq!(
             request["params"]["config"]["mcp_servers"]["jait_core"]["url"],
             url

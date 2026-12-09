@@ -1,5 +1,13 @@
 # Gateway migration to Rust
 
+## Remote provider startup options — 2026-12-09
+
+The paired WebSocket relay and the Rust remote CLI adapter share the 90-second
+`start-session` deadline. The desktop bridge carries the configured
+`reasoningEffort` into the native runner. The desktop dispatcher test captures
+both `thread/start` and `turn/start` on a fake Codex app-server and verifies the
+MCP configuration and turn effort.
+
 ## Provider usage summary metadata — 2026-12-08
 
 `GET /api/provider-usage/summary` preserves the most recent refresh timestamp

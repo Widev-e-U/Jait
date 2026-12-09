@@ -237,6 +237,9 @@ impl WsHub {
             (RemoteOpKind::Provider, Some("update")) => {
                 Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
             }
+            (RemoteOpKind::Provider, Some("start-session")) => {
+                crate::providers::remote_cli::START_SESSION_TIMEOUT
+            }
             (RemoteOpKind::Provider, Some("stop-session")) => {
                 crate::providers::remote_cli::STOP_SESSION_TIMEOUT
             }

@@ -18,6 +18,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+pub(crate) const START_SESSION_TIMEOUT: Duration = Duration::from_secs(90);
 pub(crate) const STOP_SESSION_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const SEND_TURN_TIMEOUT: Duration = Duration::from_secs(1830);
 
@@ -337,7 +338,7 @@ impl RemoteCliProvider {
                 &self.node_id,
                 "start-session",
                 params,
-                Duration::from_secs(90),
+                START_SESSION_TIMEOUT,
             )
             .await
         {
