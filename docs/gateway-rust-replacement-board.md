@@ -1317,6 +1317,22 @@ save and reload, and replay (`01a25bab-72e7-7ddd-bd91-4aee24fb7f06`).
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Open Messenger snapshot and search response differences
+
+The web Messenger store consumes `snapshot.session`, `snapshot.status` and the
+selected room's top-level `snapshot.messages`. It also reads room membership and
+numeric unread counts. The Rust snapshot currently exposes connection fields at
+the snapshot root and puts the timeline under each room and `activeRoom`. Its
+room records expose `joined` and boolean `unread`. The Rust composed test
+currently asserts that native response shape. The TypeScript search service
+returns hits shaped as `{ roomId, roomName, message }`. The Rust direct-session
+search route returns the event fields on each hit itself. These are client-facing
+contract gaps even when the corresponding route handlers pass composed tests.
+[Shared snapshot contract](../packages/shared/src/messenger.ts#L207) ·
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts#L581) ·
+[Web store](../apps/web/src/lib/messenger/gateway-store.ts#L237) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs).
+
 ### Test fixtures surfaced by the native source inventory
 
 The inventory drift review found three files whose only TypeScript consumers
