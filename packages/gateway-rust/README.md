@@ -88,12 +88,18 @@ of chats the user can still open. `notification.read` marks the current id read 
 every socket of the owner, then dismisses it on the phones. A malformed request gets `BAD_REQUEST`, and another user's
 chat gets `SESSION_FORBIDDEN`. A stale id or an already-read notification changes nothing.
 
-ACP turns currently send title-only notifications. Persona identity and loop attention notifications
-(`Loop stopped`, `Loop verification paused`) remain open parity gaps. The native JSON transport replaces
+ACP turns use the owner's configured Jait backend default for the summary, as in the
+[TypeScript chat route](../gateway/src/routes/chat.ts). Rust sends a title-only notification when
+resolution fails or the default public endpoint has no API key. This avoids sending ACP chat
+content to the public endpoint without credentials. A configured local endpoint can serve
+summaries without a key. Persona identity and loop attention notifications (`Loop stopped`,
+`Loop verification paused`) remain open parity gaps. The native JSON transport replaces
 an unpaired UTF-16 surrogate with the Unicode replacement character at summary truncation boundaries.
 
-Test: `completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary` in
-`tests/binary_thread_turns.rs`.
+Composed tests in `tests/binary_thread_turns.rs` cover delivery and read state
+(`completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary`), goal changes
+(`goal_changes_during_chat_turn_suppress_completion_notifications`), and the title-only fallback
+and backend default for ACP (`acp_completion_notification_uses_the_owners_jait_backend_default`).
 
 ## Chat waiting state — 2026-12-03
 

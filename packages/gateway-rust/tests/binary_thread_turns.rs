@@ -4403,3 +4403,73 @@ async fn refused_web_choices_start_no_turn_through_the_binary() {
     assert_eq!(model.requests.lock().unwrap().len(), 1);
     model_task.abort();
 }
+
+#[tokio::test]
+async fn acp_completion_notification_uses_the_owners_jait_backend_default() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start_with(&[(
+        "JAIT_ACP_PROVIDERS",
+        fake_acp_providers("advertised").to_string(),
+    )]);
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+    ws.until("session.created", WAIT).await.unwrap();
+
+    let (status, events) = acp_turn(
+        &client,
+        base,
+        &owner,
+        &session,
+        "follow up please",
+        "user-acp-summary-unconfigured",
+        json!({"model": "agent-model"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let notification = ws.until("notification", WAIT).await.unwrap();
+    assert_eq!(notification["payload"]["body"], "");
+
+    let (status, settings) = send_json(
+        client
+            .patch(format!("{base}/api/auth/settings"))
+            .bearer_auth(&owner)
+            .json(&json!({
+                "api_keys": {"OPENAI_BASE_URL": model_base, "OPENAI_MODEL": "summary-model"},
+                "selected_model": "opus",
+            })),
+    )
+    .await;
+    assert_eq!(status, 200, "{settings}");
+    let (status, events) = acp_turn(
+        &client,
+        base,
+        &owner,
+        &session,
+        "follow up please",
+        "user-acp-summary-configured",
+        json!({"model": "agent-model"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let notification = ws.until("notification", WAIT).await.unwrap();
+    assert_eq!(notification["payload"]["body"], "Answered the follow-up");
+    assert_eq!(notification["payload"]["sessionId"], session);
+    assert!(model.requests.lock().unwrap().is_empty());
+    let summaries = model.summary_requests.lock().unwrap();
+    assert_eq!(summaries.len(), 1);
+    let summary = &summaries[0];
+    assert_eq!(summary["model"], "summary-model");
+    assert!(
+        summary["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Assistant response:\nACP answered.")
+    );
+    model_task.abort();
+}

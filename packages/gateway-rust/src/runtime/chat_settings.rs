@@ -282,28 +282,52 @@ impl ChatFactory for SettingsChatFactory {
                         .map(str::to_owned)
                         .collect()
                 });
+            let llm_defaults = JaitLlmConfig::default();
+            let jait_backend = JaitBackend::parse(&settings.jait_backend);
+            let with_acp_summary = |mut prepared: PreparedChat| {
+                // A CLI model choice belongs to the ACP agent. Summaries use the owner's
+                // configured Jait backend defaults, like other one-shot model utilities.
+                prepared.notification_model = resolve_jait_llm_config(ResolveJaitLlmOptions {
+                    config: &llm_defaults,
+                    api_keys: &api_keys,
+                    requested_model: None,
+                    jait_backend,
+                    strict_model: false,
+                })
+                .ok()
+                // Avoid sending a CLI transcript to the default public endpoint without a key.
+                .filter(|model| {
+                    !model.openai_api_key.is_empty()
+                        || model.openai_base_url.trim_end_matches('/')
+                            != llm_defaults.openai_base_url
+                });
+                prepared
+            };
             if let Some(provider) = selection.provider.as_deref() {
                 return self
                     .registered_acp_turn(&user, &session, provider, &selection, disabled_tools)
-                    .await;
+                    .await
+                    .map(with_acp_summary);
             }
             if api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp") {
                 let config = self
                     .acp
                     .clone()
                     .ok_or("ACP chat is not enabled by the gateway operator")?;
-                return self.acp_turn(&user, &session, config, &selection, disabled_tools);
+                return self
+                    .acp_turn(&user, &session, config, &selection, disabled_tools)
+                    .map(with_acp_summary);
             }
             // A model the user picked for this turn replaces the saved one, and is refused when this
             // owner's backend cannot serve it.
             let resolved = resolve_jait_llm_config(ResolveJaitLlmOptions {
-                config: &JaitLlmConfig::default(),
+                config: &llm_defaults,
                 api_keys: &api_keys,
                 requested_model: selection
                     .model
                     .as_deref()
                     .or(settings.selected_model.as_deref()),
-                jait_backend: JaitBackend::parse(&settings.jait_backend),
+                jait_backend,
                 strict_model: true,
             })
             .map_err(|error| {
