@@ -1130,6 +1130,14 @@ pub struct NodeRegistrationAuthority {
     pub(crate) credential: Option<String>,
 }
 
+pub(crate) type ProviderDispatchCheck = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+
+#[derive(Default)]
+pub struct RemoteProviderEventResult {
+    pub(crate) thread_events: Vec<(&'static str, Value)>,
+    pub(crate) stop_failed_worker: Option<ProviderDispatchCheck>,
+}
+
 /// Node registration and capability grants over the socket. Run methods that consult the database
 /// off the runtime.
 pub trait WsNodeControl: Send + Sync {
@@ -1179,8 +1187,8 @@ pub trait WsNodeControl: Send + Sync {
         _identity: node_credentials::NodeIdentity,
         _session_id: String,
         _event: Value,
-    ) -> BoxFuture<'_, Vec<(&'static str, Value)>> {
-        Box::pin(async { Vec::new() })
+    ) -> BoxFuture<'_, RemoteProviderEventResult> {
+        Box::pin(async { RemoteProviderEventResult::default() })
     }
     /// Registry-only lookup that can run under the hub mutex.
     fn is_registered_socket(&self, node_id: &str, client_id: &str) -> bool;

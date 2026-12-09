@@ -1095,6 +1095,85 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         ).unwrap(), 2);
     }
 
+    let bind_activity_worker = |session: &str, status: &str| {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "UPDATE agent_threads SET provider_session_id = ?1, status = ?2 WHERE id = ?3",
+            rusqlite::params![session, status, owner_activity_thread],
+        )
+        .unwrap();
+    };
+    let provider_error = |session: &str, reason: &str| {
+        json!({
+            "type": "provider.event", "payload": {
+                "sessionId": session, "event": {"type": "provider.error", "message": reason},
+            },
+        })
+    };
+    bind_activity_worker("blocked-worker", "running");
+    let blocked = "Execution blocked: approval required";
+    ws_send(&mut paired_ws, provider_error("blocked-worker", blocked)).await;
+    let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(activity["payload"]["activity"]["summary"], blocked);
+    let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(status["payload"]["status"], "blocked");
+    assert_eq!(status["payload"]["error"], blocked);
+    assert_eq!(
+        status["payload"]["thread"]["providerSessionId"],
+        "blocked-worker"
+    );
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    ws_send(&mut paired_ws, provider_error("blocked-worker", blocked)).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+
+    bind_activity_worker("failed-worker", "interrupted");
+    ws_send(
+        &mut paired_ws,
+        provider_error("failed-worker", "Cancelled turn"),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    bind_activity_worker("failed-worker", "completed");
+    ws_send(
+        &mut paired_ws,
+        provider_error("blocked-worker", "Stale session"),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    let failure = "Paired worker exited unexpectedly";
+    ws_send(&mut paired_ws, provider_error("failed-worker", failure)).await;
+    let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(activity["payload"]["activity"]["summary"], failure);
+    let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(status["payload"]["status"], "error");
+    assert_eq!(status["payload"]["error"], failure);
+    assert!(status["payload"]["thread"]["providerSessionId"].is_null());
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    let cleanup = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+    assert_eq!(cleanup["payload"]["op"], "stop-session");
+    assert_eq!(cleanup["payload"]["sessionId"], "failed-worker");
+    ws_send(
+        &mut paired_ws,
+        json!({"type": "provider.op-response", "payload": {
+            "requestId": cleanup["payload"]["requestId"], "ok": true, "result": {"stopped": true},
+        }}),
+    )
+    .await;
+    ws_send(&mut paired_ws, provider_error("failed-worker", failure)).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let mut statement = conn.prepare(
+            "SELECT summary FROM agent_thread_activities WHERE thread_id = ?1 AND kind = 'error' ORDER BY rowid",
+        ).unwrap();
+        let errors = statement
+            .query_map([owner_activity_thread], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(errors, [blocked, failure]);
+    }
+
     let thread_id = "remote-thread-with-provider-session";
     {
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();

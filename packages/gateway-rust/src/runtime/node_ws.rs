@@ -22,7 +22,10 @@ use crate::{
         },
         users::UserService,
     },
-    ws::{NodeForget, NodeRegistrationAuthority, NodeUpdateError, NodeUpdateTarget, WsNodeControl},
+    ws::{
+        NodeForget, NodeRegistrationAuthority, NodeUpdateError, NodeUpdateTarget,
+        RemoteProviderEventResult, WsNodeControl,
+    },
 };
 use futures_util::future::BoxFuture;
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
@@ -396,7 +399,7 @@ impl WsNodeControl for ComposedNodes {
         identity: NodeIdentity,
         session_id: String,
         event: Value,
-    ) -> BoxFuture<'_, Vec<(&'static str, Value)>> {
+    ) -> BoxFuture<'_, RemoteProviderEventResult> {
         use crate::{
             providers::remote_cli::for_each_remote_event,
             routes::threads::thread_status_event,
@@ -405,42 +408,51 @@ impl WsNodeControl for ComposedNodes {
         Box::pin(async move {
             let mut events = Vec::new();
             for_each_remote_event(&session_id, event, |event, _| {
-                if matches!(
-                    event["type"].as_str(),
-                    Some(
-                        "tool.start"
-                            | "tool.result"
-                            | "tool.approval-required"
-                            | "turn.completed"
-                            | "session.completed"
+                if (event["type"] == "session.error" && event["error"].is_string())
+                    || matches!(
+                        event["type"].as_str(),
+                        Some(
+                            "tool.start"
+                                | "tool.result"
+                                | "tool.approval-required"
+                                | "turn.completed"
+                                | "session.completed"
+                        )
                     )
-                ) || (event["type"] == "message"
-                    && event["role"] != "user"
-                    && event["content"].is_string())
+                    || (event["type"] == "message"
+                        && event["role"] != "user"
+                        && event["content"].is_string())
                 {
                     events.push(event);
                 }
             });
             if events.is_empty() {
-                return Vec::new();
+                return RemoteProviderEventResult::default();
             }
             let registry = self.registry.clone();
+            let lookup = (
+                client_id.clone(),
+                credential.clone(),
+                identity.clone(),
+                session_id.clone(),
+            );
             let result = self
                 .worker
                 .run(move |db| {
+                    let (client_id, credential, identity, session_id) = lookup;
                     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
                     if NodeCredentialsService::new(Some(&tx)).resolve_active(&credential)?
                         != Some(identity.clone())
                         || !NodePermissionsService::new(Some(&tx))
                             .is_granted(&identity.node_id, NodeCapability::Agent)
                     {
-                        return Ok(Vec::new());
+                        return Ok(Default::default());
                     }
                     // Keep the registered socket stable through commit. The same SQLite
                     // transaction fences revocation and changes to the thread binding.
                     let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
                     if registry.get_client_id(&identity.node_id) != Some(client_id.as_str()) {
-                        return Ok(Vec::new());
+                        return Ok(Default::default());
                     }
                     let (thread_id, stored_status) = {
                         let mut statement = tx.prepare(
@@ -454,20 +466,27 @@ impl WsNodeControl for ComposedNodes {
                             session_id
                         ])?;
                         let Some(thread) = rows.next()? else {
-                            return Ok(Vec::new());
+                            return Ok(Default::default());
                         };
                         let binding = (thread.get::<_, String>(0)?, thread.get::<_, String>(1)?);
                         if rows.next()?.is_some() {
-                            return Ok(Vec::new());
+                            return Ok(Default::default());
                         }
                         binding
                     };
                     let mut status = stored_status.as_str();
                     let mut mapper = ThreadProviderEvents::default();
                     let mut thread_events = Vec::new();
+                    let mut failed_worker = None;
                     for event in events {
                         let session_completed = event["type"] == "session.completed";
-                        if status != "running" && !(session_completed && status == "completed") {
+                        let error = if event["type"] == "session.error" {
+                            event["error"].as_str()
+                        } else {
+                            None
+                        };
+                        let terminal = session_completed || error.is_some();
+                        if status != "running" && !(terminal && status == "completed") {
                             continue;
                         }
                         if let Some(activity) =
@@ -480,39 +499,85 @@ impl WsNodeControl for ComposedNodes {
                                 }),
                             ));
                         }
-                        if session_completed || event["type"] == "turn.completed" {
+                        if terminal || event["type"] == "turn.completed" {
                             let now: String = tx.query_row(
                                 "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
                                 [],
                                 |row| row.get(0),
                             )?;
-                            if session_completed {
+                            if let Some(error) = error {
+                                thread_recovery::mark_error(&tx, &thread_id, error, &now)?;
+                                status = if error.starts_with(thread_recovery::BLOCKED_ERROR_PREFIX)
+                                {
+                                    "blocked"
+                                } else {
+                                    failed_worker = Some((thread_id.clone(), now));
+                                    "error"
+                                };
+                            } else if session_completed {
                                 thread_recovery::mark_completed_and_clear_session(
                                     &tx, &thread_id, &now,
                                 )?;
+                                status = "completed";
                             } else {
                                 thread_recovery::mark_completed(&tx, &thread_id, &now)?;
+                                status = "completed";
                             }
-                            status = "completed";
                             thread_events.push((
                                 "thread.status",
-                                thread_status_event(&tx, &thread_id, status, None)?,
+                                thread_status_event(&tx, &thread_id, status, error)?,
                             ));
-                            if session_completed {
+                            if terminal {
                                 break;
                             }
                         }
                     }
                     tx.commit()?;
-                    Ok(thread_events)
+                    Ok((thread_events, failed_worker))
                 })
                 .await;
-            match result {
-                Ok(thread_events) => thread_events,
+            let (thread_events, failed_worker) = match result {
+                Ok(result) => result,
                 Err(error) => {
                     eprintln!("Remote provider events could not be persisted: {error}");
-                    Vec::new()
+                    return RemoteProviderEventResult::default();
                 }
+            };
+            let stop_failed_worker = failed_worker.map(|(thread_id, failed_at)| {
+                let worker = self.worker.clone();
+                let registry = self.registry.clone();
+                let operation = Arc::new((client_id, credential, identity, session_id, thread_id, failed_at));
+                Arc::new(move || -> BoxFuture<'static, bool> {
+                    let (worker, registry, operation) = (worker.clone(), registry.clone(), operation.clone());
+                    Box::pin(async move {
+                        worker.run(move |db| {
+                            let (client_id, credential, identity, session_id, thread_id, failed_at) = &*operation;
+                            if NodeCredentialsService::new(Some(db)).resolve_active(credential)?.as_ref()
+                                != Some(identity)
+                            {
+                                return Ok(false);
+                            }
+                            let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
+                            if registry.get_client_id(&identity.node_id) != Some(client_id.as_str()) {
+                                return Ok(false);
+                            }
+                            // A retry or a reused handle would make the old stop unsafe to send.
+                            Ok(db.query_row(
+                                "SELECT EXISTS(SELECT 1 FROM agent_threads
+                                    WHERE id = ?1 AND user_id = ?2 AND execution_node_id = ?3
+                                      AND status = 'error' AND provider_session_id IS NULL AND updated_at = ?4)
+                                    AND NOT EXISTS(SELECT 1 FROM agent_threads
+                                    WHERE user_id = ?2 AND execution_node_id = ?3 AND provider_session_id = ?5)",
+                                params![thread_id, identity.user_id, identity.node_id, failed_at, session_id],
+                                |row| row.get::<_, bool>(0),
+                            )?)
+                        }).await.unwrap_or(false)
+                    })
+                }) as crate::ws::ProviderDispatchCheck
+            });
+            RemoteProviderEventResult {
+                thread_events,
+                stop_failed_worker,
             }
         })
     }

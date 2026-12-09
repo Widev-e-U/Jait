@@ -1,5 +1,15 @@
 # Gateway migration to Rust
 
+## Paired provider errors — 2026-12-09
+
+A paired provider error records the activity and thread status together. An
+execution block retains the provider handle. Other failures clear it and
+request a best-effort stop, matching the [TypeScript thread handler](../packages/gateway/src/routes/threads.ts).
+Cleanup is sent only while the original socket and credential are current and
+the thread still reflects that failure. A handle rebound to a thread is excluded
+from cleanup. The [composed WebSocket test](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+covers blocked, failed, stale, interrupted, and duplicate provider events.
+
 ## Paired follow-up turn admission — 2026-12-09
 
 `POST /api/threads/:id/send` commits the displayed user message and the

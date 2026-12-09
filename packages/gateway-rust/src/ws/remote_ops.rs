@@ -1,9 +1,10 @@
 //! Paired-node remote operation relay (`terminal.op-*`, `tool.op-*`, `provider.op-*`)
 //! and owner-scoped streaming/event forwarding (`terminal.output`, `terminal.exit`,
 //! `tool.op-output`, `tool.background-complete`, `provider.event`).
-use super::{DeliveryScope, FilesystemRequestError, PairedNodeSocket, WsHub, envelope};
+use super::{
+    DeliveryScope, FilesystemRequestError, PairedNodeSocket, ProviderDispatchCheck, WsHub, envelope,
+};
 use crate::services::node_permissions::NodeCapability;
-use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;
@@ -53,8 +54,6 @@ impl RemoteOpKind {
         Ok(payload.get("result").cloned().unwrap_or(Value::Null))
     }
 }
-
-type ProviderDispatchCheck = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
 
 pub(super) struct PendingRemoteOp {
     pub(super) socket: PairedNodeSocket,
@@ -581,7 +580,11 @@ impl WsHub {
         );
     }
 
-    pub(super) async fn receive_remote_provider_event(&self, client_id: &str, payload: &Value) {
+    pub(super) async fn receive_remote_provider_event(
+        self: &Arc<Self>,
+        client_id: &str,
+        payload: &Value,
+    ) {
         let Some(session_id) = payload["sessionId"].as_str().filter(|id| !id.is_empty()) else {
             return;
         };
@@ -609,7 +612,7 @@ impl WsHub {
         {
             return;
         }
-        let thread_events = nodes
+        let persisted = nodes
             .persist_remote_provider_events(
                 client_id.to_owned(),
                 credential,
@@ -618,7 +621,7 @@ impl WsHub {
                 event.clone(),
             )
             .await;
-        for (kind, payload) in thread_events {
+        for (kind, payload) in persisted.thread_events {
             self.broadcast_user_event(&identity.user_id, envelope(kind, Some(""), payload));
         }
         if nodes.is_registered_socket(&identity.node_id, client_id) {
@@ -631,6 +634,28 @@ impl WsHub {
                     "event": event,
                 }),
             );
+        }
+        if let Some(check) = persisted.stop_failed_worker {
+            let hub = self.clone();
+            let session_id = session_id.to_owned();
+            // The socket must finish processing this event before it can read the stop response.
+            tokio::spawn(async move {
+                let result = hub
+                    .request_paired_remote_op_with_timeout(
+                        &identity.user_id,
+                        &identity.node_id,
+                        RemoteOpKind::Provider,
+                        NodeCapability::Agent,
+                        &session_id,
+                        json!({"op": "stop-session", "sessionId": session_id}),
+                        crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
+                        Some(check),
+                    )
+                    .await;
+                if result.is_err() {
+                    eprintln!("Could not clean up failed paired provider session");
+                }
+            });
         }
     }
 
