@@ -1214,6 +1214,32 @@ leaves the client idle without sending the transcript to the provider.
 [Rust classifier](../packages/gateway-rust/src/voice/wake_candidate.rs) ·
 [Web client](../apps/web/src/hooks/useWakeWord.ts#L128).
 
+### Messenger notification image access
+
+Commit `0cd3f890` restricts notification image lookup to a known event in
+the authenticated owner's visible, joined room. The composed binary test
+covered a second gateway account and the hide, unhide, leave, and join
+transitions. The binary test and strict all-target Clippy passed in
+`01a25b76-4eef-723c-a9fe-9efe36756211`. Six focused TypeScript notification
+route and service tests passed in `01a25b78-b8c3-7085-8bf0-99cfb573891c`.
+The Rust response still needs bounded JPEG rendering and encrypted image
+handling before the notification-image route can claim full parity.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Test fixtures surfaced by the native source inventory
+
+The inventory drift review found three files whose only TypeScript consumers
+are tests (`01a25b7b-3c8b-721f-9d4d-beb871e24366`). Their disposition applies to
+replacement behavior. The governed inventory still needs to record the rows.
+
+| Reference source | Disposition |
+| --- | --- |
+| `routes/plan-runs-crash.fixture.ts` | The [restart test](../packages/gateway/src/routes/plan-runs-restart.test.ts#L59) launches this helper to seed and interrupt a run. Keep restart recovery in scope and classify the helper as a test fixture. |
+| `surfaces/browser-bench/fixture-site.ts` | The [browser speed integration test](../packages/gateway/src/surfaces/browser-speed.integration.test.ts#L4) starts this local test site. Classify it as a benchmark fixture. |
+| `surfaces/browser-bench/flow.ts` | The [browser speed integration test](../packages/gateway/src/surfaces/browser-speed.integration.test.ts#L5) imports the driver and timing utilities. Classify them as benchmark infrastructure. |
+
 ### Client routes without a matching TypeScript registration
 
 The four client-only rows in the mounted API inventory have composed Rust test
