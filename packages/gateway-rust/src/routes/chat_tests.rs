@@ -382,7 +382,6 @@ async fn web_chat_payload_and_legacy_aliases_preserve_content() {
 async fn web_options_are_explicitly_rejected_before_preparation() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     for (option, value) in [
-        ("personaAgentId", json!("agent")),
         ("attachments", json!([])),
         ("_queuedDrain", json!(true)),
         ("_queuedMessageId", json!("queue")),
@@ -1159,9 +1158,9 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
     fixture.finish().await;
 }
 #[tokio::test]
-async fn drain_preserves_plain_entries_when_the_session_inherits_team_work() {
+async fn drain_preserves_entries_when_the_session_has_unavailable_team_work() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
-    let queue = vec![json!({"id":"q-team","content":"review"})];
+    let queue = vec![json!({"id":"q-team","content":"review","personaAgentId":null})];
     let stored = queue.clone();
     fixture.auth.with_database(move |db| {
         let metadata = json!({"teamWork": {
@@ -1173,6 +1172,7 @@ async fn drain_preserves_plain_entries_when_the_session_inherits_team_work() {
         )?;
         Ok(chat_queue::store(db, "session", &stored, &[])?)
     }).await.unwrap();
+    assert!(!fixture.routes.head_startable("owner", "session").await);
     fixture.routes.drain_queued("owner", "session").await;
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
     let stored = fixture

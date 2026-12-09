@@ -432,13 +432,57 @@ async fn inherited_persona_cannot_start_a_plain_chat_or_save_its_runtime_mode() 
     )
     .await;
     assert_eq!((status, body), (404, json!({"error":"SESSION_NOT_FOUND"})));
-    let (status, body) = call(&client, &base, Some(&owner), "POST", "/api/chat", send).await;
+    let check = |selection: Option<Value>| {
+        let mut payload = send.clone();
+        if let Some(selection) = selection {
+            payload["personaAgentId"] = selection;
+        }
+        call(&client, &base, Some(&owner), "POST", "/api/chat", payload)
+    };
+    let unsupported = json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"personaAgentId"});
+    assert_eq!(check(None).await, (400, unsupported.clone()));
+    assert_eq!(check(Some(json!(" reviewer "))).await, (400, unsupported));
+    let (status, body) = check(Some(json!("missing"))).await;
+    assert_eq!((status, body["error"].as_str()), (404, Some("NOT_FOUND")));
+    let (status, body) = check(Some(json!(" "))).await;
     assert_eq!(
-        (status, body),
-        (
-            400,
-            json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"personaAgentId"})
-        )
+        (status, body["error"].as_str()),
+        (400, Some("VALIDATION_ERROR"))
+    );
+
+    db.execute(
+        "UPDATE persona_agents SET data = json_set(data, '$.paused', json('true')) WHERE id='reviewer'",
+        [],
+    ).unwrap();
+    let (status, body) = check(None).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (409, Some("AGENT_PAUSED"))
+    );
+
+    let (status, _) = call(
+        &client,
+        &base,
+        Some(&owner),
+        "POST",
+        "/api/agent-control/halt",
+        json!({"reason":"test halt"}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, body) = check(Some(json!("reviewer"))).await;
+    assert_eq!(status, 409);
+    assert_eq!(body["code"], "agent_halted");
+    assert_eq!(body["action"], "agent-chat");
+
+    db.execute(
+        "UPDATE sessions SET metadata=?1 WHERE id=?2",
+        rusqlite::params![json!({"teamWork":{"roomId":"room","agentId":"reviewer","deliveryId":"delivery","messageId":"message"}}).to_string(), session],
+    ).unwrap();
+    let (status, body) = check(Some(Value::Null)).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (409, Some("PERSONA_CONFLICT"))
     );
     let mode: String = db.query_row(
         "SELECT value FROM session_state WHERE session_id=?1 AND key='chat.providerRuntimeMode'",

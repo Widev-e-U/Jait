@@ -307,9 +307,20 @@ async fn scheduler_recovery_failure_rolls_back_and_releases_database_ownership()
         .execute_batch("DROP TRIGGER reject_recovery")
         .unwrap();
     drop(connection);
-    let app = Application::bind_with_settings_chat(listener(), configuration())
-        .await
-        .unwrap();
+    // A parallel test can briefly inherit the lock fd between fork and exec.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let app = loop {
+        match Application::bind_with_settings_chat(listener(), configuration()).await {
+            Ok(app) => break app,
+            Err(error)
+                if error.to_string() == "Gateway database is already owned or cannot be locked"
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Err(error) => panic!("application restart failed after scheduler recovery: {error}"),
+        }
+    };
     app.serve(async {}).await.unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

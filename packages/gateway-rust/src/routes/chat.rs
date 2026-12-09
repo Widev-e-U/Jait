@@ -18,6 +18,7 @@ use crate::{
         http_auth::AuthUser,
     },
     services::{
+        agent_control::{AgentControlService, agent_halted_body},
         json_state::SessionStateService,
         projects::local_execution_allowed,
         sessions::{SessionFilter, SessionRecord, SessionService},
@@ -680,6 +681,8 @@ struct ChatBody {
     #[serde(skip)]
     selection: TurnSelection,
     #[serde(skip)]
+    persona: PersonaSelection,
+    #[serde(skip)]
     explicit_supervised: bool,
     #[serde(skip)]
     display_segments: Option<String>,
@@ -729,7 +732,7 @@ async fn owned_chat_session(
     state: &ChatRoutes,
     owner: &str,
     session: &str,
-    chat_supervised_preference: Option<bool>,
+    chat_options: Option<(bool, PersonaSelection)>,
 ) -> Result<SessionRecord, Box<Response>> {
     let owner = owner.to_owned();
     let session = session.to_owned();
@@ -742,29 +745,30 @@ async fn owned_chat_session(
             let Some(record) = record else {
                 return Ok(None);
             };
-            let requires_persona = chat_supervised_preference.is_some()
-                && session_requires_persona(db, &owner, &session);
-            if chat_supervised_preference == Some(true)
-                && !requires_persona
-                && local_execution_allowed(db, &owner, record.project_id.as_deref())?
-            {
-                SessionStateService::new(db).set(
-                    &session,
-                    &serde_json::Map::from_iter([(
-                        "chat.providerRuntimeMode".to_owned(),
-                        Value::String("supervised".to_owned()),
-                    )]),
-                )?;
+            if let Some((save_supervised, persona)) = chat_options {
+                if let Some((status, body)) =
+                    persona_admission_error(db, &owner, &session, &persona)?
+                {
+                    return Ok(Some(Err((status, body))));
+                }
+                if save_supervised
+                    && local_execution_allowed(db, &owner, record.project_id.as_deref())?
+                {
+                    SessionStateService::new(db).set(
+                        &session,
+                        &serde_json::Map::from_iter([(
+                            "chat.providerRuntimeMode".to_owned(),
+                            Value::String("supervised".to_owned()),
+                        )]),
+                    )?;
+                }
             }
-            Ok(Some((record, requires_persona)))
+            Ok(Some(Ok(record)))
         })
         .await
     {
-        Ok(Some((_, true))) => Err(Box::new(response(
-            400,
-            json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"personaAgentId"}),
-        ))),
-        Ok(Some((session, false))) => Ok(session),
+        Ok(Some(Err((status, body)))) => Err(Box::new(response(status, body))),
+        Ok(Some(Ok(session))) => Ok(session),
         Ok(None) => Err(Box::new(response(
             404,
             json!({"error":"SESSION_NOT_FOUND"}),
@@ -772,12 +776,70 @@ async fn owned_chat_session(
         Err(_) => Err(Box::new(auth::internal_error())),
     }
 }
-// An omitted persona selection inherits the session's configured agent. Until the native
-// turn can apply the profile's prompt, skills and approval policy, it must refuse that send.
-fn session_requires_persona(db: &rusqlite::Connection, owner: &str, session: &str) -> bool {
+#[derive(Clone, Default)]
+enum PersonaSelection {
+    #[default]
+    Inherit,
+    Clear,
+    Named(String),
+}
+
+fn persona_admission_error(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session: &str,
+    selection: &PersonaSelection,
+) -> rusqlite::Result<Option<(u16, Value)>> {
     with_team_chat(db, |team| {
-        team.work_for_session(owner, session, None).is_some()
-            || team.profile_for_session(owner, session).is_some()
+        let work = team.work_for_session(owner, session, None);
+        let bound = team.profile_for_session(owner, session);
+        let profile = match selection {
+            PersonaSelection::Inherit => bound,
+            PersonaSelection::Clear => None,
+            PersonaSelection::Named(id) => {
+                let Some(profile) = team.profile_by_id(owner, id) else {
+                    return Ok(Some((
+                        404,
+                        json!({"error":"NOT_FOUND","details":"Agent profile not found"}),
+                    )));
+                };
+                Some(profile)
+            }
+        };
+        if let Some(profile) = &profile {
+            let control = AgentControlService::new(db, &String::new).get_state(owner)?;
+            if control.halted {
+                return Ok(Some((
+                    409,
+                    json!(agent_halted_body(&control, Some("agent-chat"))),
+                )));
+            }
+            if profile.paused {
+                return Ok(Some((
+                    409,
+                    json!({"error":"AGENT_PAUSED","details":"Agent is paused"}),
+                )));
+            }
+        }
+        if let Some(work) = &work
+            && !matches!(selection, PersonaSelection::Inherit)
+            && profile.as_ref().map(|profile| profile.id.as_str()) != Some(work.agent_id.as_str())
+        {
+            return Ok(Some((
+                409,
+                json!({"error":"PERSONA_CONFLICT","details":"Team work retains its assigned agent"}),
+            )));
+        }
+        // Profile turns need their own prompt, skills and consent policy before they can run.
+        Ok(
+            (profile.is_some() || work.is_some() || matches!(selection, PersonaSelection::Clear))
+                .then(|| {
+                    (
+                        400,
+                        json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"personaAgentId"}),
+                    )
+                }),
+        )
     })
 }
 
@@ -818,10 +880,8 @@ async fn local_turn_session(
 }
 // These fields carry semantics the native turn does not implement yet. Reject their presence,
 // including null or empty values: omission can select a server default while an explicit value can
-// express provider or security intent. Persona, attachment and queue-drain options stay here until
-// the native turn can apply them.
+// express provider or security intent.
 const UNSUPPORTED_CHAT_OPTIONS: &[&str] = &[
-    "personaAgentId",
     "attachments",
     "_queuedDrain",
     "_queuedMessageId",
@@ -853,6 +913,7 @@ fn parse_chat_request(mut value: Value) -> Result<ChatBody, Box<Response>> {
     let choices = chat_selection(&mut value)?;
     let mut body: ChatBody = serde_json::from_value(value).map_err(|_| invalid_chat_request())?;
     body.selection = choices.selection;
+    body.persona = choices.persona;
     body.explicit_supervised = choices.explicit_supervised;
     body.display_segments = choices.display_segments;
     body.queued_message_id = choices.queued_message_id;
@@ -863,6 +924,7 @@ fn parse_chat_request(mut value: Value) -> Result<ChatBody, Box<Response>> {
 #[derive(Default)]
 struct WebChoices {
     selection: TurnSelection,
+    persona: PersonaSelection,
     explicit_supervised: bool,
     display_segments: Option<String>,
     queued_message_id: Option<String>,
@@ -874,7 +936,20 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
     let Some(object) = value.as_object_mut() else {
         return Ok(WebChoices::default());
     };
-    // `null` means the same as an omitted key for every option read here.
+    let persona = match object.remove("personaAgentId") {
+        None => PersonaSelection::Inherit,
+        Some(Value::Null) => PersonaSelection::Clear,
+        Some(Value::String(id)) if !id.trim().is_empty() => {
+            PersonaSelection::Named(id.trim().to_owned())
+        }
+        Some(_) => {
+            return Err(Box::new(response(
+                400,
+                json!({"error":"VALIDATION_ERROR","details":"Invalid personaAgentId"}),
+            )));
+        }
+    };
+    // For the remaining options, `null` means the same as an omitted key.
     let mut take = |key: &str| object.remove(key).filter(|v| !v.is_null());
     match take("mode") {
         None => {}
@@ -935,6 +1010,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
         return Err(invalid_chat_request());
     }
     Ok(WebChoices {
+        persona,
         selection: TurnSelection {
             provider,
             model,
@@ -1010,8 +1086,13 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
         return response(400, json!({"error":"INVALID_CHAT_REQUEST"}));
     }
     let save_supervised = input.explicit_supervised && input.queued_message_id.is_none();
-    if let Err(error) =
-        owned_chat_session(&state, &user.id, &input.session_id, Some(save_supervised)).await
+    if let Err(error) = owned_chat_session(
+        &state,
+        &user.id,
+        &input.session_id,
+        Some((save_supervised, input.persona.clone())),
+    )
+    .await
     {
         return *error;
     }
@@ -1545,7 +1626,7 @@ impl ChatRoutes {
                 let Some(input) = queued_request(&session_db, &head) else {
                     return Ok(None);
                 };
-                if session_requires_persona(db, &owner_db, &session_db) {
+                if persona_admission_error(db, &owner_db, &session_db, &input.persona)?.is_some() {
                     return Ok(None);
                 }
                 queue.remove(0);
@@ -1597,11 +1678,14 @@ impl ChatRoutes {
                 if queue.len() != stored_len {
                     chat_queue::store(db, &session_db, &queue, &consumed)?;
                 }
-                Ok(queue.first().is_some_and(|head| {
-                    head.get("held") != Some(&Value::Bool(true))
-                        && queued_request(&session_db, head).is_some()
-                        && !session_requires_persona(db, &owner_db, &session_db)
-                }))
+                let Some(input) = queue
+                    .first()
+                    .filter(|head| head.get("held") != Some(&Value::Bool(true)))
+                    .and_then(|head| queued_request(&session_db, head))
+                else {
+                    return Ok(false);
+                };
+                Ok(persona_admission_error(db, &owner_db, &session_db, &input.persona)?.is_none())
             })
             .await
             .unwrap_or(false)
@@ -1674,9 +1758,16 @@ fn queued_request(session: &str, entry: &Value) -> Option<ChatBody> {
     }
     let mut value = json!({"sessionId": session, "content": content});
     for key in QUEUED_OPTIONS {
-        let Some(option) = entry.get(*key).filter(|option| !option.is_null()) else {
+        let Some(option) = entry.get(*key) else {
             continue;
         };
+        if *key == "personaAgentId" {
+            value[*key] = option.clone();
+            continue;
+        }
+        if option.is_null() {
+            continue;
+        }
         // An empty list is the same as no list, and the normal response style is the default.
         let empty = option.as_array().is_some_and(Vec::is_empty);
         if empty || (*key == "responseStyle" && option.as_str() == Some("normal")) {
