@@ -1202,9 +1202,13 @@ async fn a_busy_chat_keeps_same_text_entries_for_other_personas_separate() {
     fixture.finish().await;
 }
 #[tokio::test]
-async fn drain_preserves_entries_when_the_session_has_unavailable_team_work() {
+async fn direct_and_drained_turns_preserve_entries_for_unavailable_team_work() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     let queue = vec![json!({"id":"q-team","content":"review","personaAgentId":null})];
+    let input = queued_request("session", &queue[0]).unwrap();
+    let Ok(lease) = fixture.routes.try_admit("owner", "session", false) else {
+        panic!("expected idle chat to admit a turn");
+    };
     let stored = queue.clone();
     fixture.auth.with_database(move |db| {
         let metadata = json!({"teamWork": {
@@ -1216,6 +1220,18 @@ async fn drain_preserves_entries_when_the_session_has_unavailable_team_work() {
         )?;
         Ok(chat_queue::store(db, "session", &stored, &[])?)
     }).await.unwrap();
+    let response = start_turn(
+        &fixture.routes,
+        AuthUser {
+            id: "owner".into(),
+            username: "owner".into(),
+        },
+        input,
+        lease,
+        Admission::Direct,
+    )
+    .await;
+    assert_eq!(response.status(), 409);
     assert!(!fixture.routes.head_startable("owner", "session").await);
     fixture.routes.drain_queued("owner", "session").await;
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);

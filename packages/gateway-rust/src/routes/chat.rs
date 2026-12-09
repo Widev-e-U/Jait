@@ -840,12 +840,13 @@ fn persona_admission_error(
     })
 }
 
-// Check session ownership and project authority together on the database worker.
+// Recheck session ownership, project authority and chat persona before preparing a turn.
 // A later project change is not synchronized with an already running turn.
 async fn local_turn_session(
     state: &ChatRoutes,
     owner: &str,
     session: &str,
+    persona: Option<PersonaSelection>,
 ) -> Result<SessionRecord, Box<Response>> {
     let owner = owner.to_owned();
     let session = session.to_owned();
@@ -859,15 +860,20 @@ async fn local_turn_session(
                 return Ok(None);
             };
             let local = local_execution_allowed(db, &owner, session.project_id.as_deref())?;
-            Ok(Some((session, local)))
+            if !local {
+                return Ok(Some(Err((503, json!({"error":"REMOTE_NODE_UNAVAILABLE"})))));
+            }
+            if let Some(persona) = persona
+                && let Some(error) = persona_admission_error(db, &owner, &session.id, &persona)?
+            {
+                return Ok(Some(Err(error)));
+            }
+            Ok(Some(Ok(session)))
         })
         .await
     {
-        Ok(Some((session, true))) => Ok(session),
-        Ok(Some((_, false))) => Err(Box::new(response(
-            503,
-            json!({"error":"REMOTE_NODE_UNAVAILABLE"}),
-        ))),
+        Ok(Some(Ok(session))) => Ok(session),
+        Ok(Some(Err((status, body)))) => Err(Box::new(response(status, body))),
         Ok(None) => Err(Box::new(response(
             404,
             json!({"error":"SESSION_NOT_FOUND"}),
@@ -1174,7 +1180,14 @@ async fn start_turn(
 ) -> Response {
     let client_id = client_message_id(&input);
     let owner = user.id.clone();
-    let session = match local_turn_session(state, &user.id, &input.session_id).await {
+    let session = match local_turn_session(
+        state,
+        &user.id,
+        &input.session_id,
+        Some(input.persona.clone()),
+    )
+    .await
+    {
         Ok(session) => session,
         Err(error) => return *error,
     };
@@ -2418,7 +2431,7 @@ async fn admit_thread_turn(
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
     }
-    let session = match local_turn_session(&state, &user.id, &session_id).await {
+    let session = match local_turn_session(&state, &user.id, &session_id, None).await {
         Ok(session) => session,
         Err(error) => return *error,
     };
