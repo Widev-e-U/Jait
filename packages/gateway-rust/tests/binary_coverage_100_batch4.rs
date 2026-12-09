@@ -533,19 +533,46 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(missing.status(), 404);
     assert_eq!(missing.headers()["cache-control"], "no-store");
 
-    let img = client
-        .post(format!("{}/api/messenger/notification-image", gateway.base))
-        .bearer_auth(&owner)
-        .json(&json!({ "roomId": "!room1:local", "eventId": "$ev1" }))
-        .send()
-        .await
-        .unwrap();
+    let notification_image_url = format!("{}/api/messenger/notification-image", gateway.base);
+    let notification_image = |token: &str| {
+        client
+            .post(&notification_image_url)
+            .bearer_auth(token)
+            .json(&json!({ "roomId": "!room1:local", "eventId": "$ev1" }))
+            .send()
+    };
+    let img = notification_image(&owner).await.unwrap();
     assert_eq!(img.status(), 200);
     assert_eq!(img.headers()["content-type"], "image/jpeg");
     assert_eq!(
         img.bytes().await.unwrap().as_ref(),
         b"\xff\xd8\xff\xe0IMAGE-BYTES"
     );
+
+    let inaccessible = notification_image(&other).await.unwrap();
+    assert_eq!(inaccessible.status(), 404);
+    assert_eq!(inaccessible.headers()["cache-control"], "no-store");
+
+    for (action, expected) in [
+        ("hide", 404),
+        ("unhide", 200),
+        ("leave", 404),
+        ("join", 200),
+    ] {
+        client
+            .post(format!("{}/api/messenger/command", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({ "action": action, "roomId": "!room1:local" }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert_messenger_event(&mut owner_socket, event).await;
+        let preview = notification_image(&owner).await.unwrap();
+        assert_eq!(preview.status(), expected, "after {action}");
+        assert_eq!(preview.headers()["cache-control"], "no-store");
+    }
 
     // POST /api/messenger/command (assistantAccess + send + edit + react + read + open)
     let access_cmd: Value = client

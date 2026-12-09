@@ -1755,7 +1755,7 @@ async fn notification_image(
         guard.get(&user.id).and_then(|s| {
             s.rooms
                 .iter()
-                .find(|r| r.id == room_id)?
+                .find(|r| r.id == room_id && r.joined && !r.hidden)?
                 .events
                 .iter()
                 .find(|e| e.id == event_id)
