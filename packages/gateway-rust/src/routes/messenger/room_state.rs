@@ -103,6 +103,14 @@ impl RoomArtworkState {
         changed
     }
 
+    pub(super) fn is_joined_pair_with(&self, user: &str) -> bool {
+        let mut joined = self.members.iter().filter(|member| member.joined);
+        let (Some(first), Some(second)) = (joined.next(), joined.next()) else {
+            return false;
+        };
+        joined.next().is_none() && (first.id == user || second.id == user)
+    }
+
     pub(super) fn room_avatar<'a>(
         &'a self,
         legacy: Option<&'a str>,

@@ -1416,6 +1416,28 @@ hashed Rust inputs (`01a25c4e-58fa-7e61-af81-22286909805b`).
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger attachment sending in plaintext rooms
+
+The standalone Matrix route uploads the attachment using the connected owner's
+session and sends the matching `m.image` or `m.file` event in rooms confirmed
+as unencrypted. Snapshots and authenticated search return the attachment
+metadata used by the web client. The composed regression checks filename
+encoding, upload order and failure, owner isolation, rejection before uploading
+to an encrypted room, and subsequent media retrieval.
+
+TypeScript encrypts the media and room event for encrypted rooms. The Rust
+route rejects that send until the active transport can encrypt both, so a
+client cannot retry an encrypted-room attachment by sending its bytes in
+plaintext through this command. Encrypted attachment sending remains open.
+
+The composed regression, formatting, strict all-target Clippy and Rust input
+hash check passed in `01a25c69-f82a-7c32-bc85-f4f3b953b735`. The focused
+TypeScript Messenger and WebSocket suites passed all 98 tests under Vitest
+in `01a25c64-3aa8-7a6c-f181f49c55e8`.
+[TypeScript attachment command](../packages/gateway/src/services/messenger-service.ts#L1498) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

@@ -8,8 +8,11 @@ use room_state::RoomArtworkState;
 
 use super::auth::{self, AuthState};
 use crate::{
+    contracts::lenient_base64::decode_lenient_base64,
     execution::process_runner::ProcessCancellation,
-    services::messenger_service::{encode_uri_component, messenger_homeserver},
+    services::messenger_service::{
+        MessageAttachment, encode_uri_component, messenger_homeserver, route_validation,
+    },
     text::js_trim,
     ws::WsHub,
 };
@@ -71,6 +74,8 @@ struct LoadedEvent {
     avatar_mxc: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notification_image: Option<NotificationImage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attachment: Option<Value>,
 }
 
 impl LoadedEvent {
@@ -106,6 +111,9 @@ impl LoadedEvent {
         });
         if !self.sender.is_empty() {
             message["senderId"] = json!(self.sender);
+        }
+        if let Some(attachment) = &self.attachment {
+            message["attachment"] = attachment.clone();
         }
         message
     }
@@ -962,6 +970,108 @@ impl NativeMessengerService {
         response.status().is_success().then_some(()).ok_or(())
     }
 
+    async fn send_attachment(
+        &self,
+        owner: &str,
+        input: &Value,
+        bytes: Vec<u8>,
+    ) -> Result<String, ()> {
+        let room_id = input["roomId"].as_str().ok_or(())?;
+        let filename = input["name"].as_str().ok_or(())?;
+        let mime = input["mime"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .unwrap_or("application/octet-stream");
+        let caption = input["caption"]
+            .as_str()
+            .map(js_trim)
+            .filter(|caption| !caption.is_empty())
+            .unwrap_or(filename);
+        let size = bytes.len();
+        let (generation, _command) = self.lock_command(owner).await?;
+        let (homeserver, token) = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions.get(owner).ok_or(())?;
+            plaintext_room(session, generation, room_id).ok_or(())?;
+            (session.homeserver.clone(), session.access_token.clone())
+        };
+        let mut upload_url =
+            url::Url::parse(&format!("{homeserver}/_matrix/media/v3/upload")).map_err(|_| ())?;
+        upload_url
+            .query_pairs_mut()
+            .append_pair("filename", filename);
+        let response = self
+            .http
+            .post(upload_url)
+            .header(header::CONTENT_TYPE, mime)
+            .bearer_auth(&token)
+            .timeout(Duration::from_secs(60))
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let upload: Value = response.json().await.map_err(|_| ())?;
+        let media = upload["content_uri"]
+            .as_str()
+            .filter(|uri| uri.len() <= 2048 && mxc_location(uri).is_some())
+            .ok_or(())?;
+        {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            plaintext_room(sessions.get(owner).ok_or(())?, generation, room_id).ok_or(())?;
+        }
+        let msgtype = if matrix_image_mime(mime) {
+            "m.image"
+        } else {
+            "m.file"
+        };
+        let mut content = json!({
+            "msgtype": msgtype, "body": caption, "filename": filename, "url": media,
+            "info": {"mimetype": mime, "size": size},
+        });
+        if input["viewOnce"] == true {
+            content["com.beeper.view_once"] = json!(true);
+        }
+        let response = self
+            .http
+            .put(format!(
+                "{homeserver}/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
+                encode_uri_component(room_id),
+                uuid::Uuid::new_v4()
+            ))
+            .bearer_auth(&token)
+            .json(&content)
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let sent: Value = response.json().await.map_err(|_| ())?;
+        let event_id = sent["event_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or(())?;
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let session = sessions.get_mut(owner).ok_or(())?;
+        let index = plaintext_room(session, generation, room_id).ok_or(())?;
+        let room = &mut session.rooms[index];
+        if !room.redacted_event_ids.contains(event_id)
+            && !room.events.iter().any(|event| event.id == event_id)
+        {
+            let event = json!({
+                "type": "m.room.message", "event_id": event_id, "sender": session.user_id,
+                "origin_server_ts": chrono::Utc::now().timestamp_millis(), "content": content,
+            });
+            room.events
+                .extend(parse_timeline_events([&event], room.avatar_mxc.as_deref()).0);
+            self.session_updated(session);
+        }
+        Ok(event_id.to_owned())
+    }
+
     async fn set_room_hidden(&self, owner: &str, room_id: &str, hidden: bool) -> Result<(), ()> {
         let (generation, _command) = self.lock_command(owner).await?;
         let (url, token) = {
@@ -1268,20 +1378,8 @@ impl NativeMessengerService {
         mxc_url: &str,
         timeout: Duration,
     ) -> Result<Vec<u8>, String> {
-        let rest = mxc_url
-            .strip_prefix("mxc://")
-            .ok_or_else(|| "Invalid mxc URL".to_owned())?;
-        let (server, media_id) = rest
-            .split_once('/')
-            .filter(|(s, m)| {
-                !s.is_empty()
-                    && !m.is_empty()
-                    && !s.contains("..")
-                    && !m.contains("..")
-                    && !m.contains('/')
-                    && !m.contains('\\')
-            })
-            .ok_or_else(|| "Invalid mxc URL".to_owned())?;
+        let (server, media_id) =
+            mxc_location(mxc_url).ok_or_else(|| "Invalid mxc URL".to_owned())?;
         let url = format!(
             "{homeserver}/_matrix/media/v3/download/{}/{}",
             encode_uri_component(server),
@@ -1637,6 +1735,7 @@ fn parse_timeline_events<'a>(
             reactions: Vec::new(),
             avatar_mxc,
             notification_image,
+            attachment: message_attachment(ev),
         });
     }
     (events, redacted_event_ids)
@@ -1731,6 +1830,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
                 if let Some(current) = cur.events.iter_mut().find(|e| e.id == ev.id) {
                     if current.notification_image != ev.notification_image {
                         current.notification_image = ev.notification_image;
+                        changed = true;
+                    }
+                    if current.attachment != ev.attachment {
+                        current.attachment = ev.attachment;
                         changed = true;
                     }
                     if current.event_type != ev.event_type {
@@ -2634,6 +2737,76 @@ fn redaction_target(event: &Value) -> Option<&str> {
     event.get("event_id")?.as_str()
 }
 
+fn plaintext_room(
+    session: &PersistedSession,
+    generation: uuid::Uuid,
+    room_id: &str,
+) -> Option<usize> {
+    if session.generation != generation {
+        return None;
+    }
+    session
+        .rooms
+        .iter()
+        .position(|room| room.id == room_id && room.joined && room.encrypted == Some(false))
+}
+
+fn mxc_location(url: &str) -> Option<(&str, &str)> {
+    url.strip_prefix("mxc://")?
+        .split_once('/')
+        .filter(|(server, media)| {
+            !server.is_empty()
+                && !media.is_empty()
+                && !server.contains("..")
+                && !media.contains("..")
+                && !media.contains('/')
+                && !media.contains('\\')
+        })
+}
+
+fn matrix_image_mime(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    )
+}
+
+fn message_attachment(event: &Value) -> Option<Value> {
+    let content = event.get("content")?;
+    if event["type"] != "m.room.message" {
+        return None;
+    }
+    let file = content.get("file").filter(|value| !value.is_null());
+    let url = file
+        .and_then(|data| data.get("url"))
+        .filter(|value| !value.is_null())
+        .or_else(|| content.get("url"))?
+        .as_str()?;
+    if !url.starts_with("mxc://") {
+        return None;
+    }
+    let mime = content
+        .pointer("/info/mimetype")
+        .and_then(Value::as_str)
+        .unwrap_or("application/octet-stream");
+    serde_json::to_value(MessageAttachment {
+        url: url.to_owned(),
+        name: content["filename"]
+            .as_str()
+            .or_else(|| content["body"].as_str())
+            .unwrap_or("Attachment")
+            .to_owned(),
+        mime: mime.to_owned(),
+        image: content["msgtype"] == "m.image" && matrix_image_mime(mime),
+        size: content
+            .pointer("/info/size")
+            .and_then(Value::as_f64)
+            .filter(|size| *size >= 0.0),
+        file: file.cloned(),
+    })
+    .ok()
+}
+
 fn notification_image_reference(event: &Value) -> Option<NotificationImage> {
     if event.get("type")?.as_str()? != "m.room.message" {
         return None;
@@ -3040,10 +3213,13 @@ async fn run_command(
         Ok(u) => u,
         Err(e) => return *e,
     };
-    let body = match auth::parse_body(body, &headers).await {
-        Ok(b) => b,
-        Err(e) => return *e,
-    };
+    let body =
+        match auth::parse_body_with_limit(body, &headers, route_validation::COMMAND_BODY_LIMIT)
+            .await
+        {
+            Ok(b) => b,
+            Err(e) => return *e,
+        };
     let Some(obj) = body.as_object() else {
         return no_store_json(400, json!({"error": "Invalid Messenger action."}));
     };
@@ -3208,6 +3384,7 @@ async fn run_command(
                             reactions: Vec::new(),
                             avatar_mxc: room.avatar_mxc.clone(),
                             notification_image: None,
+                            attachment: None,
                         });
                     }
                     state.service.session_updated(session);
@@ -3378,32 +3555,21 @@ async fn run_command(
             }
         }
         "attachment" => {
-            let Some(room_id) = obj
-                .get("roomId")
-                .and_then(Value::as_str)
-                .filter(|s| is_valid_room_id(s))
-            else {
-                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            let Ok(command) = route_validation::validate_command(&body) else {
+                return no_store_json(400, json!({"error": route_validation::INVALID_ACTION}));
             };
-            let mut guard = state
-                .service
-                .sessions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let Some(session) = guard.get_mut(&user.id) else {
-                return no_store_json(
-                    400,
-                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
-                );
-            };
-            if session.rooms.iter().any(|room| room.id == room_id) {
-                state.service.session_updated(session);
-                return no_store_json(200, json!({ "ok": true }));
+            let data = decode_lenient_base64(command["data"].as_str().unwrap_or_default());
+            if data.len() > MAX_MEDIA_BYTES {
+                return no_store_json(400, json!({"error": route_validation::COMMAND_FAILED}));
             }
-            no_store_json(
-                400,
-                json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
-            )
+            match state
+                .service
+                .send_attachment(&user.id, &command, data)
+                .await
+            {
+                Ok(event_id) => no_store_json(200, json!({"ok": true, "eventId": event_id})),
+                Err(()) => no_store_json(400, json!({"error": route_validation::COMMAND_FAILED})),
+            }
         }
         _ => no_store_json(400, json!({"error": "Invalid Messenger action."})),
     }

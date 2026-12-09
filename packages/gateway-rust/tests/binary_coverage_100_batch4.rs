@@ -221,6 +221,9 @@ async fn assert_notification_jpeg(
 
 #[tokio::test]
 async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
+    let attachment_uploads = Arc::new(AtomicUsize::new(0));
+    let upload_fixture = attachment_uploads.clone();
+    let upload_before_send = attachment_uploads.clone();
     let sync_calls = Arc::new(AtomicUsize::new(0));
     let create_room_calls = Arc::new(AtomicUsize::new(0));
     let create_room_fixture = create_room_calls.clone();
@@ -722,6 +725,30 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             get(|| async { axum::Json(json!({ "version": "1", "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2" })) }),
         )
         .route(
+            "/_matrix/media/v3/upload",
+            post(move |uri: axum::http::Uri, headers: axum::http::HeaderMap, bytes: axum::body::Bytes| {
+                let upload = upload_fixture.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    assert_eq!(bytes.as_ref(), b"Jait attachment");
+                    match upload {
+                        0 => {
+                            assert_eq!(uri.query(), Some("filename=review+%26+image.png"));
+                            assert_eq!(headers["content-type"], "image/png");
+                            axum::Json(json!({"content_uri":"mxc://local/uploaded-image"})).into_response()
+                        }
+                        1 => {
+                            assert_eq!(uri.query(), Some("filename=document.txt"));
+                            assert_eq!(headers["content-type"], "application/octet-stream");
+                            axum::Json(json!({"content_uri":"mxc://local/uploaded-file"})).into_response()
+                        }
+                        2 => axum::http::StatusCode::FORBIDDEN.into_response(),
+                        _ => panic!("unexpected attachment upload"),
+                    }
+                }
+            }),
+        )
+        .route(
             "/_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}",
             put(move |AxumPath((room, txn)): AxumPath<(String, String)>, axum::Json(body): axum::Json<Value>| {
                 if room != "!room1:local" {
@@ -729,7 +756,27 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 }
                 let send_started = send_started_fixture.clone();
                 let release_send = release_send_fixture.clone();
+                let uploads = upload_before_send.clone();
                 async move {
+                    if body["msgtype"] == "m.image" {
+                        assert_eq!(uploads.load(Ordering::SeqCst), 1);
+                        assert_eq!(room, "!room1:local");
+                        assert_eq!(body, json!({
+                            "msgtype":"m.image", "body":"Caption", "filename":"review & image.png",
+                            "info":{"mimetype":"image/png", "size":15}, "url":"mxc://local/uploaded-image",
+                            "com.beeper.view_once":true,
+                        }));
+                        return axum::Json(json!({"event_id":"$uploaded-image"}));
+                    }
+                    if body["msgtype"] == "m.file" {
+                        assert_eq!(uploads.load(Ordering::SeqCst), 2);
+                        assert_eq!(room, "!room1:local");
+                        assert_eq!(body, json!({
+                            "msgtype":"m.file", "body":"document.txt", "filename":"document.txt",
+                            "info":{"mimetype":"application/octet-stream", "size":15}, "url":"mxc://local/uploaded-file",
+                        }));
+                        return axum::Json(json!({"event_id":"$uploaded-file"}));
+                    }
                     if body["body"] == "Redacted before acknowledgement" {
                         send_started.notify_one();
                         release_send.notified().await;
@@ -795,6 +842,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let encrypted = encrypted_fixture.clone();
                 async move {
                     let (content_type, payload) = match id.as_str() {
+                        "uploaded-file" => ("application/octet-stream", b"Jait attachment".to_vec()),
                         "avatar1" if !stale => ("image/png", artwork[0].clone()),
                         "fresh-avatar" => ("image/webp", artwork[1].clone()),
                         "blue-avatar" => ("image/png", blue_avatar.as_ref().clone()),
@@ -971,7 +1019,11 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 "id": "$ev1", "sender": "@bob:local", "senderId": "@bob:local",
                 "body": "Hello matrix deploy photo", "timestamp": 1700000001000i64,
                 "own": false, "encrypted": false, "unableToDecrypt": false,
-                "pending": false, "failed": false, "edited": false, "reactions": [], "readBy": []
+                "pending": false, "failed": false, "edited": false, "reactions": [], "readBy": [],
+                "attachment": {
+                    "url": "mxc://local/img1", "name": "Hello matrix deploy photo",
+                    "mime": "image/jpeg", "image": true, "file": encryption_file,
+                },
             }
         })
     );
@@ -1915,6 +1967,76 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         200
     );
     assert_eq!(projection_read_posts.load(Ordering::SeqCst), 1);
+
+    let image = json!({
+        "action":"attachment", "roomId":"!room1:local", "name":"review & image.png",
+        "mime":"image/png", "caption":"  Caption  ", "viewOnce":true, "data":"SmFpdCBhdHRhY2htZW50",
+    });
+    let mut encrypted_room = image.clone();
+    encrypted_room["roomId"] = json!("!encrypted:local");
+    for (token, command) in [(&other, image.clone()), (&owner, encrypted_room)] {
+        assert_eq!(read_command(token, command).await.unwrap().status(), 400);
+    }
+    assert_eq!(attachment_uploads.load(Ordering::SeqCst), 0);
+    let file = json!({
+        "action":"attachment", "roomId":"!room1:local", "name":"document.txt", "mime":"",
+        "data":"SmFpdCBhdHRhY2htZW50",
+    });
+    for (command, event_id) in [(image.clone(), "$uploaded-image"), (file, "$uploaded-file")] {
+        let result: Value = read_command(&owner, command)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result["eventId"], event_id);
+    }
+    assert_eq!(read_command(&owner, image).await.unwrap().status(), 400);
+    assert_eq!(attachment_uploads.load(Ordering::SeqCst), 3);
+    let selected: Value = client
+        .get(&selected_room_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let messages = selected["snapshot"]["messages"].as_array().unwrap();
+    let sent_file = messages
+        .iter()
+        .find(|msg| msg["id"] == "$uploaded-file")
+        .unwrap();
+    assert_eq!(
+        sent_file["attachment"],
+        json!({
+            "url":"mxc://local/uploaded-file", "name":"document.txt", "mime":"application/octet-stream", "image":false, "size":15.0,
+        })
+    );
+    let sent_image = messages
+        .iter()
+        .find(|msg| msg["id"] == "$uploaded-image")
+        .unwrap();
+    assert_eq!(sent_image["body"], "Caption");
+    assert_eq!(sent_image["attachment"]["name"], "review & image.png");
+    assert_eq!(sent_image["attachment"]["image"], true);
+    let media: Value = client
+        .post(format!("{messenger_url}/media"))
+        .bearer_auth(&owner)
+        .json(&json!({"url": "mxc://local/uploaded-file"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(media["data"], "SmFpdCBhdHRhY2htZW50");
 
     assert_eq!(
         membership(&owner, "remove", "!unknown:local")
