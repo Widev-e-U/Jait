@@ -101,10 +101,12 @@ fn prepare(db: &Connection, turn: &CompletedChatTurn) -> rusqlite::Result<Option
             .and_then(|project| project.title),
         None => None,
     };
-    let title = match session.name.as_deref().filter(|name| !name.is_empty()) {
-        Some(name) => format!("Response ready · {name}"),
-        None => "Response ready".to_owned(),
-    };
+    let title = session
+        .name
+        .as_deref()
+        .map(crate::text::js_trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Chat");
     let preview = notification_preview(&turn.content);
     let detail = if preview.is_empty() {
         FALLBACK_BODY.to_owned()

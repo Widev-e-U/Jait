@@ -2672,6 +2672,14 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
     let owner = register(&client, &base).await;
     configure_model(&client, &base, &owner, &model_base).await;
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
+    let (status, renamed) = send_json(
+        client
+            .patch(format!("{base}/api/sessions/{session}"))
+            .bearer_auth(&owner)
+            .json(&json!({"name":"\u{feff} Release review  "})),
+    )
+    .await;
+    assert_eq!(status, 200, "{renamed}");
     let stranger = register_stranger(&client, &base, &owner).await;
     let mut ws = WsClient::connect(&base, &owner).await;
     let mut other = WsClient::connect(&base, &owner).await;
@@ -2705,13 +2713,7 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
     assert_eq!(payload["sessionId"], session);
     assert_eq!(payload["level"], "success");
     assert_eq!(payload["includeToast"], false);
-    assert!(
-        payload["title"]
-            .as_str()
-            .unwrap()
-            .starts_with("Response ready"),
-        "{payload}"
-    );
+    assert_eq!(payload["title"], "Release review");
     assert_eq!(payload["body"], "chat queue · Follow-up answered.");
     assert!(
         payload["link"]

@@ -76,7 +76,7 @@ checks the `secret` session wait and that cancelling the prompt interrupts the c
 A web chat turn that finishes normally now publishes the reference's completion `notification`
 (`runtime/chat_completion.rs`, called from the chat route before the queue drain). The notification has the id
 `chat-complete:<session>:<uuid>`, the replace id `chat-complete:<session>`, a `/chat?sessionId=…&projectId=…` link,
-the title `Response ready · <chat name>`, and a body of `<project> · <preview>`. It goes to the owner's sockets and,
+the trimmed chat name as its title (or `Chat`), and a body of `<project> · <preview>`. It goes to the owner's sockets and,
 when `JAIT_FIREBASE_SERVICE_ACCOUNT_JSON` is set, to the owner's phones. As in the reference, a cancelled or failed
 turn, a running goal-loop chat and a chat with queued messages get none, and only the id and read state are stored
 (`notification.completion` session state).
