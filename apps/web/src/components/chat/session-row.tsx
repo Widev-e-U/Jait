@@ -222,7 +222,7 @@ export function SessionRow({
       </span>
       {!showLeadingStatus && statusIcon}
       <SessionChatIcon metadata={session.metadata ?? null} unread={unread} fallback={fallbackProvider} />
-      <span className="max-w-16 shrink-0 truncate text-right text-2xs tabular-nums text-muted-foreground">
+      <span className="w-16 shrink-0 truncate text-right text-2xs tabular-nums text-muted-foreground">
         {lastActivity && (
           <time id={buttonRow ? `${descriptionId}-time` : undefined} dateTime={lastActivity}>
             {formatAgo(lastActivity)}
