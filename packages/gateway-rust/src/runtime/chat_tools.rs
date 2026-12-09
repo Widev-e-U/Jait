@@ -192,8 +192,16 @@ fn terminal_port(terminals: Option<super::chat_terminal::ChatTerminals>) -> Jait
                     "sudo and background commands are not available in chat".into(),
                 ));
             }
+            let execution = ctx.capabilities.execution();
+            let maximum = if execution.origin
+                == crate::security::consent_executor::ExecutionOrigin::Workflow
+            {
+                crate::tools::terminal_tools::MAX_COMMAND_TIMEOUT_MS as u64
+            } else {
+                120_000
+            };
             let timeout = std::time::Duration::from_millis(
-                spec["timeoutMs"].as_u64().unwrap_or(60_000).min(120_000),
+                spec["timeoutMs"].as_u64().unwrap_or(60_000).min(maximum),
             );
             if let Some(terminals) = terminals {
                 let preferred = spec["terminalId"].as_str().filter(|id| !id.is_empty());

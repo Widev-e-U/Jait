@@ -10,6 +10,13 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::openai_stream::{EventSink, OpenAiHttp},
     routes::providers::redact_text,
+    runtime::chat_tools,
+    security::{
+        consent_executor::{
+            ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext, ToolResult,
+        },
+        consent_manager::ConsentManager,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,16 +43,22 @@ pub(crate) type PlanRunEvents = Arc<dyn Fn(&str, &str, Option<&str>) + Send + Sy
 pub struct PlanWorker {
     database: DatabaseWorker,
     events: PlanRunEvents,
+    consent: ConsentManager,
     ready: Arc<Notify>,
     active: Arc<Mutex<Option<ActiveAttempt>>>,
     stop: ProcessCancellation,
 }
 
 impl PlanWorker {
-    pub(crate) fn new(database: DatabaseWorker, events: PlanRunEvents) -> Self {
+    pub(crate) fn new(
+        database: DatabaseWorker,
+        events: PlanRunEvents,
+        consent: ConsentManager,
+    ) -> Self {
         Self {
             database,
             events,
+            consent,
             ready: Arc::new(Notify::new()),
             active: Arc::new(Mutex::new(None)),
             stop: ProcessCancellation::default(),
@@ -238,8 +251,13 @@ impl PlanWorker {
                 let parsed = report(&attempt, &result.content_text, &model.openai_api_key);
                 match parsed {
                     TextOutcome::Passed { report, .. } => {
-                        run_verification_gates(&attempt, report, cancelled, &model.openai_api_key)
-                            .await
+                        self.run_verification_gates(
+                            attempt,
+                            report,
+                            cancelled,
+                            &model.openai_api_key,
+                        )
+                        .await
                     }
                     other => other,
                 }
@@ -248,83 +266,47 @@ impl PlanWorker {
             Err(_) => TextOutcome::Interrupted(WORKER_TIMED_OUT),
         }
     }
-}
 
-async fn run_verification_gates(
-    attempt: &TextAttempt,
-    report: Value,
-    cancelled: &ProcessCancellation,
-    api_key: &str,
-) -> TextOutcome {
-    if attempt.task.verification.is_empty() {
-        return TextOutcome::Passed {
-            report,
-            verification: Vec::new(),
-        };
-    }
-    let cwd = attempt
-        .repo_path
-        .as_deref()
-        .filter(|p| p.is_dir())
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(|| {
-            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-        });
-    let mut results = Vec::with_capacity(attempt.task.verification.len());
-    for gate in &attempt.task.verification {
-        if cancelled.is_cancelled() {
-            return TextOutcome::Interrupted(WORKER_STOPPED);
-        }
-        let mut cmd = tokio::process::Command::new("sh");
-        cmd.arg("-c")
-            .arg(&gate.command)
-            .current_dir(&cwd)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        let run = tokio::time::timeout(Duration::from_secs(gate.timeout_seconds), cmd.output());
-        let outcome = tokio::select! {
-            _ = cancelled.wait_cancelled() => return TextOutcome::Interrupted(WORKER_STOPPED),
-            res = run => res,
-        };
-        match outcome {
-            Ok(Ok(output)) => {
-                let exit_code = output.status.code().unwrap_or(-1);
-                let passed = output.status.success();
-                let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                if !stderr.is_empty() {
-                    if !combined.is_empty() {
-                        combined.push('\n');
-                    }
-                    combined.push_str(&stderr);
-                }
-                let output_clean = clean(&combined, 16_384, api_key);
-                results.push(json!({
-                    "label": gate.label,
-                    "command": gate.command,
-                    "passed": passed,
-                    "exitCode": exit_code,
-                    "output": output_clean,
-                }));
-                if !passed {
-                    return TextOutcome::Failed {
-                        error: format!("verification gate failed: {}", gate.label),
-                        report: Some(report),
-                        verification: Some(results),
-                        retryable: true,
-                    };
-                }
+    async fn run_verification_gates(
+        &self,
+        attempt: Arc<TextAttempt>,
+        report: Value,
+        cancelled: &ProcessCancellation,
+        api_key: &str,
+    ) -> TextOutcome {
+        let mut results = Vec::with_capacity(attempt.task.verification.len());
+        for gate in &attempt.task.verification {
+            if cancelled.is_cancelled() {
+                return TextOutcome::Interrupted(WORKER_STOPPED);
             }
-            Ok(Err(err)) => {
-                results.push(json!({
-                    "label": gate.label,
-                    "command": gate.command,
-                    "passed": false,
-                    "exitCode": -1,
-                    "output": clean(&err.to_string(), 1000, api_key),
-                }));
+            let result = self
+                .run_verification_command(attempt.clone(), gate, cancelled)
+                .await
+                .unwrap_or_else(|message| ToolResult::message(false, message));
+            if cancelled.is_cancelled() {
+                return TextOutcome::Interrupted(WORKER_STOPPED);
+            }
+            let data = result.data.unwrap_or_default();
+            let unfinished = ["yielded", "isBackground", "timedOut"]
+                .iter()
+                .any(|field| data[*field].as_bool() == Some(true));
+            let passed = result.ok && !unfinished;
+            let output = if unfinished {
+                "command did not finish before its deadline, so the gate cannot pass"
+            } else {
+                data["output"]
+                    .as_str()
+                    .filter(|output| !output.trim().is_empty())
+                    .unwrap_or(&result.message)
+            };
+            results.push(json!({
+                "label": gate.label,
+                "command": gate.command,
+                "passed": passed,
+                "exitCode": data["exitCode"].as_i64().unwrap_or(-1),
+                "output": clean(output, 2_000, api_key),
+            }));
+            if !passed {
                 return TextOutcome::Failed {
                     error: format!("verification gate failed: {}", gate.label),
                     report: Some(report),
@@ -332,26 +314,88 @@ async fn run_verification_gates(
                     retryable: true,
                 };
             }
-            Err(_) => {
-                results.push(json!({
-                    "label": gate.label,
-                    "command": gate.command,
-                    "passed": false,
-                    "exitCode": -1,
-                    "output": "verification gate timed out",
-                }));
-                return TextOutcome::Failed {
-                    error: format!("verification gate timed out: {}", gate.label),
-                    report: Some(report),
-                    verification: Some(results),
-                    retryable: true,
-                };
-            }
+        }
+        TextOutcome::Passed {
+            report,
+            verification: results,
         }
     }
-    TextOutcome::Passed {
-        report,
-        verification: results,
+
+    async fn run_verification_command(
+        &self,
+        attempt: Arc<TextAttempt>,
+        gate: &super::plan_runs::VerificationGate,
+        cancelled: &ProcessCancellation,
+    ) -> Result<ToolResult, String> {
+        let admitted = attempt.clone();
+        let (root, disabled) = self
+            .database
+            .run(move |db| {
+                let root = PlanRunStore(db).text_attempt_verification_root(&admitted)?;
+                let disabled = UserService::new(db)
+                    .get_settings(&admitted.owner)?
+                    .disabled_tools;
+                Ok((root, disabled))
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        let Some(root) = root else {
+            return Err("command gates need an owned gateway-local repository".into());
+        };
+        let project_root = tokio::fs::canonicalize(root)
+            .await
+            .map_err(|_| "command gate repository is unavailable".to_owned())?;
+        let session_id = format!("workflow:{}", attempt.run);
+        let (_, mut executor) = chat_tools::project_tools_with_policy(
+            &attempt.owner,
+            &session_id,
+            self.consent.clone(),
+            None,
+            disabled.into_iter().collect(),
+        )?;
+        let database = self.database.clone();
+        let authority_attempt = attempt.clone();
+        Arc::get_mut(&mut executor)
+            .expect("new workflow tool executor")
+            .set_effect_authority(Arc::new(move |context| {
+                let database = database.clone();
+                let attempt = authority_attempt.clone();
+                Box::pin(async move {
+                    let root = database
+                        .run(move |db| {
+                            Ok(PlanRunStore(db).text_attempt_verification_root(&attempt)?)
+                        })
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    if let Some(root) = root
+                        && tokio::fs::canonicalize(root)
+                            .await
+                            .is_ok_and(|root| root == context.project_root)
+                    {
+                        return Ok(());
+                    }
+                    Err(
+                        "command gate attempt or repository changed while awaiting execution"
+                            .into(),
+                    )
+                })
+            }));
+        let context = ToolExecutionContext {
+            user_id: attempt.owner.clone(),
+            session_id,
+            action_id: attempt.id.clone(),
+            project_root,
+            origin: ExecutionOrigin::Workflow,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: cancelled.clone(),
+            on_output: None,
+        };
+        executor.execute(
+            "terminal.run",
+            &json!({"command": gate.command, "timeoutMs": gate.timeout_seconds.clamp(1, 86_400) * 1000}),
+            &context,
+            ExecuteOptions::default(),
+        ).await
     }
 }
 

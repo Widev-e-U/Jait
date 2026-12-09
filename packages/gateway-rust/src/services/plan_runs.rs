@@ -212,6 +212,7 @@ pub(super) struct TextAttempt {
     pub id: String,
     pub task: TextTask,
     pub number: u32,
+    pub repo_id: Option<String>,
     pub repo_path: Option<std::path::PathBuf>,
 }
 
@@ -971,15 +972,7 @@ impl PlanRunStore<'_> {
         let Some((run, owner, repo_id, previous, task)) = selected else {
             return Ok(None);
         };
-        let repo_path = match repo_id {
-            Some(id) => RepositoryService::new(&tx)
-                .get(&id)?
-                .filter(|repo| {
-                    repo.user_id.as_deref() == Some(owner.as_str()) && repo.device_id.is_none()
-                })
-                .map(|repo| std::path::PathBuf::from(repo.local_path)),
-            None => None,
-        };
+        let repo_path = PlanRunStore(&tx).owned_local_root(&owner, repo_id.as_deref())?;
         let id = crate::db::identifiers::uuidv7().to_string();
         let number = previous + 1;
         let now = now();
@@ -1004,8 +997,43 @@ impl PlanRunStore<'_> {
             id,
             task,
             number,
+            repo_id,
             repo_path,
         }))
+    }
+
+    fn owned_local_root(
+        &self,
+        owner: &str,
+        repo_id: Option<&str>,
+    ) -> rusqlite::Result<Option<std::path::PathBuf>> {
+        let Some(id) = repo_id else {
+            return Ok(None);
+        };
+        Ok(RepositoryService::new(self.0)
+            .get(id)?
+            .filter(|repo| repo.user_id.as_deref() == Some(owner) && repo.device_id.is_none())
+            .map(|repo| std::path::PathBuf::from(repo.local_path))
+            .filter(|root| root.is_absolute()))
+    }
+
+    pub(super) fn text_attempt_verification_root(
+        &self,
+        attempt: &TextAttempt,
+    ) -> rusqlite::Result<Option<std::path::PathBuf>> {
+        if !self.text_attempt_admitted(attempt)? {
+            return Ok(None);
+        }
+        let repo_id: Option<String> = self.0.query_row(
+            "SELECT repo_id FROM orchestration_runs WHERE id = ?1 AND user_id = ?2",
+            params![attempt.run, attempt.owner],
+            |row| row.get(0),
+        )?;
+        if repo_id != attempt.repo_id {
+            return Ok(None);
+        }
+        let root = self.owned_local_root(&attempt.owner, repo_id.as_deref())?;
+        Ok(root.filter(|root| attempt.repo_path.as_ref() == Some(root)))
     }
 
     pub(super) fn text_attempt_admitted(&self, attempt: &TextAttempt) -> rusqlite::Result<bool> {

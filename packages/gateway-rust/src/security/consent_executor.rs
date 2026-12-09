@@ -54,6 +54,7 @@ pub enum ExecutionOrigin {
     Agent,
     User,
     Scheduler,
+    Workflow,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuntimeMode {

@@ -1402,7 +1402,11 @@ impl Application {
             })
         };
         let plan_worker = settings_chat.then(|| {
-            crate::services::plan_worker::PlanWorker::new(auth.worker(), plan_run_events.clone())
+            crate::services::plan_worker::PlanWorker::new(
+                auth.worker(),
+                plan_run_events.clone(),
+                consent.clone(),
+            )
         });
         let git_routes = GitRoutes::new(auth.clone())
             .with_authority(super::git_mount::git_authority(
