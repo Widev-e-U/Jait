@@ -344,13 +344,10 @@ impl VoiceRoutes {
             Err(response) => return *response,
         };
         let deny = || auth::response(200, json!({ "activate": false }));
-        let bytes = match axum::body::to_bytes(body, 4096).await {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                return auth::response(413, json!({ "error": "PAYLOAD_TOO_LARGE" }));
-            }
+        let parsed = match auth::parse_body_with_limit(body, &headers, 4096).await {
+            Ok(value) => value,
+            Err(response) => return *response,
         };
-        let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         let transcript = parsed
             .get("transcript")
             .and_then(Value::as_str)
@@ -1045,6 +1042,36 @@ mod tests {
             serde_json::from_slice(&bytes).unwrap_or(Value::Null)
         };
         (status, value)
+    }
+
+    #[tokio::test]
+    async fn wake_candidate_uses_the_bounded_json_body_contract() {
+        let Fixture { auth, token } = fixture();
+        let routes = VoiceRoutes::new(auth, VoiceRouteConfig::default());
+        let mut headers = authed_headers(&token);
+        let (status, body) = read(
+            routes
+                .post_wake_candidate(headers.clone(), Body::from("{"))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "FST_ERR_CTP_INVALID_JSON_BODY");
+
+        let oversized = json_body(json!({ "transcript": "a".repeat(4096) }));
+        let (status, body) =
+            read(routes.post_wake_candidate(headers.clone(), oversized).await).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body["code"], "FST_ERR_CTP_BODY_TOO_LARGE");
+
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        );
+        let (status, body) =
+            read(routes.post_wake_candidate(headers, Body::from("{}")).await).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(body["code"], "FST_ERR_CTP_INVALID_MEDIA_TYPE");
     }
 
     fn config(whisper: Option<&str>) -> VoiceRouteConfig {

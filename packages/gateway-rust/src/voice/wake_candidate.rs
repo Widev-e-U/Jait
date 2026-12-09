@@ -6,10 +6,10 @@
 //! and then asks System One whether the speaker is addressing the assistant.
 //!
 //! No JavaScript-compatible regex engine is used here, so
-//! [`is_ambiguous_address`] is an exact hand-written matcher for that pattern,
+//! [`is_ambiguous_address`] is a hand-written matcher for that pattern,
 //! reproducing ECMAScript backtracking order (leading `\s*`, ordered greeting
 //! alternation, greedy `[\s,!.:;?]+` that can give characters back, ordered
-//! name alternation, negative lookahead). System One itself is not
+//! name alternation, and a conservative Unicode lookahead). System One itself is not
 //! reimplemented: the already-constructed [`SystemOne`] handle is injected, so
 //! tests never touch the network.
 
@@ -65,15 +65,11 @@ fn is_separator(c: char) -> bool {
 /// `Nl` (already a number, so blocked either way) and the `Other_Alphabetic`
 /// combining marks (e.g. Indic vowel signs).
 ///
-/// The approximation was measured against `/^[\p{L}\p{N}]$/u` for every code
-/// point below `0x110000`: it is a strict superset of the JavaScript class, with
-/// nothing missing and 1510 extra code points (255 ranges, all
-/// `Other_Alphabetic` marks such as `U+0345`). Because the predicate appears
-/// only inside a negative lookahead, the extra code points can only *block* a
-/// match, never create one: the lookahead fails closed instead of open. A
-/// transcript ending in such a mark is therefore reported as a non-candidate
-/// where the reference would report a candidate — see
-/// `lookahead_approximates_unicode_letter_class_fail_closed`.
+/// An exhaustive comparison against `/^[\p{L}\p{N}]$/iu` in Node 22.22.1
+/// found that Rust 1.98.0 rejects 1,509 additional code points, including
+/// `Other_Alphabetic` marks such as `U+093F`. The comparison found no extra
+/// matches. The negative lookahead therefore prevents these additional
+/// transcripts from reaching model review on the tested runtimes.
 fn is_letter_or_number(c: char) -> bool {
     c.is_alphabetic() || c.is_numeric()
 }
@@ -296,13 +292,10 @@ mod tests {
                 "{candidate} must not match"
             );
         }
-        // Documented divergence: `U+0345` is `Other_Alphabetic` in the Rust
-        // `Alphabetic` property but is a combining mark (`Mn`), so it is neither
-        // `\p{L}` nor `\p{N}` in JavaScript. The reference therefore *matches*
-        // `"hey jay" + U+0345`; this implementation rejects it, which is the
-        // fail-closed direction (no spurious wake word either way).
-        assert!(is_letter_or_number('\u{345}'));
-        assert!(!is_ambiguous_address("hey jay\u{345}"));
+        // The reference accepts this vowel sign after the name. Rust treats
+        // it as alphabetic and keeps the transcript out of model review.
+        assert!(is_letter_or_number('\u{93f}'));
+        assert!(!is_ambiguous_address("Hey Jay\u{93f}"));
         // The class never matches separators or punctuation.
         for c in [' ', ',', '.', '?', '-', '_'] {
             assert!(!is_letter_or_number(c), "{c:?} is not a letter or number");
