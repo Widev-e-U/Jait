@@ -3,6 +3,7 @@
 //! provider sessions and streamed turn completion. No network is opened implicitly.
 use super::{codex_event_mapper::map_codex_notification, provider_auth::DEVICE_PROVIDER_AUTH};
 use crate::{
+    execution::process_runner::ProcessCancellation,
     identifiers::uuidv7,
     text::js_trim,
     time::{Clock, default_clock, iso},
@@ -34,8 +35,14 @@ pub trait RemoteProviderTransport: Send + Sync {
         params: Value,
         timeout: Duration,
     ) -> OperationFuture<'a>;
-    /// One listener per adapter, multiplexed with other users of the same peer.
-    fn subscribe(&self, handler: RemoteEventHandler) -> Unsubscribe;
+    /// Register before the start operation can produce events. Cancel the lifetime when
+    /// the authenticated subscription loses access to the peer.
+    fn subscribe(
+        &self,
+        session_id: &str,
+        handler: RemoteEventHandler,
+        lifetime: ProcessCancellation,
+    ) -> Result<Unsubscribe, String>;
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -76,7 +83,12 @@ struct State {
     listeners: BTreeMap<u64, Arc<dyn Fn(Value) + Send + Sync>>,
     completions: HashMap<u64, (String, oneshot::Sender<()>)>,
     next_id: u64,
-    subscription: Option<Unsubscribe>,
+    subscriptions: HashMap<String, Subscription>,
+}
+
+struct Subscription {
+    unsubscribe: Unsubscribe,
+    lifetime: ProcessCancellation,
 }
 impl State {
     fn next_id(&mut self) -> u64 {
@@ -161,7 +173,7 @@ impl RemoteCliProvider {
                 listeners: BTreeMap::new(),
                 completions: HashMap::new(),
                 next_id: 0,
-                subscription: None,
+                subscriptions: HashMap::new(),
             })),
             clock: default_clock(),
         }
@@ -267,36 +279,6 @@ impl RemoteCliProvider {
             }
         })
     }
-    fn ensure_subscription(&self) {
-        {
-            let mut state = self.state.lock().unwrap();
-            if state.subscription.is_some() {
-                return;
-            }
-            // Reserve registration before calling the peer, which may deliver
-            // buffered notifications synchronously. Never call peer code while
-            // holding the session lock.
-            state.subscription = Some(Box::new(|| {}));
-        }
-        let weak = Arc::downgrade(&self.state);
-        let unsubscribe = self.transport.subscribe(Arc::new(move |session, event| {
-            if let Some(state) = weak.upgrade() {
-                handle_remote_event(&state, session, event);
-            }
-        }));
-        let unused = {
-            let mut state = self.state.lock().unwrap();
-            if state.sessions.is_empty() {
-                Some(unsubscribe)
-            } else {
-                state.subscription = Some(unsubscribe);
-                None
-            }
-        };
-        if let Some(unsubscribe) = unused {
-            unsubscribe();
-        }
-    }
     pub async fn start_session(
         &self,
         options: StartSessionOptions,
@@ -322,7 +304,24 @@ impl RemoteCliProvider {
             state: Arc::downgrade(&self.state),
             session: Some(id.clone()),
         };
-        self.ensure_subscription();
+        let weak = Arc::downgrade(&self.state);
+        let lifetime = ProcessCancellation::default();
+        let unsubscribe = self.transport.subscribe(
+            &id,
+            Arc::new(move |session, event| {
+                if let Some(state) = weak.upgrade() {
+                    handle_remote_event(&state, session, event);
+                }
+            }),
+            lifetime.clone(),
+        )?;
+        self.state.lock().unwrap().subscriptions.insert(
+            id.clone(),
+            Subscription {
+                unsubscribe,
+                lifetime,
+            },
+        );
         let mut params = serde_json::to_value(options).map_err(|e| e.to_string())?;
         params.as_object_mut().unwrap().remove("threadId");
         params["sessionId"] = json!(id);
@@ -380,11 +379,18 @@ impl RemoteCliProvider {
             .session(session_id)
             .ok_or_else(|| format!("Session {session_id} not found"))?;
         let (send, receive) = oneshot::channel();
-        let key = {
+        let unavailable = || "Remote provider event subscription closed".to_owned();
+        let (key, lifetime) = {
             let mut state = self.state.lock().unwrap();
+            let lifetime = state
+                .subscriptions
+                .get(session_id)
+                .ok_or_else(unavailable)?
+                .lifetime
+                .clone();
             let key = state.next_id();
             state.completions.insert(key, (session_id.into(), send));
-            key
+            (key, lifetime)
         };
         let _cleanup = CompletionCleanup {
             state: Arc::downgrade(&self.state),
@@ -420,7 +426,7 @@ impl RemoteCliProvider {
                 Duration::from_secs(1830),
             )
             .await?;
-        if result.get("completed").is_some_and(truthy) {
+        if !lifetime.is_cancelled() && result.get("completed").is_some_and(truthy) {
             let pending = self.state.lock().unwrap().completions.remove(&key);
             if pending.is_some() {
                 emit(
@@ -430,8 +436,12 @@ impl RemoteCliProvider {
                 return Ok(());
             }
         }
-        let _ = receive.await;
-        Ok(())
+        // A terminal provider event resolves the turn before tearing down its subscription.
+        tokio::select! {
+            biased;
+            result = receive => result.map_err(|_| unavailable()),
+            _ = lifetime.wait_cancelled() => Err(unavailable()),
+        }
     }
     pub async fn stop_session(&self, id: &str) -> Result<(), String> {
         let result = self
@@ -491,8 +501,8 @@ impl Drop for CompletionCleanup {
 }
 impl Drop for State {
     fn drop(&mut self) {
-        if let Some(unsubscribe) = self.subscription.take() {
-            unsubscribe();
+        for (_, subscription) in self.subscriptions.drain() {
+            (subscription.unsubscribe)();
         }
     }
 }
@@ -530,17 +540,14 @@ fn emit(state: &Arc<Mutex<State>>, event: Value) {
     }
 }
 fn remove_session(state: &Arc<Mutex<State>>, id: &str) {
-    let unsubscribe = {
+    let subscription = {
         let mut state = state.lock().unwrap();
         state.sessions.remove(id);
-        if state.sessions.is_empty() {
-            state.subscription.take()
-        } else {
-            None
-        }
+        state.subscriptions.remove(id)
     };
-    if let Some(unsubscribe) = unsubscribe {
-        unsubscribe();
+    if let Some(subscription) = subscription {
+        (subscription.unsubscribe)();
+        subscription.lifetime.cancel();
     }
 }
 fn nonempty(value: Option<&Value>) -> Option<&str> {
@@ -702,8 +709,13 @@ mod registry_preflight_tests {
                 Err("remote model discovery failed".into())
             })
         }
-        fn subscribe(&self, _: RemoteEventHandler) -> Unsubscribe {
-            Box::new(|| {})
+        fn subscribe(
+            &self,
+            _: &str,
+            _: RemoteEventHandler,
+            _: ProcessCancellation,
+        ) -> Result<Unsubscribe, String> {
+            Ok(Box::new(|| {}))
         }
     }
     #[tokio::test]

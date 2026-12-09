@@ -38,6 +38,19 @@ impl Peer {
             pending_operations: 0,
         })))
     }
+    fn observe(&self, handler: RemoteEventHandler) -> Unsubscribe {
+        let mut state = self.0.lock().unwrap();
+        state.next += 1;
+        let key = state.next;
+        state.listeners.insert(key, handler);
+        let weak = Arc::downgrade(&self.0);
+        Box::new(move || {
+            if let Some(state) = weak.upgrade() {
+                state.lock().unwrap().listeners.remove(&key);
+            }
+        })
+    }
+
     fn event(&self, id: &str, event: Value) {
         let listeners = self
             .0
@@ -93,17 +106,18 @@ impl RemoteProviderTransport for Peer {
             Ok(active.get("reply").cloned().unwrap_or_else(|| json!({})))
         })
     }
-    fn subscribe(&self, handler: RemoteEventHandler) -> Unsubscribe {
-        let mut state = self.0.lock().unwrap();
-        state.next += 1;
-        let key = state.next;
-        state.listeners.insert(key, handler);
-        let weak = Arc::downgrade(&self.0);
-        Box::new(move || {
-            if let Some(state) = weak.upgrade() {
-                state.lock().unwrap().listeners.remove(&key);
+    fn subscribe(
+        &self,
+        session: &str,
+        handler: RemoteEventHandler,
+        _: jait_gateway::execution::process_runner::ProcessCancellation,
+    ) -> Result<Unsubscribe, String> {
+        let session = session.to_owned();
+        Ok(self.observe(Arc::new(move |id, event| {
+            if id == session {
+                handler(id, event);
             }
-        })
+        })))
     }
 }
 struct PendingOperation(Peer);
@@ -537,7 +551,7 @@ async fn adapter_cleanup_preserves_preexisting_transport_listener() {
     let peer = Peer::new(&json!({}));
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
     let output = seen.clone();
-    let previous = peer.subscribe(Arc::new(move |id, _| {
+    let previous = peer.observe(Arc::new(move |id, _| {
         output.lock().unwrap().push(id.into())
     }));
     let (provider, events, unsubscribe) = setup(&peer);
