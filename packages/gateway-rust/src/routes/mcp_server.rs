@@ -198,6 +198,7 @@ pub struct McpToolContext {
     /// server-side by the authenticator and never exposed to the model.
     pub api_keys: Option<HashMap<String, String>>,
     pub action_id: String,
+    pub cancellation: crate::execution::process_runner::ProcessCancellation,
     pub progress: Option<ProgressSink>,
 }
 
@@ -214,6 +215,7 @@ impl Default for McpToolContext {
             runtime_mode: None,
             api_keys: None,
             action_id: uuid::Uuid::new_v4().to_string(),
+            cancellation: Default::default(),
             progress: None,
         }
     }

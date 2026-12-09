@@ -50,6 +50,7 @@ pub struct SettingsChatFactory {
     consent: ConsentManager,
     project_root: std::path::PathBuf,
     acp: Option<AcpProviderConfig>,
+    mcp_access: Option<Arc<super::chat_acp::AcpMcpAccess>>,
     questions: Option<crate::services::input_requests::UserQuestionService>,
     providers: Option<ProviderRegistry>,
     acp_definitions: Vec<AcpDefinition>,
@@ -83,12 +84,18 @@ impl SettingsChatFactory {
             consent,
             project_root,
             acp: None,
+            mcp_access: None,
             questions: None,
             providers: None,
             acp_definitions: Vec::new(),
             terminals: None,
             calendar: None,
         }
+    }
+
+    pub(super) fn with_acp_mcp(mut self, access: Arc<super::chat_acp::AcpMcpAccess>) -> Self {
+        self.mcp_access = Some(access);
+        self
     }
 
     pub fn with_questions(
@@ -180,6 +187,8 @@ impl SettingsChatFactory {
                 cwd,
                 consent: self.consent.clone(),
                 session_id: session.id.clone(),
+                owner_authority: Some((self.auth.clone(), user.id.clone())),
+                mcp_access: self.mcp_access.clone(),
                 model: selection.model.clone(),
                 reasoning_effort: selection.reasoning_effort.clone(),
                 response_style: selection.response_style.clone(),

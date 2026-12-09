@@ -1358,6 +1358,7 @@ pub async fn security_workbench_routes(
 struct McpBearerAuth {
     auth: crate::routes::auth::AuthState,
     project_root: std::path::PathBuf,
+    acp_mcp_access: std::sync::Arc<super::chat_acp::AcpMcpAccess>,
 }
 
 impl crate::routes::mcp_server::McpAuthenticator for McpBearerAuth {
@@ -1368,13 +1369,6 @@ impl crate::routes::mcp_server::McpAuthenticator for McpBearerAuth {
     ) -> BoxFuture<'a, Result<crate::routes::mcp_server::McpToolContext, axum::response::Response>>
     {
         Box::pin(async move {
-            let user = crate::routes::auth::require_user(&self.auth, headers)
-                .await
-                .map_err(|response| *response)?;
-            let mut context = crate::routes::mcp_server::McpToolContext {
-                user_id: Some(user.id.clone()),
-                ..Default::default()
-            };
             let requested = headers
                 .get("x-jait-session-id")
                 .and_then(|v| v.to_str().ok())
@@ -1382,8 +1376,44 @@ impl crate::routes::mcp_server::McpAuthenticator for McpBearerAuth {
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
                 .map(str::to_owned);
-            if let Some(session_id) = requested {
-                let (owner, lookup) = (user.id, session_id.clone());
+            let credential = crate::security::http_auth::extract_bearer_token(
+                headers
+                    .get(axum::http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok()),
+            );
+            let mut context = crate::routes::mcp_server::McpToolContext::default();
+            let (owner, session) = if let Some(token) =
+                credential.filter(|token| token.starts_with(super::chat_acp::ACP_MCP_TOKEN_PREFIX))
+            {
+                if !self.auth.origin_allowed(headers) {
+                    return Err(crate::routes::auth::response(
+                        403,
+                        serde_json::json!({"error":"ORIGIN_FORBIDDEN"}),
+                    ));
+                }
+                let scope = self
+                    .acp_mcp_access
+                    .resolve(token)
+                    .filter(|scope| !scope.cancellation.is_cancelled())
+                    .ok_or_else(crate::routes::auth::denied)?;
+                if requested.is_some_and(|session| session != scope.session)
+                    || query
+                        .get("sessionId")
+                        .is_some_and(|session| session != &scope.session)
+                {
+                    return Err(crate::routes::auth::denied());
+                }
+                context.cancellation = scope.cancellation;
+                (scope.owner, Some(scope.session))
+            } else {
+                let user = crate::routes::auth::require_user(&self.auth, headers)
+                    .await
+                    .map_err(|response| *response)?;
+                (user.id, requested)
+            };
+            context.user_id = Some(owner.clone());
+            if let Some(session_id) = session {
+                let lookup = session_id.clone();
                 let session = self
                     .auth
                     .with_database(move |db| {
@@ -1568,7 +1598,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 project_root,
                 origin: crate::security::consent_executor::ExecutionOrigin::Mcp,
                 runtime_mode: crate::security::consent_executor::RuntimeMode::Guarded,
-                cancellation: Default::default(),
+                cancellation: ctx.cancellation,
                 on_output: None,
             };
             let result = executor
@@ -1589,12 +1619,13 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
 }
 
 /// `/mcp*` for authenticated callers, exposing the native project tools behind consent.
-pub fn mcp_routes(
+pub(super) fn mcp_routes(
     auth: &crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
     questions: crate::services::input_requests::UserQuestionService,
     project_root: std::path::PathBuf,
     calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
+    acp_mcp_access: std::sync::Arc<super::chat_acp::AcpMcpAccess>,
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
         crate::routes::mcp_server::McpRoutes::new()
@@ -1608,6 +1639,7 @@ pub fn mcp_routes(
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),
                 project_root,
+                acp_mcp_access,
             })),
     ))
 }

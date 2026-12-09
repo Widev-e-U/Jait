@@ -1105,6 +1105,7 @@ impl Application {
             super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
                 .with_secrets(secret_input.clone())
         });
+        let acp_mcp_access = Arc::new(super::chat_acp::AcpMcpAccess::default());
         // The settings factory needs the opened auth state, so it is built here on request.
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
@@ -1115,6 +1116,7 @@ impl Application {
                     config.project_root.clone(),
                 )
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
+                .with_acp_mcp(acp_mcp_access.clone())
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                 .with_questions(questions.clone())
                 .with_calendar(calendar_tools.clone())
@@ -1683,6 +1685,7 @@ impl Application {
                     questions.clone(),
                     config.project_root.clone(),
                     Some(calendar_tools),
+                    acp_mcp_access.clone(),
                 )
                 .map_err(std::io::Error::other)?,
             );
@@ -1876,7 +1879,14 @@ impl Application {
         {
             router = router.fallback_service(crate::runtime::web_ui::service(root));
         }
-        match Gateway::bind_router(listener, router).await {
+        let bound = Gateway::bind_router(listener, router)
+            .await
+            .inspect(|gateway| {
+                if let Ok(address) = gateway.local_addr() {
+                    acp_mcp_access.set_listener(address);
+                }
+            });
+        match bound {
             Ok(gateway) => Ok(Self {
                 gateway,
                 _database_admission: DatabaseAdmission(auth.worker()),

@@ -1525,8 +1525,8 @@ async fn chat_terminal_command_waits_for_consent_then_runs_or_never_starts() {
 
 #[tokio::test]
 async fn acp_chat_turn_routes_agent_permission_through_consent() {
-    let script = r#"read a; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
-read b; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'
+    let script = r#"read a; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true}}}}'
+IFS= read -r b; (umask 077; printf '%s' "$b" > acp-session-request.json); printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'
 read c
 printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"title":"Delete everything"},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}'
 read d
@@ -1606,6 +1606,49 @@ read keep"#;
             panic!("the agent's permission request must reach consent: {body:?}");
         };
         assert_eq!(pending["toolName"], "Delete everything");
+        let captured = dir.join("acp-session-request.json");
+        let request: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&captured).unwrap()).unwrap();
+        std::fs::remove_file(captured).unwrap();
+        let server = &request["params"]["mcpServers"][0];
+        assert_eq!(server["type"], "http");
+        assert_eq!(server["url"], format!("{base}/mcp"));
+        assert_eq!(server["headers"][0]["name"], "Authorization");
+        let authorization = server["headers"][0]["value"].as_str().unwrap();
+        let list = || {
+            client
+                .post(format!("{base}/mcp"))
+                .header("Authorization", authorization)
+                .json(&serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"}))
+        };
+        let listed = list().send().await.unwrap();
+        assert_eq!(listed.status(), 200);
+        let listed: serde_json::Value = listed.json().await.unwrap();
+        assert!(
+            listed["result"]["tools"]
+                .as_array()
+                .is_some_and(|tools| !tools.is_empty())
+        );
+        assert_eq!(
+            list()
+                .header("x-jait-session-id", "another-session")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/api/sessions"))
+                .header("Authorization", authorization)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+
         let decided = client
             .post(format!(
                 "{base}/api/consent/{}/{action}",
@@ -1622,6 +1665,7 @@ read keep"#;
             .unwrap()
             .unwrap();
         assert!(streamed.contains(expected), "{action}: {streamed}");
+        assert_eq!(list().send().await.unwrap().status(), 401);
     }
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)

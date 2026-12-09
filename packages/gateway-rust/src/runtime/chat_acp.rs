@@ -18,6 +18,7 @@ use crate::{
         contracts::ProviderEvent,
         openai_stream::{EventSink, ParsedStream, StreamFailure},
     },
+    routes::auth::AuthState,
     security::{
         consent_manager::{ConsentHandle, ConsentManager, ConsentRequestPolicy, RequestConsent},
         contracts::Risk,
@@ -26,13 +27,102 @@ use crate::{
 };
 use futures_util::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
+
+pub(super) const ACP_MCP_TOKEN_PREFIX: &str = "jait-acp-";
+
+/// In-memory grants held only while the issuing ACP turn is running.
+#[derive(Default)]
+pub(super) struct AcpMcpAccess {
+    endpoint: OnceLock<String>,
+    grants: Mutex<HashMap<String, AcpMcpScope>>,
+}
+
+#[derive(Clone)]
+pub(super) struct AcpMcpScope {
+    pub owner: String,
+    pub session: String,
+    pub cancellation: ProcessCancellation,
+}
+
+impl AcpMcpAccess {
+    pub fn set_listener(&self, mut address: SocketAddr) {
+        if address.ip().is_unspecified() {
+            address.set_ip(match address.ip() {
+                IpAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+                IpAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+            });
+        }
+        if address.ip().is_loopback() {
+            let _ = self.endpoint.set(format!("http://{address}/mcp"));
+        }
+    }
+
+    fn issue(&self, owner: &str, session: &str) -> Option<AcpMcpGrant<'_>> {
+        let endpoint = self.endpoint.get()?;
+        let token = format!("{ACP_MCP_TOKEN_PREFIX}{}", uuid::Uuid::new_v4());
+        let scope = AcpMcpScope {
+            owner: owner.to_owned(),
+            session: session.to_owned(),
+            cancellation: ProcessCancellation::default(),
+        };
+        self.grants
+            .lock()
+            .ok()?
+            .insert(token.clone(), scope.clone());
+        Some(AcpMcpGrant {
+            access: self,
+            endpoint,
+            token,
+            cancellation: scope.cancellation,
+        })
+    }
+
+    pub fn resolve(&self, token: &str) -> Option<AcpMcpScope> {
+        self.grants.lock().ok()?.get(token).cloned()
+    }
+}
+
+struct AcpMcpGrant<'a> {
+    access: &'a AcpMcpAccess,
+    endpoint: &'a str,
+    token: String,
+    cancellation: ProcessCancellation,
+}
+
+impl AcpMcpGrant<'_> {
+    fn descriptor(&self) -> Value {
+        json!({
+            "type": "http",
+            "name": "jait",
+            "url": self.endpoint,
+            "headers": [{"name": "Authorization", "value": format!("Bearer {}", self.token)}],
+        })
+    }
+}
+
+impl Drop for AcpMcpGrant<'_> {
+    fn drop(&mut self) {
+        self.cancellation.cancel();
+        if let Ok(mut grants) = self.access.grants.lock() {
+            grants.remove(&self.token);
+        }
+    }
+}
 
 pub struct AcpModel {
     pub config: AcpProviderConfig,
     pub cwd: PathBuf,
     pub consent: ConsentManager,
     pub session_id: String,
+    pub(crate) owner_authority: Option<(AuthState, String)>,
+    pub(super) mcp_access: Option<Arc<AcpMcpAccess>>,
     /// The model the user chose, set on the agent's session before the prompt.
     pub model: Option<String>,
     /// The reasoning effort the user chose, set on the agent's advertised effort option.
@@ -88,6 +178,7 @@ fn option_requests(
 enum SetupFailure {
     Transport(TransportError),
     NoSession,
+    McpSetup,
     Refused(&'static str),
 }
 
@@ -172,15 +263,32 @@ impl TurnProvider for AcpModel {
             let cwd = self.cwd.to_string_lossy().into_owned();
             let (mut transport, events, _) =
                 AcpTransport::spawn(&self.config, &cwd, &env).map_err(failure)?;
+            let mut mcp_grant = None;
             let handshake = async {
-                transport
+                let capabilities = transport
                     .initialize(&self.config.provider_type)
                     .await
                     .map_err(SetupFailure::Transport)?;
+                if capabilities
+                    .pointer("/agentCapabilities/mcpCapabilities/http")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    && let (Some(access), Some((_, owner))) =
+                        (&self.mcp_access, &self.owner_authority)
+                {
+                    mcp_grant = access.issue(owner, &self.session_id);
+                }
+                let servers: Vec<_> = mcp_grant.iter().map(AcpMcpGrant::descriptor).collect();
                 let created = transport
-                    .request("session/new", json!({"cwd": cwd, "mcpServers": []}))
+                    .request("session/new", json!({"cwd": cwd, "mcpServers": servers}))
                     .await
-                    .map_err(SetupFailure::Transport)?;
+                    .map_err(|error| {
+                        if mcp_grant.is_some() {
+                            SetupFailure::McpSetup
+                        } else {
+                            SetupFailure::Transport(error)
+                        }
+                    })?;
                 let Some(acp_session) = created["sessionId"].as_str().map(str::to_owned) else {
                     return Err(SetupFailure::NoSession);
                 };
@@ -212,6 +320,7 @@ impl TurnProvider for AcpModel {
             };
             let created = tokio::select! {
                 _ = cancellation.wait_cancelled() => {
+                    drop(mcp_grant.take());
                     transport.shutdown().await;
                     return Ok(ParsedStream { interrupted: true, ..ParsedStream::default() });
                 }
@@ -220,18 +329,29 @@ impl TurnProvider for AcpModel {
             let acp_session = match created {
                 Ok(Ok(session)) => session,
                 Ok(Err(SetupFailure::Transport(error))) => {
+                    drop(mcp_grant.take());
                     transport.shutdown().await;
                     return Err(failure(format!("{error:?}")));
                 }
                 Ok(Err(SetupFailure::NoSession)) => {
+                    drop(mcp_grant.take());
                     transport.shutdown().await;
                     return Err(failure("ACP agent returned no session"));
                 }
+                Ok(Err(SetupFailure::McpSetup)) => {
+                    drop(mcp_grant.take());
+                    transport.shutdown().await;
+                    return Err(failure(
+                        "ACP agent could not start a session with gateway tools",
+                    ));
+                }
                 Ok(Err(SetupFailure::Refused(message))) => {
+                    drop(mcp_grant.take());
                     transport.shutdown().await;
                     return Err(StreamFailure::SettingRejected(message));
                 }
                 Err(_) => {
+                    drop(mcp_grant.take());
                     transport.shutdown().await;
                     return Err(failure("ACP agent did not start in time"));
                 }
@@ -257,6 +377,7 @@ impl TurnProvider for AcpModel {
                     biased;
                     _ = cancellation.wait_cancelled(), if !interrupted => {
                         interrupted = true;
+                        drop(mcp_grant.take());
                         waiting.clear();
                         owner.cancel();
                     }
@@ -281,6 +402,7 @@ impl TurnProvider for AcpModel {
                                     biased;
                                     _ = cancellation.wait_cancelled() => {
                                         interrupted = true;
+                                        drop(mcp_grant.take());
                                         waiting.clear();
                                         owner.cancel();
                                     }
@@ -334,6 +456,7 @@ impl TurnProvider for AcpModel {
                     }
                 }
             }
+            drop(mcp_grant.take());
             waiting.clear();
             let settled = owner.settle().await.map_err(failure)?;
             if interrupted {
@@ -427,6 +550,8 @@ mod tests {
             cwd: dir.clone(),
             consent: manager.clone(),
             session_id: "gateway".into(),
+            owner_authority: None,
+            mcp_access: None,
             model: None,
             reasoning_effort: None,
             response_style: None,
