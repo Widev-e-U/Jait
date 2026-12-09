@@ -264,11 +264,13 @@ resolve the workflow owner for consent reads and decisions, including mobile
 decisions. Stored chat sessions retain their session ownership checks. The
 reference checks owner-only read and approval in the
 [workflow consent route suite](../packages/gateway/src/routes/consent-workflow.test.ts).
-The isolated Rust workflow consent run on `fd0f282f` with its committed lockfile
-passed 129 focused unit tests, 16 composed integration tests, and strict
-all-targets Clippy (`01a259ef-d4b6-749b-a292-b65e9d801d0a`). The working-tree run
-stopped at `rusqlite` 0.43 migration compile errors
-(`01a259e9-c7b0-737e-81cf-e6f87d2e2033`).
+The archived runs `01a259ef-d4b6-749b-a292-b65e9d801d0a` and
+`01a259f6-3a22-7fb2-b824-c92dff29a74a` passed on the unpatched `fd0f282f` base.
+Comparisons of each patched path against the base identified that the archived
+source copies omitted both patches (`01a25a0f-1be5-76b7-ba0a-8883b3979909`).
+The working-tree consent run stopped at `rusqlite` 0.43 migration compile errors
+(`01a259e9-c7b0-737e-81cf-e6f87d2e2033`). Verification of the workflow changes
+requires a build from a snapshot containing the actual changes.
 All 14 reference plan route, restart and workflow consent tests passed with the
 API inventory freshness check in `01a259d9-d6b6-7702-93d5-1de8d79e76a3`.
 
