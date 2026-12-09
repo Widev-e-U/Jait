@@ -824,6 +824,22 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             .await
             .unwrap();
         assert_eq!(duplicate.status().as_u16(), 409);
+        let steer = http
+            .post(format!("{}/api/threads/{thread_id}/steer", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({"message":"Do not overlap the active paired turn"}));
+        let conflict = tokio::select! {
+            biased;
+            operation = ws_wait_type(&mut paired_ws, "provider.op-request") => {
+                panic!("Steering dispatched an overlapping provider operation: {}", operation["payload"]["op"]);
+            }
+            response = steer.send() => response.unwrap(),
+        };
+        assert_eq!(conflict.status().as_u16(), 409);
+        assert_eq!(
+            conflict.json::<Value>().await.unwrap(),
+            json!({"error":"CONFLICT","details":"No running thread session to steer"})
+        );
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
         let persisted: (String, i64) = conn
             .query_row(

@@ -2465,13 +2465,16 @@ async fn admit_thread_turn(
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
     if let Some(node) = remote_node {
+        if action == ThreadAction::Steer {
+            // Paired steering needs a live resume handler that queues between turns.
+            return response(
+                409,
+                json!({"error":"CONFLICT","details":"No running thread session to steer"}),
+            );
+        }
         let Some(remote_session) = provider_session_id.as_deref().filter(|s| valid_session(s))
         else {
             return match action {
-                ThreadAction::Steer => response(
-                    409,
-                    json!({"error":"CONFLICT","details":"No running thread session to steer"}),
-                ),
                 ThreadAction::Send if status != "completed" => response(
                     409,
                     json!({"error":"Thread has no active session — use /start instead"}),
@@ -2498,41 +2501,20 @@ async fn admit_thread_turn(
                     params["attachments"] = json!(images);
                 }
             }
-            if action == ThreadAction::Send {
-                let binding = RemoteThreadBinding {
-                    owner: user.id,
-                    thread_id: id,
-                    chat_session: session_id.clone(),
-                    node: node.to_owned(),
-                    provider_session: remote_session.to_owned(),
-                };
-                let activity = thread_message_activity(&body, &message);
-                // The caller can disconnect while the paired provider is still processing the turn.
-                return tokio::spawn(send_bound_remote_thread(
-                    state, hub, binding, params, activity,
-                ))
-                .await
-                .unwrap_or_else(|_| auth::internal_error());
-            }
-            return match hub
-                .request_provider_op(&user.id, node, "send-turn", params)
-                .await
-            {
-                Ok(result) => response(
-                    200,
-                    json!({
-                        "ok": true,
-                        "remote": true,
-                        "nodeId": node,
-                        "sessionId": remote_session,
-                        "result": result,
-                    }),
-                ),
-                Err(crate::ws::FilesystemRequestError::Permission) => {
-                    response(403, json!({"error": "PERMISSION_DENIED"}))
-                }
-                Err(_) => response(503, json!({"error": "REMOTE_NODE_UNAVAILABLE"})),
+            let binding = RemoteThreadBinding {
+                owner: user.id,
+                thread_id: id,
+                chat_session: session_id.clone(),
+                node: node.to_owned(),
+                provider_session: remote_session.to_owned(),
             };
+            let activity = thread_message_activity(&body, &message);
+            // The caller can disconnect while the paired provider is still processing the turn.
+            return tokio::spawn(send_bound_remote_thread(
+                state, hub, binding, params, activity,
+            ))
+            .await
+            .unwrap_or_else(|_| auth::internal_error());
         }
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }

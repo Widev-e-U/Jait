@@ -10,6 +10,13 @@ idle thread in `packages/gateway/src/routes/threads.ts`. A completed thread in
 that state needs a fresh provider session. Rust returns the same HTTP 503 as
 its paired start route until scoped paired startup is available.
 
+TypeScript `/api/threads/:id/steer` also requires a live intervention resume
+handler. A handler queues steering until the current provider turn completes.
+Rust returns the reference HTTP 409 conflict for paired threads while that
+handler is missing. The composed test keeps a paired turn in flight and checks
+that steering emits no second provider operation and leaves the activity log
+untouched. Live paired steering remains a parity gap.
+
 ## Paired provider errors — 2026-12-09
 
 A paired provider error records the activity and thread status together. An
