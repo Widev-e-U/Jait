@@ -19,6 +19,7 @@ use crate::{
     db::worker::DatabaseWorker,
     execution::process_runner::ProcessCancellation,
     services::{
+        chat_loops::{ChatLoop, read_chat_loop},
         chat_notification::{NotificationOptions, generate_chat_notification_detail},
         jait_llm::{ResolvedJaitLlmConfig, call_jait_llm_completion},
         mobile_push::MobilePushService,
@@ -32,6 +33,7 @@ pub(crate) struct CompletedChatTurn {
     pub task: String,
     pub content: String,
     pub model: Option<ResolvedJaitLlmConfig>,
+    pub loop_at_start: Option<ChatLoop>,
 }
 
 /// Called once per completed chat turn. The future settles once the notification decision
@@ -50,7 +52,12 @@ pub(crate) fn chat_notification_link(session: &str, project: Option<&str>) -> St
 }
 
 /// Build the notification for a completed turn unless current chat state suppresses it.
-fn prepare(db: &Connection, owner: &str, session_id: &str) -> rusqlite::Result<Option<Value>> {
+fn prepare(
+    db: &Connection,
+    owner: &str,
+    session_id: &str,
+    loop_at_start: Option<&ChatLoop>,
+) -> rusqlite::Result<Option<Value>> {
     let Some(session) =
         crate::services::sessions::SessionService::new(db).get(session_id, Some(owner))?
     else {
@@ -60,9 +67,10 @@ fn prepare(db: &Connection, owner: &str, session_id: &str) -> rusqlite::Result<O
         return Ok(None);
     }
     // A goal-loop turn reports through the loop, not as an ordinary completion.
-    if crate::services::chat_loops::read_chat_loop(session.metadata.as_deref())
-        .is_some_and(|state| state.status == "running")
-    {
+    if read_chat_loop(session.metadata.as_deref()).is_some_and(|current| {
+        loop_at_start
+            .is_none_or(|start| start.id != current.id || start.revision != current.revision)
+    }) {
         return Ok(None);
     }
     let state = crate::services::json_state::SessionStateService::new(db);
@@ -112,11 +120,19 @@ pub(crate) fn completion_sink(
                 task,
                 content,
                 model,
+                loop_at_start,
             } = turn;
+            if loop_at_start
+                .as_ref()
+                .is_some_and(|state| state.status == "running")
+            {
+                return;
+            }
             let lookup = (owner.clone(), session.clone());
             let Ok(Ok(Some(mut notification))) = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                database.run(move |db| Ok(prepare(db, &lookup.0, &lookup.1)?)),
+                database
+                    .run(move |db| Ok(prepare(db, &lookup.0, &lookup.1, loop_at_start.as_ref())?)),
             )
             .await
             else {

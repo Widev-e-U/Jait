@@ -1054,6 +1054,7 @@ async fn start_turn(
     if !project_root.is_absolute() {
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
+    let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
     let cancellation = lease.cancellation.clone();
     let prepared = tokio::select! {biased;
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
@@ -1222,6 +1223,7 @@ async fn start_turn(
                 task,
                 content,
                 model: prepared.notification_model,
+                loop_at_start,
             })
             .await;
         }

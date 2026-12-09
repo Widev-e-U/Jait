@@ -79,7 +79,8 @@ A web chat turn that finishes normally now publishes the reference's completion 
 the trimmed chat name as its title (or `Chat`), and a one-line body from the turn's configured Jait API model.
 A summary failure leaves the body empty. The notification goes to the owner's sockets and,
 when `JAIT_FIREBASE_SERVICE_ACCOUNT_JSON` is set, to the owner's phones. As in the reference, a cancelled or failed
-turn, a running goal-loop chat and a chat with queued messages get none, and only the id and read state are stored
+turn, a turn that starts with a running goal or sees a goal change, and a chat with queued messages get none.
+Only the id and read state are stored
 (`notification.completion` session state).
 
 On `/ws`, `resource.subscribe` of `root:/chat-notifications` returns `notification.snapshot` with the stored states

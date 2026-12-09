@@ -85,11 +85,18 @@ impl Drop for Gateway {
     }
 }
 
+#[derive(Default)]
+struct ModelTurnGate {
+    received: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
 /// Records each model request and answers from the newest message.
 #[derive(Clone, Default)]
 struct Model {
     requests: Arc<Mutex<Vec<Value>>>,
     summary_requests: Arc<Mutex<Vec<Value>>>,
+    turn_gate: Option<Arc<ModelTurnGate>>,
 }
 
 impl Model {
@@ -232,6 +239,14 @@ async fn serve_model(model: Model) -> (String, tokio::task::JoinHandle<()>) {
                     } else {
                         axum::response::IntoResponse::into_response(axum::http::StatusCode::BAD_GATEWAY)
                     };
+                }
+                if let Some(gate) = &model.turn_gate
+                    && body["messages"].as_array().and_then(|messages| messages.last())
+                        .and_then(|message| message["content"].as_str())
+                        .is_some_and(|content| content.contains("wait for the goal change"))
+                {
+                    gate.received.notify_one();
+                    gate.release.notified().await;
                 }
                 axum::response::IntoResponse::into_response(([("content-type", "text/event-stream")], model.answer(body)))
             }
@@ -2672,6 +2687,73 @@ async fn thread_completion_notification_survives_reconnect_and_is_owned_by_the_r
         );
         previous_id = Some(id);
     }
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn goal_changes_during_chat_turn_suppress_completion_notifications() {
+    use jait_gateway::services::chat_loops::ChatLoopService;
+
+    let gate = Arc::new(ModelTurnGate::default());
+    let model = Model {
+        turn_gate: Some(gate.clone()),
+        ..Model::default()
+    };
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let loops = ChatLoopService::new(&db, Default::default());
+
+    for starts_running in [false, true] {
+        let set_goal = || {
+            loops
+                .goal(
+                    &session,
+                    Some(&json!("verify the change")),
+                    Some(&json!(["tests pass"])),
+                    None,
+                )
+                .unwrap();
+        };
+        if starts_running {
+            set_goal();
+        }
+        let (turn, ()) = tokio::join!(
+            chat_send(&client, base, &owner, &session, "wait for the goal change"),
+            async {
+                tokio::time::timeout(WAIT, gate.received.notified())
+                    .await
+                    .unwrap();
+                if !starts_running {
+                    set_goal();
+                }
+                loops.control(&session, "pause", None).unwrap();
+                gate.release.notify_one();
+            },
+        );
+        let (status, events) = turn;
+        assert_eq!(status, 200, "{events:?}");
+        assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+        assert!(
+            ws.until("notification", Duration::from_millis(500))
+                .await
+                .is_none()
+        );
+        assert!(model.summary_requests.lock().unwrap().is_empty());
+    }
+
+    let (status, events) = chat_send(&client, base, &owner, &session, "follow up please").await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let notification = ws.until("notification", WAIT).await.unwrap();
+    assert_eq!(notification["payload"]["body"], "Answered the follow-up");
+    assert_eq!(model.summary_requests.lock().unwrap().len(), 1);
     model_task.abort();
 }
 
