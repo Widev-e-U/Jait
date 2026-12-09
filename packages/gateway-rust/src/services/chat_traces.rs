@@ -30,11 +30,7 @@ pub(crate) fn rows(
     params: impl rusqlite::Params,
 ) -> rusqlite::Result<Vec<Value>> {
     let mut statement = db.prepare(sql)?;
-    let names: Vec<String> = statement
-        .column_names()
-        .into_iter()
-        .map(String::from)
-        .collect();
+    let names: Vec<String> = statement.column_names().map(String::from).collect();
     statement
         .query_map(params, |row| {
             let mut value = serde_json::Map::new();
