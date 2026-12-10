@@ -506,6 +506,8 @@ struct MessengerSnapshot {
 struct ProjectedRoom {
     #[serde(flatten)]
     summary: Value,
+    service: Utf16Text,
+    network: Utf16Text,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     typing: Vec<Utf16Text>,
 }
@@ -553,8 +555,6 @@ fn messenger_snapshot(
             let mut summary = json!({
                 "id": room.id,
                 "name": room.name,
-                "service": "Matrix",
-                "network": "",
                 "unread": room.unread_count(&session.user_id),
                 "markedUnread": room.marked_unread.unwrap_or_default(),
                 "hidden": room.hidden.unwrap_or_default(),
@@ -600,6 +600,7 @@ fn messenger_snapshot(
             ) {
                 summary["avatarUrl"] = json!(avatar);
             }
+            let (service, network) = room.artwork.bridge_labels();
             let room_typing = room.typing_names(now);
             if is_selected {
                 typing.clone_from(&room_typing);
@@ -608,6 +609,8 @@ fn messenger_snapshot(
                 timestamp,
                 ProjectedRoom {
                     summary,
+                    service,
+                    network,
                     typing: room_typing,
                 },
             ));
@@ -1187,11 +1190,7 @@ impl NativeMessengerService {
                         .flatten()
                         .filter(|cursor| !cursor.is_empty())
                         .map(|cursor| HistoryCursor::Previous(cursor.to_owned())),
-                    artwork: if joined {
-                        RoomArtworkState::from_sync_room(room_val)
-                    } else {
-                        RoomArtworkState::default()
-                    },
+                    artwork: RoomArtworkState::from_sync_room(room_val, joined),
                     typing: None,
                     events,
                     redacted_event_ids,

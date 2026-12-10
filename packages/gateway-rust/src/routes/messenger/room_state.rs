@@ -1,3 +1,6 @@
+use crate::{
+    contracts::bounded_json::Utf16Text, services::messenger_service::matrix_bridge_labels,
+};
 use icu_collator::{Collator, options::CollatorOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,6 +38,23 @@ struct Bridge {
     #[serde(default)]
     whatsapp: bool,
     avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    labels: Option<BridgeLabels>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct BridgeLabels {
+    service: Vec<u16>,
+    network: Vec<u16>,
+}
+
+impl BridgeLabels {
+    fn new(service: &str, network: &str) -> Self {
+        Self {
+            service: service.encode_utf16().take(80).collect(),
+            network: network.encode_utf16().take(120).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,7 +64,7 @@ pub(super) struct AvatarMember {
 }
 
 impl RoomArtworkState {
-    pub(super) fn from_sync_room(room: &Value) -> Self {
+    pub(super) fn from_sync_room(room: &Value, joined: bool) -> Self {
         let mut state = Self::default();
         let events = |pointer| {
             room.pointer(pointer)
@@ -52,7 +72,16 @@ impl RoomArtworkState {
                 .into_iter()
                 .flatten()
         };
-        for event in events("/state/events").chain(events("/timeline/events")) {
+        let state_path = if joined {
+            "/state/events"
+        } else {
+            "/invite_state/events"
+        };
+        let timeline = joined
+            .then(|| events("/timeline/events"))
+            .into_iter()
+            .flatten();
+        for event in events(state_path).chain(timeline) {
             let (Some(kind), Some(key)) = (
                 event.get("type").and_then(Value::as_str),
                 event.get("state_key").and_then(Value::as_str),
@@ -61,11 +90,11 @@ impl RoomArtworkState {
             };
             let content = &event["content"];
             match kind {
-                "m.room.avatar" if key.is_empty() => {
+                "m.room.avatar" if joined && key.is_empty() => {
                     state.explicit_avatar =
                         Some(mxc(content.get("url")).map_or(RoomAvatar::Cleared, RoomAvatar::Mxc));
                 }
-                "m.room.member" => {
+                "m.room.member" if joined => {
                     let membership = content.get("membership").and_then(Value::as_str);
                     state.upsert_member(Member {
                         id: key.to_owned(),
@@ -79,6 +108,7 @@ impl RoomArtworkState {
                     });
                 }
                 "m.bridge" | "uk.half-shot.bridge" => {
+                    let (service, network) = matrix_bridge_labels(Some(content));
                     state.upsert_bridge(Bridge {
                         kind: kind.to_owned(),
                         key: key.to_owned(),
@@ -88,7 +118,10 @@ impl RoomArtworkState {
                             .map(str::to_owned),
                         teams: is_teams_protocol(&content["protocol"]),
                         whatsapp: is_whatsapp_protocol(&content["protocol"]),
-                        avatar: mxc(content.pointer("/channel/avatar_url")),
+                        avatar: joined
+                            .then(|| mxc(content.pointer("/channel/avatar_url")))
+                            .flatten(),
+                        labels: Some(BridgeLabels::new(&service, &network)),
                     });
                 }
                 _ => {}
@@ -141,6 +174,22 @@ impl RoomArtworkState {
                 self.peer(user, counterpart)
                     .and_then(|peer| peer.avatar.as_deref())
             })
+    }
+
+    pub(super) fn bridge_labels(&self) -> (Utf16Text, Utf16Text) {
+        let labels = self
+            .bridges
+            .first()
+            .and_then(|bridge| bridge.labels.clone())
+            .unwrap_or_else(|| {
+                let service = match self.bridges.first() {
+                    Some(bridge) if bridge.teams => "Teams",
+                    Some(bridge) if bridge.whatsapp => "WhatsApp",
+                    _ => "Matrix",
+                };
+                BridgeLabels::new(service, "")
+            });
+        (Utf16Text(labels.service), Utf16Text(labels.network))
     }
 
     pub(super) fn is_whatsapp_bridge(&self) -> bool {
@@ -307,4 +356,48 @@ fn is_bot(id: &str) -> bool {
         && lower
             .bytes()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn bridge_labels_follow_state_order_and_keep_utf16_boundaries() {
+        let mut state = RoomArtworkState::from_sync_room(
+            &json!({"invite_state": {"events": [
+                {"type": "uk.half-shot.bridge", "state_key": "first", "content": {
+                    "protocol": {"id": "microsoft-teams", "displayname": "Ignored"},
+                    "network": {"displayname": ["test", null, 2]}
+                }},
+                {"type": "m.bridge", "state_key": "second", "content": {
+                    "protocol": {"id": "signal"}
+                }}
+            ]}}),
+            false,
+        );
+        let (service, network) = state.bridge_labels();
+        assert_eq!(String::from_utf16(&service.0).unwrap(), "Teams");
+        assert_eq!(String::from_utf16(&network.0).unwrap(), "test,,2");
+
+        let update = RoomArtworkState::from_sync_room(
+            &json!({"timeline": {"events": [{
+                "type": "uk.half-shot.bridge", "state_key": "first", "content": {
+                    "protocol": {"id": "custom", "displayname": format!("{}😀", "s".repeat(79))},
+                    "network": {"displayname": format!("{}😀", "n".repeat(119))}
+                }
+            }]}}),
+            true,
+        );
+        assert!(state.merge(update));
+        let (service, network) = state.bridge_labels();
+        assert_eq!(service.0.len(), 80);
+        assert_eq!(network.0.len(), 120);
+        assert_eq!(service.0.last(), Some(&0xd83d));
+        assert_eq!(network.0.last(), Some(&0xd83d));
+        let persisted = serde_json::to_value(state).unwrap();
+        let restored: RoomArtworkState = serde_json::from_value(persisted).unwrap();
+        assert_eq!(restored.bridge_labels(), (service, network));
+    }
 }

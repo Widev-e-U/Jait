@@ -713,7 +713,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             "state": {"events": [
                                 {"type": "m.room.name", "state_key": "", "content": {"name": "Typing room"}},
                                 {"type": "m.room.member", "state_key": "@bob:local", "content": {"membership": "join", "displayname": "Bob Typing"}},
-                                {"type": "m.bridge", "state_key": "whatsapp", "content": {"protocol": {"id": "whatsapp"}}}
+                                {"type": "m.bridge", "state_key": "whatsapp", "content": {
+                                    "protocol": {"id": "WhAtSaPp", "displayname": "Ignored alias"},
+                                    "network": {"displayname": "Primary account"}
+                                }}
                             ]},
                             "ephemeral": {"events": [
                                 {"type": "m.typing", "content": {"user_ids":["@alice:local", "@bob:local", 9, "@eve:local", "@may:local", "@lee:local", "@uma:local", "@max:local"]}},
@@ -2606,6 +2609,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .iter()
         .find(|room| room["id"] == "!typing:local")
         .unwrap();
+    assert_eq!(typing_room["service"], "WhatsApp");
+    assert_eq!(typing_room["network"], "Primary account");
     assert_eq!(typing_room["typing"], typing_names);
     assert_eq!(read_typing(&other).await["typing"], json!([]));
     tokio::time::timeout(Duration::from_secs(5), async {

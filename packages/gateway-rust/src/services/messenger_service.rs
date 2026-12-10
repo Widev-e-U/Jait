@@ -3018,33 +3018,7 @@ impl<C> Connection<C> {
                 .states
                 .iter()
                 .find(|event| matches!(event.kind.as_str(), "m.bridge" | "uk.half-shot.bridge"));
-            let protocol = bridge.and_then(|event| event.content.get("protocol"));
-            let protocol_id = protocol
-                .and_then(|value| value.get("id"))
-                .map(js_string)
-                .unwrap_or_else(|| "undefined".into())
-                .to_lowercase();
-            let service = match protocol_id.as_str() {
-                "whatsapp" => "WhatsApp".to_string(),
-                "telegram" => "Telegram".to_string(),
-                "signal" => "Signal".to_string(),
-                "discord" => "Discord".to_string(),
-                "slack" => "Slack".to_string(),
-                "msteams" | "teams" | "microsoft-teams" | "go.mau.fi/mautrix-teams" => {
-                    "Teams".to_string()
-                }
-                _ => protocol
-                    .and_then(|value| value.get("displayname"))
-                    .filter(|value| !value.is_null())
-                    .map(js_string)
-                    .unwrap_or_else(|| "Matrix".into()),
-            };
-            let network = bridge
-                .and_then(|event| event.content.get("network"))
-                .and_then(|value| value.get("displayname"))
-                .filter(|value| !value.is_null())
-                .map(js_string)
-                .unwrap_or_default();
+            let (service, network) = matrix_bridge_labels(bridge.map(|event| &event.content));
             let truncate = |value: String, limit: usize| {
                 let mut units = 0;
                 value
@@ -3313,6 +3287,35 @@ impl<C> Connection<C> {
         });
         Ok(())
     }
+}
+
+pub(crate) fn matrix_bridge_labels(bridge: Option<&Value>) -> (String, String) {
+    let protocol = bridge.and_then(|content| content.get("protocol"));
+    let protocol_id = protocol
+        .and_then(|value| value.get("id"))
+        .map(js_string)
+        .unwrap_or_else(|| "undefined".into())
+        .to_lowercase();
+    let service = match protocol_id.as_str() {
+        "whatsapp" => "WhatsApp".to_string(),
+        "telegram" => "Telegram".to_string(),
+        "signal" => "Signal".to_string(),
+        "discord" => "Discord".to_string(),
+        "slack" => "Slack".to_string(),
+        "msteams" | "teams" | "microsoft-teams" | "go.mau.fi/mautrix-teams" => "Teams".to_string(),
+        _ => protocol
+            .and_then(|value| value.get("displayname"))
+            .filter(|value| !value.is_null())
+            .map(js_string)
+            .unwrap_or_else(|| "Matrix".into()),
+    };
+    let network = bridge
+        .and_then(|content| content.get("network"))
+        .and_then(|value| value.get("displayname"))
+        .filter(|value| !value.is_null())
+        .map(js_string)
+        .unwrap_or_default();
+    (service, network)
 }
 
 // String conversion for JSON values used by Matrix summary fields.
