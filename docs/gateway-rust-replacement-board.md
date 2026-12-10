@@ -1662,6 +1662,25 @@ candidate hashes (`01a25d41-4017-7bff-9d6b-da64f165fac2`).
 [Rust bridge state](../packages/gateway-rust/src/routes/messenger/room_state.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger presence from Matrix sync
+
+Commit `f7c05d7c` consumes Matrix sync presence into the owning session and
+projects it for room peers and selected-room senders. The composed fixture
+checks that synthetic offline presence in a bridged room appears as unknown
+for the peer and is omitted for message senders, while Matrix senders retain
+offline presence. A unit regression checks that sync refreshes the reply
+fallback of an older cached edit.
+
+Formatting, the composed Messenger regression against a private hashed
+executable, the cached-edit unit regression, and strict all-target Clippy
+passed in `01a25d5c-a6fb-79df-8fc8-98516c904a07`. All 773 recorded inputs
+matched the committed tree (`01a25d75-512b-7ec2-b1a6-f05f2db70907`). The
+live governed preflight still reports TypeScript reference drift
+(`01a25d5e-a54d-78da-832c-65c6df283436`).
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust sync and projection](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,
