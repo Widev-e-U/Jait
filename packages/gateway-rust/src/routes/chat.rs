@@ -3687,7 +3687,12 @@ async fn session_loop_control(
                     &session,
                     &action,
                     Some(&owner),
-                )
+                )?;
+                SessionService::new(db)
+                    .get(&session, Some(&owner))
+                    .map_err(|error| error.to_string())?
+                    .map(|session| crate::services::chat_loops::owner_loop_view(&session))
+                    .ok_or_else(|| "Active chat not found".to_owned())
             })))
         })
         .await;

@@ -466,6 +466,7 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     )
     .await;
     assert_eq!(st, 404, "{b}");
+    assert!(!b.to_string().contains("hidden-test-fixture"));
     let (st, b) = call(
         M::POST,
         loop_path.clone(),
@@ -476,18 +477,31 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     assert_eq!(st, 200, "{b}");
     assert_eq!(b["loop"]["status"], "paused");
     assert_eq!(b["loop"]["revision"].as_f64(), Some(goal.revision + 1.0));
-    assert!(!b.to_string().contains("hidden-test-fixture"));
+    assert_eq!(b["loop"]["checks"], checks);
+    assert_eq!(b["loop"]["guard"], guard);
+    assert_eq!(
+        b["loop"]["workspaceRoot"].as_str(),
+        gateway.directory.to_str()
+    );
     let (st, b) = call(M::POST, loop_path, o, Some(json!({"action":"resume"}))).await;
-    assert_eq!(st, 409, "{b}");
-    assert_eq!(b["error"], "LOOP_CONFLICT");
-    assert!(!b.to_string().contains("hidden-test-fixture"));
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(b["loop"]["status"], "running");
+    assert_eq!(b["loop"]["revision"].as_f64(), Some(goal.revision + 2.0));
+    assert_eq!(b["loop"]["checks"], checks);
+    assert_eq!(b["loop"]["guard"], guard);
+    let model_view = loop_service.get(&id, Some(user_id)).unwrap().unwrap();
+    assert!(
+        !serde_json::to_string(&model_view)
+            .unwrap()
+            .contains("hidden-test-fixture")
+    );
     let metadata: String = db
         .query_row("SELECT metadata FROM sessions WHERE id=?1", [&id], |row| {
             row.get(0)
         })
         .unwrap();
     let metadata: Value = serde_json::from_str(&metadata).unwrap();
-    assert_eq!(metadata["loop"]["status"], "paused");
+    assert_eq!(metadata["loop"]["status"], "running");
     assert_eq!(metadata["loop"]["checks"], checks);
     assert_eq!(metadata["loop"]["guard"], guard);
     assert_eq!(
@@ -2897,6 +2911,8 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .unwrap();
     assert_eq!(cleared["loop"]["revision"].as_f64(), Some(5.0));
     assert_eq!(cleared["loop"]["checks"], json!([agent_check]));
+    assert_eq!(cleared["loop"]["milestones"], json!(["Pass tests"]));
+    assert_eq!(cleared["loop"]["completedMilestones"], 0);
     assert_eq!(cleared["loop"]["guard"]["count"], 2);
     assert_eq!(cleared["loop"]["guard"]["baseCommit"], head);
     assert_ne!(cleared["loop"]["guard"]["digest"], guard["digest"]);
@@ -2911,6 +2927,82 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
     let persisted: Value = serde_json::from_str(&persisted).unwrap();
     assert_eq!(persisted["loop"]["checks"], cleared["loop"]["checks"]);
     assert!(persisted["loop"].get("completionRetry").is_none());
+
+    let loop_url = format!("{}/api/sessions/{sid}/loop", gateway.base);
+    for (action, status, revision) in [("resume", "running", 6.0), ("pause", "paused", 7.0)] {
+        let updated: Value = client
+            .post(&loop_url)
+            .bearer_auth(&owner)
+            .json(&json!({"action":action}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let current = &updated["loop"];
+        assert_eq!(current["status"], status);
+        assert_eq!(current["revision"].as_f64(), Some(revision));
+        for field in [
+            "checks",
+            "guard",
+            "milestones",
+            "completedMilestones",
+            "workspaceRoot",
+        ] {
+            assert_eq!(current[field], cleared["loop"][field]);
+        }
+        assert_eq!(current["checkedIteration"].as_f64(), Some(-1.0));
+    }
+
+    // Simulate a saved goal whose final check came from the owner.
+    {
+        let conn = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        conn.execute(
+            "UPDATE sessions SET metadata = json_set(metadata, '$.loop.checks[0].source', 'user')
+             WHERE id = ?1",
+            [&sid],
+        )
+        .unwrap();
+    }
+    let unchecked: Value = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&json!({"checks": []}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(unchecked["loop"].get("checks").is_none());
+    let resumed: Value = client
+        .post(&loop_url)
+        .bearer_auth(&owner)
+        .json(&json!({"action": "resume"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resumed["loop"]["status"], "running");
+    assert!(resumed["loop"].get("checks").is_none());
+    for field in [
+        "guard",
+        "milestones",
+        "completedMilestones",
+        "workspaceRoot",
+    ] {
+        assert_eq!(unchecked["loop"][field], cleared["loop"][field]);
+        assert_eq!(resumed["loop"][field], cleared["loop"][field]);
+    }
 
     // GET /api/sessions/:sessionId/plan
     let got_plan: Value = client
