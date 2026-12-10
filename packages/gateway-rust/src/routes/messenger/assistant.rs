@@ -104,7 +104,7 @@ fn assistant_rooms(session: &PersistedSession, command: &Value, limit: usize) ->
             {
                 return false;
             }
-            let name = room.summary["name"].as_str().unwrap_or_default();
+            let name = String::from_utf16_lossy(&room.name.0);
             let network = String::from_utf16_lossy(&room.network.0);
             format!("{name} {network}").to_lowercase().contains(&query)
         })
