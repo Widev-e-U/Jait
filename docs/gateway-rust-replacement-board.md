@@ -265,6 +265,25 @@ composed evidence.
 [Rust route](../packages/gateway-rust/src/routes/chat.rs#L3791) ·
 [Rust route fixture](../packages/gateway-rust/tests/binary_session_routes.rs#L2570).
 
+Commit `4f032c98` captures the protected-file baseline when the owner saves
+checks. Stored hashes stay in gateway-private files written by atomic rename.
+The session publishes only the digest, count, timestamp and optional Git base
+commit after its metadata compare-and-set. Rust pins the workspace and its
+local `.git` directory with retained descriptors, disables Git network
+protocols and lazy fetching, and bounds Git output to 16 MiB. Gitfiles and
+`.git` symlinks use the scoped filesystem fallback. Denied paths and outside
+symlinks are excluded. The TypeScript Git selection and fallback digest are
+recorded in `01a25e84-6bbd-771e-bb18-50debf224ed3` and
+`01a25e7f-7884-74cc-bcf0-ebd5f8711fed`.
+The composed capture regression, formatting, inventory freshness and strict
+Clippy passed on the commit's tree `c22131f6`
+(`01a25e8f-5565-7c72-9c37-4b7b1bd9bc40`). The 32 matching TypeScript tests
+passed (`01a25e8f-9b1f-7116-90ab-640d205451f9`). Exact blob integration
+preserved the staged patch and working files
+(`01a25e96-e440-7e32-9cda-02c92e5e8579`).
+[Reference capture](../packages/gateway/src/services/loop-checks.ts) ·
+[Rust capture](../packages/gateway-rust/src/runtime/chat_loop_guard.rs).
+
 The Rust loop service and tool module have differential evidence at the
 component boundary. The composed Rust chat registry has no caller for the
 loop tool module. The HTTP pause/resume path wires owner broadcasts and leaves
