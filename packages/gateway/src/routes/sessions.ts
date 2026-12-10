@@ -26,7 +26,6 @@ import { RemoteCliProvider } from "../providers/remote-cli-provider.js";
 import type { WsEventType } from "@jait/shared/types";
 import type { UserService } from "../services/users.js";
 import { generateTitleViaApi, generateTitleViaTurn, normalizeGeneratedThreadTitle } from "../services/thread-title.js";
-import type { ProviderRegistry } from "../providers/registry.js";
 import { projectSupportsProvider } from "../services/session-provider-availability.js";
 
 function readSessionChatProvider(metadata: string | null): string | null {
