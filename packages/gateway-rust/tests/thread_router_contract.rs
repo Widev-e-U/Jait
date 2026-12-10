@@ -23,6 +23,12 @@ fn typescript_and_rust_thread_routing_contract() {
     let cases = vec![
         ("hello", vec![], false, None),
         ("Debugging Code Review", vec![], false, None),
+        (
+            "/deep-research diagnose crashes debugging code review errors security audit auth bugs",
+            vec![],
+            false,
+            None,
+        ),
         ("diagnose crashes", vec![], false, None),
         ("Search Apple Notes and Deep Research", vec![], false, None),
         ("spec", vec![], false, Some(200)),
@@ -80,7 +86,9 @@ if (minTurnScore !== MIN_TURN_SKILL_SCORE) throw new Error(`MIN_TURN_SKILL_SCORE
 const result = cases.map(c => {
   const plan = routeThread({ message: c.message, availableSkills: skills, pinnedSkillIds: c.pinned, kind: c.delegation ? 'delegation' : 'delivery' });
   plan.routedAt = '2026-01-02T03:04:05.000Z';
-  return { explicit: matchExplicitSkillInvocations(c.message, skills), matched: matchSkills(c.message, skills), turn: matchSkills(c.message, skills, MIN_TURN_SKILL_SCORE),
+  const turnMatches = new Set(matchSkills(c.message, skills, MIN_TURN_SKILL_SCORE));
+  const turn = skills.filter(skill => turnMatches.has(skill.id)).map(skill => skill.id);
+  return { explicit: matchExplicitSkillInvocations(c.message, skills), matched: matchSkills(c.message, skills), turn,
     shortlist: skills.filter(skill => !matchExplicitSkillInvocations(c.message, skills).includes(skill.id) && matchSkills(c.message, [skill], 1).includes(skill.id)).map(skill => skill.id), plan, prompt: formatRoutingPlanForPrompt(plan, c.length ?? undefined) };
 });
 console.log(JSON.stringify(result));

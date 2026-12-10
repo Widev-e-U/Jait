@@ -232,6 +232,19 @@ fn prompt_text(body: &Value, response_style: Option<&str>, question_branch: bool
     } else {
         transcript(body)
     };
+    let system_context = body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|message| message["role"] == "system")
+        .filter_map(|message| message["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let text = if system_context.is_empty() {
+        text
+    } else {
+        format!("{system_context}\n\n{text}")
+    };
     match crate::prompts::response_style_block(response_style) {
         Some(block) => format!("{block}\n\n{text}"),
         None => text,
@@ -638,5 +651,19 @@ mod tests {
             simple,
             format!("<responseStyle>\n{style}\n</responseStyle>\n\n{plain}")
         );
+    }
+
+    #[test]
+    fn current_turn_system_context_reaches_both_acp_prompt_modes() {
+        let body = json!({"messages": [
+            {"role": "user", "content": "previous request"},
+            {"role": "system", "content": "fixture skill guidance"},
+            {"role": "user", "content": "current request"},
+        ]});
+        for ask in [false, true] {
+            let prompt = prompt_text(&body, None, ask);
+            assert_eq!(prompt.matches("fixture skill guidance").count(), 1);
+            assert!(prompt.ends_with("current request"));
+        }
     }
 }

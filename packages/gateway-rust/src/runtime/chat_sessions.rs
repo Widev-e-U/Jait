@@ -138,6 +138,7 @@ impl SessionTurnManager {
             store,
             events,
             deadline,
+            system_context: None,
         })
     }
 
@@ -158,6 +159,7 @@ impl SessionTurnManager {
             store,
             events,
             deadline,
+            system_context,
         } = prepared;
         let (owner, session) = store.store.identity();
         if owner != request.context.user_id
@@ -179,7 +181,11 @@ impl SessionTurnManager {
                 persistence: &store,
             }
             .run(
-                events.iter().map(|event| event.to_message()).collect(),
+                events
+                    .iter()
+                    .map(TurnEvent::to_message)
+                    .chain(system_context)
+                    .collect(),
                 request.user_content,
                 request.context,
                 request.sink,
@@ -226,16 +232,41 @@ pub(crate) struct PreparedSessionTurn {
     store: LeasedStore,
     events: Vec<TurnEvent>,
     deadline: Instant,
+    system_context: Option<serde_json::Value>,
 }
 
 impl PreparedSessionTurn {
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    pub(crate) fn add_system_context(
+        &mut self,
+        block: String,
+        content: &str,
+        max_history_bytes: usize,
+    ) {
+        self.system_context = Some(serde_json::json!({"role": "system", "content": block}));
+        if self
+            .validate_user_content(content, max_history_bytes)
+            .is_err()
+        {
+            self.system_context = None;
+        }
+    }
+
     /// Validate the exact history including the incoming message before response headers.
     pub(crate) fn validate_user_content(
         &self,
         content: &str,
         max_history_bytes: usize,
     ) -> Result<(), TurnError> {
-        let mut history: Vec<_> = self.events.iter().map(TurnEvent::to_message).collect();
+        let mut history: Vec<_> = self
+            .events
+            .iter()
+            .map(TurnEvent::to_message)
+            .chain(self.system_context.iter().cloned())
+            .collect();
         history.push(
             TurnEvent::User {
                 content: content.to_owned(),

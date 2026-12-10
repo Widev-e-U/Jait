@@ -446,6 +446,19 @@ async fn open_profile_chat(
     }
 }
 
+pub(crate) fn profile_for_session(
+    db: &Connection,
+    user: &str,
+    session: &str,
+) -> Option<PersonaAgentProfile> {
+    let mut store = SqlStore(db);
+    let sessions = SqlSessions(db);
+    let directory = SqlDirectory(db);
+    let mut writer = SqlDirectory(db);
+    TeamChatService::new(&mut store, &sessions, &directory, &mut writer)
+        .profile_for_session(user, session)
+}
+
 async fn serve(
     state: TeamChatRoutes,
     request: Request,

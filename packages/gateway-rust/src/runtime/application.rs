@@ -1278,6 +1278,14 @@ impl Application {
         };
         let consent_routes = settings_chat
             .then(|| super::consent_mount::composed_consent_routes(&auth, consent.clone()));
+        let (skill_routes, turn_skills) = super::skills_mount::composed_skill_routes(
+            auth.clone(),
+            &config.project_root,
+            &std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| config.project_root.clone()),
+            state_dir.to_str(),
+        );
         let chat = factory
             .map(|factory| {
                 ChatRoutes::new(
@@ -1293,6 +1301,7 @@ impl Application {
                             state_dir.clone(),
                         ));
                     }
+                    chat.turn_skills = turn_skills.clone();
                     chat.project_activity = Some(project_activity.clone());
                     chat.consent = Some(consent.clone());
                     chat.consent_claim = consent_routes
@@ -1649,17 +1658,7 @@ impl Application {
                     .route("/api/voice-assistant/status", get(voice_assistant_status))
                     .with_state(auth.clone()),
             )
-            .merge(
-                super::skills_mount::composed_skill_routes(
-                    auth.clone(),
-                    &config.project_root,
-                    &std::env::var_os("HOME")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| config.project_root.clone()),
-                    state_dir.to_str(),
-                )
-                .router(),
-            )
+            .merge(skill_routes.router())
             .merge(
                 EnvironmentRoutes {
                     auth: auth.clone(),

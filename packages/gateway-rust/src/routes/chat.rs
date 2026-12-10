@@ -224,6 +224,7 @@ pub struct ChatRoutes {
     pub(crate) loop_guards: Option<crate::runtime::chat_loop_guard::LoopGuardStore>,
     project_root: PathBuf,
     pub(crate) limits: ChatLimits,
+    pub(crate) turn_skills: Option<crate::runtime::skills_mount::TurnSkills>,
     active: Arc<ActiveState>,
     pub(crate) events: Arc<EventBus>,
     /// Per-user WS fan-out for `chat.updated`; absent when no hub is mounted.
@@ -298,6 +299,7 @@ impl ChatRoutes {
             loop_guards: None,
             project_root,
             limits: ChatLimits::default(),
+            turn_skills: None,
             active: Arc::new(ActiveState::default()),
             events: EventBus::new(),
             user_events: None,
@@ -1170,6 +1172,24 @@ async fn start_turn(
     tokio::spawn(async move {
         let _lease = lease;
         let task = input.content.clone();
+        let mut admitted = admitted;
+        if let Some(skills) = &drain.turn_skills
+            && let Some(block) = tokio::time::timeout_at(
+                admitted.deadline(),
+                skills.load(
+                    &drain.auth,
+                    &context.user_id,
+                    &session_id,
+                    &task,
+                    &cancellation,
+                ),
+            )
+            .await
+            .ok()
+            .flatten()
+        {
+            admitted.add_system_context(block, &task, prepared.config.max_history_bytes);
+        }
         let result = manager
             .run_prepared(
                 SessionTurn {
