@@ -612,36 +612,23 @@ test('forks appear below their parent in project and personal chats', async ({ p
   await expectChild('Project chat-3', 'terminal-fork')
   await expectChild('terminal-fork', 'watcher-fork')
 
-  const gripToLabel = async (row: Locator, label: string) => {
-    const grip = (await row.locator('.lucide-grip-vertical').boundingBox())!
-    const text = (await row.getByText(label, { exact: true }).boundingBox())!
-    return text.x - (grip.x + grip.width)
-  }
-  const leadingGaps = async (row: Locator, label: string, hasArrow: boolean) => {
-    const gripSlot = row.locator('.lucide-grip-vertical').locator('..')
-    const iconSlot = gripSlot.locator('xpath=following-sibling::*[1]')
-    const grip = (await gripSlot.boundingBox())!
-    const icon = (await iconSlot.boundingBox())!
-    const text = (await row.getByText(label, { exact: true }).boundingBox())!
-    const arrow = hasArrow ? (await row.locator('.lucide-corner-down-right').boundingBox())! : null
-    return {
-      arrowToGrip: arrow ? grip.x - (arrow.x + arrow.width) : null,
-      gripToIcon: icon.x - (grip.x + grip.width),
-      iconToLabel: text.x - (icon.x + icon.width),
-    }
-  }
-  const projectSpacing = await gripToLabel(chatRow('Project chat-3'), 'Rust migration')
   for (const [id, label, hasArrow] of [
     ['Project chat-3', 'Rust migration', false],
     ['terminal-fork', 'Background terminal · Rust migration', true],
     ['watcher-fork', 'Build review', true],
   ] as const) {
-    expect(await gripToLabel(chatRow(id), label)).toBeCloseTo(projectSpacing)
-    const gaps = await leadingGaps(chatRow(id), label, hasArrow)
-    expect(gaps.gripToIcon).toBeCloseTo(gaps.iconToLabel, 0)
+    const row = chatRow(id)
+    const grip = (await row.locator('.lucide-grip-vertical').locator('..').boundingBox())!
+    const icon = (await row.locator('.lucide-message-square').boundingBox())!
+    const title = (await row.getByText(label, { exact: true }).boundingBox())!
+    const toggle = id === 'watcher-fork' ? null : (await row.getByRole('button', { name: 'Collapse subchats' }).boundingBox())!
+    const next = toggle ?? icon
+    const gap = title.x - icon.x - icon.width
+    expect(next.x - grip.x - grip.width).toBeCloseTo(gap, 0)
+    if (toggle) expect(icon.x - toggle.x - toggle.width).toBeCloseTo(gap, 0)
     if (hasArrow) {
-      expect(gaps.arrowToGrip).toBeCloseTo(gaps.gripToIcon, 0)
-      expect(gaps.arrowToGrip).toBeCloseTo(gaps.iconToLabel, 0)
+      const arrow = (await row.locator('.lucide-corner-down-right').boundingBox())!
+      expect(grip.x - arrow.x - arrow.width).toBeCloseTo(gap, 0)
     }
   }
 
