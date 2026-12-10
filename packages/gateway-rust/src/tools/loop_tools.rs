@@ -212,12 +212,21 @@ impl MonitoredLoopTools {
             })
             .await
             .map_err(|e| e.to_string())??;
+        if let Some(signal) = signal.filter(|signal| signal.is_aborted()) {
+            return Err(signal.reason());
+        }
         let reviewed = prepared
             .review(&self.engine, context.api_keys.as_ref(), signal)
             .await;
         let runtime = self.runtime.clone();
+        let signal = signal.cloned();
         self.database
-            .run(move |db| Ok(ChatLoopService::new(db, runtime).commit_review(reviewed)))
+            .run(move |db| {
+                if let Some(signal) = signal.filter(|signal| signal.is_aborted()) {
+                    return Ok(Err(signal.reason()));
+                }
+                Ok(ChatLoopService::new(db, runtime).commit_review(reviewed))
+            })
             .await
             .map_err(|e| e.to_string())?
     }

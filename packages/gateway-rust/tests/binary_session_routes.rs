@@ -409,6 +409,47 @@ async fn session_sub_routes_are_owned_through_the_binary() {
             Some(user_id),
         )
         .unwrap();
+    let mut checkpoint = json!({
+        "revision": goal.revision, "outcome":"continue", "summary":"Progress",
+        "nextMessage":"Keep working", "evidence":["a".repeat(2001)]
+    });
+    assert!(
+        loop_service
+            .prepare_review(&id, &checkpoint, Some(user_id))
+            .is_err()
+    );
+    checkpoint["evidence"] = json!([]);
+    let review = loop_service
+        .prepare_review(&id, &checkpoint, Some(user_id))
+        .unwrap();
+    let original_goal_id: String = db
+        .query_row(
+            "SELECT json_extract(metadata, '$.loop.id') FROM sessions WHERE id=?1",
+            [&id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // A replacement loaded at the same revision cannot inherit another goal's review.
+    db.execute(
+        "UPDATE sessions SET metadata=json_set(metadata, '$.loop.id', 'restored-goal') WHERE id=?1",
+        [&id],
+    )
+    .unwrap();
+    let error = loop_service.commit_review(review).unwrap_err();
+    assert!(error.contains("Loop changed or is stopped"), "{error}");
+    assert_eq!(
+        loop_service
+            .get(&id, Some(user_id))
+            .unwrap()
+            .unwrap()
+            .revision,
+        goal.revision
+    );
+    db.execute(
+        "UPDATE sessions SET metadata=json_set(metadata, '$.loop.id', ?1) WHERE id=?2",
+        rusqlite::params![original_goal_id, id],
+    )
+    .unwrap();
     let checks = json!([
         {"id":"agent-1", "source":"agent", "command":"bun test"},
         {"id":"user-1", "source":"user", "command":"hidden-test-fixture", "hidden":true}

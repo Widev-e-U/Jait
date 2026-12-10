@@ -889,14 +889,14 @@ impl<'a> ChatLoopService<'a> {
         self.save(id, state, user, LoopWrite::Update).map(Some)
     }
     /// Capture only the authorized checkpoint. Drop the database borrow before
-    /// awaiting model I/O; commit_review revalidates revision and ownership.
+    /// awaiting model I/O; commit_review revalidates goal identity, revision and ownership.
     pub fn prepare_review(
         &self,
         id: &str,
         input: &Value,
         user: Option<&str>,
     ) -> Result<PreparedLoopCheck, String> {
-        let state = self.validate_check(id, input, user)?;
+        let (state, _) = self.validate_check(id, input, user, true)?;
         let monitor = LoopMonitor {
             status: "disabled".into(),
             model: None,
@@ -920,7 +920,7 @@ impl<'a> ChatLoopService<'a> {
             &review.input,
             review.user.as_deref(),
             true,
-            Some(review.monitor),
+            Some((&review.state.id, review.monitor)),
         )
     }
     pub fn check(&self, id: &str, input: &Value, user: Option<&str>) -> Result<ChatLoop, String> {
@@ -941,10 +941,12 @@ impl<'a> ChatLoopService<'a> {
         id: &str,
         input: &Value,
         user: Option<&str>,
-    ) -> Result<ChatLoop, String> {
+        monitored: bool,
+    ) -> Result<(ChatLoop, Vec<Utf16Text>), String> {
         let parsed = SessionService::new(self.db)
             .get(id, user)
             .map_err(|error| error.to_string())?
+            .filter(|session| session.status.as_deref() == Some("active"))
             .and_then(|session| JsonDocument::parse(session.metadata.as_deref()?).ok());
         let state = parsed
             .as_ref()
@@ -993,28 +995,6 @@ impl<'a> ChatLoopService<'a> {
         {
             return Err("Completion needs one nonblank piece of verification evidence per acceptance criterion, in order".into());
         }
-        Ok(state)
-    }
-    fn check_inner(
-        &self,
-        id: &str,
-        input: &Value,
-        user: Option<&str>,
-        monitored: bool,
-        reviewed: Option<LoopMonitor>,
-    ) -> Result<ChatLoop, String> {
-        let mut state = self.validate_check(id, input, user)?;
-        let outcome = input["outcome"].as_str().unwrap_or("");
-        let summary = crate::text::js_trim(input["summary"].as_str().unwrap_or(""));
-        let empty = vec![];
-        let evidence = input.get("evidence").filter(|v| !v.is_null());
-        // The reference builds nextMessage after checking completion evidence,
-        // but before schema validation of the newly assembled state.
-        let next = input
-            .get("nextMessage")
-            .and_then(Value::as_str)
-            .map(crate::text::js_trim)
-            .unwrap_or("");
         let mut issues = vec![];
         if let Some(value) = input
             .get("nextMessage")
@@ -1049,12 +1029,12 @@ impl<'a> ChatLoopService<'a> {
                 vec![json!("nextMessage")],
             ))
         }
-        let values = match evidence {
-            None => &empty,
+        let values: &[Value] = match evidence {
+            None => &[],
             Some(Value::Array(v)) => v,
             other => {
                 issues.push(type_issue("array", other, vec![json!("evidence")]));
-                &empty
+                &[]
             }
         };
         if values.len() > 20 {
@@ -1088,6 +1068,29 @@ impl<'a> ChatLoopService<'a> {
             }
             .into());
         }
+        Ok((state, evidence))
+    }
+    fn check_inner(
+        &self,
+        id: &str,
+        input: &Value,
+        user: Option<&str>,
+        monitored: bool,
+        review: Option<(&Utf16Text, LoopMonitor)>,
+    ) -> Result<ChatLoop, String> {
+        let (mut state, evidence) = self.validate_check(id, input, user, monitored)?;
+        let reviewed = match review {
+            Some((goal_id, monitor)) if goal_id == &state.id => Some(monitor),
+            Some(_) => {
+                return Err(
+                    "Loop changed or is stopped. Read loop.status before checking again.".into(),
+                );
+            }
+            None => None,
+        };
+        let outcome = input["outcome"].as_str().unwrap_or_default();
+        let summary = crate::text::js_trim(input["summary"].as_str().unwrap_or_default());
+        let next = crate::text::js_trim(input["nextMessage"].as_str().unwrap_or_default());
         if monitored && outcome != "waiting" {
             state.execution_evidence = Some(vec![]);
             let repeated = state.checked_iteration < state.iteration
