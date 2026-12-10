@@ -1711,6 +1711,20 @@ live governed preflight still reports TypeScript reference drift
 [Rust sync and projection](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger room metadata across Matrix syncs
+
+Commit `0a0e3932` retains name, avatar, aliases and room classification across
+incremental syncs and clears metadata when state events supersede it. The
+composed Messenger fixture covers room projection and updates in the same
+HTTP and WebSocket flow. The unit regression covers retained and superseded
+room state.
+
+The composed regression, unit regression and strict all-target Clippy passed
+in `01a25da9-1144-7464-8c7e-a8b3511d4701`. The staged candidate matched all 827
+recorded inputs in `01a25db4-8bfa-72d5-87a5-984bf0238068`.
+[Room state](../packages/gateway-rust/src/routes/messenger/room_state.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,
