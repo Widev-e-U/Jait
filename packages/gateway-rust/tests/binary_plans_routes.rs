@@ -2387,5 +2387,68 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         .unwrap()
         .unwrap();
     assert_eq!(next["taskId"], "next");
+
+    let (status, plan) = call(
+        M::POST,
+        format!(
+            "/api/repos/{}/plans",
+            repository["repo"]["id"].as_str().unwrap()
+        ),
+        &owner,
+        Some(json!({
+            "title":"Bounded concurrent text work",
+            "tasks":[
+                {"id":"first-active", "title":"Hold", "status":"approved"},
+                {"id":"second-active", "title":"Hold", "status":"approved"},
+                {"id":"capacity-wait", "title":"Wait for capacity", "status":"approved"},
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, 201, "{plan}");
+    let (status, run) = call(
+        M::POST,
+        format!("/api/plans/{}/runs", plan["plan"]["id"].as_str().unwrap()),
+        &owner,
+        Some(json!({"maxWorkers":3})),
+    )
+    .await;
+    assert_eq!(status, 201, "{run}");
+    let run_path = format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap());
+    let started = tokio::time::timeout(Duration::from_secs(5), async {
+        let first = received.recv().await.unwrap();
+        let second = received.recv().await.unwrap();
+        [first, second]
+    })
+    .await
+    .unwrap();
+    let mut started = started
+        .each_ref()
+        .map(|request| request["taskId"].as_str().unwrap());
+    started.sort_unstable();
+    assert_eq!(started, ["first-active", "second-active"]);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), received.recv())
+            .await
+            .is_err()
+    );
+    assert_eq!(agent_control("halt").await.0, 200);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, run) = call(M::GET, run_path.clone(), &owner, None).await;
+            assert_eq!(status, 200, "{run}");
+            if run["run"]["status"] == "interrupted" {
+                let tasks = run["run"]["tasks"].as_array().unwrap();
+                assert_eq!(tasks[0]["state"], "interrupted", "{run}");
+                assert_eq!(tasks[1]["state"], "interrupted", "{run}");
+                assert_eq!(tasks[2]["state"], "ready", "{run}");
+                assert_eq!(run["run"]["paused"], true, "{run}");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
     model.abort();
 }

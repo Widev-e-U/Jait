@@ -18,13 +18,19 @@ use crate::{
         consent_manager::ConsentManager,
     },
 };
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 use tokio::{sync::Notify, task::JoinHandle};
+
+const GLOBAL_WORKERS: usize = 4;
+// The text queue uses one configured Jait provider per owner.
+const OWNER_PROVIDER_WORKERS: i64 = 2;
 
 const WORKER_FAILED: &str =
     "executor failed: the configured Jait model did not complete the task; outcome unknown";
@@ -45,7 +51,7 @@ pub struct PlanWorker {
     events: PlanRunEvents,
     consent: ConsentManager,
     ready: Arc<Notify>,
-    active: Arc<Mutex<Option<ActiveAttempt>>>,
+    active: Arc<Mutex<HashMap<String, ActiveAttempt>>>,
     stop: ProcessCancellation,
 }
 
@@ -60,7 +66,7 @@ impl PlanWorker {
             events,
             consent,
             ready: Arc::new(Notify::new()),
-            active: Arc::new(Mutex::new(None)),
+            active: Arc::new(Mutex::new(HashMap::new())),
             stop: ProcessCancellation::default(),
         }
     }
@@ -77,23 +83,24 @@ impl PlanWorker {
         self.cancel_active(|active| active.owner == owner && active.run == run);
     }
 
-    /// Aborts the owner's active attempt; returns whether one was stopped.
+    /// Aborts the owner's active attempts and returns whether any were stopped.
     pub fn cancel_owner(&self, owner: &str) -> bool {
         self.cancel_active(|active| active.owner == owner)
     }
 
-    fn cancel_active(&self, matches: impl FnOnce(&ActiveAttempt) -> bool) -> bool {
+    fn cancel_active(&self, matches: impl Fn(&ActiveAttempt) -> bool) -> bool {
         let active = self
             .active
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        match active.as_ref().filter(|active| matches(active)) {
-            Some(active) if !active.stopped.is_cancelled() => {
-                active.stopped.cancel();
-                true
+        let mut stopped = false;
+        for attempt in active.values().filter(|attempt| matches(attempt)) {
+            if !attempt.stopped.is_cancelled() {
+                attempt.stopped.cancel();
+                stopped = true;
             }
-            _ => false,
         }
+        stopped
     }
 
     pub fn close(&self) {
@@ -104,63 +111,89 @@ impl PlanWorker {
     pub fn start(self) -> PlanWorkerTask {
         let worker = self.clone();
         let task = tokio::spawn(async move {
+            let mut work = FuturesUnordered::new();
             while worker.accepting() {
-                match worker.advance().await {
-                    Ok(true) => continue,
-                    Ok(false) => tokio::select! {
-                        _ = worker.stop.wait_cancelled() => break,
-                        _ = worker.ready.notified() => {},
-                    },
-                    Err(_) => {
-                        eprintln!("Plan worker could not advance a database checkpoint");
-                        tokio::select! {
-                            _ = worker.stop.wait_cancelled() => break,
-                            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+                let mut retry = false;
+                if work.len() < GLOBAL_WORKERS {
+                    match worker.claim().await {
+                        Ok(Some(attempt)) => {
+                            let cancelled = worker.register_attempt(&attempt);
+                            work.push(worker.run_attempt(Arc::new(attempt), cancelled));
+                            continue;
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            eprintln!("Plan worker could not claim a database checkpoint");
+                            retry = true;
                         }
                     }
                 }
+                tokio::select! {
+                    _ = worker.stop.wait_cancelled() => break,
+                    _ = worker.ready.notified(), if !retry => {},
+                    _ = work.next(), if !work.is_empty() => {},
+                    _ = tokio::time::sleep(Duration::from_secs(1)), if retry => {},
+                }
             }
+            while work.next().await.is_some() {}
         });
         PlanWorkerTask { worker: self, task }
     }
 
-    async fn advance(&self) -> Result<bool, DatabaseError> {
-        let worker = self.clone();
-        let Some(attempt) = self
-            .database
-            .run(move |db| {
-                if worker.accepting() {
-                    let attempt = PlanRunStore(db).claim_text_attempt()?;
-                    if let Some(attempt) = &attempt {
-                        (worker.events)(&attempt.owner, &attempt.run, attempt.plan_id.as_deref());
-                    }
-                    Ok(attempt)
-                } else {
-                    Ok(None)
-                }
-            })
-            .await?
-        else {
-            return Ok(false);
-        };
-        let attempt = Arc::new(attempt);
-        let cancelled = ProcessCancellation::default();
-        {
-            let mut active = self
+    async fn claim(&self) -> Result<Option<TextAttempt>, DatabaseError> {
+        let active_owners = {
+            let active = self
                 .active
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            *active = Some(ActiveAttempt {
+            json!(
+                active
+                    .values()
+                    .map(|attempt| &attempt.owner)
+                    .collect::<Vec<_>>()
+            )
+            .to_string()
+        };
+        let worker = self.clone();
+        self.database
+            .run(move |db| {
+                if !worker.accepting() {
+                    return Ok(None);
+                }
+                let attempt =
+                    PlanRunStore(db).claim_text_attempt(&active_owners, OWNER_PROVIDER_WORKERS)?;
+                if let Some(attempt) = &attempt {
+                    (worker.events)(&attempt.owner, &attempt.run, attempt.plan_id.as_deref());
+                }
+                Ok(attempt)
+            })
+            .await
+    }
+
+    fn register_attempt(&self, attempt: &TextAttempt) -> ProcessCancellation {
+        let cancelled = ProcessCancellation::default();
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        active.insert(
+            attempt.id.clone(),
+            ActiveAttempt {
                 owner: attempt.owner.clone(),
                 run: attempt.run.clone(),
                 stopped: cancelled.clone(),
-            });
-            if !self.accepting() {
-                cancelled.cancel();
-            }
+            },
+        );
+        if !self.accepting() {
+            cancelled.cancel();
         }
+        cancelled
+    }
+
+    async fn run_attempt(&self, attempt: Arc<TextAttempt>, cancelled: ProcessCancellation) {
         let outcome = self.execute(attempt.clone(), &cancelled).await;
         let events = self.events.clone();
+        let attempt_id = attempt.id.clone();
         let saved = self
             .database
             .run(move |db| {
@@ -178,9 +211,10 @@ impl PlanWorker {
         self.active
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .take();
-        saved?;
-        Ok(true)
+            .remove(&attempt_id);
+        if saved.is_err() {
+            eprintln!("Plan worker could not advance a database checkpoint");
+        }
     }
 
     async fn execute(

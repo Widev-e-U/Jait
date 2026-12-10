@@ -1078,7 +1078,11 @@ impl PlanRunStore<'_> {
         Ok(ResumeRun::Resumed(view))
     }
 
-    pub(super) fn claim_text_attempt(&self) -> rusqlite::Result<Option<TextAttempt>> {
+    pub(super) fn claim_text_attempt(
+        &self,
+        active_owners: &str,
+        owner_provider_workers: i64,
+    ) -> rusqlite::Result<Option<TextAttempt>> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let mut stmt = tx.prepare(
             "WITH ready AS (
@@ -1089,6 +1093,9 @@ impl PlanRunStore<'_> {
                  WHERE r.status = 'running' AND r.paused = 0 AND t.state = 'ready'
                    AND json_valid(r.definition) AND json_extract(r.definition, '$.rustQueue') = ?1
                    AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
+                   AND r.user_id NOT IN (
+                       SELECT value FROM json_each(?2) GROUP BY value HAVING count(*) >= ?3
+                   )
              )
              SELECT ready.id, ready.user_id, ready.repo_id, ready.max_workers,
                     ready.definition, ready.attempt_count, ready.task_id
@@ -1097,27 +1104,19 @@ impl PlanRunStore<'_> {
                ON json_extract(task.value, '$.id') = ready.task_id
              JOIN json_each(ready.definition, '$.order') position ON position.value = ready.task_id
              ORDER BY ready.ready_since, ready.id,
-                      coalesce(json_extract(task.value, '$.priority'), 0) DESC, position.key
-             LIMIT 64",
+                      coalesce(json_extract(task.value, '$.priority'), 0) DESC, position.key",
         )?;
-        type TaskCandidate = (String, String, Option<String>, i64, String, u32, String);
-        let candidates: Vec<TaskCandidate> = stmt
-            .query_map([TEXT_QUEUE], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        drop(stmt);
-
+        let mut candidates =
+            stmt.query(params![TEXT_QUEUE, active_owners, owner_provider_workers])?;
         let mut selected = None;
-        for (run, owner, repo_id, max_workers, def_raw, previous, task_id) in candidates {
+        while let Some(row) = candidates.next()? {
+            let run: String = row.get(0)?;
+            let owner: String = row.get(1)?;
+            let repo_id: Option<String> = row.get(2)?;
+            let max_workers: i64 = row.get(3)?;
+            let def_raw: String = row.get(4)?;
+            let previous: u32 = row.get(5)?;
+            let task_id: String = row.get(6)?;
             let definition: Value = serde_json::from_str(&def_raw)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             let tasks: Vec<TextTask> = serde_json::from_value(definition["tasks"].clone())
@@ -1150,6 +1149,8 @@ impl PlanRunStore<'_> {
             selected = Some((run, owner, repo_id, previous, task));
             break;
         }
+        drop(candidates);
+        drop(stmt);
         let Some((run, owner, repo_id, previous, task)) = selected else {
             return Ok(None);
         };
