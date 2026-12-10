@@ -692,11 +692,7 @@ fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
         }
         parsed.push((task, priority));
     }
-    // Validate dependency references and compute topological order via Kahn's algorithm.
-    let mut in_degree: HashMap<String, usize> = HashMap::new();
-    let mut dependents: HashMap<String, Vec<String>> = HashMap::new();
     for (task, _) in &parsed {
-        in_degree.insert(task.id.clone(), task.depends_on.len());
         for dep in &task.depends_on {
             if !seen.contains(dep) {
                 return Err(CreateRun::Invalid(vec![issue(
@@ -705,30 +701,17 @@ fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
                     format!("task \"{}\" depends on unknown task \"{}\"", task.id, dep),
                 )]));
             }
-            dependents
-                .entry(dep.clone())
-                .or_default()
-                .push(task.id.clone());
         }
     }
-    let mut queue: std::collections::VecDeque<String> = parsed
-        .iter()
-        .filter(|(task, _)| task.depends_on.is_empty())
-        .map(|(task, _)| task.id.clone())
-        .collect();
+
+    // At every step, take the earliest-defined task whose dependencies are satisfied.
     let mut order = Vec::with_capacity(parsed.len());
-    while let Some(id) = queue.pop_front() {
-        order.push(id.clone());
-        if let Some(children) = dependents.get(&id) {
-            for child in children {
-                if let Some(deg) = in_degree.get_mut(child) {
-                    *deg = deg.saturating_sub(1);
-                    if *deg == 0 {
-                        queue.push_back(child.clone());
-                    }
-                }
-            }
-        }
+    let mut done = HashSet::new();
+    while let Some((task, _)) = parsed.iter().find(|(task, _)| {
+        !done.contains(&task.id) && task.depends_on.iter().all(|dep| done.contains(dep))
+    }) {
+        done.insert(&task.id);
+        order.push(task.id.clone());
     }
     if order.len() != parsed.len() {
         return Err(CreateRun::Invalid(vec![issue(

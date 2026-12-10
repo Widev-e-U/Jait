@@ -609,7 +609,7 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
         .iter()
         .map(|task| task["taskId"].as_str().unwrap())
         .collect();
-    assert_eq!(task_ids, ["step-1", "z-first", "a-second", "step-2"]);
+    assert_eq!(task_ids, ["step-1", "step-2", "z-first", "a-second"]);
 
     // Wait for the run, approving the workflow verification command when it appears.
     let mut approved_gate = false;
