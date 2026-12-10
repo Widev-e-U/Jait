@@ -20,13 +20,13 @@ enum RoomAvatar {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Member {
-    id: String,
+pub(super) struct Member {
+    pub(super) id: String,
     joined: bool,
     invited: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    display_name: Option<String>,
-    avatar: Option<String>,
+    pub(super) display_name: Option<String>,
+    pub(super) avatar: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -252,7 +252,7 @@ impl RoomArtworkState {
             .collect()
     }
 
-    fn peer(&self, user: &str, counterpart: Option<&str>) -> Option<&Member> {
+    pub(super) fn peer(&self, user: &str, counterpart: Option<&str>) -> Option<&Member> {
         let bridge_bot = self
             .bridges
             .first()

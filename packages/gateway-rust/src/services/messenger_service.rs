@@ -1012,37 +1012,9 @@ impl<C> Connection<C> {
 
     /// Cache `m.presence` events from a sync payload.
     pub fn track_presence(&self, presence: &Value) {
-        let events = match presence.get("events").and_then(|v| v.as_array()) {
-            Some(events) => events,
-            None => return,
-        };
-        let mut state = self.lock();
-        for event in events {
-            if event.get("type").and_then(|v| v.as_str()) != Some("m.presence") {
-                continue;
-            }
-            let sender = match event.get("sender").and_then(|v| v.as_str()) {
-                Some(sender) => sender,
-                None => continue,
-            };
-            let content = match event.get("content") {
-                Some(content) => content,
-                None => continue,
-            };
-            let value = match content.get("presence").and_then(|v| v.as_str()) {
-                Some(value @ ("online" | "unavailable" | "offline")) => value,
-                _ => continue,
-            };
-            let last_active_ago = number_at(content, &["last_active_ago"]).filter(|v| *v >= 0.0);
-            state.presence.insert(
-                sender.to_string(),
-                PresenceEntry {
-                    presence: value.to_string(),
-                    at: now_ms(),
-                    last_active_ago,
-                },
-            );
-        }
+        self.lock()
+            .presence
+            .extend(matrix_presence_entries(presence));
     }
 
     /// Record a probed presence result (`probePresence` completion handler).
@@ -1086,15 +1058,6 @@ impl<C> Connection<C> {
         true
     }
 
-    fn display_presence(cached: Option<&PresenceEntry>, bridged: bool) -> Option<&str> {
-        let presence = cached?.presence.as_str();
-        match presence {
-            "online" | "unavailable" => Some(presence),
-            "offline" if !bridged => Some(presence),
-            _ => None,
-        }
-    }
-
     /// Merge cached presence into a room summary before it leaves the gateway.
     ///
     /// Pure projection of `(state, room)`; callers already holding the state
@@ -1114,7 +1077,7 @@ impl<C> Connection<C> {
             map.insert(
                 "presence".to_string(),
                 Value::String(
-                    Self::display_presence(cached, room.summary["service"] != "Matrix")
+                    matrix_display_presence(cached, room.summary["service"] != "Matrix")
                         .unwrap_or("unknown")
                         .to_string(),
                 ),
@@ -1177,7 +1140,7 @@ impl<C> Connection<C> {
                     .as_deref()
                     .and_then(|sender| state.presence.get(sender));
                 message.sender_presence =
-                    Self::display_presence(cached, bridged).map(str::to_owned);
+                    matrix_display_presence(cached, bridged).map(str::to_owned);
             }
         }
         let (has_earlier, history_limited) = match selected {
@@ -3286,6 +3249,48 @@ impl<C> Connection<C> {
             );
         });
         Ok(())
+    }
+}
+
+pub(crate) fn matrix_presence_entries(
+    presence: &Value,
+) -> impl Iterator<Item = (String, PresenceEntry)> + '_ {
+    presence["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|event| {
+            if event["type"] != "m.presence" {
+                return None;
+            }
+            let sender = event["sender"].as_str()?;
+            let content = &event["content"];
+            let presence = match content["presence"].as_str()? {
+                state @ ("online" | "unavailable" | "offline") => state,
+                _ => return None,
+            };
+            Some((
+                sender.to_owned(),
+                PresenceEntry {
+                    presence: presence.to_owned(),
+                    at: now_ms(),
+                    last_active_ago: content["last_active_ago"]
+                        .as_f64()
+                        .filter(|value| *value >= 0.0),
+                },
+            ))
+        })
+}
+
+pub(crate) fn matrix_display_presence(
+    cached: Option<&PresenceEntry>,
+    bridged: bool,
+) -> Option<&str> {
+    let presence = cached?.presence.as_str();
+    match presence {
+        "online" | "unavailable" => Some(presence),
+        "offline" if !bridged => Some(presence),
+        _ => None,
     }
 }
 

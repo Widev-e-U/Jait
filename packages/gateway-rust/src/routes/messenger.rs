@@ -15,7 +15,8 @@ use crate::{
     contracts::{bounded_json::Utf16Text, lenient_base64::decode_lenient_base64},
     execution::process_runner::ProcessCancellation,
     services::messenger_service::{
-        MessageAttachment, encode_uri_component, matrix_relation_hidden, matrix_reply_target,
+        MessageAttachment, PresenceEntry, encode_uri_component, matrix_display_presence,
+        matrix_presence_entries, matrix_relation_hidden, matrix_reply_target,
         matrix_thread_root_id, messenger_homeserver, route_validation,
     },
     text::{js_trim, js_whitespace},
@@ -475,6 +476,8 @@ struct PersistedSession {
     presence_keep: bool,
     #[serde(default)]
     presence_pings: u64,
+    #[serde(skip)]
+    peer_presence: HashMap<String, PresenceEntry>,
     #[serde(default)]
     sync_ticks: u64,
     #[serde(default)]
@@ -488,6 +491,7 @@ struct SyncUpdate {
     next_batch: Option<String>,
     rooms: Vec<LoadedRoom>,
     typing: HashMap<String, Vec<Vec<String>>>,
+    peer_presence: HashMap<String, PresenceEntry>,
     departed_rooms: HashSet<String>,
     teams_invites: TeamsInvites,
     direct_rooms: Option<HashMap<String, String>>,
@@ -508,8 +512,22 @@ struct ProjectedRoom {
     summary: Value,
     service: Utf16Text,
     network: Utf16Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peer: Option<ProjectedPeer>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     typing: Vec<Utf16Text>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectedPeer {
+    user_id: String,
+    name: Utf16Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avatar_url: Option<String>,
+    presence: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_active_ago: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -534,6 +552,8 @@ fn messenger_snapshot(
                 history_limited = room.events.len() >= MAX_TIMELINE_EVENTS;
                 has_earlier = !history_limited;
             }
+            let (service, network) = room.artwork.bridge_labels();
+            let bridged = !service.0.iter().copied().eq("Matrix".encode_utf16());
             let mut latest = None;
             let reply_targets = is_selected.then(|| room.reply_targets());
             for (event, content, edited) in room
@@ -542,13 +562,23 @@ fn messenger_snapshot(
             {
                 latest = Some((event, event.visible_body(content)));
                 if let Some(reply_targets) = &reply_targets {
-                    messages.push(event.project_message(
+                    let mut message = event.project_message(
                         content,
                         edited,
                         &session.user_id,
                         room,
                         reply_targets,
-                    ));
+                    );
+                    if !event.sender.is_empty()
+                        && event.sender != session.user_id
+                        && let Some(presence) = matrix_display_presence(
+                            session.peer_presence.get(&event.sender),
+                            bridged,
+                        )
+                    {
+                        message.message["senderPresence"] = json!(presence);
+                    }
+                    messages.push(message);
                 }
             }
             let timestamp = latest.map_or(0, |(event, _)| event.timestamp);
@@ -593,14 +623,34 @@ fn messenger_snapshot(
                     summary["latestSenderAvatarUrl"] = json!(avatar);
                 }
             }
-            if let Some(avatar) = room.artwork.room_avatar(
-                room.avatar_mxc.as_deref(),
-                &session.user_id,
-                session.direct_rooms.get(&room.id).map(String::as_str),
-            ) {
+            let counterpart = session.direct_rooms.get(&room.id).map(String::as_str);
+            if let Some(avatar) =
+                room.artwork
+                    .room_avatar(room.avatar_mxc.as_deref(), &session.user_id, counterpart)
+            {
                 summary["avatarUrl"] = json!(avatar);
             }
-            let (service, network) = room.artwork.bridge_labels();
+            let peer = room
+                .artwork
+                .peer(&session.user_id, counterpart)
+                .map(|peer| {
+                    let cached = session.peer_presence.get(&peer.id);
+                    let name = peer
+                        .display_name
+                        .as_deref()
+                        .map(js_trim)
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or(&peer.id);
+                    ProjectedPeer {
+                        user_id: peer.id.clone(),
+                        name: Utf16Text(name.encode_utf16().take(512).collect()),
+                        avatar_url: peer.avatar.clone(),
+                        presence: matrix_display_presence(cached, bridged)
+                            .unwrap_or("unknown")
+                            .to_owned(),
+                        last_active_ago: cached.and_then(|entry| entry.last_active_ago),
+                    }
+                });
             let room_typing = room.typing_names(now);
             if is_selected {
                 typing.clone_from(&room_typing);
@@ -611,6 +661,7 @@ fn messenger_snapshot(
                     summary,
                     service,
                     network,
+                    peer,
                     typing: room_typing,
                 },
             ));
@@ -856,6 +907,13 @@ impl NativeMessengerService {
             session.invite_state_synced = true;
             let baselined = session.sync_ticks > 0;
             let mut changed = merge_rooms(&mut session.rooms, update.rooms, baselined);
+            for (sender, presence) in update.peer_presence {
+                changed |= session.peer_presence.get(&sender).is_none_or(|old| {
+                    old.presence != presence.presence
+                        || old.last_active_ago != presence.last_active_ago
+                });
+                session.peer_presence.insert(sender, presence);
+            }
             let now = tokio::time::Instant::now();
             let reschedule_typing = !update.typing.is_empty();
             for room in &mut session.rooms {
@@ -1205,6 +1263,7 @@ impl NativeMessengerService {
             next_batch,
             rooms,
             typing,
+            peer_presence: matrix_presence_entries(&body["presence"]).collect(),
             departed_rooms,
             teams_invites,
             direct_rooms: sync_direct_rooms(&body),
@@ -2277,6 +2336,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
                         current.message_type = ev.message_type;
                         changed = true;
                     }
+                    if current.replacement_fallback_body != ev.replacement_fallback_body {
+                        current.replacement_fallback_body = ev.replacement_fallback_body;
+                        changed = true;
+                    }
                     if ev.replaces.is_some()
                         && (current.replaces != ev.replaces
                             || current.timestamp != ev.timestamp
@@ -2311,6 +2374,45 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_refreshes_the_reply_fallback_of_an_older_cached_edit() {
+        let room: LoadedRoom = serde_json::from_value(json!({
+            "id": "!room:local",
+            "name": "Room",
+            "joined": true,
+            "events": [
+                {"id": "$original", "sender": "@alice:local", "body": "Original", "timestamp": 1},
+                {"id": "$edit", "sender": "@alice:local", "body": "Edited", "timestamp": 2,
+                 "event_type": "m.room.message", "replaces": "$original", "hidden_relation": true},
+                {"id": "$reply", "sender": "@bob:local", "body": "Reply", "timestamp": 3,
+                 "reply_target": "$edit"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(room.reply_targets()["$edit"].1, "");
+
+        let mut update = room.clone();
+        update.events.retain(|event| event.id == "$edit");
+        update.events[0].replacement_fallback_body = Some("* Edited".into());
+        let mut cache = vec![room];
+        assert!(merge_rooms(&mut cache, vec![update.clone()], true));
+        assert!(!merge_rooms(&mut cache, vec![update], true));
+
+        let persisted = serde_json::to_value(&cache[0]).unwrap();
+        let loaded: LoadedRoom = serde_json::from_value(persisted).unwrap();
+        assert_eq!(loaded.reply_targets()["$edit"].1, "* Edited");
+        let messages: Vec<_> = loaded
+            .messages()
+            .map(|(event, body, _)| (event.id.as_str(), body.body.as_str()))
+            .collect();
+        assert_eq!(messages, [("$original", "Edited"), ("$reply", "Reply")]);
+    }
 }
 
 fn now_iso() -> String {
@@ -2606,6 +2708,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         presence_state: "online".into(),
         presence_keep: false,
         presence_pings: 0,
+        peer_presence: update.peer_presence,
         sync_ticks,
         rooms: update.rooms,
         direct_rooms: update.direct_rooms.unwrap_or_default(),

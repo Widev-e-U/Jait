@@ -72,7 +72,9 @@ impl Gateway {
         let base = format!("http://127.0.0.1:{port}");
 
         let base_path = std::env::var_os("PATH").unwrap_or_default();
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        let binary = std::env::var_os("SMOKE_GATEWAY_BIN")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_jait-gateway").into());
+        let mut cmd = Command::new(binary);
         cmd.env_clear()
             .env("HOME", &directory)
             .env("PATH", base_path)
@@ -709,6 +711,18 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         }
                     }
                     if typing_fixture.swap(false, Ordering::SeqCst) {
+                        response["presence"] = json!({"events": [
+                            {"type": "m.presence", "sender": "@bob:local", "content": {
+                                "presence": "offline", "last_active_ago": 42
+                            }}
+                        ]});
+                        response["rooms"]["join"]["!matrix-presence:local"] = json!({
+                            "timeline": {"events": [{
+                                "event_id": "$matrix-presence-message", "type": "m.room.message",
+                                "sender": "@bob:local", "origin_server_ts": 9000,
+                                "content": {"msgtype": "m.text", "body": "Matrix presence message"}
+                            }]}
+                        });
                         response["rooms"]["join"]["!typing:local"] = json!({
                             "state": {"events": [
                                 {"type": "m.room.name", "state_key": "", "content": {"name": "Typing room"}},
@@ -718,6 +732,11 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                     "network": {"displayname": "Primary account"}
                                 }}
                             ]},
+                            "timeline": {"events": [{
+                                "event_id": "$typing-message", "type": "m.room.message",
+                                "sender": "@bob:local", "origin_server_ts": 9000,
+                                "content": {"msgtype": "m.text", "body": "Bridged message"}
+                            }]},
                             "ephemeral": {"events": [
                                 {"type": "m.typing", "content": {"user_ids":["@alice:local", "@bob:local", 9, "@eve:local", "@may:local", "@lee:local", "@uma:local", "@max:local"]}},
                                 {"type": "m.typing", "content": {"user_ids": []}}
@@ -2611,7 +2630,25 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     assert_eq!(typing_room["service"], "WhatsApp");
     assert_eq!(typing_room["network"], "Primary account");
+    let mut typing_peer = typing_room["peer"]
+        .as_object()
+        .unwrap_or_else(|| panic!("the bridged room should expose its peer: {typing_room}"))
+        .clone();
+    let last_active_ago = typing_peer
+        .remove("lastActiveAgo")
+        .and_then(|value| value.as_f64());
+    assert_eq!(last_active_ago, Some(42.0));
+    assert_eq!(
+        Value::Object(typing_peer),
+        json!({"userId": "@bob:local", "name": "Bob Typing", "presence": "unknown"})
+    );
     assert_eq!(typing_room["typing"], typing_names);
+    assert_eq!(typing_snapshot["messages"][0]["id"], "$typing-message");
+    assert!(
+        typing_snapshot["messages"][0]
+            .get("senderPresence")
+            .is_none()
+    );
     assert_eq!(read_typing(&other).await["typing"], json!([]));
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -2631,6 +2668,20 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     })
     .await
     .expect("typing expiry should notify the room owner");
+    let matrix_snapshot: Value = client
+        .get(format!("{messenger_url}?roomId=%21matrix-presence%3Alocal"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let matrix_message = &matrix_snapshot["snapshot"]["messages"][0];
+    assert_eq!(matrix_message["id"], "$matrix-presence-message");
+    assert_eq!(matrix_message["senderPresence"], "offline");
     assert!(
         tokio::time::timeout(
             Duration::from_millis(150),
