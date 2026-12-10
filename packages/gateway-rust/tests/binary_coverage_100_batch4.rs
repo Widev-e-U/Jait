@@ -1845,12 +1845,27 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             .any(|tool| tool["name"] == "messenger_rooms")
     );
 
-    for (caller, enabled, mcp) in [
-        (&owner, true, false),
-        (&other, false, false),
-        (&owner, true, true),
-        (&other, false, true),
+    for (caller, enabled, mcp, tool, input) in [
+        (&owner, true, false, "messenger.status", json!({})),
+        (&other, false, false, "messenger.status", json!({})),
+        (&owner, true, true, "messenger.status", json!({})),
+        (&other, false, true, "messenger.status", json!({})),
+        (
+            &other,
+            false,
+            false,
+            "messenger.open",
+            json!({"userId":"@carol:local"}),
+        ),
+        (
+            &owner,
+            true,
+            false,
+            "messenger.open",
+            json!({"userId":"@carol:local"}),
+        ),
     ] {
+        let creates_before = create_room_calls.load(Ordering::SeqCst);
         let session: Value = client
             .post(format!("{}/api/sessions", gateway.base))
             .bearer_auth(caller)
@@ -1864,19 +1879,20 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             .await
             .unwrap();
         assert!(session["id"].is_string(), "{session}");
-        let request = if mcp {
-            client
-                .post(&mcp_url)
-                .bearer_auth(caller)
-                .header("x-jait-session-id", session["id"].as_str().unwrap())
-                .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+        let request =
+            if mcp {
+                client
+                    .post(&mcp_url)
+                    .bearer_auth(caller)
+                    .header("x-jait-session-id", session["id"].as_str().unwrap())
+                    .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
                     "params":{"name":"messenger_status","arguments":{}}}))
-        } else {
-            client.post(format!("{}/api/tools/execute", gateway.base))
+            } else {
+                client.post(format!("{}/api/tools/execute", gateway.base))
                 .bearer_auth(caller).json(&json!({
-                    "tool":"messenger.status", "sessionId":session["id"], "input":{}, "consentTimeoutMs":8000,
+                    "tool":tool, "sessionId":session["id"], "input":input, "consentTimeoutMs":8000,
                 }))
-        };
+            };
         let running = tokio::spawn(async move { request.send().await.unwrap() });
         let consent_id = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -1900,13 +1916,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 }
                 assert!(
                     !running.is_finished(),
-                    "Messenger status returned before requesting consent"
+                    "{tool} returned before requesting consent"
                 );
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         })
         .await
-        .expect("Messenger status must request consent");
+        .unwrap_or_else(|_| panic!("{tool} must request consent"));
+        assert_eq!(create_room_calls.load(Ordering::SeqCst), creates_before);
         client
             .post(format!("{}/api/consent/{consent_id}/approve", gateway.base))
             .bearer_auth(caller)
@@ -1931,17 +1948,20 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             result
         };
         assert_eq!(result["ok"], enabled, "{result}");
-        if enabled {
+        let page_links = json!([{"pageId":"messenger","title":"Messenger","href":"/messenger"}]);
+        assert_eq!(result["data"]["pageLinks"], page_links, "{result}");
+        if enabled && tool == "messenger.open" {
+            assert_eq!(result["data"]["roomId"], "!server-generated:local");
+            assert_eq!(create_room_calls.load(Ordering::SeqCst), creates_before + 1);
+            assert_messenger_event(&mut owner_socket, event).await;
+        } else if enabled {
             assert_eq!(result["data"]["status"], "ready");
             assert_eq!(result["data"]["userId"], "@alice:local");
             assert!(result["data"].get("accessToken").is_none());
             assert!(!result.to_string().contains("syt_mock_matrix_token"));
         } else {
-            assert_eq!(
-                result["data"],
-                json!({"pageLinks":[{"pageId":"messenger","title":"Messenger","href":"/messenger"}]}),
-                "{result}"
-            );
+            assert_eq!(create_room_calls.load(Ordering::SeqCst), creates_before);
+            assert_eq!(result["data"], json!({"pageLinks":page_links}), "{result}");
         }
     }
 
@@ -2387,7 +2407,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(reused, json!({"ok": true, "roomId": "!room1:local"}));
-    assert_eq!(create_room_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(create_room_calls.load(Ordering::SeqCst), 1);
     assert_messenger_event(&mut owner_socket, event).await;
     let created: Value = open(&owner, "@carol:local")
         .await
@@ -2401,7 +2421,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         created,
         json!({"ok": true, "roomId": "!server-generated:local"})
     );
-    assert_eq!(create_room_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(create_room_calls.load(Ordering::SeqCst), 2);
     assert_messenger_event(&mut owner_socket, event).await;
 
     let send_to_created = || {

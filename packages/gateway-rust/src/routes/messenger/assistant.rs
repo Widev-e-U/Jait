@@ -1,4 +1,6 @@
-use super::{NativeMessengerService, PersistedSession, SyncReadiness, messenger_snapshot};
+use super::{
+    MESSENGER_CHANGED, NativeMessengerService, PersistedSession, SyncReadiness, messenger_snapshot,
+};
 use crate::services::messenger_bridge::{
     GatewayHandler, MessengerAbortSignal, MessengerToolResponse,
 };
@@ -16,13 +18,13 @@ impl NativeMessengerService {
             let service = Arc::clone(&service);
             Box::pin(async move {
                 Ok(service
-                    .assistant_read(&owner, &command, signal.as_ref())
+                    .assistant_command(&owner, &command, signal.as_ref())
                     .await)
             })
         })
     }
 
-    async fn assistant_read(
+    async fn assistant_command(
         &self,
         owner: &str,
         command: &Value,
@@ -49,6 +51,28 @@ impl NativeMessengerService {
             session.generation == generation && session.assistant_access && !cancelled()
         };
         let action = command["action"].as_str().unwrap_or_default();
+        if action == "open" {
+            let Some(target_user) = command["userId"].as_str() else {
+                return deny("Invalid or cancelled Messenger command.");
+            };
+            let room = self
+                .open_direct_room_locked(owner, target_user, |session| {
+                    authorized(session) && session.sync_readiness == SyncReadiness::Ready
+                })
+                .await;
+            return match room {
+                Ok(room_id) => {
+                    self.notify_owner(owner, MESSENGER_CHANGED);
+                    MessengerToolResponse {
+                        ok: true,
+                        message: "Messenger action completed.".into(),
+                        data: Some(json!({"roomId": room_id})),
+                    }
+                }
+                Err(()) if cancelled() => deny(DENIED),
+                Err(()) => deny(FAILED),
+            };
+        }
         if action == "messages"
             && command["earlier"] == true
             && let Some(room) = command["roomId"].as_str()

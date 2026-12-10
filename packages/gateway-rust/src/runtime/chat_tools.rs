@@ -29,7 +29,7 @@ use crate::{
             FileTool, create_file_list_tool, create_file_patch_tool, create_file_read_tool,
             create_file_write_tool, metadata,
         },
-        messenger::{MessengerTools, read_definitions as messenger_read_definitions},
+        messenger::{MessengerTools, runnable_definitions as messenger_definitions},
         project_skill_proposals,
         registry::{ExecutePort, RegistryContext, RegistryResult, ToolRegistry},
         registry_authority::RegistryAuthority,
@@ -312,7 +312,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
         project_skill_proposals::definition(),
     ]
     .into_iter()
-    .chain(messenger_read_definitions().cloned())
+    .chain(messenger_definitions().cloned())
     .collect())
 }
 
@@ -468,7 +468,7 @@ pub(crate) fn project_tools_with_terminals(
     }
     let messenger_definitions: Vec<_> = messenger
         .iter()
-        .flat_map(|_| messenger_read_definitions())
+        .flat_map(|_| messenger_definitions())
         .collect();
     turn_tools.extend(
         messenger_definitions
@@ -702,15 +702,15 @@ pub(crate) fn project_tools_with_terminals(
     ]);
     permissions.extend(messenger_definitions.into_iter().map(|definition| {
         let name = definition["name"].as_str().unwrap_or_default();
-        let level = if name == "messenger.connect" {
-            ConsentLevel::None
-        } else {
-            ConsentLevel::Once
+        let (level, risk) = match name {
+            "messenger.connect" => (ConsentLevel::None, Risk::Low),
+            "messenger.open" => (ConsentLevel::Always, Risk::Medium),
+            _ => (ConsentLevel::Once, Risk::Low),
         };
         permission(
             name,
             level,
-            Risk::Low,
+            risk,
             definition["description"].as_str().unwrap_or_default(),
         )
     }));

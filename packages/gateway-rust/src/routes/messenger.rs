@@ -1404,11 +1404,23 @@ impl NativeMessengerService {
 
     async fn open_direct_room(&self, owner: &str, target_user: &str) -> Result<String, ()> {
         let (generation, _command) = self.lock_command(owner).await?;
+        self.open_direct_room_locked(owner, target_user, |session| {
+            session.generation == generation
+        })
+        .await
+    }
+
+    async fn open_direct_room_locked(
+        &self,
+        owner: &str,
+        target_user: &str,
+        authorized: impl Fn(&PersistedSession) -> bool,
+    ) -> Result<String, ()> {
         let (endpoint, access_token) = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = sessions
                 .get(owner)
-                .filter(|session| session.generation == generation)
+                .filter(|session| authorized(session))
                 .ok_or(())?;
             if let Some(room) = session
                 .rooms
@@ -1450,7 +1462,7 @@ impl NativeMessengerService {
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions
             .get(owner)
-            .filter(|session| session.generation == generation)
+            .filter(|session| authorized(session))
             .ok_or(())?;
         Ok(room_id.to_owned())
     }

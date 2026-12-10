@@ -669,6 +669,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "file.write",
             "messenger.connect",
             "messenger.messages",
+            "messenger.open",
             "messenger.rooms",
             "messenger.search",
             "messenger.status",

@@ -14,7 +14,7 @@ pub fn metadata() -> &'static Value {
     });
     &DATA
 }
-pub(crate) fn read_definitions() -> impl Iterator<Item = &'static Value> {
+pub(crate) fn runnable_definitions() -> impl Iterator<Item = &'static Value> {
     metadata()
         .as_array()
         .into_iter()
@@ -27,6 +27,7 @@ pub(crate) fn read_definitions() -> impl Iterator<Item = &'static Value> {
                         | "messenger.status"
                         | "messenger.rooms"
                         | "messenger.messages"
+                        | "messenger.open"
                         | "messenger.search"
                 )
             )
