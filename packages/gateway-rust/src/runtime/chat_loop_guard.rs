@@ -84,8 +84,13 @@ impl LoopGuardStore {
         self.filesystem.clone()
     }
 
-    pub(crate) async fn capture(&self, root: PathBuf, session: String) -> io::Result<LoopGuard> {
-        let (policy, scope) = self
+    pub(crate) async fn capture(
+        &self,
+        root: PathBuf,
+        scope: std::sync::Arc<ScopedFileRoot>,
+        session: String,
+    ) -> io::Result<LoopGuard> {
+        let policy = self
             .filesystem
             .run({
                 let root = root.clone();
@@ -97,7 +102,7 @@ impl LoopGuardStore {
                             "Checks need a gateway-local project directory",
                         )
                     })?;
-                    Ok((policy, ScopedFileRoot::open_canonical(&root)?))
+                    Ok(policy)
                 }
             })
             .await??;

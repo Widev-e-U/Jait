@@ -140,6 +140,24 @@ impl LocalPreviewScope {
             .await
     }
 
+    /// Keep a descriptor for the authorized directory across an asynchronous check.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn pin(
+        &self,
+        owner: String,
+        session_id: String,
+        requested: PathBuf,
+    ) -> io::Result<PinnedLocalWorkspace> {
+        self.with_project(owner, session_id, Some(requested), |_, path| {
+            let directory = crate::security::scoped_file::ScopedFileRoot::open_canonical(&path)?;
+            Ok(PinnedLocalWorkspace {
+                path,
+                directory: Arc::new(directory),
+            })
+        })
+        .await
+    }
+
     /// Collect development metadata only within the authorized session directory.
     pub async fn snapshot(
         &self,
@@ -214,6 +232,19 @@ impl LocalPreviewScope {
                 Ok(())
             }
         })
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) struct PinnedLocalWorkspace {
+    pub(crate) path: PathBuf,
+    pub(crate) directory: Arc<crate::security::scoped_file::ScopedFileRoot>,
+}
+
+#[cfg(target_os = "linux")]
+impl PinnedLocalWorkspace {
+    pub(crate) fn matches(&self, current: &Self) -> io::Result<bool> {
+        Ok(self.path == current.path && self.directory.same_directory(&current.directory)?)
     }
 }
 
@@ -636,6 +667,25 @@ mod tests {
                 .await
                 .is_err()
         );
+        #[cfg(target_os = "linux")]
+        {
+            let pinned = scope
+                .pin("owner".into(), session.clone(), workspace.clone())
+                .await
+                .unwrap();
+            let same = scope
+                .pin("owner".into(), session.clone(), workspace.clone())
+                .await
+                .unwrap();
+            assert!(pinned.matches(&same).unwrap());
+            fs::rename(&workspace, fixture.0.join("old-workspace")).unwrap();
+            fs::create_dir(&workspace).unwrap();
+            let replacement = scope
+                .pin("owner".into(), session.clone(), workspace.clone())
+                .await
+                .unwrap();
+            assert!(!pinned.matches(&replacement).unwrap());
+        }
         let changed_session = session.clone();
         auth.with_database(move |db| {
             SessionService::new(db).update_chat_selection(

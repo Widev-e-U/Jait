@@ -56,6 +56,12 @@ mod linux {
                 root: self.open_file(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?,
             })
         }
+        pub(crate) fn same_directory(&self, other: &Self) -> io::Result<bool> {
+            use std::os::unix::fs::MetadataExt;
+            let ours = self.root.metadata()?;
+            let theirs = other.root.metadata()?;
+            Ok((ours.dev(), ours.ino()) == (theirs.dev(), theirs.ino()))
+        }
         /// Use only while this handle lives, for a child of this process.
         pub(crate) fn child_working_directory(&self) -> PathBuf {
             PathBuf::from(format!(

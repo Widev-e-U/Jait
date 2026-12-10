@@ -3921,27 +3921,25 @@ async fn capture_check_guard(
         store.filesystem(),
     );
     let requested = PathBuf::from(root);
-    let canonical = authority
-        .resolve(
-            owner.to_owned(),
-            session.to_owned(),
-            Some(requested.clone()),
-        )
+    let workspace = authority
+        .pin(owner.to_owned(), session.to_owned(), requested.clone())
         .await
         .map_err(|_| unavailable)?;
     // Let bounded capture finish if the request disconnects. The dropped request
     // cannot commit a snapshot reference or close the shared Git process pool.
     let session_id = session.to_owned();
-    let capture_root = canonical.clone();
-    let guard = tokio::spawn(async move { store.capture(capture_root, session_id).await })
-        .await
-        .map_err(|_| "Could not save the protected-file snapshot")?
-        .map_err(|error| error.to_string())?;
+    let capture_root = workspace.path.clone();
+    let directory = workspace.directory.clone();
+    let guard =
+        tokio::spawn(async move { store.capture(capture_root, directory, session_id).await })
+            .await
+            .map_err(|_| "Could not save the protected-file snapshot")?
+            .map_err(|error| error.to_string())?;
     let current = authority
-        .resolve(owner.to_owned(), session.to_owned(), Some(requested))
+        .pin(owner.to_owned(), session.to_owned(), requested)
         .await
         .map_err(|_| unavailable)?;
-    if current != canonical {
+    if !workspace.matches(&current).map_err(|_| unavailable)? {
         return Err(unavailable.into());
     }
     crate::services::chat_loops::attach_guard(&metadata, &guard)
