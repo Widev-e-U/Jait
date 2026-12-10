@@ -27,6 +27,10 @@ function project(snapshot: MessengerSnapshot) {
     rooms: snapshot.rooms.map(room => ({
       id: room.id,
       ...(room.peer ? { peer: room.peer } : {}),
+      ...(room.latestSender !== undefined ? { latestSender: room.latestSender } : {}),
+      ...(room.latestSenderId !== undefined ? { latestSenderId: room.latestSenderId } : {}),
+      ...(room.latestSenderAvatarUrl !== undefined ? { latestSenderAvatarUrl: room.latestSenderAvatarUrl } : {}),
+      ...(room.latestEventId !== undefined ? { latestEventId: room.latestEventId } : {}),
     })),
     messages: snapshot.messages.map(message => ({
       id: message.id,
@@ -35,6 +39,7 @@ function project(snapshot: MessengerSnapshot) {
       readBy: message.readBy,
       reactions: message.reactions,
       ...(message.senderId !== undefined ? { senderId: message.senderId } : {}),
+      ...(message.senderAvatarUrl !== undefined ? { senderAvatarUrl: message.senderAvatarUrl } : {}),
       ...(message.senderPresence !== undefined ? { senderPresence: message.senderPresence } : {}),
       ...(message.threadRootId !== undefined ? { threadRootId: message.threadRootId } : {}),
       ...(message.replyTo !== undefined ? { replyTo: message.replyTo } : {}),
@@ -47,7 +52,8 @@ export async function dispatch(input: unknown) {
   if (!isRecord(input) || !isRecord(input.room) || !Array.isArray(input.steps)) {
     throw new Error('invalid Messenger presence fixture');
   }
-  if (input.op !== 'nativemessengerpresence.trace' && input.op !== 'nativemessengerpresence.probe') {
+  if (input.op !== 'nativemessengerpresence.trace' && input.op !== 'nativemessengerpresence.probe'
+    && input.op !== 'nativemessengerpresence.sync') {
     throw new Error('unknown Messenger presence operation');
   }
   const service = new MessengerService('fixture-secret', fileURLToPath(new URL(
@@ -78,8 +84,10 @@ export async function dispatch(input: unknown) {
     return { calls, snapshot: project(service.snapshot('owner', '!room:test')) };
   }
   const trace = [];
-  for (const presence of input.steps) {
-    await connection.sync({ presence });
+  for (const step of input.steps) {
+    const update = input.op === 'nativemessengerpresence.sync' ? step : { presence: step };
+    if (!isRecord(update)) throw new Error('invalid Messenger sync fixture');
+    await connection.sync(update);
     trace.push(project(service.snapshot('owner', '!room:test')));
   }
   return { trace, other: project(service.snapshot('other', '!room:test')) };

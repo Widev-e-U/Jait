@@ -1,5 +1,44 @@
 # Gateway migration to Rust
 
+## Canonical Messenger sender artwork and latest identity — 2026-12-10
+
+The canonical native message projection now includes optional `senderAvatarUrl`
+from the matching member's string `avatar_url` when it starts with `mxc://`,
+matching TypeScript. It uses the original sender ID, not display-name matches,
+room artwork or message/edit content. Threads and undecryptable events retain
+the same cached-member lookup; no image is fetched during projection.
+
+After sync, room summaries refresh `latestSender`, `latestSenderId`,
+`latestSenderAvatarUrl` and `latestEventId` from the last projected message.
+Profile changes refresh retained messages, and missing artwork or an empty
+projected timeline removes obsolete summary fields rather than retaining stale
+sender/event identity. Other room-summary fields and existing sender-name
+normalization limits are unchanged.
+
+The `gateway_rust_messenger_presence` target compares these fields with live
+TypeScript. Its sync fixture drives the public native sync loop through an
+injected transport and snapshots after the next blocked poll, without exposing
+private methods or adding real network effects. Cases cover prefix/type checks,
+same-name contacts, edits, threads, undecryptable events, profile replacement,
+author changes, redactions and stale-field clearing.
+
+```bash
+node tests/contract/run.mjs test --test gateway_rust_messenger_presence
+node packages/gateway-rust/run.mjs test --lib services::messenger_service::
+bun run test packages/gateway/src/services/messenger-service.test.ts
+```
+
+The three new profile/sync checks failed on the pulled base; all 21 live target
+checks now pass. The 72 native Messenger tests and 43 TypeScript reference tests
+pass, along with strict native-library/focused-contract Clippy and adapter
+typechecking/lint.
+
+The existing web gateway store consumes the latest event/sender references for
+notification artwork and grouping. Full media validation and authorization are
+unchanged. This remains canonical-service parity, not integration with the
+separate composed Messenger host; no provider catalogue, shared runtime wiring,
+dependency or coverage-manifest change is made.
+
 ## Canonical Messenger bridge acknowledgements — 2026-12-10
 
 The canonical native message projection now exposes optional `bridgeStatus`

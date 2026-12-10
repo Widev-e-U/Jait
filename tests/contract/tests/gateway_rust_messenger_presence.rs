@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 fn room(service: Option<&str>, direct: bool) -> Value {
@@ -55,6 +56,16 @@ fn project(snapshot: Value) -> Value {
             if let Some(peer) = room.get("peer") {
                 out["peer"] = peer.clone();
             }
+            for key in [
+                "latestSender",
+                "latestSenderId",
+                "latestSenderAvatarUrl",
+                "latestEventId",
+            ] {
+                if let Some(value) = room.get(key) {
+                    out[key] = value.clone();
+                }
+            }
             out
         })
         .collect();
@@ -70,6 +81,7 @@ fn project(snapshot: Value) -> Value {
                 "readBy",
                 "reactions",
                 "senderId",
+                "senderAvatarUrl",
                 "senderPresence",
                 "threadRootId",
                 "replyTo",
@@ -87,7 +99,28 @@ fn project(snapshot: Value) -> Value {
 async fn native(input: &Value, root: &std::path::Path) -> Value {
     let calls = Arc::new(Mutex::new(Vec::<Value>::new()));
     let recorder = calls.clone();
+    let drive_sync = input["op"] == "nativemessengerpresence.sync";
+    let next_sync = Arc::new(Mutex::new(None::<Value>));
+    let response = next_sync.clone();
+    let checkpoint = Arc::new(tokio::sync::Notify::new());
+    let sync_ready = checkpoint.clone();
     let port: JaitPort<()> = Arc::new(move |action, args, _| {
+        if drive_sync {
+            assert_eq!(
+                action, "messenger.request",
+                "unexpected sync fixture transport"
+            );
+            assert_eq!(args[0], "GET");
+            assert_eq!(args[1], "/_matrix/client/v3/sync");
+            let reply = response.lock().unwrap().take();
+            return match reply {
+                Some(reply) => Box::pin(async move { Ok(Some(reply)) }),
+                None => {
+                    sync_ready.notify_one();
+                    Box::pin(std::future::pending())
+                }
+            };
+        }
         assert_eq!(action, "messenger.presence", "unexpected fixture transport");
         recorder.lock().unwrap().extend(args);
         Box::pin(async { Ok(Some(json!({"state":"online"}))) })
@@ -151,8 +184,19 @@ async fn native(input: &Value, root: &std::path::Path) -> Value {
         });
     }
     let mut trace = Vec::new();
-    for presence in input["steps"].as_array().unwrap() {
-        connection.track_presence(presence);
+    for update in input["steps"].as_array().unwrap() {
+        if drive_sync {
+            *next_sync.lock().unwrap() = Some(update.clone());
+            // The following blocked poll starts only after the previous response is applied.
+            tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::select! {
+                    _ = checkpoint.notified() => {}
+                    _ = connection.sync_loop(&()) => panic!("fixture sync loop stopped unexpectedly"),
+                }
+            }).await.expect("sync fixture must reach its next poll");
+        } else {
+            connection.track_presence(update);
+        }
         trace.push(project(json!(connection.snapshot(Some("!room:test")))));
     }
     json!({
@@ -466,6 +510,118 @@ async fn later_thread_watermarks_do_not_displace_earlier_main_reads_or_leak_brid
         })),
     )])
     .await;
+}
+
+fn avatar_member(user: &str, avatar: Value) -> Value {
+    json!({
+        "type":"m.room.member","state_key":user,
+        "content":{"membership":"join","displayname":"Contact","avatar_url":avatar}
+    })
+}
+
+#[tokio::test]
+async fn sender_avatars_use_matching_member_mxc_metadata_not_names_or_room_artwork() {
+    let mut calls = Vec::new();
+    for avatar in [
+        Value::Null,
+        json!(false),
+        json!(42),
+        json!([]),
+        json!({"url":"mxc://fixture/object"}),
+        json!(""),
+        json!("https://example.invalid/avatar"),
+        json!("javascript:ignored"),
+        json!("MXC://fixture/case"),
+        json!(" mxc://fixture/space"),
+        json!("mxc://"),
+        json!("mxc://fixture/peer"),
+        json!("mxc://fixture/\u{4e2d}\u{1f980}"),
+        json!(format!("mxc://fixture/{}", "x".repeat(5000))),
+    ] {
+        let mut input = call(Some("Matrix"), false, vec![json!({"events":[]})]);
+        input["room"]["summary"]["avatarUrl"] = json!("mxc://fixture/room");
+        input["room"]["states"] = json!([
+            avatar_member("@peer:test", avatar),
+            avatar_member("@other:test", json!("mxc://fixture/other")),
+            avatar_member("@self:test", json!("mxc://fixture/self")),
+        ]);
+        calls.push(input);
+    }
+    compare(calls).await;
+}
+
+#[tokio::test]
+async fn sender_avatars_follow_original_authors_through_edits_threads_and_undecryptable_events() {
+    let mut input = call(Some("Matrix"), false, vec![json!({"events":[]})]);
+    input["room"]["states"] = json!([
+        avatar_member("@peer:test", json!("mxc://fixture/first-member")),
+        avatar_member("@peer:test", json!("mxc://fixture/duplicate-member")),
+    ]);
+    input["room"]["events"][1]["content"]["avatar_url"] = json!("mxc://fixture/message-spoof");
+    input["room"]["events"].as_array_mut().unwrap().extend([
+        json!({
+            "type":"m.room.message","event_id":"$edit","sender":"@peer:test","origin_server_ts":2,
+            "content":{"m.relates_to":{"rel_type":"m.replace","event_id":"$peer"},
+                "m.new_content":{"body":"updated","avatar_url":"mxc://fixture/edit-spoof"}}
+        }),
+        json!({
+            "type":"m.room.message","event_id":"$forged","sender":"@other:test","origin_server_ts":3,
+            "content":{"m.relates_to":{"rel_type":"m.replace","event_id":"$peer"},
+                "m.new_content":{"body":"forged","avatar_url":"mxc://fixture/forged-spoof"}}
+        }),
+        json!({
+            "type":"m.room.message","event_id":"$thread","sender":"@peer:test",
+            "content":{"body":"thread","m.relates_to":{"rel_type":"m.thread","event_id":"$unloaded"}}
+        }),
+        json!({"type":"m.room.encrypted","event_id":"$encrypted","sender":"@peer:test","content":{}}),
+    ]);
+    compare(vec![input]).await;
+}
+
+#[tokio::test]
+async fn sync_refreshes_latest_sender_identity_and_clears_obsolete_profile_fields() {
+    let mut input = call(Some("Matrix"), false, vec![]);
+    input["op"] = json!("nativemessengerpresence.sync");
+    input["room"]["events"] = json!([]);
+    input["room"]["states"] = json!([]);
+    input["steps"] = json!([
+        {"next_batch":"one","rooms":{"join":{"!room:test":{
+            "state":{"events":[
+                avatar_member("@peer:test", json!("mxc://fixture/peer")),
+                avatar_member("@other:test", json!("mxc://fixture/other"))
+            ]},
+            "timeline":{"events":[
+                {"type":"m.room.message","event_id":"$peer","sender":"@peer:test","origin_server_ts":1,"content":{"body":"first"}},
+                {"type":"m.room.message","event_id":"$other","sender":"@other:test","origin_server_ts":2,"content":{"body":"second"}}
+            ]}
+        }}}},
+        {"next_batch":"two","rooms":{"join":{"!room:test":{
+            "state":{"events":[avatar_member("@other:test", json!("mxc://fixture/refreshed"))]}
+        }}}},
+        {"next_batch":"three","rooms":{"join":{"!room:test":{
+            "state":{"events":[{"type":"m.room.member","state_key":"@other:test",
+                "content":{"membership":"join","displayname":"Updated contact"}}]}
+        }}}},
+        {"next_batch":"four","rooms":{"join":{"!room:test":{
+            "timeline":{"events":[
+                {"type":"m.room.message","event_id":"$own","sender":"@self:test","origin_server_ts":3,"content":{"body":"own"}}
+            ]}
+        }}}},
+        {"next_batch":"five","rooms":{"join":{"!room:test":{
+            "timeline":{"events":[
+                {"type":"m.room.redaction","event_id":"$redact-own","redacts":"$own","content":{}},
+                {"type":"m.room.redaction","event_id":"$redact-other","redacts":"$other","content":{}},
+                {"type":"m.room.redaction","event_id":"$redact-peer","redacts":"$peer","content":{}}
+            ]}
+        }}}}
+    ]);
+    let mut empty = input.clone();
+    empty["room"]["summary"]["latestSender"] = json!("stale");
+    empty["room"]["summary"]["latestSenderId"] = json!("@stale:test");
+    empty["room"]["summary"]["latestSenderAvatarUrl"] = json!("mxc://fixture/stale");
+    empty["room"]["summary"]["latestEventId"] = json!("$stale");
+    empty["steps"] = json!([{"rooms":{"join":{"!room:test":{}}}}]);
+    compare(vec![input, empty]).await;
 }
 
 fn bridge_event(id: &str, sender: Value, target: Value, status: Value, recipients: Value) -> Value {

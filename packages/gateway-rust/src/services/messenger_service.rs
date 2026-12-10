@@ -457,6 +457,8 @@ pub struct MessengerMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_avatar_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sender_presence: Option<String>,
     pub body: String,
     pub timestamp: f64,
@@ -799,8 +801,8 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
             let mime = text_at(content, &["info", "mimetype"])
                 .unwrap_or_else(|| "application/octet-stream".to_string());
             let sender_id = event.sender.clone().unwrap_or_default();
-            let sender_name = room
-                .and_then(|room| room.member(&sender_id))
+            let member = room.and_then(|room| room.member(&sender_id));
+            let sender_name = member
                 .and_then(|member| text_at(&member.content, &["displayname"]))
                 .unwrap_or_else(|| {
                     if sender_id.is_empty() {
@@ -809,6 +811,14 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                         sender_id.clone()
                     }
                 });
+            let sender_avatar_url = event
+                .sender
+                .as_ref()
+                .and(member)
+                .and_then(|member| member.content.get("avatar_url"))
+                .and_then(Value::as_str)
+                .filter(|url| url.starts_with("mxc://"))
+                .map(str::to_owned);
             let index = receipt_index.get(event_id.as_str()).copied();
             let read_by = match index {
                 None => Vec::new(),
@@ -927,6 +937,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 id: event_id,
                 sender: truncate_name(&sender_name),
                 sender_id: event.sender.clone().filter(|sender| !sender.is_empty()),
+                sender_avatar_url,
                 sender_presence: None,
                 body: if failed || !is_reply {
                     body
@@ -3403,6 +3414,34 @@ impl<C> Connection<C> {
             let Some(summary) = room.and_then(|room| room.summary.as_object_mut()) else {
                 return;
             };
+            for (key, value) in [
+                (
+                    "latestSender",
+                    latest.as_ref().map(|message| message.sender.as_str()),
+                ),
+                (
+                    "latestSenderId",
+                    latest
+                        .as_ref()
+                        .and_then(|message| message.sender_id.as_deref()),
+                ),
+                (
+                    "latestSenderAvatarUrl",
+                    latest
+                        .as_ref()
+                        .and_then(|message| message.sender_avatar_url.as_deref()),
+                ),
+                (
+                    "latestEventId",
+                    latest.as_ref().map(|message| message.id.as_str()),
+                ),
+            ] {
+                if let Some(value) = value {
+                    summary.insert(key.into(), json!(value));
+                } else {
+                    summary.remove(key);
+                }
+            }
             summary.insert(
                 "timestamp".into(),
                 json!(latest.as_ref().map_or(0.0, |message| message.timestamp)),
