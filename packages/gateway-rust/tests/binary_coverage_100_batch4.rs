@@ -372,8 +372,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 "!room1:local": {
                                     "state": {
                                         "events": [
-                                            { "type": "m.room.name", "content": { "name": "Engineering" } },
-                                            { "type": "m.room.avatar", "content": { "url": "mxc://local/room-avatar" } }
+                                            { "type": "m.room.name", "state_key": "", "content": { "name": "Engineering" } },
+                                            { "type": "m.room.avatar", "state_key": "", "content": { "url": "mxc://local/room-avatar" } }
                                         ]
                                     },
                                     "timeline": {
@@ -642,7 +642,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                     if show_created_room {
                         response["rooms"]["join"]["!server-generated:local"] = json!({
                             "state": {"events": [
-                                { "type": "m.room.name", "content": { "name": "Carol" } },
+                                { "type": "m.room.name", "state_key": "", "content": { "name": "Carol" } },
                                 { "type": "m.room.encryption", "state_key": "", "content": {
                                     "algorithm": "m.megolm.v1.aes-sha2"
                                 } }
@@ -673,7 +673,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             }}));
                         }
                         response["rooms"]["join"]["!unread:local"] = json!({
-                            "state":{"events":[{"type":"m.room.name","content":{"name":format!("Unread phase {unread_phase}")}}]},
+                            "state":{"events":[{"type":"m.room.name","state_key":"","content":{"name":format!("Unread phase {unread_phase}")}}]},
                             "timeline":{"events":events},
                             "ephemeral":{"events":ephemeral}
                         });
@@ -741,7 +741,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         });
                         response["rooms"]["join"]["!typing:local"] = json!({
                             "state": {"events": [
-                                {"type": "m.room.name", "state_key": "", "content": {"name": "Typing room"}},
+                                {"type": "m.room.name", "state_key": "", "content": {"name": " 550e8400-e29b-41d4-a716-446655440000 "}},
+                                {"type": "m.room.topic", "state_key": "", "content": {"topic": "Original topic"}},
                                 {"type": "m.room.member", "state_key": "@bob:local", "content": {"membership": "join", "displayname": "Bob Typing"}},
                                 {"type": "m.bridge", "state_key": "whatsapp", "content": {
                                     "protocol": {"id": "WhAtSaPp", "displayname": "Ignored alias"},
@@ -749,6 +750,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 }}
                             ]},
                             "timeline": {"events": [{
+                                "type": "m.room.topic", "state_key": "", "content": {"topic": "Status updates from your contacts"}
+                            }, {
                                 "event_id": "$typing-message", "type": "m.room.message",
                                 "sender": "@bob:local", "origin_server_ts": 9000,
                                 "content": {"msgtype": "m.text", "body": "Bridged message"}
@@ -1170,6 +1173,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .iter()
         .find(|room| room["id"] == "!room1:local")
         .expect("Engineering room is present in the initial snapshot");
+    assert_eq!(engineering["name"], "Engineering");
     assert_eq!(engineering["membership"], "join");
     assert_eq!(engineering["latestEventId"], "$bob-text");
     assert!(engineering.get("latestAttachment").is_none());
@@ -2661,6 +2665,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     assert_eq!(typing_room["service"], "WhatsApp");
     assert_eq!(typing_room["network"], "Primary account");
+    assert_eq!(typing_room["name"], "Bob Typing");
+    assert_eq!(typing_room["topic"], "Status updates from your contacts");
+    assert_eq!(typing_room["status"], true);
+    assert_eq!(typing_room["kind"], "status");
     let mut typing_peer = typing_room["peer"]
         .as_object()
         .unwrap_or_else(|| panic!("the bridged room should expose its peer: {typing_room}"))

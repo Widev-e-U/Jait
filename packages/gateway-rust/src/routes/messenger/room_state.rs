@@ -1,5 +1,7 @@
 use crate::{
-    contracts::bounded_json::Utf16Text, services::messenger_service::matrix_bridge_labels,
+    contracts::bounded_json::Utf16Text,
+    services::messenger_service::{js_string, matrix_bridge_labels},
+    text::js_trim,
 };
 use icu_collator::{Collator, options::CollatorOptions};
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,8 @@ pub(super) struct RoomArtworkState {
     explicit_avatar: Option<RoomAvatar>,
     members: Vec<Member>,
     bridges: Vec<Bridge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    text_events: Vec<RoomTextEvent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +31,29 @@ pub(super) struct Member {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) display_name: Option<String>,
     pub(super) avatar: Option<String>,
+}
+
+impl Member {
+    pub(super) fn name(&self) -> &str {
+        self.display_name
+            .as_deref()
+            .map(js_trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&self.id)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct RoomTextEvent {
+    kind: RoomTextKind,
+    key: String,
+    value: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+enum RoomTextKind {
+    Name,
+    Topic,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,7 +121,24 @@ impl RoomArtworkState {
                     state.explicit_avatar =
                         Some(mxc(content.get("url")).map_or(RoomAvatar::Cleared, RoomAvatar::Mxc));
                 }
-                "m.room.member" if joined => {
+                "m.room.name" => {
+                    state.upsert_text(RoomTextEvent {
+                        kind: RoomTextKind::Name,
+                        key: key.to_owned(),
+                        value: content
+                            .get("name")
+                            .filter(|name| !name.is_null())
+                            .map(js_string),
+                    });
+                }
+                "m.room.topic" => {
+                    state.upsert_text(RoomTextEvent {
+                        kind: RoomTextKind::Topic,
+                        key: key.to_owned(),
+                        value: content["topic"].as_str().map(str::to_owned),
+                    });
+                }
+                "m.room.member" => {
                     let membership = content.get("membership").and_then(Value::as_str);
                     state.upsert_member(Member {
                         id: key.to_owned(),
@@ -102,8 +146,8 @@ impl RoomArtworkState {
                         invited: membership == Some("invite"),
                         display_name: content
                             .get("displayname")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
+                            .filter(|name| !name.is_null())
+                            .map(js_string),
                         avatar: mxc(content.get("avatar_url")),
                     });
                 }
@@ -142,7 +186,70 @@ impl RoomArtworkState {
         for bridge in update.bridges {
             changed |= self.upsert_bridge(bridge);
         }
+        for event in update.text_events {
+            changed |= self.upsert_text(event);
+        }
         changed
+    }
+
+    pub(super) fn room_name(
+        &self,
+        room_id: &str,
+        legacy_name: &str,
+        user: &str,
+        peer: Option<&Member>,
+    ) -> Utf16Text {
+        let explicit = match self
+            .text_events
+            .iter()
+            .find(|event| event.kind == RoomTextKind::Name)
+        {
+            Some(event) => event.value.as_deref(),
+            None if legacy_name != room_id => Some(legacy_name),
+            None => None,
+        };
+        let name = explicit
+            .map(js_trim)
+            .filter(|name| !name.is_empty())
+            .or_else(|| peer.map(Member::name))
+            .or_else(|| {
+                self.members
+                    .iter()
+                    .find(|member| member.id != user)
+                    .and_then(|member| member.display_name.as_deref())
+                    .map(js_trim)
+                    .filter(|name| !name.is_empty())
+            })
+            .unwrap_or(room_id);
+        let is_uuid = |value: &str| value.len() == 36 && uuid::Uuid::parse_str(value).is_ok();
+        let name = peer
+            .filter(|peer| is_uuid(name) && peer.name() != peer.id && !is_uuid(peer.name()))
+            .map_or(name, Member::name);
+        Utf16Text(name.encode_utf16().take(512).collect())
+    }
+
+    pub(super) fn room_topic(&self) -> Option<Utf16Text> {
+        self.text_events
+            .iter()
+            .find(|event| event.kind == RoomTextKind::Topic)
+            .and_then(|event| event.value.as_deref())
+            .map(|topic| Utf16Text(topic.encode_utf16().take(512).collect()))
+    }
+
+    fn upsert_text(&mut self, update: RoomTextEvent) -> bool {
+        if let Some(current) = self
+            .text_events
+            .iter_mut()
+            .find(|event| event.kind == update.kind && event.key == update.key)
+        {
+            if *current == update {
+                return false;
+            }
+            *current = update;
+        } else {
+            self.text_events.push(update);
+        }
+        true
     }
 
     pub(super) fn is_joined_pair_with(&self, user: &str) -> bool {
@@ -362,6 +469,41 @@ fn is_bot(id: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn room_metadata_retains_state_and_clears_superseded_values() {
+        let room_id = "!room:local";
+        let own_user = "@me:local";
+        let mut state = RoomArtworkState::from_sync_room(
+            &serde_json::json!({"state":{"events":[
+                {"type":"m.room.member","state_key":"@peer:local","content":{"membership":"join","displayname":" Peer "}},
+                {"type":"m.room.name","state_key":"","content":{"name":" Original name "}},
+                {"type":"m.room.topic","state_key":"","content":{"topic":"Original topic"}}
+            ]}}),
+            true,
+        );
+        assert_eq!(
+            state.room_name(room_id, room_id, own_user, state.peer(own_user, None)),
+            Utf16Text::from("Original name")
+        );
+        assert!(!state.merge(RoomArtworkState::default()));
+        assert_eq!(state.room_topic(), Some(Utf16Text::from("Original topic")));
+        let encoded = serde_json::to_string(&state).unwrap();
+        state = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(state.room_topic(), Some(Utf16Text::from("Original topic")));
+        assert!(state.merge(RoomArtworkState::from_sync_room(
+            &serde_json::json!({"timeline":{"events":[
+                {"type":"m.room.name","state_key":"","content":{"name":"   "}},
+                {"type":"m.room.topic","state_key":"","content":{"topic":5}}
+            ]}}),
+            true
+        )));
+        assert_eq!(
+            state.room_name(room_id, "Legacy name", own_user, state.peer(own_user, None)),
+            Utf16Text::from("Peer")
+        );
+        assert_eq!(state.room_topic(), None);
+    }
 
     #[test]
     fn bridge_labels_follow_state_order_and_keep_utf16_boundaries() {

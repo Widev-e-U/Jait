@@ -219,6 +219,7 @@ enum HistoryCursor {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct LoadedRoom {
     id: String,
+    // Older caches store an explicit room name here without the corresponding state event.
     name: String,
     joined: bool,
     #[serde(default)]
@@ -513,6 +514,9 @@ struct MessengerSnapshot {
 struct ProjectedRoom {
     #[serde(flatten)]
     summary: Value,
+    name: Utf16Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    topic: Option<Utf16Text>,
     service: Utf16Text,
     network: Utf16Text,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -587,7 +591,6 @@ fn messenger_snapshot(
             let timestamp = latest.map_or(0, |(event, _)| event.timestamp);
             let mut summary = json!({
                 "id": room.id,
-                "name": room.name,
                 "unread": room.unread_count(&session.user_id),
                 "markedUnread": room.marked_unread.unwrap_or_default(),
                 "hidden": room.hidden.unwrap_or_default(),
@@ -633,27 +636,37 @@ fn messenger_snapshot(
             {
                 summary["avatarUrl"] = json!(avatar);
             }
-            let peer = room
+            let peer = room.artwork.peer(&session.user_id, counterpart);
+            let name = room
                 .artwork
-                .peer(&session.user_id, counterpart)
-                .map(|peer| {
-                    let cached = session.peer_presence.get(&peer.id);
-                    let name = peer
-                        .display_name
-                        .as_deref()
-                        .map(js_trim)
-                        .filter(|value| !value.is_empty())
-                        .unwrap_or(&peer.id);
-                    ProjectedPeer {
-                        user_id: peer.id.clone(),
-                        name: Utf16Text(name.encode_utf16().take(512).collect()),
-                        avatar_url: peer.avatar.clone(),
-                        presence: matrix_display_presence(cached, bridged)
-                            .unwrap_or("unknown")
-                            .to_owned(),
-                        last_active_ago: cached.and_then(|entry| entry.last_active_ago),
-                    }
-                });
+                .room_name(&room.id, &room.name, &session.user_id, peer);
+            let topic = room.artwork.room_topic();
+            let contains_status_text = |text: &Utf16Text, pattern: &str| {
+                String::from_utf16_lossy(&text.0)
+                    .to_ascii_lowercase()
+                    .contains(pattern)
+            };
+            if contains_status_text(&name, "status broadcast")
+                || topic.as_ref().is_some_and(|topic| {
+                    contains_status_text(topic, "status updates from your contacts")
+                })
+            {
+                summary["status"] = json!(true);
+                summary["kind"] = json!("status");
+            }
+            let peer = peer.map(|peer| {
+                let cached = session.peer_presence.get(&peer.id);
+                let name = peer.name();
+                ProjectedPeer {
+                    user_id: peer.id.clone(),
+                    name: Utf16Text(name.encode_utf16().take(512).collect()),
+                    avatar_url: peer.avatar.clone(),
+                    presence: matrix_display_presence(cached, bridged)
+                        .unwrap_or("unknown")
+                        .to_owned(),
+                    last_active_ago: cached.and_then(|entry| entry.last_active_ago),
+                }
+            });
             let room_typing = room.typing_names(now);
             if is_selected {
                 typing.clone_from(&room_typing);
@@ -662,6 +675,8 @@ fn messenger_snapshot(
                 timestamp,
                 ProjectedRoom {
                     summary,
+                    name,
+                    topic,
                     service,
                     network,
                     peer,
@@ -1285,8 +1300,6 @@ impl NativeMessengerService {
                 {
                     continue;
                 }
-                let mut name = room_id.clone();
-                let mut room_avatar = None;
                 let state_events = room_val.pointer(state_path).and_then(Value::as_array);
                 if !joined
                     && state_events
@@ -1294,21 +1307,13 @@ impl NativeMessengerService {
                 {
                     teams_invites.enqueue(room_id.clone());
                 }
-                for ev in state_events.into_iter().flatten() {
-                    match ev.get("type").and_then(Value::as_str) {
-                        Some("m.room.name") => {
-                            if let Some(n) = ev.pointer("/content/name").and_then(Value::as_str) {
-                                name = n.to_owned();
-                            }
-                        }
-                        Some("m.room.avatar") => {
-                            if let Some(u) = ev.pointer("/content/url").and_then(Value::as_str) {
-                                room_avatar = Some(u.to_owned());
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                let room_avatar = state_events
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .filter(|event| event["type"] == "m.room.avatar")
+                    .find_map(|event| event.pointer("/content/url").and_then(Value::as_str))
+                    .map(str::to_owned);
                 let joined_timeline = joined
                     .then(|| {
                         room_val
@@ -1342,7 +1347,7 @@ impl NativeMessengerService {
                 }
                 rooms.push(LoadedRoom {
                     id: room_id.clone(),
-                    name,
+                    name: room_id.clone(),
                     joined,
                     invited: !joined,
                     encrypted: (joined || encrypted).then_some(encrypted),
@@ -2378,10 +2383,6 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
     let now = chrono::Utc::now().timestamp_millis();
     for mut room in incoming {
         if let Some(cur) = existing.iter_mut().find(|r| r.id == room.id) {
-            if !room.name.is_empty() && room.name != cur.name {
-                cur.name = room.name;
-                changed = true;
-            }
             if room.avatar_mxc.is_some() && room.avatar_mxc != cur.avatar_mxc {
                 cur.avatar_mxc = room.avatar_mxc;
                 changed = true;
@@ -3248,7 +3249,7 @@ async fn delete_teams_account(
 #[serde(rename_all = "camelCase")]
 struct MessageSearchHit {
     room_id: String,
-    room_name: String,
+    room_name: Utf16Text,
     message: ProjectedMessage,
 }
 
@@ -3308,7 +3309,15 @@ async fn search_messages(
                         .or_insert_with(|| room.reply_targets());
                     MessageSearchHit {
                         room_id: room.id.clone(),
-                        room_name: room.name.clone(),
+                        room_name: room.artwork.room_name(
+                            &room.id,
+                            &room.name,
+                            &session.user_id,
+                            room.artwork.peer(
+                                &session.user_id,
+                                session.direct_rooms.get(&room.id).map(String::as_str),
+                            ),
+                        ),
                         message: event.project_message(
                             content,
                             edited,
