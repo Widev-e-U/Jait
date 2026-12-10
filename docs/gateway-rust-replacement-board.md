@@ -29,6 +29,36 @@ reconstructed contract tests, and cutover readiness independently.
 Use the [local Rust verification workflow](map/release-deployment-rust.md#local-rust-verification)
 for preflight, queued builds, and frozen validation.
 
+### Test-only source candidates
+
+The inventory on `a12aafa0` includes three unmapped test helpers. Their callers
+establish these dispositions. Keep the entries in the governed denominator
+while reviewing the inventory rules. These dispositions award no native credit.
+
+- `routes/plan-runs-crash.fixture.ts` serves only the abrupt-process regression.
+  The test starts the child, waits for an active worker and sends `SIGKILL`.
+  Rust’s current composed recovery case seeds an in-flight run before restarting
+  the binary. Actual worker interruption remains a recovery verification item.
+  [Reference fixture](../packages/gateway/src/routes/plan-runs-crash.fixture.ts) ·
+  [Reference caller](../packages/gateway/src/routes/plan-runs-restart.test.ts#L59) ·
+  [Rust recovery test](../packages/gateway-rust/tests/binary_plans_routes.rs#L850).
+- `surfaces/browser-bench/fixture-site.ts` supplies a test storefront to the
+  browser benchmark and speed integration test. The storefront is outside the
+  supported gateway runtime. Browser interaction and performance remain separate
+  verification items.
+  [Fixture](../packages/gateway/src/surfaces/browser-bench/fixture-site.ts) ·
+  [Benchmark caller](../packages/gateway/src/surfaces/browser-bench/browser-flow.bench.test.ts#L5) ·
+  [Speed test caller](../packages/gateway/src/surfaces/browser-speed.integration.test.ts#L4).
+- `surfaces/browser-bench/flow.ts` orchestrates the synthetic shopping journey
+  and computes timing summaries for those two tests. The journey and timing
+  helpers are test infrastructure. The browser tools they exercise still require
+  their own contract and performance evidence.
+  [Harness](../packages/gateway/src/surfaces/browser-bench/flow.ts) ·
+  [Benchmark caller](../packages/gateway/src/surfaces/browser-bench/browser-flow.bench.test.ts#L6) ·
+  [Speed test caller](../packages/gateway/src/surfaces/browser-speed.integration.test.ts#L5).
+
+### HTTP and WebSocket reconciliation
+
 On 2026-12-09, the API inventory freshness check passed on an archived
 `fd0f282f` checkout (`01a259eb-9d3f-731f-a543-622ba8afac20`). The working-tree
 check stopped at eleven unreviewed route candidates in
