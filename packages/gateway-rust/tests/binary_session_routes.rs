@@ -450,6 +450,9 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         rusqlite::params![original_goal_id, id],
     )
     .unwrap();
+    let review = loop_service
+        .prepare_review(&id, &checkpoint, Some(user_id))
+        .unwrap();
     let checks = json!([
         {"id":"agent-1", "source":"agent", "command":"bun test"},
         {"id":"user-1", "source":"user", "command":"hidden-test-fixture", "hidden":true}
@@ -460,6 +463,10 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         rusqlite::params![checks.to_string(), guard.to_string(), gateway.directory.to_str(), id],
     )
     .unwrap();
+    // Adding verification requirements at the same revision invalidates an in-flight review.
+    let error = loop_service.commit_review(review).unwrap_err();
+    assert!(error.contains("Loop changed or is stopped"), "{error}");
+    assert!(!error.contains("hidden-test-fixture"));
     let completion = json!({
         "revision": goal.revision, "outcome":"complete", "summary":"Done", "evidence":["Claimed pass"]
     });

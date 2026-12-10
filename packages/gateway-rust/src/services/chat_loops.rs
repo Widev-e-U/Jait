@@ -642,7 +642,7 @@ enum LoopWrite {
     Update,
     Pause,
     Resume,
-    Checkpoint,
+    Checkpoint(LoopVerification),
 }
 
 const CHECKS_UNSUPPORTED: &str =
@@ -655,6 +655,40 @@ fn verification_loop(doc: &JsonDocument) -> Option<usize> {
         JsonValue::Array(checks) if checks.is_empty() => None,
         _ => Some(loop_id),
     }
+}
+
+// Keep the persisted fields private, including hidden check commands. Use the
+// lossless JSON representation so imported values keep their original UTF-16.
+#[derive(PartialEq, Eq)]
+struct LoopVerification([Option<String>; 8]);
+
+impl LoopVerification {
+    fn read(doc: &JsonDocument) -> Self {
+        let loop_id = doc.field(doc.root, "loop");
+        Self(
+            [
+                "checks",
+                "guard",
+                "workspaceRoot",
+                "executionNodeId",
+                "executionCriteria",
+                "executionEvidence",
+                "checkResults",
+                "completionRetry",
+            ]
+            .map(|field| {
+                loop_id
+                    .and_then(|id| doc.field(id, field))
+                    .map(|value| doc.stringify_value(value))
+            }),
+        )
+    }
+}
+
+struct ValidatedLoopCheck {
+    state: ChatLoop,
+    evidence: Vec<Utf16Text>,
+    verification: LoopVerification,
 }
 
 /// Update the fields handled by the Rust loop without losing verification metadata.
@@ -691,7 +725,7 @@ fn update_loop_metadata(
     let clear: &[&str] = match write {
         LoopWrite::Pause => &["completionRetry"],
         LoopWrite::Resume => &["completionRetry", "continuation", "waitForExecution"],
-        LoopWrite::Checkpoint => &["waitForExecution"],
+        LoopWrite::Checkpoint(_) => &["waitForExecution"],
         _ => &[],
     };
     let mut updated = saved;
@@ -746,6 +780,15 @@ impl<'a> ChatLoopService<'a> {
         };
         if current.as_ref().map(|value| &value.id) != expected
             || current.as_ref().map_or(0.0, |value| value.revision) != state.revision
+        {
+            return Err("Loop changed before it could be saved".into());
+        }
+        if let LoopWrite::Checkpoint(expected) = &write
+            && !session
+                .metadata
+                .as_deref()
+                .and_then(|raw| JsonDocument::parse(raw).ok())
+                .is_some_and(|doc| &LoopVerification::read(&doc) == expected)
         {
             return Err("Loop changed before it could be saved".into());
         }
@@ -888,15 +931,19 @@ impl<'a> ChatLoopService<'a> {
         ));
         self.save(id, state, user, LoopWrite::Update).map(Some)
     }
-    /// Capture only the authorized checkpoint. Drop the database borrow before
-    /// awaiting model I/O; commit_review revalidates goal identity, revision and ownership.
+    /// Capture the authorized checkpoint before awaiting model I/O.
+    /// Commit revalidates the goal, revision, owner and verification settings.
     pub fn prepare_review(
         &self,
         id: &str,
         input: &Value,
         user: Option<&str>,
     ) -> Result<PreparedLoopCheck, String> {
-        let (state, _) = self.validate_check(id, input, user, true)?;
+        let ValidatedLoopCheck {
+            state,
+            verification,
+            ..
+        } = self.validate_check(id, input, user, true)?;
         let monitor = LoopMonitor {
             status: "disabled".into(),
             model: None,
@@ -911,6 +958,7 @@ impl<'a> ChatLoopService<'a> {
             user: user.map(str::to_owned),
             input: input.clone(),
             state,
+            verification,
             monitor,
         })
     }
@@ -920,7 +968,7 @@ impl<'a> ChatLoopService<'a> {
             &review.input,
             review.user.as_deref(),
             true,
-            Some((&review.state.id, review.monitor)),
+            Some((&review.state.id, review.verification, review.monitor)),
         )
     }
     pub fn check(&self, id: &str, input: &Value, user: Option<&str>) -> Result<ChatLoop, String> {
@@ -942,15 +990,16 @@ impl<'a> ChatLoopService<'a> {
         input: &Value,
         user: Option<&str>,
         monitored: bool,
-    ) -> Result<(ChatLoop, Vec<Utf16Text>), String> {
+    ) -> Result<ValidatedLoopCheck, String> {
         let parsed = SessionService::new(self.db)
             .get(id, user)
             .map_err(|error| error.to_string())?
             .filter(|session| session.status.as_deref() == Some("active"))
-            .and_then(|session| JsonDocument::parse(session.metadata.as_deref()?).ok());
+            .and_then(|session| JsonDocument::parse(session.metadata.as_deref()?).ok())
+            .ok_or("Loop changed or is stopped. Read loop.status before checking again.")?;
         let state = parsed
-            .as_ref()
-            .and_then(|doc| parse_at(doc, doc.field(doc.root, "loop")?))
+            .field(parsed.root, "loop")
+            .and_then(|id| parse_at(&parsed, id))
             .filter(|s| s.status == "running" && Some(s.revision) == input["revision"].as_f64())
             .ok_or("Loop changed or is stopped. Read loop.status before checking again.")?;
         if input.get("executionRefs").is_some_and(|refs| {
@@ -965,7 +1014,7 @@ impl<'a> ChatLoopService<'a> {
         if !["continue", "complete", "waiting"].contains(&outcome) {
             return Err("Invalid loop outcome".into());
         }
-        if outcome == "complete" && parsed.as_ref().and_then(verification_loop).is_some() {
+        if outcome == "complete" && verification_loop(&parsed).is_some() {
             return Err(CHECKS_UNSUPPORTED.into());
         }
         input["summary"]
@@ -1068,7 +1117,11 @@ impl<'a> ChatLoopService<'a> {
             }
             .into());
         }
-        Ok((state, evidence))
+        Ok(ValidatedLoopCheck {
+            state,
+            evidence,
+            verification: LoopVerification::read(&parsed),
+        })
     }
     fn check_inner(
         &self,
@@ -1076,11 +1129,19 @@ impl<'a> ChatLoopService<'a> {
         input: &Value,
         user: Option<&str>,
         monitored: bool,
-        review: Option<(&Utf16Text, LoopMonitor)>,
+        review: Option<(&Utf16Text, LoopVerification, LoopMonitor)>,
     ) -> Result<ChatLoop, String> {
-        let (mut state, evidence) = self.validate_check(id, input, user, monitored)?;
+        let ValidatedLoopCheck {
+            mut state,
+            evidence,
+            verification,
+        } = self.validate_check(id, input, user, monitored)?;
         let reviewed = match review {
-            Some((goal_id, monitor)) if goal_id == &state.id => Some(monitor),
+            Some((goal_id, expected, monitor))
+                if goal_id == &state.id && expected == verification =>
+            {
+                Some(monitor)
+            }
             Some(_) => {
                 return Err(
                     "Loop changed or is stopped. Read loop.status before checking again.".into(),
@@ -1142,7 +1203,7 @@ impl<'a> ChatLoopService<'a> {
                 );
                 state.next_message = Utf16Text::from(reason);
                 state.evidence = evidence;
-                return self.save(id, state, user, LoopWrite::Checkpoint);
+                return self.save(id, state, user, LoopWrite::Checkpoint(verification));
             }
             if rejected {
                 state.status = "running".into();
@@ -1152,7 +1213,7 @@ impl<'a> ChatLoopService<'a> {
                     "System One did not accept completion. Recheck acceptance criteria {missing}. Inspect actual results, obtain missing verification, then call loop.check again."
                 ));
                 state.evidence = evidence;
-                return self.save(id, state, user, LoopWrite::Checkpoint);
+                return self.save(id, state, user, LoopWrite::Checkpoint(verification));
             }
         }
         state.status = match outcome {
@@ -1165,7 +1226,7 @@ impl<'a> ChatLoopService<'a> {
         state.summary = Utf16Text::from(summary);
         state.next_message = Utf16Text::from(next);
         state.evidence = evidence;
-        self.save(id, state, user, LoopWrite::Checkpoint)
+        self.save(id, state, user, LoopWrite::Checkpoint(verification))
     }
     pub fn finish_turn(
         &self,
@@ -1292,6 +1353,7 @@ pub struct PreparedLoopCheck {
     user: Option<String>,
     input: Value,
     state: ChatLoop,
+    verification: LoopVerification,
     monitor: LoopMonitor,
 }
 impl PreparedLoopCheck {
