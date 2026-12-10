@@ -88,9 +88,6 @@ public class JaitMessagingService extends FirebaseMessagingService {
                     groupSender, message.getData().get("groupSenderId"), notificationTimestamp(message.getData().get("timestamp")),
                     "true".equals(message.getData().get("synchronized")), message.getData().get("agentAvatar"));
                 NotificationImage.fetchAvatarNow(this, cardId, id, roomId, eventId);
-                if (groupSender != null && !groupSender.isEmpty()) {
-                    NotificationImage.fetchRoomAvatarNow(this, cardId, id, roomId, eventId);
-                }
                 if ("true".equals(message.getData().get("imageAvailable"))) {
                     NotificationImage.fetchNow(this, cardId, id, roomId, eventId);
                 }

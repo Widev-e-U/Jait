@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SKILL_RESCAN_INTERVAL_MS, SkillRegistry } from "./index.js";
@@ -11,6 +11,19 @@ function writeSkill(root: string, id: string, description = "does things") {
   mkdirSync(join(root, id), { recursive: true });
   writeFileSync(join(root, id, "SKILL.md"), `---\nname: ${id}\ndescription: ${description}\n---\nbody\n`);
 }
+
+test("discovers dependency review with its bundled scanner", async () => {
+  const path = fileURLToPath(new URL("../../skills", import.meta.url));
+  const registry = new SkillRegistry();
+  await registry.discover([{ path, source: "bundled" }]);
+
+  const skill = registry.listEnabled().find((entry) => entry.id === "dependency-review");
+  expect(skill).toMatchObject({
+    source: "bundled",
+    filePath: join(path, "dependency-review", "SKILL.md"),
+  });
+  expect(existsSync(join(path, "dependency-review", "scripts", "dep-scan.mjs"))).toBe(true);
+});
 
 describe("SkillRegistry live rescan", () => {
   test("picks up added and removed skills without a restart and keeps enabled choices", async () => {

@@ -56,7 +56,7 @@ export const JAIT_PAGES = {
         examples: ["Chat with my team", "Team chat", "Talk to my agents", "Mit meinem Team tratschen", "Mit meinem Team reden", "Mit meinen Agenten chatten"], description: "Open or create team chats with saved agents, address handoffs, and participate in room conversations.", toolRefs: ["team.chat"] },
       { id: "goal_loop", description: "Continue a chat towards an explicit goal across turns, with progress, verification evidence, pause/resume and quiet completion notifications.", toolRefs: ["loop.goal", "loop.status", "loop.check", "loop.pause", "loop.resume"] },
       { id: "meeting_recording", integration: "meetingRecording", href: JAIT_INTEGRATION_SETUP.meetingRecording.href,
-        description: "Record and transcribe a meeting in the Jait desktop or Android app with Parakeet, Nemotron and Obsidian.",
+        description: "Record and transcribe a meeting in the Jait desktop or Android app with Parakeet and Nemotron, then save the Markdown note in Memory.",
         examples: ["Record a meeting", "Transcribe a meeting", "Meeting aufnehmen", "Besprechung transkribieren", "Parakeet"],
         toolRefs: [], uiOnlyReason: "Start recordings using the native app’s meeting control." },
       { id: "project_chat", description: "Create a separate project chat and start it with an initial message.", toolRefs: ["project.chat.create"] },
@@ -140,8 +140,10 @@ export const JAIT_PAGES = {
     features: [
       { id: "memories", description: "Search, save, list, and remove durable context.", toolRefs: ["memory.search", "memory.save", "memory.list"] },
       { id: "secrets", description: "Save credentials in the encrypted vault and approve private API key writes to files.", toolRefs: ["file.write_secret"] },
+      { id: "meeting-notes", description: "Browse and edit meeting notes in a Markdown tree.", href: "/memory?section=meetings", toolRefs: ["meeting.notes.list", "meeting.notes.read", "meeting.notes.update"] },
       { id: "biometric-data", description: "Read voice profile training status, set your speaker name, and control automatic collection of other meeting voices.", toolRefs: ["settings.get", "settings.update"] },
     ],
+    queryParameters: { section: "Open the meetings section with section=meetings.", meeting: "Open a saved meeting note by ID." },
     toolPrefixes: ["memory.", "reminder."],
   },
   jobs: {

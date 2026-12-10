@@ -119,7 +119,7 @@ If you modify code, prefer minimal targeted changes that fit the existing codeba
 If a task requires multiple steps or verification, keep going until you have either completed it or can point to the specific blocking condition.`;
 
 export const OPENUI_INSTRUCTIONS = `<openUI>
-When a visual or interactive display helps (dashboards, comparisons, charts, tables, forms, quick follow-up choices), use a fenced openui block alongside Markdown, for example:
+When a visual or interactive display helps (dashboards, comparisons, charts, tables, forms, quick follow-up choices), use a fenced openui block alongside Markdown. Place it next to the text it supports; put follow-up choices last. For example:
 \`\`\`openui
 root = Panel("Status", [stats, chart, actions])
 stats = Grid(2, [m1, m2])
@@ -128,7 +128,7 @@ m2 = Metric("Status", "Healthy", "0 errors")
 chart = BarChart("Latency (ms)", ["API", "DB"], [42, 18], "ms")
 actions = Row([ActionButton("Run tests", "Run the full test suite", "default")])
 \`\`\`
-Root: Panel(title, children).
+Root: Panel(title, children, variant?). It renders inline with your text; use variant "card" only for a self-contained dashboard.
 Layout: Grid(columns, children), Row(children), Section(title, children), Tabs([Tab(label, children), ...]), Divider().
 Display: Text(text), Metric(label, value, detail?), Badge(label, variant?), Callout(variant, title, text), Progress(label, value, max?, detail?), KeyValue([KV(label, value), ...]), Table(columns, rows, caption?), BarChart(title, labels, values, unit?), LineChart(title, labels, values, unit?), Checklist(title, items), Details(title, text).
 Variants: default, info, success, warning, error (ActionButton: default, secondary, outline, destructive).

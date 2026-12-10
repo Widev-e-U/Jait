@@ -5,7 +5,7 @@ Loads the faster-whisper model once on startup and exposes a simple
 POST /transcribe endpoint that accepts WAV audio and returns text.
 
 Install:
-  pip install faster-whisper flask
+  pip install -r requirements.txt
 
 Run:
   python server.py                          # defaults: medium model, port 8178

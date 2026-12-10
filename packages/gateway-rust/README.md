@@ -76,9 +76,11 @@ checks the `secret` session wait and that cancelling the prompt interrupts the c
 A web chat turn that finishes normally now publishes the reference's completion `notification`
 (`runtime/chat_completion.rs`, called from the chat route before the queue drain). The notification has the id
 `chat-complete:<session>:<uuid>`, the replace id `chat-complete:<session>`, a `/chat?sessionId=…&projectId=…` link,
-the title `Response ready · <chat name>`, and a body of `<project> · <preview>`. It goes to the owner's sockets and,
+the trimmed chat name as its title (or `Chat`), and a one-line body from the turn's configured Jait API model.
+A summary failure leaves the body empty. The notification goes to the owner's sockets and,
 when `JAIT_FIREBASE_SERVICE_ACCOUNT_JSON` is set, to the owner's phones. As in the reference, a cancelled or failed
-turn, a running goal-loop chat and a chat with queued messages get none, and only the id and read state are stored
+turn, a turn that starts with a running goal or sees a goal change, and a chat with queued messages get none.
+Only the id and read state are stored
 (`notification.completion` session state).
 
 On `/ws`, `resource.subscribe` of `root:/chat-notifications` returns `notification.snapshot` with the stored states
@@ -86,12 +88,33 @@ of chats the user can still open. `notification.read` marks the current id read 
 every socket of the owner, then dismisses it on the phones. A malformed request gets `BAD_REQUEST`, and another user's
 chat gets `SESSION_FORBIDDEN`. A stale id or an already-read notification changes nothing.
 
-Not covered: the reference first asks the chat model for a one-line outcome summary. This binary always uses the
-reference's fallback (the cleaned response preview). Persona identity (agent name and avatar) is not added, and loop
-attention notifications (`Loop stopped`, `Loop verification paused`) are not sent.
+ACP turns use the owner's configured Jait backend default for the summary, as in the
+[TypeScript chat route](../gateway/src/routes/chat.ts). Rust sends a title-only notification when
+resolution fails or the default public endpoint has no API key. This avoids sending ACP chat
+content to the public endpoint without credentials. A configured local endpoint can serve
+summaries without a key. Persona identity and loop attention notifications (`Loop stopped`,
+`Loop verification paused`) remain open parity gaps. The native JSON transport replaces
+an unpaired UTF-16 surrogate with the Unicode replacement character at summary truncation boundaries.
 
-Test: `completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary` in
-`tests/binary_thread_turns.rs`.
+Composed tests in `tests/binary_thread_turns.rs` cover delivery and read state
+(`completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary`), goal changes
+(`goal_changes_during_chat_turn_suppress_completion_notifications`), and the title-only fallback
+and backend default for ACP (`acp_completion_notification_uses_the_owners_jait_backend_default`).
+
+When a local HTTP chat reaches the native model round cap, its live stream and replay
+end with `done` and `hit_max_rounds: true`. The [web chat hook](../../apps/web/src/hooks/useChat.ts)
+uses that flag to show Continue. The [TypeScript chat route](../gateway/src/routes/chat.ts)
+also suppresses completion notifications when `hitMaxRounds` is set. TypeScript runs HTTP
+chat in continuous mode and produces the assistant pause text only for bounded runs of its
+[agent loop](../gateway/src/tools/agent-loop.ts). Rust retains the four-round cap to bound
+model and tool execution. The composed test `chat_round_limit_offers_continue_without_a_completion_notification`
+checks live delivery, replay, and a follow-up through the same session.
+
+Local HTTP chat also sets `has_timed_out_tools` on successful terminal frames when a
+failed tool result reports a timeout, matching the TypeScript route's check of the
+result message. The composed test `chat_tool_timeout_offers_continue_in_live_stream_and_replay`
+checks a consented terminal deadline and confirms that timeout text printed by a failed
+command does not set the flag on the following turn.
 
 ## Chat waiting state — 2026-12-03
 
@@ -1277,13 +1300,13 @@ behavior is unported. They are now `partial`, with the missing piece in `remaini
   `resolveTerminalSpawnSpec` — direct spawn unless Linux, `/usr/bin/systemd-run`
   present, `JAIT_TERMINAL_ISOLATION != "0"` and either `JAIT_TERMINAL_ISOLATION=1`
   or a service-owned `JAIT_UNIT`; then `--user --scope --quiet --collect
-  --unit=jait-terminal-<id>.scope --property=OOMPolicy=kill` plus
+  --unit=jait-terminal-<id>-<instance>.scope --property=OOMPolicy=kill` plus
   `MemoryHigh=1536M`/`MemoryMax=2G`/`MemorySwapMax=1G` defaults overridden only by
   `JAIT_TERMINAL_MEMORY_HIGH`/`_MAX`/`JAIT_TERMINAL_SWAP_MAX` when they match
   `<digits>` with an optional `K`/`M`/`G`/`T`/`P`/`E` suffix (case-insensitive, value
   trimmed), with the id sanitized to `[A-Za-z0-9_.-]` and truncated to 180
-  chars, and the shell placed after `--`. Terminal ids now thread into `spawn_shell`
-  so a live terminal receives its own scope name. Still unported: supervised
+  chars, and the shell placed after `--`. A per-launch instance suffix lets a
+  replacement start while the previous scope is still active. Still unported: supervised
   process lifetime (scope teardown/ownership tracking after the gateway exits).
   Focused evidence only: `cargo test --lib --
   available_shells_are_allowlisted_and_labeled missing_shell_is_not_reported

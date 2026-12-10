@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import re
 import sys
@@ -44,6 +45,14 @@ def copy_changed_source(source, target, expected_digest):
         target.unlink()
     if not target.exists() or digest(target) != expected_digest:
         shutil.copyfile(source, target)
+    # Scripts are executed directly in the frozen tree. Mirror execute bits
+    # without changing modification times.
+    if os.name != "nt":
+        executable = source.stat().st_mode & 0o111
+        current_mode = stat.S_IMODE(target.stat().st_mode)
+        snapshot_mode = (current_mode & 0o666) | executable
+        if current_mode != snapshot_mode:
+            target.chmod(snapshot_mode)
 
 
 def link(path, target):

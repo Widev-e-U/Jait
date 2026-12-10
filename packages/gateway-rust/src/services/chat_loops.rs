@@ -53,6 +53,10 @@ pub struct ChatLoop {
     pub id: Utf16Text,
     pub goal: Utf16Text,
     pub criteria: Vec<Utf16Text>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestones: Option<Vec<Utf16Text>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_milestones: Option<usize>,
     pub status: String,
     pub iteration: f64,
     pub revision: f64,
@@ -74,6 +78,12 @@ pub struct ChatLoop {
     pub monitor: Option<LoopMonitor>,
     pub updated_at: Utf16Text,
 }
+impl ChatLoop {
+    fn milestone_count(&self) -> usize {
+        self.milestones.as_ref().unwrap_or(&self.criteria).len()
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionEvidence {
@@ -192,10 +202,27 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
     if !["running", "paused", "waiting", "completed", "error"].contains(&status.as_str()) {
         return None;
     }
+    let criteria = texts(doc, get("criteria")?, 1, 20, 1, 2000, true)?;
+    let milestones = match get("milestones") {
+        Some(id) => Some(texts(doc, id, 1, 20, 1, 2000, true)?),
+        None => None,
+    };
+    let completed_milestones = match get("completedMilestones") {
+        Some(id) => {
+            let count = integer(doc, id, 0.0)?;
+            if count > milestones.as_ref().unwrap_or(&criteria).len() as f64 {
+                return None;
+            }
+            Some(count as usize)
+        }
+        None => None,
+    };
     Some(ChatLoop {
         id: text(doc, get("id")?, 1, usize::MAX, false)?,
         goal: text(doc, get("goal")?, 1, 8000, true)?,
-        criteria: texts(doc, get("criteria")?, 1, 20, 1, 2000, true)?,
+        criteria,
+        milestones,
+        completed_milestones,
         status,
         iteration: integer(doc, get("iteration")?, 0.0)?,
         revision: integer(doc, get("revision")?, 0.0)?,
@@ -310,6 +337,182 @@ pub(crate) fn owner_loop_view(session: &SessionRecord) -> Option<Value> {
     }
     Some(view)
 }
+/// Replace the owner's checks in the saved loop without rewriting the rest of
+/// the session metadata. The caller must persist the result with a compare-and-set.
+pub(crate) fn configure_user_checks(
+    session: &SessionRecord,
+    inputs: &[Value],
+    now: &str,
+) -> Result<String, String> {
+    let missing = "This chat has no loop goal";
+    let mut doc =
+        JsonDocument::parse(session.metadata.as_deref().ok_or(missing)?).map_err(|_| missing)?;
+    let loop_id = doc.field(doc.root, "loop").ok_or(missing)?;
+    let current = parse_at(&doc, loop_id).ok_or(missing)?;
+    if doc
+        .field(loop_id, "workspaceRoot")
+        .and_then(|id| doc.string(id))
+        .is_none_or(|root| root.0.is_empty())
+    {
+        return Err("This goal has no project directory for checks".into());
+    }
+
+    let agent = Utf16Text::from("agent");
+    let mut checks: Vec<usize> = doc
+        .field(loop_id, "checks")
+        .and_then(|id| match &doc.nodes[id] {
+            JsonValue::Array(checks) => Some(checks.as_slice()),
+            _ => None,
+        })
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|&id| {
+            doc.field(id, "source")
+                .and_then(|source| doc.string(source))
+                == Some(&agent)
+        })
+        .collect();
+    for (index, input) in inputs.iter().enumerate() {
+        let check = normalize_user_check(input, index + 1, current.criteria.len())?;
+        let mut fields = Vec::new();
+        for (name, value) in check {
+            fields.push((name.encode_utf16().collect(), doc.nodes.len()));
+            doc.nodes.push(value);
+        }
+        checks.push(doc.nodes.len());
+        doc.nodes.push(JsonValue::Object(fields));
+    }
+    if session.status.as_deref() != Some("active") {
+        return Err("Active chat not found".into());
+    }
+    if checks.len() > 20 {
+        schema_result(vec![size_issue("array", false, 20, vec![json!("checks")])])?;
+    }
+    let JsonValue::Object(fields) = &mut doc.nodes[loop_id] else {
+        unreachable!("parsed loop is an object");
+    };
+    for name in ["checks", "checkResults", "completionRetry"] {
+        let name: Vec<u16> = name.encode_utf16().collect();
+        fields.retain(|(key, _)| *key != name);
+    }
+    if !checks.is_empty() {
+        let id = doc.nodes.len();
+        doc.nodes.push(JsonValue::Array(checks));
+        doc.set_field(loop_id, "checks", id);
+    }
+    for (name, value) in [
+        ("revision", JsonValue::Number(current.revision + 1.0)),
+        ("updatedAt", JsonValue::String(Utf16Text::from(now))),
+    ] {
+        let id = doc.nodes.len();
+        doc.nodes.push(value);
+        doc.set_field(loop_id, name, id);
+    }
+    Ok(doc.stringify())
+}
+
+/// Find the saved workspace only when there are checks left to protect.
+pub(crate) fn guard_workspace(metadata: &str) -> Result<Option<String>, String> {
+    let invalid = "Checks need a gateway-local project directory";
+    let doc = JsonDocument::parse(metadata).map_err(|_| invalid)?;
+    let loop_id = doc.field(doc.root, "loop").ok_or(invalid)?;
+    if doc.field(loop_id, "checks").is_none() {
+        return Ok(None);
+    }
+    if let Some(node) = doc.field(loop_id, "executionNodeId")
+        && !matches!(doc.nodes[node], JsonValue::Null)
+        && doc.string(node) != Some(&Utf16Text::from("gateway"))
+    {
+        return Err(invalid.into());
+    }
+    let root = doc
+        .field(loop_id, "workspaceRoot")
+        .and_then(|id| doc.string(id))
+        .ok_or(invalid)?;
+    let root = String::from_utf16(&root.0).map_err(|_| invalid)?;
+    Ok(Some(root))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn attach_guard(
+    metadata: &str,
+    guard: &crate::runtime::chat_loop_guard::LoopGuard,
+) -> Result<String, String> {
+    let invalid = "Could not save the protected-file snapshot";
+    let mut doc = JsonDocument::parse(metadata).map_err(|_| invalid)?;
+    let loop_id = doc.field(doc.root, "loop").ok_or(invalid)?;
+    let current = parse_at(&doc, loop_id).ok_or(invalid)?;
+    let encoded = serde_json::to_string(guard).map_err(|_| invalid)?;
+    let mut guard_doc = JsonDocument::parse(&encoded).map_err(|_| invalid)?;
+    let offset = doc.nodes.len();
+    for node in &mut guard_doc.nodes {
+        if let JsonValue::Object(fields) = node {
+            for (_, id) in fields {
+                *id += offset;
+            }
+        }
+    }
+    doc.nodes.extend(guard_doc.nodes);
+    doc.set_field(loop_id, "guard", offset + guard_doc.root);
+    let revision = doc.nodes.len();
+    doc.nodes.push(JsonValue::Number(current.revision + 1.0));
+    doc.set_field(loop_id, "revision", revision);
+    Ok(doc.stringify())
+}
+
+fn normalize_user_check(
+    input: &Value,
+    index: usize,
+    criteria_count: usize,
+) -> Result<Vec<(&'static str, JsonValue)>, String> {
+    let criterion = input["criterion"].as_f64();
+    if criterion.is_some_and(|n| n.fract() != 0.0 || n < 0.0 || n >= criteria_count as f64) {
+        return Err(format!("Check {index} names an invalid criterion"));
+    }
+    let mut issues = Vec::new();
+    let command = string_input(
+        input.get("command"),
+        vec![json!("command")],
+        1,
+        2000,
+        true,
+        &mut issues,
+    );
+    let timeout = input["timeoutSeconds"].as_f64();
+    if let Some(n) = timeout {
+        let path = vec![json!("timeoutSeconds")];
+        if n.fract() != 0.0 {
+            issues.push(json!({"code":"invalid_type","expected":"integer","received":"float","message":"Expected integer, received float","path":path}));
+        }
+        if n <= 0.0 {
+            issues.push(json!({"code":"too_small","minimum":0,"type":"number","inclusive":false,"exact":false,"message":"Number must be greater than 0","path":path}));
+        }
+        if n > 3600.0 {
+            issues.push(json!({"code":"too_big","maximum":3600,"type":"number","inclusive":true,"exact":false,"message":"Number must be less than or equal to 3600","path":path}));
+        }
+    }
+    schema_result(issues)?;
+    let mut check = vec![
+        (
+            "id",
+            JsonValue::String(Utf16Text::from(format!("user-{index}").as_str())),
+        ),
+        ("command", JsonValue::String(command)),
+        ("source", JsonValue::String(Utf16Text::from("user"))),
+    ];
+    if let Some(criterion) = criterion {
+        check.push(("criterion", JsonValue::Number(criterion)));
+    }
+    if input["hidden"].as_bool() == Some(true) {
+        check.push(("hidden", JsonValue::Boolean(true)));
+    }
+    if let Some(timeout) = timeout {
+        check.push(("timeoutSeconds", JsonValue::Number(timeout)));
+    }
+    Ok(check)
+}
+
 fn type_name(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
@@ -412,7 +615,7 @@ fn wire<T: Serialize>(value: &T) -> String {
         .expect("valid loop JSON")
         .stringify()
 }
-fn merge_metadata(metadata: Option<&str>, saved: &ChatLoop) -> String {
+fn merge_metadata(metadata: Option<&str>, saved: String) -> String {
     let mut fields: Vec<(Utf16Text, String)> = vec![];
     if let Some(doc) = metadata.and_then(|v| JsonDocument::parse(v).ok()) {
         match &doc.nodes[doc.root] {
@@ -442,7 +645,6 @@ fn merge_metadata(metadata: Option<&str>, saved: &ChatLoop) -> String {
         }
     }
     let key = Utf16Text::from("loop");
-    let saved = wire(saved);
     if let Some((_, value)) = fields.iter_mut().find(|(k, _)| k == &key) {
         *value = saved
     } else {
@@ -464,6 +666,8 @@ enum LoopWrite {
     Replace { previous: Option<Utf16Text> },
     Update,
     Pause,
+    Resume,
+    Checkpoint(Box<LoopVerification>),
 }
 
 const CHECKS_UNSUPPORTED: &str =
@@ -478,46 +682,97 @@ fn verification_loop(doc: &JsonDocument) -> Option<usize> {
     }
 }
 
-/// A Node-authored goal can have verification commands that the native loop
-/// cannot evaluate yet. Let the owner pause it without rewriting its checks.
+// Keep the persisted fields private, including hidden check commands. Use the
+// lossless JSON representation so imported values keep their original UTF-16.
+#[derive(PartialEq, Eq)]
+struct LoopVerification([Option<String>; 10]);
+
+impl LoopVerification {
+    fn read(doc: &JsonDocument) -> Self {
+        let loop_id = doc.field(doc.root, "loop");
+        Self(
+            [
+                "checks",
+                "guard",
+                "workspaceRoot",
+                "executionNodeId",
+                "executionCriteria",
+                "executionEvidence",
+                "checkResults",
+                "completionRetry",
+                "milestones",
+                "completedMilestones",
+            ]
+            .map(|field| {
+                loop_id
+                    .and_then(|id| doc.field(id, field))
+                    .map(|value| doc.stringify_value(value))
+            }),
+        )
+    }
+}
+
+struct ValidatedLoopCheck {
+    state: ChatLoop,
+    completed_milestones: Option<usize>,
+    evidence: Vec<Utf16Text>,
+    verification: LoopVerification,
+}
+
+/// Update the fields handled by the Rust loop without losing verification metadata.
+/// Completing a checked goal is still gated in `validate_check`.
 fn update_loop_metadata(
     metadata: Option<&str>,
     state: &ChatLoop,
     write: LoopWrite,
 ) -> Result<String, String> {
-    let Some((mut doc, loop_id)) = metadata
+    let saved = wire(state);
+    let Some((doc, loop_id)) = metadata
         .and_then(|raw| JsonDocument::parse(raw).ok())
         .and_then(|doc| {
-            let loop_id = verification_loop(&doc)?;
+            let loop_id = doc.field(doc.root, "loop")?;
             Some((doc, loop_id))
         })
     else {
-        return Ok(merge_metadata(metadata, state));
+        return Ok(merge_metadata(metadata, saved));
     };
-    if !matches!(write, LoopWrite::Pause)
-        || doc.field(loop_id, "id").and_then(|id| doc.string(id)) != Some(&state.id)
-    {
-        return Err(CHECKS_UNSUPPORTED.into());
+    if matches!(write, LoopWrite::Replace { .. }) {
+        return if verification_loop(&doc).is_some() {
+            Err(CHECKS_UNSUPPORTED.into())
+        } else {
+            Ok(merge_metadata(metadata, saved))
+        };
     }
-    let JsonValue::Object(fields) = &mut doc.nodes[loop_id] else {
-        unreachable!("loop has a checks field");
+    let JsonValue::Object(previous) = &doc.nodes[loop_id] else {
+        return Ok(merge_metadata(metadata, saved));
     };
-    let retry_key: Vec<u16> = "completionRetry".encode_utf16().collect();
-    fields.retain(|(key, _)| *key != retry_key);
-    for (name, value) in [
-        ("status", JsonValue::String(Utf16Text::from("paused"))),
-        (
-            "checkedIteration",
-            JsonValue::Number(state.checked_iteration),
-        ),
-        ("revision", JsonValue::Number(state.revision)),
-        ("updatedAt", JsonValue::String(state.updated_at.clone())),
-    ] {
-        let value_id = doc.nodes.len();
-        doc.nodes.push(value);
-        doc.set_field(loop_id, name, value_id);
+    let replacement = JsonDocument::parse(&saved).expect("valid loop JSON");
+    let JsonValue::Object(current) = &replacement.nodes[replacement.root] else {
+        unreachable!("chat loop serializes as an object");
+    };
+    let clear: &[&str] = match write {
+        LoopWrite::Pause => &["completionRetry"],
+        LoopWrite::Resume => &["completionRetry", "continuation", "waitForExecution"],
+        LoopWrite::Checkpoint(_) => &["waitForExecution"],
+        _ => &[],
+    };
+    let mut updated = saved;
+    updated.pop();
+    for (key, value) in previous {
+        if current.iter().any(|(name, _)| name == key)
+            || clear
+                .iter()
+                .any(|name| name.encode_utf16().eq(key.iter().copied()))
+        {
+            continue;
+        }
+        updated.push(',');
+        updated.push_str(&wire(&Utf16Text(key.clone())));
+        updated.push(':');
+        updated.push_str(&doc.stringify_value(*value));
     }
-    Ok(doc.stringify())
+    updated.push('}');
+    Ok(merge_metadata(metadata, updated))
 }
 pub struct ChatLoopService<'a> {
     db: &'a Connection,
@@ -553,6 +808,15 @@ impl<'a> ChatLoopService<'a> {
         };
         if current.as_ref().map(|value| &value.id) != expected
             || current.as_ref().map_or(0.0, |value| value.revision) != state.revision
+        {
+            return Err("Loop changed before it could be saved".into());
+        }
+        if let LoopWrite::Checkpoint(expected) = &write
+            && !session
+                .metadata
+                .as_deref()
+                .and_then(|raw| JsonDocument::parse(raw).ok())
+                .is_some_and(|doc| &LoopVerification::read(&doc) == expected.as_ref())
         {
             return Err("Loop changed before it could be saved".into());
         }
@@ -633,6 +897,8 @@ impl<'a> ChatLoopService<'a> {
                 id: Utf16Text::from(key),
                 goal,
                 criteria,
+                milestones: None,
+                completed_milestones: None,
                 status: "running".into(),
                 iteration: 0.0,
                 revision: old.as_ref().map_or(0.0, |s| s.revision),
@@ -670,7 +936,7 @@ impl<'a> ChatLoopService<'a> {
             state.budget_start_iteration = Some(state.iteration);
             state.stalled_checks = Some(0.0);
             state.unchecked_turns = Some(0.0);
-            self.save(id, state, user, LoopWrite::Update)
+            self.save(id, state, user, LoopWrite::Resume)
         } else {
             self.save(id, state, user, LoopWrite::Pause)
         }
@@ -695,15 +961,19 @@ impl<'a> ChatLoopService<'a> {
         ));
         self.save(id, state, user, LoopWrite::Update).map(Some)
     }
-    /// Capture only the authorized checkpoint. Drop the database borrow before
-    /// awaiting model I/O; commit_review revalidates revision and ownership.
+    /// Capture the authorized checkpoint before awaiting model I/O.
+    /// Commit revalidates the goal, revision, owner and verification settings.
     pub fn prepare_review(
         &self,
         id: &str,
         input: &Value,
         user: Option<&str>,
     ) -> Result<PreparedLoopCheck, String> {
-        let state = self.validate_check(id, input, user)?;
+        let ValidatedLoopCheck {
+            state,
+            verification,
+            ..
+        } = self.validate_check(id, input, user, true)?;
         let monitor = LoopMonitor {
             status: "disabled".into(),
             model: None,
@@ -718,6 +988,7 @@ impl<'a> ChatLoopService<'a> {
             user: user.map(str::to_owned),
             input: input.clone(),
             state,
+            verification,
             monitor,
         })
     }
@@ -727,7 +998,7 @@ impl<'a> ChatLoopService<'a> {
             &review.input,
             review.user.as_deref(),
             true,
-            Some(review.monitor),
+            Some((&review.state.id, review.verification, review.monitor)),
         )
     }
     pub fn check(&self, id: &str, input: &Value, user: Option<&str>) -> Result<ChatLoop, String> {
@@ -748,19 +1019,19 @@ impl<'a> ChatLoopService<'a> {
         id: &str,
         input: &Value,
         user: Option<&str>,
-    ) -> Result<ChatLoop, String> {
+        monitored: bool,
+    ) -> Result<ValidatedLoopCheck, String> {
         let parsed = SessionService::new(self.db)
             .get(id, user)
             .map_err(|error| error.to_string())?
-            .and_then(|session| JsonDocument::parse(session.metadata.as_deref()?).ok());
+            .filter(|session| session.status.as_deref() == Some("active"))
+            .and_then(|session| JsonDocument::parse(session.metadata.as_deref()?).ok())
+            .ok_or("Loop changed or is stopped. Read loop.status before checking again.")?;
         let state = parsed
-            .as_ref()
-            .and_then(|doc| parse_at(doc, doc.field(doc.root, "loop")?))
+            .field(parsed.root, "loop")
+            .and_then(|id| parse_at(&parsed, id))
             .filter(|s| s.status == "running" && Some(s.revision) == input["revision"].as_f64())
             .ok_or("Loop changed or is stopped. Read loop.status before checking again.")?;
-        if parsed.as_ref().and_then(verification_loop).is_some() {
-            return Err(CHECKS_UNSUPPORTED.into());
-        }
         if input.get("executionRefs").is_some_and(|refs| {
             !refs.is_null() && refs.as_array().is_none_or(|values| !values.is_empty())
         }) {
@@ -772,6 +1043,9 @@ impl<'a> ChatLoopService<'a> {
         let outcome = input["outcome"].as_str().unwrap_or("");
         if !["continue", "complete", "waiting"].contains(&outcome) {
             return Err("Invalid loop outcome".into());
+        }
+        if outcome == "complete" && verification_loop(&parsed).is_some() {
+            return Err(CHECKS_UNSUPPORTED.into());
         }
         input["summary"]
             .as_str()
@@ -800,28 +1074,15 @@ impl<'a> ChatLoopService<'a> {
         {
             return Err("Completion needs one nonblank piece of verification evidence per acceptance criterion, in order".into());
         }
-        Ok(state)
-    }
-    fn check_inner(
-        &self,
-        id: &str,
-        input: &Value,
-        user: Option<&str>,
-        monitored: bool,
-        reviewed: Option<LoopMonitor>,
-    ) -> Result<ChatLoop, String> {
-        let mut state = self.validate_check(id, input, user)?;
-        let outcome = input["outcome"].as_str().unwrap_or("");
-        let summary = crate::text::js_trim(input["summary"].as_str().unwrap_or(""));
-        let empty = vec![];
-        let evidence = input.get("evidence").filter(|v| !v.is_null());
-        // The reference builds nextMessage after checking completion evidence,
-        // but before schema validation of the newly assembled state.
-        let next = input
-            .get("nextMessage")
-            .and_then(Value::as_str)
-            .map(crate::text::js_trim)
-            .unwrap_or("");
+        let completed_milestones = input.get("completedMilestones").map(|value| {
+            let count = state.milestone_count();
+            value
+                .as_f64()
+                .filter(|value| value.fract() == 0.0 && *value >= 0.0 && *value <= count as f64)
+                .map(|value| value as usize)
+                .filter(|value| *value < count || outcome == "complete")
+                .ok_or("Provide a valid completed milestone count. Finishing the last milestone requires outcome=complete.")
+        }).transpose()?;
         let mut issues = vec![];
         if let Some(value) = input
             .get("nextMessage")
@@ -856,12 +1117,12 @@ impl<'a> ChatLoopService<'a> {
                 vec![json!("nextMessage")],
             ))
         }
-        let values = match evidence {
-            None => &empty,
+        let values: &[Value] = match evidence {
+            None => &[],
             Some(Value::Array(v)) => v,
             other => {
                 issues.push(type_issue("array", other, vec![json!("evidence")]));
-                &empty
+                &[]
             }
         };
         if values.len() > 20 {
@@ -895,6 +1156,47 @@ impl<'a> ChatLoopService<'a> {
             }
             .into());
         }
+        Ok(ValidatedLoopCheck {
+            state,
+            completed_milestones,
+            evidence,
+            verification: LoopVerification::read(&parsed),
+        })
+    }
+    fn check_inner(
+        &self,
+        id: &str,
+        input: &Value,
+        user: Option<&str>,
+        monitored: bool,
+        review: Option<(&Utf16Text, LoopVerification, LoopMonitor)>,
+    ) -> Result<ChatLoop, String> {
+        let ValidatedLoopCheck {
+            mut state,
+            completed_milestones,
+            evidence,
+            verification,
+        } = self.validate_check(id, input, user, monitored)?;
+        let reviewed = match review {
+            Some((goal_id, expected, monitor))
+                if goal_id == &state.id && expected == verification =>
+            {
+                Some(monitor)
+            }
+            Some(_) => {
+                return Err(
+                    "Loop changed or is stopped. Read loop.status before checking again.".into(),
+                );
+            }
+            None => None,
+        };
+        let outcome = input["outcome"].as_str().unwrap_or_default();
+        let summary = crate::text::js_trim(input["summary"].as_str().unwrap_or_default());
+        let next = crate::text::js_trim(input["nextMessage"].as_str().unwrap_or_default());
+        if outcome != "complete" && completed_milestones.is_some() {
+            state.completed_milestones = completed_milestones;
+        }
+        let write = LoopWrite::Checkpoint(Box::new(verification));
         if monitored && outcome != "waiting" {
             state.execution_evidence = Some(vec![]);
             let repeated = state.checked_iteration < state.iteration
@@ -946,7 +1248,7 @@ impl<'a> ChatLoopService<'a> {
                 );
                 state.next_message = Utf16Text::from(reason);
                 state.evidence = evidence;
-                return self.save(id, state, user, LoopWrite::Update);
+                return self.save(id, state, user, write);
             }
             if rejected {
                 state.status = "running".into();
@@ -956,8 +1258,11 @@ impl<'a> ChatLoopService<'a> {
                     "System One did not accept completion. Recheck acceptance criteria {missing}. Inspect actual results, obtain missing verification, then call loop.check again."
                 ));
                 state.evidence = evidence;
-                return self.save(id, state, user, LoopWrite::Update);
+                return self.save(id, state, user, write);
             }
+        }
+        if outcome == "complete" {
+            state.completed_milestones = Some(state.milestone_count());
         }
         state.status = match outcome {
             "complete" => "completed",
@@ -969,7 +1274,7 @@ impl<'a> ChatLoopService<'a> {
         state.summary = Utf16Text::from(summary);
         state.next_message = Utf16Text::from(next);
         state.evidence = evidence;
-        self.save(id, state, user, LoopWrite::Update)
+        self.save(id, state, user, write)
     }
     pub fn finish_turn(
         &self,
@@ -1096,6 +1401,7 @@ pub struct PreparedLoopCheck {
     user: Option<String>,
     input: Value,
     state: ChatLoop,
+    verification: LoopVerification,
     monitor: LoopMonitor,
 }
 impl PreparedLoopCheck {

@@ -39,3 +39,18 @@ for deterministic timer testing; production dependencies/configuration are uncha
 
 This is one native source component. It prepares and normalizes notification text;
 production chat wiring and external completion transport remain unactivated.
+
+## Live reference recheck
+
+On `eb5f1704`, the live reference SHA-256 was
+`56610baca3635d3f1c490487a8872b22225d062f5b20d8ea3ac4915ed61fc78c`.
+The parent of `863fd286` matches the hash credited in the native ledger. The
+only subsequent change to this file is the documentation in `863fd286` that
+clarifies the caller sends a title-only notification when summary generation
+returns null. The exported code is identical.
+
+All six differential cases and four driver checks passed in tracked execution
+`01a2591e-2c32-7a29-aaba-3dd608925604`. All five original TypeScript tests passed
+on the same reference hash in `01a25921-8bef-73fd-92d3-a7dc3bd12744`.
+This recheck supplies evidence for the summary service row. The governed ledger
+still has a reference inventory count mismatch and additional changed sources.

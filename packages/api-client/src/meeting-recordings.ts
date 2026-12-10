@@ -1,4 +1,4 @@
-import type { MeetingJob, MeetingSettings, MeetingSetup, MeetingSpeechSegment, MeetingTranscriptReview, MeetingVoiceProfile } from '@jait/shared';
+import type { MeetingJob, MeetingNote, MeetingNoteEntry, MeetingSettings, MeetingSetup, MeetingSpeechSegment, MeetingTranscriptReview, MeetingVoiceProfile } from '@jait/shared';
 
 export function createMeetingRecordingApi(fetchRequest: (path: string, init?: RequestInit) => Promise<Response>) {
   async function call(path: string, method = 'GET', body?: unknown): Promise<Response> {
@@ -28,6 +28,9 @@ export function createMeetingRecordingApi(fetchRequest: (path: string, init?: Re
     saveVoiceProfile: (dictationVoiceLabel: string) => request<MeetingSetup>('/settings', 'PATCH', { dictationVoiceLabel }),
     summaryModels: () => request<string[]>('/summary-models'),
     test: () => request<{ service: string; ok: boolean }[]>('/test', 'POST'),
+    notes: () => request<MeetingNoteEntry[]>('/notes'),
+    note: (id: string) => request<MeetingNote>(`/notes/${encodeURIComponent(id)}`),
+    updateNote: (id: string, markdown: string, revision: number) => request<{ revision: number }>(`/notes/${encodeURIComponent(id)}`, 'PUT', { markdown, revision }),
     latest: () => request<MeetingJob | null>('/jobs'),
     create: (input: { id: string; startedAt: string; totalBytes: number; mimeType: string }) => request<MeetingJob>('/jobs', 'POST', input),
     append: (id: string, offset: number, audio: string) => request<MeetingJob>(`${jobPath(id)}/audio`, 'PUT', { offset, audio }),

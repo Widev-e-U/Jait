@@ -10,7 +10,7 @@ use crate::{
     db::worker::{DatabaseError, DatabaseWorker, OperationError},
     routes::update::{NodeUpdateDirectory, UpdateNode},
     services::{
-        node_credentials::NodeCredentialsService,
+        node_credentials::{NodeCredentialsService, NodeIdentity},
         node_permissions::{
             NodeCapability, NodeHello, NodePermissionRecord, NodePermissions,
             NodePermissionsService, PairedNodeReservation,
@@ -22,10 +22,13 @@ use crate::{
         },
         users::UserService,
     },
-    ws::{NodeForget, NodeRegistrationAuthority, NodeUpdateError, NodeUpdateTarget, WsNodeControl},
+    ws::{
+        NodeForget, NodeRegistrationAuthority, NodeUpdateError, NodeUpdateTarget,
+        RemoteProviderEventResult, WsNodeControl,
+    },
 };
 use futures_util::future::BoxFuture;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -386,6 +389,240 @@ impl WsNodeControl for ComposedNodes {
                 })
                 .await
                 .unwrap_or(Err(Unavailable))
+        })
+    }
+
+    fn persist_remote_provider_events(
+        &self,
+        client_id: String,
+        credential: String,
+        identity: NodeIdentity,
+        session_id: String,
+        event: Value,
+    ) -> BoxFuture<'_, RemoteProviderEventResult> {
+        use crate::{
+            providers::{
+                remote_cli::for_each_remote_event, todo_result::extract_todo_result_items,
+            },
+            routes::threads::thread_status_event,
+            services::{
+                paired_assistant::PairedAssistant, thread_activity::append_committed_activity,
+                thread_provider_events::ThreadProviderEvents, thread_recovery,
+            },
+        };
+        Box::pin(async move {
+            let mut events = Vec::new();
+            for_each_remote_event(&session_id, event, |event, _| {
+                if (event["type"] == "session.error" && event["error"].is_string())
+                    || matches!(
+                        event["type"].as_str(),
+                        Some(
+                            "tool.start"
+                                | "tool.result"
+                                | "tool.approval-required"
+                                | "turn.completed"
+                                | "session.completed"
+                        )
+                    )
+                    || (event["type"] == "token" && event["content"].is_string())
+                    || (event["type"] == "message"
+                        && event["role"] != "user"
+                        && event["content"].is_string())
+                {
+                    events.push(event);
+                }
+            });
+            if events.is_empty() {
+                return RemoteProviderEventResult::default();
+            }
+            let registry = self.registry.clone();
+            let lookup = (
+                client_id.clone(),
+                credential.clone(),
+                identity.clone(),
+                session_id.clone(),
+            );
+            let result = self
+                .worker
+                .run(move |db| {
+                    let (client_id, credential, identity, session_id) = lookup;
+                    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+                    if NodeCredentialsService::new(Some(&tx)).resolve_active(&credential)?
+                        != Some(identity.clone())
+                        || !NodePermissionsService::new(Some(&tx))
+                            .is_granted(&identity.node_id, NodeCapability::Agent)
+                    {
+                        return Ok(Default::default());
+                    }
+                    // Keep the registered socket stable through commit. The same SQLite
+                    // transaction fences revocation and changes to the thread binding.
+                    let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
+                    if registry.get_client_id(&identity.node_id) != Some(client_id.as_str()) {
+                        return Ok(Default::default());
+                    }
+                    let (thread_id, stored_status) = {
+                        let mut statement = tx.prepare(
+                            "SELECT id, status FROM agent_threads
+                         WHERE user_id = ?1 AND execution_node_id = ?2 AND provider_session_id = ?3
+                         LIMIT 2",
+                        )?;
+                        let mut rows = statement.query(params![
+                            identity.user_id,
+                            identity.node_id,
+                            session_id
+                        ])?;
+                        let Some(thread) = rows.next()? else {
+                            return Ok(Default::default());
+                        };
+                        let binding = (thread.get::<_, String>(0)?, thread.get::<_, String>(1)?);
+                        if rows.next()?.is_some() {
+                            return Ok(Default::default());
+                        }
+                        binding
+                    };
+                    let mut status = stored_status.as_str();
+                    let mut mapper = ThreadProviderEvents::default();
+                    let mut assistant = PairedAssistant::load(&tx, &thread_id)?;
+                    let mut thread_events = Vec::new();
+                    let mut failed_worker = None;
+                    for event in events {
+                        let session_completed = event["type"] == "session.completed";
+                        let error = if event["type"] == "session.error" {
+                            event["error"].as_str()
+                        } else {
+                            None
+                        };
+                        let terminal = session_completed || error.is_some();
+                        if status != "running" && !(terminal && status == "completed") {
+                            continue;
+                        }
+                        if event["type"] == "token" {
+                            if let Some(content) = event["content"].as_str() {
+                                assistant.push(content)?;
+                            }
+                            continue;
+                        }
+                        let full_message = (event["type"] == "message"
+                            && event["role"] == "assistant")
+                            .then(|| event["content"].as_str())
+                            .flatten();
+                        let checkpoint = if event["type"] == "turn.started" {
+                            None
+                        } else {
+                            assistant.finish(&session_id, full_message, &mut thread_events)?
+                        };
+                        let activity = match checkpoint {
+                            Some(activity) => Some(activity),
+                            None => mapper.log_provider_event(&tx, &thread_id, &event)?,
+                        };
+                        if let Some(activity) = activity {
+                            thread_events.push((
+                                "thread.activity",
+                                json!({
+                                    "threadId": thread_id, "event": event, "activity": activity,
+                                }),
+                            ));
+                        }
+                        if event["type"] == "tool.result"
+                            && event["ok"] == true
+                            && let Some(items) = extract_todo_result_items(
+                                event["tool"].as_str(),
+                                &event["data"],
+                                &Value::Null,
+                            )?
+                        {
+                            let activity = append_committed_activity(
+                                &tx,
+                                &thread_id,
+                                "todo",
+                                "Todo list updated",
+                                &json!({"items":items}),
+                            )?;
+                            thread_events.push((
+                                "thread.activity",
+                                json!({"threadId": thread_id, "activity": activity}),
+                            ));
+                        }
+                        if terminal || event["type"] == "turn.completed" {
+                            let now: String = tx.query_row(
+                                "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+                                [],
+                                |row| row.get(0),
+                            )?;
+                            if let Some(error) = error {
+                                thread_recovery::mark_error(&tx, &thread_id, error, &now)?;
+                                status = if error.starts_with(thread_recovery::BLOCKED_ERROR_PREFIX)
+                                {
+                                    "blocked"
+                                } else {
+                                    failed_worker = Some((thread_id.clone(), now));
+                                    "error"
+                                };
+                            } else if session_completed {
+                                thread_recovery::mark_completed_and_clear_session(
+                                    &tx, &thread_id, &now,
+                                )?;
+                                status = "completed";
+                            } else {
+                                thread_recovery::mark_completed(&tx, &thread_id, &now)?;
+                                status = "completed";
+                            }
+                            thread_events.push((
+                                "thread.status",
+                                thread_status_event(&tx, &thread_id, status, error)?,
+                            ));
+                            if terminal {
+                                break;
+                            }
+                        }
+                    }
+                    tx.commit()?;
+                    Ok((thread_events, failed_worker))
+                })
+                .await;
+            let (thread_events, failed_worker) = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    eprintln!("Remote provider events could not be persisted: {error}");
+                    return RemoteProviderEventResult::default();
+                }
+            };
+            let stop_failed_worker = failed_worker.map(|(thread_id, failed_at)| {
+                let worker = self.worker.clone();
+                let registry = self.registry.clone();
+                let operation = Arc::new((client_id, credential, identity, session_id, thread_id, failed_at));
+                Arc::new(move || -> BoxFuture<'static, bool> {
+                    let (worker, registry, operation) = (worker.clone(), registry.clone(), operation.clone());
+                    Box::pin(async move {
+                        worker.run(move |db| {
+                            let (client_id, credential, identity, session_id, thread_id, failed_at) = &*operation;
+                            if NodeCredentialsService::new(Some(db)).resolve_active(credential)?.as_ref()
+                                != Some(identity)
+                            {
+                                return Ok(false);
+                            }
+                            let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
+                            if registry.get_client_id(&identity.node_id) != Some(client_id.as_str()) {
+                                return Ok(false);
+                            }
+                            // A retry or a reused handle would make the old stop unsafe to send.
+                            Ok(db.query_row(
+                                "SELECT EXISTS(SELECT 1 FROM agent_threads
+                                    WHERE id = ?1 AND user_id = ?2 AND execution_node_id = ?3
+                                      AND status = 'error' AND provider_session_id IS NULL AND updated_at = ?4)
+                                    AND NOT EXISTS(SELECT 1 FROM agent_threads
+                                    WHERE user_id = ?2 AND execution_node_id = ?3 AND provider_session_id = ?5)",
+                                params![thread_id, identity.user_id, identity.node_id, failed_at, session_id],
+                                |row| row.get::<_, bool>(0),
+                            )?)
+                        }).await.unwrap_or(false)
+                    })
+                }) as crate::ws::ProviderDispatchCheck
+            });
+            RemoteProviderEventResult {
+                thread_events,
+                stop_failed_worker,
+            }
         })
     }
 

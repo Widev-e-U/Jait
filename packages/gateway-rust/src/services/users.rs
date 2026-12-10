@@ -14,6 +14,23 @@ pub struct UserRecord {
     pub created_at: String,
     pub updated_at: String,
 }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PasskeySummary {
+    pub(crate) id: String,
+    label: String,
+    created_at: String,
+}
+pub(crate) const PASSKEY_LIMIT: usize = 20;
+
+pub(crate) struct PasskeyRecord {
+    pub(crate) id: String,
+    pub(crate) user_id: String,
+    pub(crate) public_key: String,
+    pub(crate) counter: u32,
+    pub(crate) created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UserSettings {
@@ -211,6 +228,175 @@ impl<'a> UserService<'a> {
                 row_user,
             )
             .optional()
+    }
+    pub(crate) fn has_oidc_link(&self, user_id: &str, issuer: &str) -> rusqlite::Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM auth_oidc_identities WHERE user_id = ? AND issuer = ?)",
+            [user_id, issuer],
+            |row| row.get(0),
+        )
+    }
+    pub(crate) fn find_oidc_user(
+        &self,
+        issuer: &str,
+        subject: &str,
+    ) -> rusqlite::Result<Option<UserRecord>> {
+        self.db
+            .query_row(
+                "SELECT users.id, users.username, users.created_at, users.updated_at
+             FROM auth_oidc_identities JOIN users ON users.id = auth_oidc_identities.user_id
+             WHERE issuer = ? AND subject = ?",
+                params![issuer, subject],
+                row_user,
+            )
+            .optional()
+    }
+
+    pub(crate) fn link_oidc_user(
+        &self,
+        issuer: &str,
+        subject: &str,
+        user_id: &str,
+        verified_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        // Both issuer/subject and issuer/account are unique. Linking the same identity is idempotent.
+        self.db
+            .execute(
+                "INSERT INTO auth_oidc_identities(issuer, subject, user_id)
+             SELECT ?1, ?2, id FROM users WHERE id = ?3 AND password_hash = ?4
+             ON CONFLICT(issuer, subject) DO UPDATE SET user_id = excluded.user_id
+                 WHERE auth_oidc_identities.user_id = excluded.user_id
+             ON CONFLICT DO NOTHING",
+                params![issuer, subject, user_id, verified_hash],
+            )
+            .map(|rows| rows == 1)
+    }
+
+    pub(crate) fn unlink_oidc_user(
+        &self,
+        issuer: &str,
+        user_id: &str,
+        verified_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        let transaction = self.db.unchecked_transaction()?;
+        let verified = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND password_hash = ?)",
+            params![user_id, verified_hash],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if verified {
+            transaction.execute(
+                "DELETE FROM auth_oidc_identities WHERE issuer = ? AND user_id = ?",
+                params![issuer, user_id],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(verified)
+    }
+
+    pub(crate) fn list_passkeys(&self, user_id: &str) -> rusqlite::Result<Vec<PasskeySummary>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT id, label, created_at FROM auth_passkeys WHERE user_id = ?")?;
+        statement
+            .query_map([user_id], |row| {
+                Ok(PasskeySummary {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    created_at: row.get(2)?,
+                })
+            })?
+            .collect()
+    }
+    pub(crate) fn add_passkey(
+        &self,
+        key: &PasskeyRecord,
+        label: &str,
+        verified_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        self.db
+            .execute(
+                "INSERT INTO auth_passkeys (id, user_id, public_key, counter, label, created_at)
+            SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (
+                SELECT 1 FROM users WHERE id = ?2 AND password_hash = ?7
+            ) AND (SELECT count(*) FROM auth_passkeys WHERE user_id = ?2) < ?8
+            ON CONFLICT(id) DO NOTHING",
+                params![
+                    key.id,
+                    key.user_id,
+                    key.public_key,
+                    key.counter,
+                    label,
+                    key.created_at,
+                    verified_hash,
+                    PASSKEY_LIMIT as u32
+                ],
+            )
+            .map(|inserted| inserted == 1)
+    }
+
+    pub(crate) fn find_passkey(&self, id: &str) -> rusqlite::Result<Option<PasskeyRecord>> {
+        self.db.query_row(
+            "SELECT id, user_id, public_key, counter, created_at FROM auth_passkeys WHERE id = ?",
+            [id],
+            |row| Ok(PasskeyRecord {
+                id: row.get(0)?,
+                user_id: row.get(1)?,
+                public_key: row.get(2)?,
+                counter: row.get(3)?,
+                created_at: row.get(4)?,
+            }),
+        ).optional()
+    }
+
+    pub(crate) fn update_passkey_counter(
+        &self,
+        key: &PasskeyRecord,
+        counter: u32,
+    ) -> rusqlite::Result<bool> {
+        self.db
+            .execute(
+                "UPDATE auth_passkeys SET counter = ? WHERE id = ? AND user_id = ?
+             AND public_key = ? AND created_at = ? AND counter = ?",
+                params![
+                    counter,
+                    key.id,
+                    key.user_id,
+                    key.public_key,
+                    key.created_at,
+                    key.counter
+                ],
+            )
+            .map(|updated| updated == 1)
+    }
+
+    pub(crate) fn passkey_password_hash(
+        &self,
+        user_id: &str,
+        username: &str,
+    ) -> rusqlite::Result<Option<String>> {
+        self.db
+            .query_row(
+                "SELECT password_hash FROM users WHERE id = ? AND username = ?",
+                params![user_id, normalize_username(username)],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+    pub(crate) fn remove_passkey(
+        &self,
+        user_id: &str,
+        credential_id: &str,
+        verified_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        self.db
+            .execute(
+                "DELETE FROM auth_passkeys WHERE id = ? AND user_id = ? AND EXISTS (
+                SELECT 1 FROM users WHERE id = auth_passkeys.user_id AND password_hash = ?
+            )",
+                params![credential_id, user_id, verified_hash],
+            )
+            .map(|removed| removed != 0)
     }
     pub fn find_by_username(&self, name: &str) -> rusqlite::Result<Option<UserRecord>> {
         self.db

@@ -144,8 +144,8 @@ impl EvaluationDatabase {
 }
 
 impl crate::db::worker::ConnectionOwner for EvaluationDatabase {
-    fn connection(&self) -> &Connection {
-        self.connection()
+    fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.connection
     }
 }
 

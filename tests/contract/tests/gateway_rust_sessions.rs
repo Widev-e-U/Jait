@@ -27,7 +27,6 @@ fn rows(db: &rusqlite::Connection, sql: &str) -> Value {
     let mut statement = db.prepare(sql).unwrap();
     let columns = statement
         .column_names()
-        .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
     json!(

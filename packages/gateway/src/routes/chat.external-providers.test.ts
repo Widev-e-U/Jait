@@ -190,7 +190,7 @@ class MockChatProvider implements CliProviderAdapter {
     return this.emitter.listenerCount("event");
   }
 
-  protected emitForTest(event: ProviderEvent): void {
+  emitForTest(event: ProviderEvent): void {
     this.emitter.emit("event", event);
   }
 
@@ -574,27 +574,33 @@ describe("chat external provider runtime mode selection", () => {
     }
   });
 
-  it("summarizes a CLI reply with the configured Jait model", async () => {
-    const providerRegistry = new ProviderRegistry();
-    providerRegistry.register(new MockChatProvider());
-    const sendChatCompleted = vi.fn().mockResolvedValue(undefined);
-    const app = await createServer({
-      ...testConfig, llmProvider: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "summary-model",
-    }, { providerRegistry, mobilePush: { sendChatCompleted } as unknown as MobilePushService });
-    const completion = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-      expect(JSON.parse(String(init?.body))).toMatchObject({ model: "summary-model", stream: false });
-      expect(JSON.parse(String(init?.body)).messages[1].content).toContain("Assistant response:\nok");
-      return Response.json({ choices: [{ message: { content: "Checked the connection" } }] });
+  it("summarizes a CLI reply with the selected provider in a separate session", async () => {
+    const provider = new MockChatProvider();
+    provider.sendTurn.mockImplementation(async (sessionId) => {
+      provider.emitForTest({ type: "token", sessionId, content: sessionId === "mock-session-1" ? "Connection worked" : "Checked the connection" });
+      provider.emitForTest({ type: "turn.completed", sessionId });
     });
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(provider);
+    const sendChatCompleted = vi.fn().mockResolvedValue(undefined);
+    const app = await createServer(testConfig, { providerRegistry, mobilePush: { sendChatCompleted } as unknown as MobilePushService });
+    const completion = vi.spyOn(globalThis, "fetch");
     try {
       const response = await app.inject({
         method: "POST", url: "/api/chat", headers: await authHeaders(),
-        payload: { content: "Check the connection", sessionId: "codex-summary", provider: "codex" },
+        payload: { content: "Check the connection", sessionId: "codex-summary", provider: "codex", model: "codex-model" },
       });
       expect(response.statusCode).toBe(200);
       await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledWith(
-        "chat-provider-user", expect.objectContaining({ kind: "completion", body: "Checked the connection" }),
+        "chat-provider-user", expect.objectContaining({ kind: "completion", title: "Checked the connection", body: "" }),
       ));
+      expect(response.body).not.toContain("Checked the connection");
+      expect(provider.startSession).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        model: "codex-model", mode: "supervised", mcpServers: [],
+      }));
+      expect(provider.sendTurn).toHaveBeenNthCalledWith(2, "mock-session-2", expect.stringContaining("Assistant response:\nConnection worked"));
+      expect(provider.stopSession).toHaveBeenCalledWith("mock-session-2");
+      expect(completion).not.toHaveBeenCalled();
     } finally {
       completion.mockRestore();
       await app.close();
@@ -1561,6 +1567,7 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
     getFsNodes: () => [node], findNodeByDeviceId: () => node,
     broadcast: vi.fn(), broadcastToUser: vi.fn(), registerGatewayFsNode: vi.fn(),
     proxyFsOp: vi.fn(async () => ({ isDirectory: true })),
+    publishChatNotification: vi.fn(),
   } as unknown as import("../ws.js").WsControlPlane;
   const surfaceRegistry = new SurfaceRegistry();
   surfaceRegistry.register(new FileSystemSurfaceFactory());
@@ -1581,6 +1588,9 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
     expect(surfaceRegistry.getBySession(session.id).map((s) => s.type)).toEqual(personal ? [] : ["remote-filesystem"]);
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("OS: Windows");
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Shell: PowerShell");
+    await vi.waitFor(() => expect(ws.publishChatNotification).toHaveBeenCalledOnce());
+    expect(provider.startSession).toHaveBeenNthCalledWith(2, expect.objectContaining({ workingDirectory: personal ? "." : root }));
+    expect(gatewayProvider.startSession).not.toHaveBeenCalled();
     if (personal) {
       const headers = { authorization: `Bearer ${token}` };
       const prewarm = await app.inject({ method: "POST", url: "/api/chat/prewarm", headers, payload: { sessionId: session.id, provider: "codex" } });
@@ -1597,7 +1607,7 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
       expect(changed.statusCode).toBe(200);
       const local = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "gateway turn", provider: "codex" } });
       expect(local.body).toContain('"type":"done"');
-      expect(gatewayProvider.startSession).toHaveBeenCalledTimes(1);
+      expect(gatewayProvider.startSession).toHaveBeenCalledTimes(2);
       expect(gatewayProvider.startSession).toHaveBeenCalledWith(expect.objectContaining({ workingDirectory: process.cwd() }));
       expect(spies[4]).toHaveBeenCalled();
       // A saved binding does not authorize a device after ownership changes.
@@ -1606,7 +1616,7 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
       const denied = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "revoked device", provider: "codex" } });
       expect(denied.statusCode).toBe(403);
       expect(denied.json().error).toBe("NODE_FORBIDDEN");
-      expect(gatewayProvider.startSession).toHaveBeenCalledTimes(1);
+      expect(gatewayProvider.startSession).toHaveBeenCalledTimes(2);
     }
   } finally {
     await app.close();

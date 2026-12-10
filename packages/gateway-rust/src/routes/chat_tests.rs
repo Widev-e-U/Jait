@@ -98,6 +98,7 @@ impl ChatFactory for TestFactory {
         }
         Box::pin(async {
             Ok(PreparedChat {
+                notification_model: None,
                 config: TurnConfig {
                     model: "configured-model".into(),
                     tools: vec![],
@@ -1361,9 +1362,8 @@ async fn full_consumer_channel_detaches_without_cancelling_turn() {
         store,
         Arc::new(tokio::sync::Mutex::new(())),
         StreamFlags {
-            closed: Arc::new(AtomicBool::new(false)),
             delivery_failed: delivery_failed.clone(),
-            stream_failed: Arc::new(AtomicBool::new(false)),
+            ..StreamFlags::default()
         },
         None,
     );
@@ -1380,7 +1380,8 @@ async fn abandoned_sink_keeps_serial_guard_until_started_write_finishes() {
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     fixture
         .auth
-        .with_database(move |db| {
+        .worker()
+        .run_mut(move |db| {
             let mut started = Some(started_tx);
             db.progress_handler(
                 1,
@@ -1422,7 +1423,7 @@ async fn abandoned_sink_keeps_serial_guard_until_started_write_finishes() {
         .await
         .unwrap();
     drop(guard);
-    fixture.auth.with_database(|db| {
+    fixture.auth.worker().run_mut(|db| {
         db.progress_handler(0, None::<fn() -> bool>)?;
         let count: i64 = db.query_row(
             "SELECT count(*) FROM session_events WHERE session_id='session' AND type='rust.chat.stream' AND payload LIKE '%partial%'",

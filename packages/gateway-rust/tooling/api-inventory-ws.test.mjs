@@ -138,6 +138,27 @@ test('new voice switch cases become inbound candidates', () => {
   assert.equal(wakeIdle.rustReference, false);
 });
 
+test('voice inbound references come only from the Rust voice client dispatcher', () => {
+  const source = 'switch (msg.type) { case "stop": break; case "wake_idle": break; }';
+  const voice = `
+    pub fn client(&mut self, event: &Value) -> Result<Vec<Effect>, String> {
+        match kind(event) { "stop" => {}, _ => {} }
+    }
+    pub fn provider(&mut self, event: &Value) -> Result<Vec<Effect>, String> {
+        match kind(event) { "wake_idle" => {}, _ => {} }
+    }
+`;
+  const rows = websocketInventory('', [{ path: 'voice-assistant/service.ts', text: source }], {
+    ws: 'match kind { "wake_idle" => {}, _ => {} }',
+    all: voice,
+    voice,
+  });
+  const inbound = rows.filter((entry) => entry.direction === 'client-to-server-candidate');
+  assert.deepEqual(inbound.map(({ type, rustReference }) => [type, rustReference]), [
+    ['stop', true], ['wake_idle', false],
+  ]);
+});
+
 test('a voice-assistant send without a literal type fails closed', () => {
   assert.throws(
     () => voiceSocketFrames('switch (msg.type) {\n  case "stop": break;\n}\nsend(clientWs, msg);'),
@@ -249,7 +270,9 @@ test('the internal Messenger request action does not establish a gateway WebSock
   );
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const entry = inventory.ws.find((row) => row.type === 'messenger.request' && row.direction === 'server-to-client-candidate');
-  assert.equal(entry?.rustStatus, 'native-tested');
+  assert.equal(entry?.rustReference, true);
+  assert.equal(entry?.rustStatus, 'native-untested');
+  assert.deepEqual(entry?.binaryTests, []);
 });
 
 test('a direct Rust dispatch guard establishes inbound evidence only', () => {
@@ -293,10 +316,19 @@ test('client scan traces terminal builders, forwarded web handlers and the API c
 test('the inventory lists the API client event declarations without counting request arms as outbound', () => {
   const { ws } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const lookup = (type, direction) => ws.find((entry) => entry.type === type && entry.direction === direction);
-  for (const type of ['browser.intervention', 'browser.session', 'message.delta', 'session.closed', 'tool.call']) {
+  for (const type of ['browser.intervention', 'browser.session', 'message.delta', 'tool.call']) {
     const entry = lookup(type, 'server-to-client-candidate');
     assert.equal(entry?.status, 'native-tested', type);
     assert.deepEqual(entry?.clientFiles, ['packages/shared/src/types/message.ts']);
+  }
+  const closed = lookup('session.closed', 'server-to-client-candidate');
+  assert.equal(closed?.clientOnly, true);
+  assert.equal(closed?.rustReference, false);
+  assert.deepEqual(closed?.clientFiles, ['packages/shared/src/types/message.ts']);
+  assert.deepEqual(closed?.binaryTests, []);
+  assert.match(closed?.disposition, /Shared type declaration only/);
+  for (const type of ['announce', 'audio', 'audio.truncate', 'commit', 'initial_text', 'interrupt', 'stop', 'wake_idle']) {
+    assert.equal(lookup(type, 'client-to-server-candidate')?.rustReference, true, type);
   }
   for (const type of ['nodes.get', 'nodes.list', 'nodes.update-permissions', 'nodes.forget', 'screen-share:stop-request']) {
     assert.ok(lookup(type, 'client-to-server-candidate'), type);

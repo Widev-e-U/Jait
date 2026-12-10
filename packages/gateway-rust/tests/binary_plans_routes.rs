@@ -75,35 +75,44 @@ impl Gateway {
     }
 
     async fn register_users(&self, client: &reqwest::Client) -> (String, String) {
-        let register = |name: &'static str, invitation: Option<Value>| {
-            let client = client.clone();
-            let target = format!("{}/api/auth/register", self.base);
-            async move {
-                let mut body = json!({"username":name, "password":"owner-pass-123"});
-                if let Some(invitation) = invitation {
-                    body["invitation"] = invitation;
-                }
-                let response = client.post(target).json(&body).send().await.unwrap();
-                assert_eq!(response.status(), 200);
-                response.json::<Value>().await.unwrap()["access_token"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            }
-        };
-        let owner = register("owner", None).await;
-        let invite = client
-            .post(format!("{}/api/auth/invitations", self.base))
-            .bearer_auth(&owner)
-            .json(&json!({}))
+        let owner = self.register_user(client, "owner", None).await;
+        let other = self.register_user(client, "other", Some(&owner)).await;
+        (owner, other)
+    }
+
+    async fn register_user(
+        &self,
+        client: &reqwest::Client,
+        name: &str,
+        invited_by: Option<&str>,
+    ) -> String {
+        let mut body = json!({"username":name, "password":"owner-pass-123"});
+        if let Some(inviter) = invited_by {
+            let invite = client
+                .post(format!("{}/api/auth/invitations", self.base))
+                .bearer_auth(inviter)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            body["invitation"] = invite["invitation"].clone();
+        }
+        let response = client
+            .post(format!("{}/api/auth/register", self.base))
+            .json(&body)
             .send()
             .await
-            .unwrap()
-            .json::<Value>()
-            .await
             .unwrap();
-        let other = register("other", Some(invite["invitation"].clone())).await;
-        (owner, other)
+        assert_eq!(response.status(), 200);
+        response.json::<Value>().await.unwrap()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 }
 
@@ -991,10 +1000,6 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
                 {"id":"configured-model"}, {"id":""}, {"id":42}, {"id":"😀".repeat(251)}]}))
         }))
         .route("/redirect/models", get(|| async { Redirect::temporary("/models") }))
-        .route("/vault/Meetings/", get(|headers: HeaderMap| async move {
-            assert_eq!(headers["authorization"], "Bearer fixture-token");
-            axum::http::StatusCode::OK
-        }))
         .route("/transcribe", post(|headers: HeaderMap, body: Bytes| async move {
             assert_eq!(headers["content-type"], "audio/wav");
             assert_eq!(body.as_ref(), b"abc");
@@ -1156,7 +1161,7 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
         .unwrap();
     assert_eq!(
         checks,
-        json!([{"service":"Parakeet","ok":true},{"service":"Nemotron","ok":true},{"service":"Obsidian","ok":true}])
+        json!([{"service":"Parakeet","ok":true},{"service":"Nemotron","ok":true}])
     );
     assert_eq!(
         preview(json!({"audio":"!!!!","mimeType":"audio/wav"}))
@@ -1194,7 +1199,7 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert_eq!(cleared["configured"], false);
+    assert_eq!(cleared["configured"], true);
     assert_eq!(cleared["hasObsidianToken"], false);
     mock.abort();
 }
@@ -1298,13 +1303,7 @@ async fn meeting_dictation_label_persists_through_the_binary() {
 
 #[tokio::test]
 async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
-    use axum::{
-        Json, Router,
-        body::Bytes,
-        extract::Path,
-        http::{HeaderMap, StatusCode},
-        routing::{post, put},
-    };
+    use axum::{Json, Router, body::Bytes, http::HeaderMap, routing::post};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering::SeqCst},
@@ -1316,9 +1315,8 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let transcribed = Arc::new(AtomicUsize::new(0));
     let summarized = Arc::new(AtomicUsize::new(0));
-    let writes = Arc::new(AtomicUsize::new(0));
-    let (save_started, started) = tokio::sync::oneshot::channel();
-    let save_started = Arc::new(std::sync::Mutex::new(Some(save_started)));
+    let summary_started = Arc::new(tokio::sync::Notify::new());
+    let release_summary = Arc::new(tokio::sync::Notify::new());
     let mock = Router::new()
         .route("/transcribe", post({
             let count = transcribed.clone();
@@ -1331,30 +1329,21 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
         }))
         .route("/chat/completions", post({
             let count = summarized.clone();
+            let summary_started = summary_started.clone();
+            let release_summary = release_summary.clone();
             move |Json(request): Json<Value>| async move {
                 assert_eq!(request["model"], "meeting-fixture");
+                let system = &request["messages"][0];
+                assert_eq!(system["role"], "system");
+                assert!(system["content"].as_str().unwrap().contains(
+                    "Attribute statements to named speakers only when the transcript supports the attribution."
+                ));
                 let user: Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
                 assert_eq!(user["transcriptExcerpt"], "Reviewed content");
                 count.fetch_add(1, SeqCst);
+                summary_started.notify_one();
+                release_summary.notified().await;
                 Json(json!({"choices":[{"message":{"content":"# Summary\nReviewed meeting."},"finish_reason":"stop"}]}))
-            }
-        }))
-        .route("/vault/Meetings/{file}", put({
-            let writes = writes.clone();
-            move |Path(file): Path<String>, headers: HeaderMap, body: String| async move {
-                assert_eq!(file, format!("2026-11-29 Meeting {id}.md"));
-                assert_eq!(headers["authorization"], "Bearer meeting-token");
-                assert_eq!(headers["content-type"], "text/markdown; charset=utf-8");
-                assert!(body.contains("## Summary\nReviewed meeting."));
-                assert!(body.ends_with("## Transcript\n\n    Reviewed content\n"));
-                match writes.fetch_add(1, SeqCst) {
-                    0 => StatusCode::SERVICE_UNAVAILABLE,
-                    1 => {
-                        save_started.lock().unwrap().take().unwrap().send(()).unwrap();
-                        std::future::pending().await
-                    }
-                    _ => StatusCode::NO_CONTENT,
-                }
             }
         }));
     let fixture = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
@@ -1372,7 +1361,7 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
     assert_eq!(
         client
             .get(&jobs)
-            .bearer_auth(guest)
+            .bearer_auth(&guest)
             .send()
             .await
             .unwrap()
@@ -1397,8 +1386,8 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
             .send()
     };
     assert_eq!(create(id).await.unwrap().status(), 409);
-    let settings = json!({"parakeetUrl":endpoint,"nemotronUrl":endpoint,"nemotronModel":"meeting-fixture",
-        "obsidianUrl":endpoint,"obsidianVault":"Test Vault","obsidianToken":"meeting-token"});
+    let settings =
+        json!({"parakeetUrl":endpoint,"nemotronUrl":endpoint,"nemotronModel":"meeting-fixture"});
     client
         .put(url(&gateway.base, "settings"))
         .bearer_auth(&owner)
@@ -1505,38 +1494,107 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), summary_started.notified())
+        .await
+        .unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_meeting_note BEFORE INSERT ON meeting_notes BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END").unwrap();
+    release_summary.notify_one();
     let failed = wait_for(&gateway.base, "failed").await;
-    assert_eq!(failed["error"], "Obsidian could not save the note.");
+    assert_eq!(failed["error"], "Jait Memory could not save the note.");
     assert!(failed.get("transcript").is_none());
+    db.execute_batch("DROP TRIGGER reject_meeting_note")
+        .unwrap();
+    drop(db);
+    gateway.restart();
     client
-        .post(format!("{jobs}/{id}/retry"))
+        .post(url(&gateway.base, &format!("jobs/{id}/retry")))
         .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
         .error_for_status()
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), started)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(wait_for(&gateway.base, "saving").await["id"], id);
-    gateway.restart();
     let complete = wait_for(&gateway.base, "complete").await;
-    assert_eq!(
-        complete["notePath"],
-        format!("Meetings/2026-11-29 Meeting {id}.md")
-    );
-    assert_eq!(
-        complete["noteUrl"],
-        format!(
-            "obsidian://open?vault=Test%20Vault&file=Meetings%2F2026-11-29%20Meeting%20{id}.md"
-        )
-    );
+    let path = format!("Meetings/2026/11/2026-11-29 Meeting {id}.md");
+    assert_eq!(complete["notePath"], path);
+    assert_eq!(complete["noteUrl"], format!("/memory?meeting={id}"));
     assert!(complete.get("transcript").is_none() && complete.get("error").is_none());
     assert_eq!(transcribed.load(SeqCst), 1);
     assert_eq!(summarized.load(SeqCst), 1);
-    assert_eq!(writes.load(SeqCst), 3);
+
+    let notes = url(&gateway.base, "notes");
+    assert_eq!(
+        client
+            .get(&notes)
+            .bearer_auth(&guest)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let tied_id = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        assert_eq!(
+            db.execute(
+                "INSERT INTO meeting_notes (user_id, id, path, started_at, markdown)
+                 SELECT user_id, ?, path, started_at, markdown FROM meeting_notes WHERE id = ?",
+                [tied_id, id],
+            )
+            .unwrap(),
+            1
+        );
+    }
+    let listed = client.get(&notes).bearer_auth(&owner).send().await.unwrap();
+    assert_eq!(listed.headers()["cache-control"], "no-store");
+    assert_eq!(
+        listed.json::<Value>().await.unwrap(),
+        json!([
+            {"id":tied_id,"path":path,"startedAt":input(id)["startedAt"]},
+            {"id":id,"path":path,"startedAt":input(id)["startedAt"]}
+        ])
+    );
+    for missing in ["invalid", "00000000-0000-0000-0000-000000000000"] {
+        let response = client
+            .get(format!("{notes}/{missing}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 404);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+    }
+    let note_url = format!("{notes}/{id}");
+    let note = client
+        .get(&note_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(
+        note["markdown"]
+            .as_str()
+            .unwrap()
+            .ends_with("## Transcript\n\n    Reviewed content\n")
+    );
+    for (revision, status) in [(1.5, 400), (1.0, 200), (1.0, 409)] {
+        assert_eq!(
+            client
+                .put(&note_url)
+                .bearer_auth(&owner)
+                .json(&json!({"markdown":"# Edited note","revision":revision}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            status
+        );
+    }
 
     let jobs = url(&gateway.base, "jobs");
     client
@@ -1592,6 +1650,48 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
             .unwrap()["id"],
         id
     );
+    client
+        .post(&jobs)
+        .bearer_auth(&owner)
+        .json(&input(another))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    client
+        .put(format!("{jobs}/{another}/audio"))
+        .bearer_auth(&owner)
+        .json(&json!({"offset":0,"audio":"YWJj"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    // Simulate a bad persisted chunk without relaxing the upload contract.
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE meeting_recording_chunks SET byte_offset = 1 WHERE recording_id = ?",
+            [another],
+        )
+        .unwrap(),
+        1
+    );
+    client
+        .post(format!("{jobs}/{another}/submit"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let corrupt = wait_for(&gateway.base, "failed").await;
+    assert_eq!(corrupt["id"], another);
+    assert_eq!(
+        corrupt["error"],
+        "Parakeet could not transcribe this recording."
+    );
     assert_eq!(transcribed.load(SeqCst), 1);
     fixture.abort();
 }
@@ -1600,21 +1700,27 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
 async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     use axum::{Json, Router, http::HeaderMap, routing::post};
     use reqwest::Method as M;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let (requests, mut received) = tokio::sync::mpsc::channel::<Value>(8);
+    let block_initial_crash_request = std::sync::Arc::new(AtomicBool::new(true));
     let model = Router::new().route(
         "/v1/chat/completions",
         post(move |headers: HeaderMap, Json(body): Json<Value>| {
             let requests = requests.clone();
+            let block_initial_crash_request = block_initial_crash_request.clone();
             async move {
                 assert_eq!(headers["authorization"], "Bearer fixture-workflow-key");
                 assert_eq!(body["model"], "fixture-workflow-model");
                 assert!(body.get("tools").is_none());
                 let task: Value = serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
                 requests.send(task.clone()).await.unwrap();
-                if task["title"] == "Hold" {
+                if task["title"] == "Hold"
+                    || (task["taskId"] == "crash"
+                        && block_initial_crash_request.swap(false, Ordering::SeqCst))
+                {
                     std::future::pending::<()>().await;
                 }
                 let report = json!({
@@ -1627,7 +1733,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         }),
     );
     let model = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
-    let gateway = Gateway::start();
+    let mut gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
@@ -1635,9 +1741,9 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let (owner, other) = gateway.register_users(&client).await;
     let mut owner_socket = WsClient::connect(&gateway.base, &owner).await;
     let mut other_socket = WsClient::connect(&gateway.base, &other).await;
-    let call = |method: M, path: String, token: &str, body: Option<Value>| {
+    let request = |base: &str, method: M, path: String, token: &str, body: Option<Value>| {
         let client = client.clone();
-        let target = format!("{}{path}", gateway.base);
+        let target = format!("{base}{path}");
         let token = token.to_owned();
         async move {
             let request = client.request(method, target).bearer_auth(token);
@@ -1653,24 +1759,30 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
             )
         }
     };
-    let (status, settings) = call(
-        M::PATCH,
-        "/api/auth/settings".into(),
-        &owner,
-        Some(json!({
-            "chat_provider":"jait", "jait_backend":"openai", "selected_model":"fixture-workflow-model",
-            "api_keys":{"OPENAI_API_KEY":"fixture-workflow-key", "OPENAI_BASE_URL":endpoint},
-        })),
-    )
-    .await;
-    assert_eq!(status, 200, "{settings}");
-    assert_eq!(settings["selected_model"], "fixture-workflow-model");
+    let call = |method, path, token, body| request(&gateway.base, method, path, token, body);
+    let third_owner = gateway.register_user(&client, "third", Some(&owner)).await;
+    for token in [&owner, &other, &third_owner] {
+        let (status, settings) = call(
+            M::PATCH,
+            "/api/auth/settings".into(),
+            token,
+            Some(json!({
+                "chat_provider":"jait", "jait_backend":"openai", "selected_model":"fixture-workflow-model",
+                "api_keys":{"OPENAI_API_KEY":"fixture-workflow-key", "OPENAI_BASE_URL":endpoint},
+            })),
+        )
+        .await;
+        assert_eq!(status, 200, "{settings}");
+        assert_eq!(settings["selected_model"], "fixture-workflow-model");
+    }
+    let repository_root = gateway.directory.join("workflow-repo");
+    std::fs::create_dir(&repository_root).unwrap();
     let (status, repository) = call(
         M::POST,
         "/api/repos".into(),
         &owner,
         Some(json!({
-            "name":"workflow-fixture", "localPath":gateway.directory,
+            "name":"workflow-fixture", "localPath":repository_root,
         })),
     )
     .await;
@@ -1711,7 +1823,70 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         call(M::POST, held.clone(), &other, Some(json!({}))).await.0,
         404
     );
-    let (status, run) = call(M::POST, held.clone(), &owner, Some(json!({"maxWorkers":1}))).await;
+    for (body, message) in [
+        (None, "body must be object"),
+        (
+            Some(json!({"maxWorkers": null})),
+            "body/maxWorkers must be >= 1",
+        ),
+        (
+            Some(json!({"maxWorkers": "9"})),
+            "body/maxWorkers must be <= 8",
+        ),
+        (
+            Some(json!({"maxWorkers": [2.5]})),
+            "body/maxWorkers must be integer",
+        ),
+        (
+            Some(json!({"maxWorkers": [[2]]})),
+            "body/maxWorkers must be integer",
+        ),
+        (
+            Some(json!({"maxWorkers": ""})),
+            "body/maxWorkers must be integer",
+        ),
+    ] {
+        let (status, error) = call(M::POST, held.clone(), &owner, body).await;
+        assert_eq!(status, 400, "{error}");
+        assert_eq!(
+            error,
+            json!({
+                "statusCode": 400, "code": "FST_ERR_VALIDATION", "error": "Bad Request", "message": message,
+            })
+        );
+    }
+    let (status, error) = call(
+        M::POST,
+        held.clone(),
+        &owner,
+        Some(json!({"maxWorkers":"Infinity"})),
+    )
+    .await;
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(error["issues"][0]["code"], "invalid_workers");
+    let (status, error) = call(
+        M::POST,
+        held.clone(),
+        &other,
+        Some(json!({"maxWorkers":"1"})),
+    )
+    .await;
+    assert_eq!(status, 404, "{error}");
+    let (status, error) = call(
+        M::POST,
+        held.clone(),
+        "invalid",
+        Some(json!({"maxWorkers":0})),
+    )
+    .await;
+    assert_eq!(status, 401, "{error}");
+    let (status, run) = call(
+        M::POST,
+        held.clone(),
+        &owner,
+        Some(json!({"maxWorkers":["0x1"],"extra":true})),
+    )
+    .await;
     assert_eq!(status, 201, "{run}");
     assert_eq!(run["run"]["maxWorkers"], 1);
     assert_eq!(run["run"].get("originSessionId"), Some(&Value::Null));
@@ -1759,7 +1934,33 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(history["attempts"][0]["state"], "cancelled");
     assert_eq!(history["attempts"][0]["id"], first["attemptId"]);
 
-    let finish = create_plan(json!({"id":"finish","title":"Finish","status":"approved","description":"Summarize text","resources":{}})).await;
+    let verification_command = "printf verified > gate-proof.txt";
+    #[cfg(unix)]
+    {
+        let external_file = gateway.directory.join("outside-artifact.txt");
+        std::fs::write(&external_file, "outside repository").unwrap();
+        std::os::unix::fs::symlink(external_file, repository_root.join("unsafe-artifact")).unwrap();
+    }
+    let invalid_artifact = create_plan(json!({
+        "id":"invalid-artifact", "title":"Invalid artifact", "status":"approved", "resources":{},
+        "verification":[{"id":"escape", "label":"Escape", "check":{"kind":"artifact", "path":"../outside-artifact.txt"}}],
+    }))
+    .await;
+    let (status, invalid) = call(M::POST, invalid_artifact, &owner, Some(json!({}))).await;
+    assert_eq!(status, 400, "{invalid}");
+    assert_eq!(invalid["issues"][0]["code"], "invalid_verification");
+    let finish = create_plan(json!({
+        "id":"finish", "title":"Finish", "status":"approved", "description":"Summarize text", "resources":{},
+        "verification":[
+            {"kind":"command", "label":"repo check", "command":verification_command},
+            {"id":"optional-check", "label":"Optional check", "required":false,
+                "check":{"kind":"command", "command":"printf optional > optional-proof.txt", "timeoutSeconds":5.0}},
+            {"id":"artifact", "label":"Proof file", "check":{"kind":"artifact", "path":"./gate-proof.txt"}},
+            {"id":"unsafe-artifact", "label":"Unsafe file", "required":false,
+                "check":{"kind":"artifact", "path":"unsafe-artifact"}},
+        ],
+    }))
+    .await;
     let (status, run) = call(M::POST, finish.clone(), &owner, Some(json!({}))).await;
     assert_eq!(status, 201, "{run}");
     let finished_run = format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap());
@@ -1770,6 +1971,72 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         .unwrap()
         .unwrap();
     assert_eq!(second["taskId"], "finish");
+    let workflow_session = format!("workflow:{}", run["run"]["id"].as_str().unwrap());
+    let wait_for_approval = |previous: Option<String>| {
+        let session = &workflow_session;
+        let call = &call;
+        let owner = &owner;
+        tokio::time::timeout(Duration::from_secs(5), async move {
+            loop {
+                let (status, pending) =
+                    call(M::GET, "/api/consent/pending".into(), owner, None).await;
+                assert_eq!(status, 200, "{pending}");
+                if let Some(request) =
+                    pending["requests"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|request| {
+                            request["sessionId"] == *session
+                                && request["id"].as_str() != previous.as_deref()
+                        })
+                {
+                    assert_eq!(request["toolName"], "terminal.run");
+                    return request["id"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+    };
+    let approval_id = wait_for_approval(None)
+        .await
+        .expect("an approved plan must still request command consent");
+    let proof = repository_root.join("gate-proof.txt");
+    assert!(!proof.exists());
+    let mobile_pending = "/api/mobile/consent/pending".to_owned();
+    for (token, visible) in [(&owner, true), (&other, false)] {
+        let (status, pending) = call(M::GET, mobile_pending.clone(), token, None).await;
+        assert_eq!(status, 200, "{pending}");
+        assert_eq!(
+            pending["requests"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|request| {
+                    request["id"] == approval_id && request["sessionId"] == workflow_session
+                }),
+            visible,
+            "{pending}"
+        );
+    }
+    let approve = format!("/api/mobile/consent/{approval_id}/approve");
+    let (status, denied) = call(M::POST, approve.clone(), &other, None).await;
+    assert_eq!(status, 404, "{denied}");
+    assert!(!proof.exists());
+    let (status, approved) = call(M::POST, approve, &owner, None).await;
+    assert_eq!(approved, json!({"ok":true}));
+    assert_eq!(status, 200, "{approved}");
+    let optional_id = wait_for_approval(Some(approval_id))
+        .await
+        .expect("an optional gate still requests command consent");
+    let (status, rejected) = call(
+        M::POST,
+        format!("/api/mobile/consent/{optional_id}/reject"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{rejected}");
     let completed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let (status, value) = call(M::GET, finished_run.clone(), &owner, None).await;
@@ -1803,7 +2070,46 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     )
     .await;
     assert_eq!(history["attempts"][0]["state"], "passed");
-    assert_eq!(history["attempts"][0]["verification"], json!([]));
+    let outcomes = history["attempts"][0]["verification"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 4);
+    assert_eq!(
+        outcomes[0],
+        json!({
+            "label":"repo check", "command":verification_command, "passed":true,
+            "exitCode":0, "output":"Command completed (exit code 0)",
+        })
+    );
+    assert_eq!(outcomes[1]["gateId"], "optional-check");
+    assert_eq!(outcomes[1]["label"], "Optional check");
+    assert_eq!(outcomes[1]["required"], false);
+    assert_eq!(outcomes[1]["passed"], false);
+    assert!(
+        outcomes[1]["detail"]
+            .as_str()
+            .is_some_and(|detail| !detail.is_empty())
+    );
+    assert_eq!(
+        outcomes[2],
+        json!({
+            "gateId":"artifact", "label":"Proof file", "required":true, "passed":true,
+            "detail":"artifact file exists in the repository",
+        })
+    );
+    let unsafe_detail = if cfg!(unix) {
+        "file resolves outside the repository"
+    } else {
+        "artifact could not be verified"
+    };
+    assert_eq!(
+        outcomes[3],
+        json!({
+            "gateId":"unsafe-artifact", "label":"Unsafe file", "required":false, "passed":false,
+            "detail":unsafe_detail,
+        })
+    );
+    assert!(!repository_root.join("optional-proof.txt").exists());
+    assert_eq!(std::fs::read_to_string(proof).unwrap(), "verified");
+    assert!(!gateway.directory.join("gate-proof.txt").exists());
     assert_eq!(history["attempts"][0]["id"], second["attemptId"]);
 
     let (status, run) = call(M::POST, held, &owner, Some(json!({}))).await;
@@ -1952,6 +2258,300 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         assert_eq!(history["attempts"][index]["state"], "interrupted");
     }
 
+    let crash_plan = create_plan(json!({
+        "id":"crash", "title":"Crash recovery", "status":"approved",
+        "resources":{}, "maxAttempts":2,
+    }))
+    .await;
+    let (status, run) = call(M::POST, crash_plan, &owner, Some(json!({}))).await;
+    assert_eq!(status, 201, "{run}");
+    let crash_run = format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap());
+    let attempts = format!("{crash_run}/tasks/crash/attempts");
+    let active = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(active["taskId"], "crash");
+    let (status, history) = call(M::GET, attempts.clone(), &owner, None).await;
+    assert_eq!(status, 200, "{history}");
+    assert_eq!(history["attempts"][0]["id"], active["attemptId"]);
+    assert_eq!(history["attempts"][0]["state"], "running");
+
+    gateway.restart();
+    let call = |method, path, token, body| request(&gateway.base, method, path, token, body);
+    let (status, recovered) = call(M::GET, crash_run.clone(), &owner, None).await;
+    assert_eq!(status, 200, "{recovered}");
+    assert_eq!(recovered["run"]["status"], "interrupted");
+    assert_eq!(recovered["run"]["paused"], true);
+    assert_eq!(recovered["run"]["tasks"][0]["state"], "interrupted");
+    assert_eq!(call(M::GET, crash_run.clone(), &other, None).await.0, 404);
+    let resume = format!("{crash_run}/resume");
+    assert_eq!(
+        call(M::POST, resume.clone(), &owner, Some(json!({})))
+            .await
+            .0,
+        409
+    );
     assert!(received.try_recv().is_err());
+
+    let (status, resumed) = call(M::POST, resume, &owner, Some(json!({
+        "decisions":[{"taskId":"crash", "decision":"retry", "note":"Reviewed interrupted worker"}],
+    }))).await;
+    assert_eq!(status, 200, "{resumed}");
+    let retried = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retried["taskId"], "crash");
+    assert_ne!(retried["attemptId"], active["attemptId"]);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, run) = call(M::GET, crash_run.clone(), &owner, None).await;
+            assert_eq!(status, 200, "{run}");
+            if run["run"]["status"] != "running" {
+                assert_eq!(run["run"]["status"], "passed", "{run}");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (status, history) = call(M::GET, attempts, &owner, None).await;
+    assert_eq!(status, 200, "{history}");
+    assert_eq!(history["attempts"].as_array().unwrap().len(), 2);
+    assert_eq!(history["attempts"][0]["id"], active["attemptId"]);
+    assert_eq!(history["attempts"][0]["state"], "interrupted");
+    assert_eq!(history["attempts"][1]["id"], retried["attemptId"]);
+    assert_eq!(history["attempts"][1]["state"], "passed");
+    assert!(received.try_recv().is_err());
+
+    let (status, plan) = call(
+        M::POST,
+        plans,
+        &owner,
+        Some(json!({
+            "title":"Halt with ready work",
+            "tasks":[
+                {"id":"first", "title":"Hold", "status":"approved"},
+                {"id":"next", "title":"Next", "status":"approved"},
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, 201, "{plan}");
+    let plan_id = plan["plan"]["id"].as_str().unwrap();
+    let (status, run) = call(
+        M::POST,
+        format!("/api/plans/{plan_id}/runs"),
+        &owner,
+        Some(json!({"maxWorkers":1})),
+    )
+    .await;
+    assert_eq!(status, 201, "{run}");
+    let run_id = run["run"]["id"].as_str().unwrap();
+    let run_path = format!("/api/plan-runs/{run_id}");
+    let first = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first["taskId"], "first");
+    let agent_control = |action| {
+        call(
+            M::POST,
+            format!("/api/agent-control/{action}"),
+            &owner,
+            Some(json!({})),
+        )
+    };
+    assert_eq!(agent_control("halt").await.0, 200);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, run) = call(M::GET, run_path.clone(), &owner, None).await;
+            assert_eq!(status, 200, "{run}");
+            if run["run"]["tasks"][0]["state"] == "interrupted" {
+                assert_eq!(run["run"]["status"], "interrupted", "{run}");
+                assert_eq!(run["run"]["paused"], true, "{run}");
+                assert_eq!(run["run"]["tasks"][1]["state"], "ready", "{run}");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(agent_control("resume").await.0, 200);
+    let resume_path = format!("{run_path}/resume");
+    assert_eq!(
+        call(M::POST, resume_path.clone(), &owner, Some(json!({})))
+            .await
+            .0,
+        409
+    );
+    assert!(received.try_recv().is_err());
+    let (status, run) = call(M::POST, resume_path, &owner, Some(json!({
+        "decisions":[{"taskId":"first", "decision":"fail", "note":"Reviewed interrupted worker"}],
+    }))).await;
+    assert_eq!(status, 200, "{run}");
+    assert_eq!(run["run"]["paused"], false, "{run}");
+    let next = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next["taskId"], "next");
+
+    let (status, plan) = call(
+        M::POST,
+        format!(
+            "/api/repos/{}/plans",
+            repository["repo"]["id"].as_str().unwrap()
+        ),
+        &owner,
+        Some(json!({
+            "title":"Bounded concurrent text work",
+            "tasks":[
+                {"id":"first-active", "title":"Hold", "status":"approved"},
+                {"id":"second-active", "title":"Hold", "status":"approved"},
+                {"id":"capacity-wait", "title":"Wait for capacity", "status":"approved"},
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, 201, "{plan}");
+    let (status, run) = call(
+        M::POST,
+        format!("/api/plans/{}/runs", plan["plan"]["id"].as_str().unwrap()),
+        &owner,
+        Some(json!({"maxWorkers":3})),
+    )
+    .await;
+    assert_eq!(status, 201, "{run}");
+    let run_path = format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap());
+    let started = tokio::time::timeout(Duration::from_secs(5), async {
+        let first = received.recv().await.unwrap();
+        let second = received.recv().await.unwrap();
+        [first, second]
+    })
+    .await
+    .unwrap();
+    let mut started = started
+        .each_ref()
+        .map(|request| request["taskId"].as_str().unwrap());
+    started.sort_unstable();
+    assert_eq!(started, ["first-active", "second-active"]);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), received.recv())
+            .await
+            .is_err()
+    );
+    let start_owned_run = async |token: &str, name: &str, tasks: Value| {
+        let root = gateway.directory.join(name);
+        std::fs::create_dir(&root).unwrap();
+        let (status, repo) = request(
+            &gateway.base,
+            M::POST,
+            "/api/repos".into(),
+            token,
+            Some(json!({"name":name, "localPath":root})),
+        )
+        .await;
+        assert_eq!(status, 200, "{repo}");
+        let repo_id = repo["repo"]["id"].as_str().unwrap();
+        let (status, plan) = request(
+            &gateway.base,
+            M::POST,
+            format!("/api/repos/{repo_id}/plans"),
+            token,
+            Some(json!({"title":"Capacity fixture", "tasks":tasks})),
+        )
+        .await;
+        assert_eq!(status, 201, "{plan}");
+        let plan_id = plan["plan"]["id"].as_str().unwrap();
+        let (status, run) = request(
+            &gateway.base,
+            M::POST,
+            format!("/api/plans/{plan_id}/runs"),
+            token,
+            Some(json!({"maxWorkers":2})),
+        )
+        .await;
+        assert_eq!(status, 201, "{run}");
+        format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap())
+    };
+    let other_run = start_owned_run(
+        &other,
+        "other-workflow",
+        json!([
+            {"id":"other-first", "title":"Hold", "status":"approved"},
+            {"id":"other-second", "title":"Hold", "status":"approved"},
+        ]),
+    )
+    .await;
+    let mut other_started = tokio::time::timeout(Duration::from_secs(5), async {
+        [
+            received.recv().await.unwrap(),
+            received.recv().await.unwrap(),
+        ]
+    })
+    .await
+    .unwrap()
+    .map(|task| task["taskId"].as_str().unwrap().to_owned());
+    other_started.sort_unstable();
+    assert_eq!(other_started, ["other-first", "other-second"]);
+
+    let global_wait = start_owned_run(
+        &third_owner,
+        "third-workflow",
+        json!([{"id":"global-wait", "title":"Wait for global capacity", "status":"approved"}]),
+    )
+    .await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), received.recv())
+            .await
+            .is_err()
+    );
+    let (status, run) = call(M::GET, global_wait, &third_owner, None).await;
+    assert_eq!(status, 200, "{run}");
+    assert_eq!(run["run"]["tasks"][0]["state"], "ready", "{run}");
+    assert_eq!(agent_control("halt").await.0, 200);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, run) = call(M::GET, run_path.clone(), &owner, None).await;
+            assert_eq!(status, 200, "{run}");
+            if run["run"]["status"] == "interrupted" {
+                let tasks = run["run"]["tasks"].as_array().unwrap();
+                assert_eq!(tasks[0]["state"], "interrupted", "{run}");
+                assert_eq!(tasks[1]["state"], "interrupted", "{run}");
+                assert_eq!(tasks[2]["state"], "ready", "{run}");
+                assert_eq!(run["run"]["paused"], true, "{run}");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let admitted = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admitted["taskId"], "global-wait");
+    let (status, run) = call(M::GET, other_run.clone(), &other, None).await;
+    assert_eq!(status, 200, "{run}");
+    assert_eq!(run["run"]["status"], "running", "{run}");
+    for task in run["run"]["tasks"].as_array().unwrap() {
+        assert_eq!(task["state"], "running", "{run}");
+    }
+    assert_eq!(
+        call(
+            M::POST,
+            format!("{other_run}/cancel"),
+            &other,
+            Some(json!({}))
+        )
+        .await
+        .0,
+        200
+    );
     model.abort();
 }

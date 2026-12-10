@@ -31,7 +31,7 @@ export function MeetingRecordingSurface() {
   }, [bridge])
   const state: MeetingPanelState | undefined = recording && recording.nativeApp ? {
     configured: !!recording.setup?.configured,
-    phase: recording.phase, seconds: recording.seconds, transcript: recording.transcript,
+    phase: recording.phase, seconds: recording.seconds, processingStartedAt: recording.processingStartedAt, transcript: recording.transcript,
     suggestedSpeakerLabels: recording.suggestedSpeakerLabels, speakerMessage: recording.speakerMessage,
     job: recording.job, pending: recording.pending, error: recording.error, saving: recording.saving, review: recording.review,
   } : undefined

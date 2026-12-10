@@ -2,7 +2,7 @@ export type { SurfaceType, SurfaceCapabilities, SurfaceInfo, SurfaceRegistryEntr
 export { TERMINAL_EXECUTION_HISTORY_LIMIT } from "./message.js";
 export { SURFACE_TYPES } from "./surface.js";
 export { AGENT_RUNTIME_STATES } from "./session.js";
-export type { SessionInfo, SessionCreateParams, SessionPromptIndexEntry, AgentRuntime, AgentRuntimeState } from "./session.js";
+export type { SessionInfo, SessionCreateParams, SessionPromptIndexEntry, AgentChatSummary, AgentRuntime, AgentRuntimeState } from "./session.js";
 export type {
   ActionStatus,
   ActionResponse,
@@ -231,6 +231,7 @@ export type {
   VoiceAssistantState,
   VoiceClientMessage,
   VoiceServerMessage,
+  VoiceWorkspaceContext,
 } from "./voice-assistant.js";
 export { DEFAULT_REALTIME_MODEL, DEFAULT_REALTIME_VOICE, VOICE_ASSISTANT_INITIAL_STATE } from "./voice-assistant.js";
 

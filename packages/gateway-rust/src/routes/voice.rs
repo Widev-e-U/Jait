@@ -17,7 +17,9 @@
 //! * Every size bound comes from `crate::voice` (`MAX_AUDIO`, `MAX_TEXT`) or the
 //!   shared body limit in `routes::auth::parse_body`.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Body;
@@ -271,6 +273,35 @@ impl SttResolution {
 
 // ── router state ────────────────────────────────────────────────────
 
+#[derive(Default)]
+struct WakeCandidateRateLimit {
+    admissions: VecDeque<(String, Instant)>,
+}
+
+impl WakeCandidateRateLimit {
+    fn admit(&mut self, user_id: &str, now: Instant) -> bool {
+        const MIN_INTERVAL: Duration = Duration::from_secs(2);
+        const MAX_TRACKED: usize = 512;
+        let position = self.admissions.iter().position(|(id, _)| id == user_id);
+        if position.is_some_and(|index| now.duration_since(self.admissions[index].1) < MIN_INTERVAL)
+        {
+            return false;
+        }
+
+        // The reference evicts the first insertion at capacity, even on updates.
+        if self.admissions.len() == MAX_TRACKED {
+            self.admissions.pop_front();
+        }
+        if let Some((_, last_admission)) = self.admissions.iter_mut().find(|(id, _)| id == user_id)
+        {
+            *last_admission = now;
+        } else {
+            self.admissions.push_back((user_id.to_owned(), now));
+        }
+        true
+    }
+}
+
 /// Shared state for the voice routes.
 #[derive(Clone)]
 pub struct VoiceRoutes {
@@ -281,7 +312,7 @@ pub struct VoiceRoutes {
     meeting_dictation: Option<MeetingDictation>,
     settings: Option<Arc<dyn VoiceSettingsSource>>,
     system_one: Option<Arc<crate::services::system_one::SystemOne>>,
-    last_wake_candidate: Arc<Mutex<std::collections::HashMap<String, std::time::Instant>>>,
+    last_wake_candidate: Arc<Mutex<WakeCandidateRateLimit>>,
     config: VoiceRouteConfig,
     clock: Arc<dyn Fn() -> String + Send + Sync>,
 }
@@ -296,7 +327,7 @@ impl VoiceRoutes {
             meeting_dictation: None,
             settings: None,
             system_one: None,
-            last_wake_candidate: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            last_wake_candidate: Arc::new(Mutex::new(WakeCandidateRateLimit::default())),
             config,
             clock: Arc::new(iso_now),
         }
@@ -337,20 +368,15 @@ impl VoiceRoutes {
     /// Only final ambiguous addresses reach the model; rate-limited per user.
     /// Every non-error outcome is `{ activate: false }` unless the reviewer says yes.
     pub async fn post_wake_candidate(&self, headers: HeaderMap, body: Body) -> Response {
-        const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
-        const MAX_TRACKED: usize = 512;
         let user = match auth::require_user(&self.auth, &headers).await {
             Ok(user) => user,
             Err(response) => return *response,
         };
         let deny = || auth::response(200, json!({ "activate": false }));
-        let bytes = match axum::body::to_bytes(body, 4096).await {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                return auth::response(413, json!({ "error": "PAYLOAD_TOO_LARGE" }));
-            }
+        let parsed = match auth::parse_body_with_limit(body, &headers, 4096).await {
+            Ok(value) => value,
+            Err(response) => return *response,
         };
-        let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         let transcript = parsed
             .get("transcript")
             .and_then(Value::as_str)
@@ -377,22 +403,9 @@ impl VoiceRoutes {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            let now = std::time::Instant::now();
-            if seen
-                .get(&user.id)
-                .is_some_and(|at| now.duration_since(*at) < MIN_INTERVAL)
-            {
+            if !seen.admit(&user.id, Instant::now()) {
                 return deny();
             }
-            if seen.len() >= MAX_TRACKED
-                && let Some(oldest) = seen
-                    .iter()
-                    .min_by_key(|(_, at)| **at)
-                    .map(|(k, _)| k.clone())
-            {
-                seen.remove(&oldest);
-            }
-            seen.insert(user.id.clone(), now);
         }
         let keys: std::collections::HashMap<String, String> =
             settings.api_keys.into_iter().collect();
@@ -1045,6 +1058,54 @@ mod tests {
             serde_json::from_slice(&bytes).unwrap_or(Value::Null)
         };
         (status, value)
+    }
+
+    #[test]
+    fn wake_candidate_capacity_evicts_the_first_inserted_user() {
+        let mut limit = WakeCandidateRateLimit::default();
+        let start = Instant::now();
+        assert!(limit.admit("first", start));
+        assert!(limit.admit("second", start));
+        assert!(!limit.admit("first", start + Duration::from_millis(1999)));
+
+        let later = start + Duration::from_secs(2);
+        assert!(limit.admit("first", later));
+        for id in 2..512 {
+            assert!(limit.admit(&id.to_string(), later));
+        }
+        assert!(limit.admit("new", later));
+        assert!(limit.admit("first", later));
+        assert!(!limit.admit("new", later));
+    }
+
+    #[tokio::test]
+    async fn wake_candidate_uses_the_bounded_json_body_contract() {
+        let Fixture { auth, token } = fixture();
+        let routes = VoiceRoutes::new(auth, VoiceRouteConfig::default());
+        let mut headers = authed_headers(&token);
+        let (status, body) = read(
+            routes
+                .post_wake_candidate(headers.clone(), Body::from("{"))
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "FST_ERR_CTP_INVALID_JSON_BODY");
+
+        let oversized = json_body(json!({ "transcript": "a".repeat(4096) }));
+        let (status, body) =
+            read(routes.post_wake_candidate(headers.clone(), oversized).await).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body["code"], "FST_ERR_CTP_BODY_TOO_LARGE");
+
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        );
+        let (status, body) =
+            read(routes.post_wake_candidate(headers, Body::from("{}")).await).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(body["code"], "FST_ERR_CTP_INVALID_MEDIA_TYPE");
     }
 
     fn config(whisper: Option<&str>) -> VoiceRouteConfig {

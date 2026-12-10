@@ -99,6 +99,16 @@ pub struct CreateSession {
     pub project_path: Option<String>,
     pub metadata: Option<Map<String, Value>>,
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AgentChatSummary {
+    id: String,
+    created_at: String,
+    last_active_at: String,
+    viewed_at: Option<String>,
+    metadata: Option<String>,
+    preview: Option<String>,
+}
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LiveSnapshot {
@@ -182,6 +192,55 @@ impl<'a> SessionService<'a> {
             params![id,data.user_id,data.project_id,data.name.unwrap_or_else(||"New Chat".into()),data.project_path,now,now,now,metadata])?;
         Ok(self.get(&id, None)?.expect("inserted session"))
     }
+    /// Create a session and save its requested posture as UI state in the same transaction.
+    pub fn create_with_runtime_mode(
+        &self,
+        data: CreateSession,
+        runtime_mode: Option<&str>,
+    ) -> rusqlite::Result<SessionRecord> {
+        let Some(mode @ ("supervised" | "full-access")) = runtime_mode else {
+            return self.create(data);
+        };
+        let tx = self
+            .db
+            .is_autocommit()
+            .then(|| self.db.unchecked_transaction())
+            .transpose()?;
+        let session = self.create(data)?;
+        super::json_state::SessionStateService::with_time(self.db, &session.created_at).set(
+            &session.id,
+            &Map::from_iter([("chat.providerRuntimeMode".into(), json!(mode))]),
+        )?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
+        Ok(session)
+    }
+    pub(crate) fn list_agent_chats(&self, user: &str) -> rusqlite::Result<Vec<AgentChatSummary>> {
+        let mut statement = self.db.prepare(
+            "SELECT s.id, s.created_at, s.last_active_at, s.viewed_at, s.metadata,
+                    (SELECT substr(trim(m.content), 1, 240) FROM messages m
+                     WHERE m.session_id = s.id AND m.role IN ('user', 'assistant')
+                       AND trim(m.content) <> ''
+                     ORDER BY m.created_at DESC, m.id DESC LIMIT 1)
+             FROM persona_agents p
+             JOIN sessions s ON s.id = json_extract(p.data, '$.chatSessionId')
+             WHERE p.user_id = ?1 AND s.user_id = ?1 AND s.status = 'active'",
+        )?;
+        statement
+            .query_map([user], |row| {
+                Ok(AgentChatSummary {
+                    id: row.get(0)?,
+                    created_at: row.get(1)?,
+                    last_active_at: row.get(2)?,
+                    viewed_at: row.get(3)?,
+                    metadata: row.get(4)?,
+                    preview: row.get(5)?,
+                })
+            })?
+            .collect()
+    }
+
     /// Active chats that were touched after the user last saw them and whose loop is not running
     /// (`isSessionUnread` in packages/shared/src/session-unread.ts).
     pub fn count_unread(&self, user: &str) -> rusqlite::Result<u64> {
@@ -269,6 +328,50 @@ impl<'a> SessionService<'a> {
             .into_iter()
             .next())
     }
+    /// Save a voice turn with its speech timestamp while keeping ownership and
+    /// status checks in the same transaction as the write.
+    pub(crate) fn append_voice_transcript(
+        &self,
+        chat_id: Option<&str>,
+        owner: &str,
+        message: crate::voice_assistant::TranscriptMessage,
+    ) -> rusqlite::Result<Option<SessionRecord>> {
+        use crate::voice_assistant::TranscriptRole;
+
+        let tx = self.db.unchecked_transaction()?;
+        let session = match chat_id {
+            Some(id) => {
+                let Some(session) = self.get(id, Some(owner))?.filter(|session| {
+                    session.status.as_deref() == Some("active")
+                        && session.project_id.is_none()
+                        && !session.shared_with_project
+                }) else {
+                    return Ok(None);
+                };
+                session
+            }
+            None => self.create(CreateSession {
+                user_id: Some(owner.to_owned()),
+                name: Some("GPT Live".into()),
+                metadata: Some(Map::from_iter([("source".into(), json!("gpt-live"))])),
+                ..Default::default()
+            })?,
+        };
+        let (role, author) = match message.role {
+            TranscriptRole::User => ("user", Some(owner)),
+            TranscriptRole::Assistant => ("assistant", None),
+        };
+        tx.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at,author_user_id) VALUES(?,?,?,?,?,?)",
+            params![crate::db::identifiers::uuidv7().to_string(), session.id, role,
+                message.content, self.iso(message.created_at_ms)?, author],
+        )?;
+        self.touch(&session.id)?;
+        let updated = self.get(&session.id, Some(owner))?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
     pub fn touch(&self, id: &str) -> rusqlite::Result<()> {
         let previous = self.get(id, None)?;
         let now = self.millis(&self.now()?)?.expect("valid clock");
@@ -506,6 +609,16 @@ impl<'a> SessionService<'a> {
         user: &str,
         live: Option<&LiveSnapshot>,
     ) -> rusqlite::Result<Option<SessionRecord>> {
+        self.fork_with_kind(source_id, user, false, live)
+    }
+
+    pub(crate) fn fork_with_kind(
+        &self,
+        source_id: &str,
+        user: &str,
+        manual: bool,
+        live: Option<&LiveSnapshot>,
+    ) -> rusqlite::Result<Option<SessionRecord>> {
         let Some(source) = self.get(source_id, Some(user))? else {
             return Ok(None);
         };
@@ -514,22 +627,32 @@ impl<'a> SessionService<'a> {
         let mut metadata = self
             .metadata(source_id, Some(user))?
             .expect("existing session");
-        // A question branch never inherits the parent's autonomous loop.
+        // A branch never inherits the parent's autonomous loop.
         if metadata.get().starts_with('{') {
             let mut object: RawObject =
                 serde_json::from_str(metadata.get()).map_err(|_| rusqlite::Error::InvalidQuery)?;
             object.remove("loop");
             metadata = raw_json(&serde_json::to_string(&object).expect("metadata object"));
         }
+        let (kind, prefix) = if manual {
+            ("manual", "Fork")
+        } else {
+            ("question", "Question")
+        };
+        let source_name = crate::text::js_trim(source.name.as_deref().unwrap_or(""));
+        let source_name = if source_name.is_empty() {
+            "Chat"
+        } else {
+            source_name
+        };
+        let name = format!("{prefix} · {source_name}");
         raw_property(
             &mut metadata,
             "branch",
-            raw_json(
-                &json!({"kind":"question","parentSessionId":source.id,"forkedAt":now}).to_string(),
-            ),
+            raw_json(&json!({"kind":kind,"parentSessionId":source.id,"forkedAt":now}).to_string()),
         )?;
         // Capture before opening the write transaction, matching the immutable reference snapshot.
-        let mut statement=self.db.prepare("SELECT role,content,tool_calls,segments,context_flow,thinking,persona,created_at FROM messages WHERE session_id=? ORDER BY created_at,id")?;
+        let mut statement=self.db.prepare("SELECT role,content,tool_calls,segments,context_flow,thinking,persona,created_at,author_user_id FROM messages WHERE session_id=? ORDER BY created_at,id")?;
         let mut rows = statement
             .query_map([source_id], |r| {
                 Ok((
@@ -541,6 +664,7 @@ impl<'a> SessionService<'a> {
                     r.get::<_, Option<String>>(5)?,
                     r.get::<_, Option<String>>(6)?,
                     r.get::<_, String>(7)?,
+                    r.get::<_, Option<String>>(8)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -552,11 +676,15 @@ impl<'a> SessionService<'a> {
         }
         let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO sessions(id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata) VALUES(?,?,?,?,?,?,?,?,'active',?)",
-            params![id,user,source.project_id,format!("Question · {}",{let s=crate::text::js_trim(source.name.as_deref().unwrap_or(""));if s.is_empty() {"Chat"} else {s}}),source.project_path,now,now,now,metadata.get()])?;
-        for row in rows {
-            let message_id = crate::db::identifiers::uuidv7().to_string();
-            tx.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,context_flow,thinking,persona,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                params![message_id,id,row.0,row.1,row.2,row.3,row.4,row.5,row.6,row.7])?;
+            params![id,user,source.project_id,name,source.project_path,now,now,now,metadata.get()])?;
+        // Preserve the source's ID tie-breaker when several rows share a timestamp.
+        let mut message_ids: Vec<_> = (0..rows.len())
+            .map(|_| crate::db::identifiers::uuidv7().to_string())
+            .collect();
+        message_ids.sort_unstable();
+        for (row, message_id) in rows.into_iter().zip(message_ids) {
+            tx.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,context_flow,thinking,persona,created_at,author_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                params![message_id,id,row.0,row.1,row.2,row.3,row.4,row.5,row.6,row.7,row.8])?;
             if let Some(context) = row.4.filter(|v| !v.is_empty()) {
                 tx.execute("INSERT INTO message_context_metadata(message_id,has_memory_provenance) VALUES(?,?)",params![message_id,context.contains("\"injectedIds\":[") && !context.contains("\"injectedIds\":[]")])?;
             }
@@ -574,6 +702,11 @@ impl<'a> SessionService<'a> {
                     params![crate::db::identifiers::uuidv7().to_string(),id,live.content,live.tool_calls,live.segments,live.thinking,live.persona,next])?;
             }
         }
+        tx.execute_batch(crate::runtime::chat_projection::FORK_MESSAGES_SCHEMA)?;
+        tx.execute(
+            "INSERT INTO rust_chat_fork_messages(session_id,message_id) SELECT session_id,id FROM messages WHERE session_id=?",
+            [&id],
+        )?;
         tx.commit()?;
         self.get(&id, Some(user))
     }

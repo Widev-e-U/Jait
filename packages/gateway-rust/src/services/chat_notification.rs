@@ -103,7 +103,7 @@ pub fn normalize_notification_detail(raw: &str) -> Option<Utf16Text> {
 }
 
 /// The completion future must cancel its transport when dropped. A timeout or
-/// backend failure yields None so callers retain their deterministic preview.
+/// backend failure yields None so callers can send a title-only notification.
 pub async fn generate_chat_notification_detail<F, Fut>(
     options: &NotificationOptions,
     complete: F,

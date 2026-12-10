@@ -27,6 +27,7 @@ pub mod thread_defaults;
 
 pub mod thread_history;
 
+pub(crate) mod team_handoff_authority;
 pub mod thread_recovery;
 
 pub mod device_registry;
@@ -170,6 +171,7 @@ pub mod messenger_matrix_runtime;
 
 pub mod team_chat;
 
+pub(crate) mod paired_assistant;
 pub mod thread_activity;
 pub mod thread_lifecycle;
 pub mod thread_provider_events;

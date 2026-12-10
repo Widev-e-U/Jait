@@ -520,15 +520,17 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
         .unwrap();
     let repo_id = repo["repo"]["id"].as_str().unwrap().to_owned();
 
-    // 1. Cycle detection -> 400 dependency_cycle
+    // 1. Report the cycle without the task that leads into it.
+    let gate = json!([{ "id": "exists", "label": "Artifact exists", "check": { "kind": "artifact", "path": "out.txt" } }]);
     let cyclic: Value = client
         .post(format!("{}/api/repos/{repo_id}/plans", gateway.base))
         .bearer_auth(&owner)
         .json(&json!({
             "title": "Cyclic Plan",
             "tasks": [
-                { "id": "a", "title": "Task A", "status": "approved", "dependsOn": ["b"] },
-                { "id": "b", "title": "Task B", "status": "approved", "dependsOn": ["a"] }
+                { "id": "lead", "title": "Lead-in", "status": "approved", "dependsOn": ["b"], "verification": gate },
+                { "id": "a", "title": "Task A", "status": "approved", "dependsOn": ["b"], "verification": gate },
+                { "id": "b", "title": "Task B", "status": "approved", "dependsOn": ["a"], "verification": gate }
             ]
         }))
         .send()
@@ -549,8 +551,11 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
         .unwrap();
     assert_eq!(cyclic_run.status(), 400);
     assert_eq!(
-        cyclic_run.json::<Value>().await.unwrap()["issues"][0]["code"],
-        "dependency_cycle"
+        cyclic_run.json::<Value>().await.unwrap(),
+        json!({
+            "error": "dependency cycle: b -> a -> b",
+            "issues": [{ "code": "cycle", "taskId": "b", "message": "dependency cycle: b -> a -> b" }]
+        })
     );
 
     // 2. Multi-task DAG plan with resource claims & a real verification command gate
@@ -573,7 +578,9 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
                     "status": "approved",
                     "resources": { "writes": ["out.txt"] },
                     "verification": [{ "label": "smoke-check", "command": "echo verified-ok" }]
-                }
+                },
+                { "id": "z-first", "title": "First high-priority task", "status": "approved", "priority": 5 },
+                { "id": "a-second", "title": "Second high-priority task", "status": "approved", "priority": 5 }
             ]
         }))
         .send()
@@ -589,7 +596,7 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
     let started = client
         .post(format!("{}/api/plans/{dag_plan_id}/runs", gateway.base))
         .bearer_auth(&owner)
-        .json(&json!({ "maxWorkers": 2 }))
+        .json(&json!({ "maxWorkers": 1 }))
         .send()
         .await
         .unwrap();
@@ -601,11 +608,16 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
         start_body["run"]["integrationBranch"].is_string(),
         "resource claims produce an integration branch: {start_body}"
     );
-    // Topological order: step-1 before step-2
-    assert_eq!(start_body["run"]["tasks"][0]["taskId"], "step-1");
-    assert_eq!(start_body["run"]["tasks"][1]["taskId"], "step-2");
+    let task_ids: Vec<_> = start_body["run"]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["taskId"].as_str().unwrap())
+        .collect();
+    assert_eq!(task_ids, ["step-1", "step-2", "z-first", "a-second"]);
 
-    // Wait for both tasks to complete in order
+    // Wait for the run, approving the workflow verification command when it appears.
+    let mut approved_gate = false;
     let finished = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let view: Value = client
@@ -622,16 +634,37 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
             if view["run"]["status"] != "running" {
                 break view;
             }
+            let approvals = view["run"]["pendingApprovals"].as_array().unwrap();
+            if let Some(approval) = approvals.first() {
+                assert!(!approved_gate, "unexpected second approval: {approval}");
+                assert_eq!(approvals.len(), 1);
+                assert_eq!(approval["toolName"], "terminal.run", "{approval}");
+                let id = approval["id"].as_str().unwrap();
+                client
+                    .post(format!("{}/api/consent/{id}/approve", gateway.base))
+                    .bearer_auth(&owner)
+                    .json(&json!({}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap();
+                approved_gate = true;
+            }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
     })
     .await
     .expect("DAG plan run did not finish");
 
+    assert!(
+        approved_gate,
+        "verification command must require workflow consent"
+    );
     assert_eq!(finished["run"]["status"], "passed", "{finished}");
     assert_eq!(
         *order.lock().unwrap(),
-        vec!["step-1".to_owned(), "step-2".to_owned()]
+        ["z-first", "a-second", "step-1", "step-2"]
     );
     assert_eq!(
         finished["run"]["tasks"][0]["verification"][0]["passed"],

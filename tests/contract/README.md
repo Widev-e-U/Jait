@@ -137,6 +137,9 @@ bun run test:contract:lint
 bun run test:contract:coverage --evidence-dir .jait/artifacts/contracts
 ```
 
+The internal reference suite runs isolated vector cases with four workers by
+default. Set `JAIT_CONTRACT_INTERNAL_WORKERS=1` for a serial run.
+
 The explicit real-scanner profile runs exactly four installed Nmap, Nuclei and
 Trivy checks against disposable loopback/filesystem fixtures:
 

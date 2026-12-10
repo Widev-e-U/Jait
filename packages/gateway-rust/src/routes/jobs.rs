@@ -642,6 +642,19 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
                 ),
             });
         }
+        if let Some(raw_run_id) = operation.strip_prefix("runs/") {
+            let run_id = percent_encoding::percent_decode_str(raw_run_id)
+                .decode_utf8_lossy()
+                .into_owned();
+            let owner = user.id;
+            let run = state
+                .repository(move |r| r.get_run(&id, &run_id, &owner))
+                .await?;
+            return Ok(match run {
+                Some(run) => response(200, map_run(run)),
+                None => detail(404, "Job run not found"),
+            });
+        }
         let owner = user.id.clone();
         let lookup = id.clone();
         let Some(job) = state
@@ -658,20 +671,6 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
                 .map(map_run)
                 .collect();
             return Ok(response(200, page(runs, &query, 20.0)));
-        }
-        if let Some(raw_run_id) = operation.strip_prefix("runs/") {
-            let run_id = percent_encoding::percent_decode_str(raw_run_id)
-                .decode_utf8_lossy()
-                .into_owned();
-            let run = state
-                .repository(move |r| r.list_runs(&id))
-                .await?
-                .into_iter()
-                .find(|r| r["id"].as_str() == Some(run_id.as_str()));
-            return Ok(match run {
-                Some(run) => response(200, map_run(run)),
-                None => detail(404, "Job run not found"),
-            });
         }
         Ok(if method == Method::DELETE {
             let owner = user.id;

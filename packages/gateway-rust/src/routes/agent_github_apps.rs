@@ -211,11 +211,10 @@ fn signature(secret: &str, raw: &[u8], received: Option<&str>) -> bool {
     let Some(received) = received else {
         return false;
     };
-    let Ok(signed) = crypto::sign(
-        raw,
-        &EncodingKey::from_secret(secret.as_bytes()),
-        Algorithm::HS256,
-    ) else {
+    let Ok(key) = EncodingKey::from_secret(secret.as_bytes()) else {
+        return false;
+    };
+    let Ok(signed) = crypto::sign(raw, &key, Algorithm::HS256) else {
         return false;
     };
     let Ok(bytes) = URL_SAFE_NO_PAD.decode(signed) else {
@@ -845,8 +844,12 @@ mod intake_tests {
         );
 
         let raw = br#"{"installation":{"id":1},"repository":{"full_name":"a/b"},"sender":{"login":"alice"},"action":"opened"}"#;
-        let signed =
-            crypto::sign(raw, &EncodingKey::from_secret(b"secret"), Algorithm::HS256).unwrap();
+        let signed = crypto::sign(
+            raw,
+            &EncodingKey::from_secret(b"secret").unwrap(),
+            Algorithm::HS256,
+        )
+        .unwrap();
         let bytes = URL_SAFE_NO_PAD.decode(signed).unwrap();
         let valid_signature = format!(
             "sha256={}",
@@ -957,8 +960,12 @@ mod intake_tests {
         headers.insert("x-hub-signature-256", "sha256=bad".parse().unwrap());
         assert_eq!(webhook(&state, &headers, raw).await.unwrap().status(), 401);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        let sig =
-            crypto::sign(raw, &EncodingKey::from_secret(b"secret"), Algorithm::HS256).unwrap();
+        let sig = crypto::sign(
+            raw,
+            &EncodingKey::from_secret(b"secret").unwrap(),
+            Algorithm::HS256,
+        )
+        .unwrap();
         let bytes = URL_SAFE_NO_PAD.decode(sig).unwrap();
         let signed = format!(
             "sha256={}",

@@ -218,9 +218,6 @@ public class AgentOverlayPlugin extends Plugin {
         String eventId = call.getString("eventId", "");
         if (!iconUrl.isEmpty()) NotificationAvatar.attach(getContext(), cardId, id, iconUrl);
         else if (messenger) NotificationImage.fetchAvatar(getContext(), cardId, id, roomId, eventId);
-        if (messenger && !groupSender.isEmpty() && !roomId.isEmpty() && !eventId.isEmpty()) {
-            NotificationImage.fetchRoomAvatar(getContext(), cardId, id, roomId, eventId);
-        }
         if (Boolean.TRUE.equals(call.getBoolean("imageAvailable", false))) {
             NotificationImage.fetch(getContext(), cardId, id, roomId, eventId);
         }

@@ -1038,13 +1038,16 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                 };
                 let sessions = crate::services::sessions::SessionService::new(&tx);
                 let record = sessions
-                    .create(crate::services::sessions::CreateSession {
-                        user_id: Some(user_id.clone()),
-                        project_id: Some(id.clone()),
-                        name,
-                        project_path,
-                        metadata,
-                    })
+                    .create_with_runtime_mode(
+                        crate::services::sessions::CreateSession {
+                            user_id: Some(user_id.clone()),
+                            project_id: Some(id.clone()),
+                            name,
+                            project_path,
+                            metadata,
+                        },
+                        body["runtimeMode"].as_str(),
+                    )
                     .map_err(db_err)?;
                 let timestamp = projects.touch(&id).map_err(db_err)?;
                 let session = json!(record);

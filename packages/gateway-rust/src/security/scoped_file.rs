@@ -16,7 +16,7 @@ mod linux {
             fd::{AsRawFd, FromRawFd},
             unix::ffi::OsStrExt,
         },
-        path::{Component, Path},
+        path::{Component, Path, PathBuf},
     };
 
     const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
@@ -41,6 +41,34 @@ mod linux {
                 .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW)
                 .open(root)?;
             Ok(Self { root })
+        }
+        /// Open a previously authorized absolute root without following a link in any ancestor.
+        pub(crate) fn open_canonical(root: &Path) -> io::Result<Self> {
+            let path = root.strip_prefix("/").map_err(io::Error::other)?;
+            let base = Self::open(Path::new("/"))?;
+            if path.as_os_str().is_empty() {
+                return Ok(base);
+            }
+            base.open_directory(path)
+        }
+        pub(crate) fn open_directory(&self, path: &Path) -> io::Result<Self> {
+            Ok(Self {
+                root: self.open_file(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?,
+            })
+        }
+        pub(crate) fn same_directory(&self, other: &Self) -> io::Result<bool> {
+            use std::os::unix::fs::MetadataExt;
+            let ours = self.root.metadata()?;
+            let theirs = other.root.metadata()?;
+            Ok((ours.dev(), ours.ino()) == (theirs.dev(), theirs.ino()))
+        }
+        /// Use only while this handle lives, for a child of this process.
+        pub(crate) fn child_working_directory(&self) -> PathBuf {
+            PathBuf::from(format!(
+                "/proc/{}/fd/{}",
+                std::process::id(),
+                self.root.as_raw_fd()
+            ))
         }
         fn open_file(&self, path: &Path, flags: i32, mode: u64) -> io::Result<File> {
             Self::open_beneath(&self.root, path, flags, mode)
@@ -80,8 +108,7 @@ mod linux {
             // SAFETY: successful openat2 returns a new descriptor owned by us.
             Ok(unsafe { File::from_raw_fd(fd as i32) })
         }
-        pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-            let mut data = Vec::new();
+        pub(crate) fn open_regular(&self, path: &Path) -> io::Result<File> {
             let file = self.open_file(path, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
             use std::os::unix::fs::MetadataExt;
             let metadata = file.metadata()?;
@@ -91,7 +118,13 @@ mod linux {
                     "not a regular file",
                 ));
             }
-            file.take(1024 * 1024 + 1).read_to_end(&mut data)?;
+            Ok(file)
+        }
+        pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            let mut data = Vec::new();
+            self.open_regular(path)?
+                .take(1024 * 1024 + 1)
+                .read_to_end(&mut data)?;
             if data.len() > 1024 * 1024 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -102,21 +135,31 @@ mod linux {
         }
         /// Lists a directory beneath the root (`""` or `"."` is the root). Entries are not followed.
         pub fn list_dir(&self, path: &Path) -> io::Result<Vec<(String, bool)>> {
+            let mut entries = Vec::new();
+            self.visit_dir(path, |entry| {
+                entries.push((
+                    entry.file_name().to_string_lossy().into_owned(),
+                    entry.file_type()?.is_dir(),
+                ));
+                Ok(())
+            })?;
+            entries.sort();
+            Ok(entries)
+        }
+        pub(crate) fn visit_dir(
+            &self,
+            path: &Path,
+            mut visit: impl FnMut(std::fs::DirEntry) -> io::Result<()>,
+        ) -> io::Result<()> {
             let directory = if path.as_os_str().is_empty() || path == Path::new(".") {
                 self.root.try_clone()?
             } else {
                 self.open_file(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?
             };
-            let mut entries = Vec::new();
             for entry in std::fs::read_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))? {
-                let entry = entry?;
-                entries.push((
-                    entry.file_name().to_string_lossy().into_owned(),
-                    entry.file_type()?.is_dir(),
-                ));
+                visit(entry?)?;
             }
-            entries.sort();
-            Ok(entries)
+            Ok(())
         }
         pub fn write_existing(&self, path: &Path, data: &[u8]) -> io::Result<()> {
             use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -195,11 +238,22 @@ mod linux {
         /// never followed or overwritten by this path.
         pub fn write_file(&self, path: &Path, data: &[u8]) -> io::Result<()> {
             match self.write_existing(path, data) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => self.create(path, data),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match self.create(path, data, 0o666) {
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                            self.write_existing(path, data)
+                        }
+                        result => result,
+                    }
+                }
                 result => result,
             }
         }
-        fn create(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        /// Creates a private file beneath the root without replacing any existing entry.
+        pub(crate) fn write_new_private(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+            self.create(path, data, 0o600)
+        }
+        fn create(&self, path: &Path, data: &[u8], mode: libc::mode_t) -> io::Result<()> {
             if path.as_os_str().is_empty()
                 || !path.components().all(|c| matches!(c, Component::Normal(_)))
             {
@@ -228,17 +282,11 @@ mod linux {
                         | libc::O_EXCL
                         | libc::O_NOFOLLOW
                         | libc::O_CLOEXEC,
-                    0o666,
+                    mode,
                 )
             };
             if fd < 0 {
-                let error = io::Error::last_os_error();
-                // Created after the existence check: replace it through the checked path.
-                return if error.kind() == io::ErrorKind::AlreadyExists {
-                    self.write_existing(path, data)
-                } else {
-                    Err(error)
-                };
+                return Err(io::Error::last_os_error());
             }
             // SAFETY: a successful openat returns a new descriptor owned by this function.
             let mut file = unsafe { File::from_raw_fd(fd) };
@@ -356,6 +404,7 @@ mod tests {
 
     #[test]
     fn write_file_creates_missing_parents_and_replaces_existing_files() {
+        use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
         let base = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/gateway-rust/scoped-file")
             .join(uuid::Uuid::new_v4().to_string());
@@ -378,6 +427,33 @@ mod tests {
         );
         scope.write_file(Path::new("top.txt"), b"top").unwrap();
         assert_eq!(fs::read(root.join("top.txt")).unwrap(), b"top");
+        let private = Path::new("private/attachment");
+        scope.write_new_private(private, b"attachment").unwrap();
+        assert_eq!(
+            scope
+                .write_new_private(private, b"replaced")
+                .unwrap_err()
+                .kind(),
+            ErrorKind::AlreadyExists
+        );
+        let outside = base.join("outside");
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, root.join("redirect")).unwrap();
+        assert!(
+            scope
+                .write_new_private(Path::new("redirect/attachment"), b"attachment")
+                .is_err()
+        );
+        assert!(!outside.join("attachment").exists());
+        assert_eq!(scope.read(private).unwrap(), b"attachment");
+        assert_eq!(
+            fs::metadata(root.join(private))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o077,
+            0
+        );
         fs::remove_dir_all(base).unwrap();
     }
 

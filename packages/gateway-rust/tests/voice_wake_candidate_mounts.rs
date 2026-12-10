@@ -17,6 +17,8 @@ async fn wake_candidate_requires_auth_and_never_activates_without_a_reviewer() {
             project_root: dir.clone(),
             jwt_secret: "wake-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         },

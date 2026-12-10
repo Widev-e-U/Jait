@@ -1,25 +1,37 @@
 import { expect, test } from '@playwright/test'
 import { resolve } from 'node:path'
+import type { MessengerMessage } from '../../apps/web/src/lib/messenger/model'
 
 const shotsDir = resolve(__dirname, '../../.jait/shots')
 
 test.use({ screenshot: 'off' })
 
-test('Messenger opens at the bottom and animates only live messages', async ({ page }) => {
+test('Messenger catches up on tab return and animates live messages and reactions', async ({ page }) => {
   const roomId = '!room:test'
   const timestamp = Date.now() - 60_000
-  const message = (id: string, body: string, time: number, own = false) => ({
+  const message = (id: string, body: string, time: number, own = false): MessengerMessage => ({
     id, body, timestamp: time, sender: own ? 'Alice' : 'Bob', own,
     encrypted: false, unableToDecrypt: false, pending: false, failed: false,
   })
-  const messages = [message('$history', 'Existing message', timestamp)]
+  const reaction = { key: '👍', count: 1, senders: ['Bob'], own: false }
+  const existing = { ...message('$history', 'Existing message', timestamp), reactions: [reaction] }
+  const messages = [
+    ...Array.from({ length: 28 }, (_, index) => message('$older' + index, `Prior message ${index}`, timestamp - (28 - index) * 60_000)),
+    existing,
+  ]
   let typing: string[] = []
   await page.route('**/api/messenger**', async route => {
-    if (new URL(route.request().url()).pathname.endsWith('/command')) {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/command')) {
       const command = route.request().postDataJSON()
       if (command.action === 'send') {
         messages.push(message('$outgoing', command.text, Date.now(), true))
         return route.fulfill({ json: { eventId: '$outgoing' } })
+      }
+      // Catch-up must work independently of the read command and its follow-up GET.
+      if (command.action === 'read') return route.fulfill({ status: 502, json: {} })
+      if (command.action === 'react') {
+        existing.reactions = [{ ...reaction, count: 2, senders: ['Bob', 'Alice'], own: true }]
       }
       return route.fulfill({ json: { ok: true } })
     }
@@ -27,15 +39,26 @@ test('Messenger opens at the bottom and animates only live messages', async ({ p
       status: 'ready', error: null, notifications: false, assistantAccess: false,
       session: { homeserver: 'https://matrix.test', userId: '@alice:test', deviceId: 'A' },
       rooms: [{ id: roomId, name: 'Bob', membership: 'join', unread: 0, service: 'WhatsApp', network: '', timestamp, preview: 'Existing message' }],
-      selectedRoomId: roomId, messages, typing,
+      selectedRoomId: url.searchParams.get('roomId'), messages: url.searchParams.has('roomId') ? messages : [], typing,
     } } })
   })
   await page.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', {
+      get: () => document.documentElement.dataset.visibility ?? 'visible',
+    })
+    document.hasFocus = () => document.visibilityState === 'visible'
     const animate = Element.prototype.animate
     Element.prototype.animate = function (...args) {
       if (this.hasAttribute('data-message-id')) {
         const record = document.documentElement.dataset
         record.messageAnimations = [...(record.messageAnimations?.split(',') ?? []), this.textContent].join(',')
+      }
+      if (this.parentElement?.hasAttribute('data-conv-key')) {
+        const record = document.documentElement.dataset
+        record.pushAnimation = [record.pushAnimation, this.textContent].filter(Boolean).join(',')
+      }
+      if (this.hasAttribute('data-messenger-reaction-key')) {
+        document.documentElement.dataset.reactionAnimation = this.getAttribute('data-messenger-reaction-key') ?? ''
       }
       return animate.apply(this, args)
     }
@@ -49,11 +72,12 @@ test('Messenger opens at the bottom and animates only live messages', async ({ p
   })
   await expect(log.getByText('Existing message')).toBeVisible()
   const historyBottom = await log.evaluate(element => {
-    const row = element.querySelector('[data-message-id]')!
+    const row = element.querySelector('[data-message-id="$history"]')!
     return element.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom
   })
   expect(historyBottom).toBeLessThan(60)
   expect(await animations()).toBeNull()
+  await expect(page.locator('html')).not.toHaveAttribute('data-reaction-animation')
 
   const logHeight = await log.evaluate(element => element.clientHeight)
   typing = ['Bob']
@@ -62,10 +86,38 @@ test('Messenger opens at the bottom and animates only live messages', async ({ p
   expect(await log.evaluate(element => element.clientHeight)).toBe(logHeight)
   typing = []
 
-  messages.push(message('$incoming', 'Live incoming message', Date.now()))
+  const setVisibility = (visibility: 'visible' | 'hidden') => page.evaluate(state => {
+    document.documentElement.dataset.visibility = state
+    document.dispatchEvent(new Event('visibilitychange'))
+    window.dispatchEvent(new Event(state === 'visible' ? 'focus' : 'blur'))
+  }, visibility)
+  await setVisibility('hidden')
+  messages.push(message('$incoming', 'New since you switched tabs', Date.now()))
+  const inboxRefresh = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/messenger' && !url.searchParams.has('roomId')
+  })
   await notifyChanged()
-  await expect(log.getByText('Live incoming message')).toBeVisible()
-  await expect.poll(animations).toContain('Live incoming message')
+  await inboxRefresh
+  await expect(log.getByText('Existing message')).toBeVisible()
+  await expect(log.getByText('New since you switched tabs')).toHaveCount(0)
+  await setVisibility('visible')
+  await expect(log.getByText('New since you switched tabs')).toBeVisible()
+  await expect.poll(animations).toContain('New since you switched tabs')
+  await expect(page.locator('html')).toHaveAttribute('data-push-animation', /Existing message/)
+
+  await log.getByRole('button', { name: '👍 reaction by Bob' }).click()
+  await expect(log.getByRole('button', { name: '👍 reactions by Bob, Alice' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('html')).toHaveAttribute('data-reaction-animation', '👍')
+  const reactionBelowBubble = await log.locator('[data-message-id="$history"]').evaluate(element => {
+    const bubble = element.querySelector('[data-messenger-bubble]')!.getBoundingClientRect()
+    const pill = element.querySelector('[data-reaction-pills]')!.getBoundingClientRect()
+    return pill.top > (bubble.top + bubble.bottom) / 2
+  })
+  expect(reactionBelowBubble).toBe(true)
+  if (test.info().project.name === 'mobile-chrome') {
+    await page.screenshot({ path: resolve(shotsDir, 'messenger-tab-catch-up-and-reaction-final.png'), animations: 'disabled' })
+  }
 
   const editor = page.getByRole('textbox', { name: 'Message', exact: true })
   await editor.fill('Live outgoing message')
@@ -74,10 +126,35 @@ test('Messenger opens at the bottom and animates only live messages', async ({ p
   await expect.poll(async () => (await animations())?.match(/Live outgoing message/g)?.length).toBe(1)
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.locator('html').evaluate(element => {
+    element.removeAttribute('data-reaction-animation')
+    element.removeAttribute('data-push-animation')
+  })
+  existing.reactions.push({ key: '❤️', count: 1, senders: ['Bob'], own: false })
   messages.push(message('$reduced', 'Reduced motion message', Date.now()))
   await notifyChanged()
   await expect(log.getByText('Reduced motion message')).toBeVisible()
   expect(await animations()).not.toContain('Reduced motion message')
+  await expect(log.getByRole('button', { name: '❤️ reaction by Bob' })).toBeVisible()
+  await expect(page.locator('html')).not.toHaveAttribute('data-reaction-animation')
+  await expect(page.locator('html')).not.toHaveAttribute('data-push-animation')
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await log.evaluate(element => {
+    element.dispatchEvent(new WheelEvent('wheel', { deltaY: -element.scrollHeight }))
+    element.scrollTop = 0
+  })
+  const oldest = log.getByText('Prior message 0', { exact: true })
+  await expect(oldest).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
+  messages.push(message('$detached', 'New while reading history', Date.now()))
+  const roomRefresh = page.waitForResponse(response => new URL(response.url()).searchParams.get('roomId') === roomId)
+  await notifyChanged()
+  await roomRefresh
+  await expect(oldest).toBeInViewport()
+  await expect(page.locator('html')).not.toHaveAttribute('data-push-animation')
+  await page.getByRole('button', { name: 'Scroll to latest message' }).click()
+  await expect(log.getByText('New while reading history')).toBeInViewport()
 })
 
 test('Messenger keeps held-key edits local and restores drafts', async ({ page }) => {

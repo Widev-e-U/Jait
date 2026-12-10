@@ -18,9 +18,9 @@ use crate::security::consent_manager::{
 };
 use crate::security::contracts::Risk;
 use crate::services::attention::{
-    AttentionClearedReason, AttentionData, AttentionKind, AttentionQuestion, AttentionService,
-    AttentionTransport, RaiseInput, attention_actions_for_question, attention_key,
-    consent_attention_actions,
+    AttentionActionKind, AttentionClearedReason, AttentionData, AttentionKind, AttentionQuestion,
+    AttentionService, AttentionSink, AttentionTransport, RaiseInput, SinkFuture,
+    attention_actions_for_question, attention_key, consent_attention_actions,
 };
 use crate::services::session_waits::{
     RaiseSessionWaitInput, SessionWait, SessionWaitKind, SessionWaitService,
@@ -29,10 +29,18 @@ use crate::services::session_waits::{
 /// Receives `(sessionId, {sessionId, waits})` for each committed change, in order.
 pub(crate) type WaitSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
-/// The owning user of a chat session, for consent attention items (`index.ts`
-/// `resolveUserId`). `None` when the session has no owner record.
-pub(crate) type SessionOwner =
-    Arc<dyn Fn(String) -> futures_util::future::BoxFuture<'static, Option<String>> + Send + Sync>;
+#[derive(Default)]
+pub(crate) struct ConsentAttentionTarget {
+    pub(crate) user_id: Option<String>,
+    pub(crate) origin_session_id: Option<String>,
+}
+
+/// Resolve an approval's audience and originating chat, including virtual workflows.
+pub(crate) type ConsentAttentionResolver = Arc<
+    dyn Fn(String) -> futures_util::future::BoxFuture<'static, ConsentAttentionTarget>
+        + Send
+        + Sync,
+>;
 
 enum Command {
     Raise(RaiseSessionWaitInput),
@@ -66,7 +74,15 @@ fn attention_link(session: &str, param: &str, request_id: &str) -> String {
 }
 
 /// The consent attention item `index.ts` raises in `ConsentManager.onRequest`.
-fn consent_attention(request: &ConsentRequest, user_id: Option<String>) -> RaiseInput {
+fn consent_attention(request: &ConsentRequest, target: ConsentAttentionTarget) -> RaiseInput {
+    let mut actions = consent_attention_actions();
+    if request.session_id.starts_with("workflow:") {
+        actions.retain(|action| action.kind != AttentionActionKind::ApproveAll);
+    }
+    let link_session = target
+        .origin_session_id
+        .as_deref()
+        .unwrap_or(&request.session_id);
     RaiseInput {
         data: AttentionData {
             kind: AttentionKind::Consent,
@@ -80,12 +96,12 @@ fn consent_attention(request: &ConsentRequest, user_id: Option<String>) -> Raise
             },
             // High-risk actions block the agent on a timer, so they get heads-up treatment.
             urgent: request.risk == Risk::High,
-            actions: consent_attention_actions(),
-            link: attention_link(&request.session_id, "consent", &request.id),
+            actions,
+            link: attention_link(link_session, "consent", &request.id),
             detail: Some(json!(request)),
             expires_at: Some(request.expires_at.clone()),
         },
-        user_id,
+        user_id: target.user_id,
         created_at: None,
     }
 }
@@ -121,6 +137,12 @@ fn question_attention(request: &crate::services::input_requests::InputRequest) -
         user_id: request.user_id.clone().filter(|user| !user.is_empty()),
         created_at: None,
     }
+}
+
+pub(crate) struct AttentionHost {
+    pub(crate) transport: Box<dyn AttentionTransport + Send>,
+    pub(crate) sink: Option<Arc<dyn AttentionSink>>,
+    pub(crate) spawn: Box<dyn Fn(SinkFuture) + Send>,
 }
 
 /// Persists attention receipts and delivers events once the composed hub is mounted.
@@ -242,22 +264,22 @@ impl SessionWaits {
     /// Start the registry thread. With an `attention` transport the same thread also keeps
     /// the attention layer (`attention.raised` / `attention.cleared`), raised and cleared on
     /// the same question and consent transitions as the waits, as in `index.ts`.
-    pub(crate) fn spawn(
-        sink: WaitSink,
-        attention: Option<Box<dyn AttentionTransport + Send>>,
-    ) -> std::io::Result<Self> {
+    pub(crate) fn spawn(sink: WaitSink, attention: Option<AttentionHost>) -> std::io::Result<Self> {
         let (commands, receive) = mpsc::channel::<Command>();
         std::thread::Builder::new()
             .name("session-waits".into())
             .spawn(move || {
-                let mut attention = attention.map(|transport| {
-                    AttentionService::new(
-                        transport,
+                let mut attention = attention.map(|host| {
+                    let mut attention = AttentionService::new(
+                        host.transport,
                         None,
                         Box::new(crate::security::protocols::now_iso8601),
-                        // No delivery sinks (mobile push) are attached yet.
-                        Box::new(|_| {}),
-                    )
+                        host.spawn,
+                    );
+                    if let Some(sink) = host.sink {
+                        attention.add_sink(sink);
+                    }
+                    attention
                 });
                 let service = SessionWaitService::new();
                 service.set_broadcaster(Some(std::rc::Rc::new(move |change| {
@@ -439,11 +461,11 @@ impl SessionWaits {
     }
 
     /// Raise the attention item and then the wait for a pending request, as `onRequest` does.
-    fn consent_raised(&self, request: &ConsentRequest, user_id: Option<String>) {
+    fn consent_raised(&self, request: &ConsentRequest, target: ConsentAttentionTarget) {
         let _ = self
             .commands
             .send(Command::AttentionRaise(Box::new(consent_attention(
-                request, user_id,
+                request, target,
             ))));
         self.consent_required(&request.id, &request.session_id, &request.tool_name);
     }
@@ -466,7 +488,7 @@ impl SessionWaits {
     async fn sync_consent(
         &self,
         consent: &ConsentManager,
-        owner: Option<&SessionOwner>,
+        owner: Option<&ConsentAttentionResolver>,
         pending: Vec<PendingIdentity>,
     ) {
         let mut rebuilt = Vec::new();
@@ -478,13 +500,16 @@ impl SessionWaits {
             if request.status != ConsentStatus::Pending {
                 continue;
             }
-            let user = match owner {
+            let target = match owner {
                 Some(owner) => owner(request.session_id.clone()).await,
-                None => None,
+                None => ConsentAttentionTarget::default(),
             };
+            if request.session_id.starts_with("workflow:") && target.user_id.is_none() {
+                continue;
+            }
             rebuilt.push((
                 consent_wait(&request.id, &request.session_id, &request.tool_name),
-                consent_attention(&request, user),
+                consent_attention(&request, target),
             ));
         }
         let _ = self.commands.send(Command::SyncConsent(rebuilt));
@@ -497,7 +522,7 @@ impl SessionWaits {
     pub(crate) fn spawn_consent_bridge(
         &self,
         consent: ConsentManager,
-        owner: Option<SessionOwner>,
+        owner: Option<ConsentAttentionResolver>,
         stop: ProcessCancellation,
     ) -> Result<(), &'static str> {
         let (initial, mut events) = consent.try_subscribe_pending_changes()?;
@@ -511,13 +536,16 @@ impl SessionWaits {
                 };
                 match event {
                     Ok(ConsentQueueEvent::Required(request)) => {
-                        let user = match &owner {
+                        let target = match &owner {
                             Some(owner) => owner(request.session_id.clone()).await,
-                            None => None,
+                            None => ConsentAttentionTarget::default(),
                         };
+                        if request.session_id.starts_with("workflow:") && target.user_id.is_none() {
+                            continue;
+                        }
                         // A request resolved before this event was read stays cleared.
                         if consent.get_request(&request.id).is_some() {
-                            waits.consent_raised(&request, user);
+                            waits.consent_raised(&request, target);
                         }
                     }
                     Ok(ConsentQueueEvent::Resolved { decision, .. }) => {
@@ -608,6 +636,40 @@ mod tests {
             session_id: "s1".into(),
             timeout_ms: None,
         }
+    }
+
+    #[tokio::test]
+    async fn workflow_attention_links_to_origin_and_offers_individual_decisions() {
+        let consent = ConsentManager::default();
+        let pending = consent
+            .request_consent(crate::security::consent_manager::RequestConsent {
+                session_id: "workflow:run".into(),
+                ..consent_request("verify")
+            })
+            .unwrap();
+        let request = consent.get_request(&pending.id).unwrap().snapshot();
+        let attention = consent_attention(
+            &request,
+            ConsentAttentionTarget {
+                user_id: Some("owner".into()),
+                origin_session_id: Some("origin chat".into()),
+            },
+        );
+        assert_eq!(attention.user_id.as_deref(), Some("owner"));
+        assert_eq!(attention.data.session_id, "workflow:run");
+        assert_eq!(
+            attention.data.link,
+            format!("/?session=origin%20chat&consent={}", pending.id)
+        );
+        assert_eq!(
+            attention
+                .data
+                .actions
+                .iter()
+                .map(|action| &action.kind)
+                .collect::<Vec<_>>(),
+            [&AttentionActionKind::Approve, &AttentionActionKind::Reject]
+        );
     }
 
     /// The open wait keys, sorted (the snapshot orders by kind, not by raise order).

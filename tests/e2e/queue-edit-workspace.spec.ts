@@ -2,6 +2,39 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
 for (const width of [320, 390, 1280]) {
+  test(`file change review follows the chat runtime mode at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 })
+    await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?file-review')
+    const dock = page.locator('[data-chat-composer-dock]')
+    const review = dock.getByRole('button', { name: /Files changed/ })
+    const keep = dock.getByRole('button', { name: 'Keep all', exact: true })
+    const undo = dock.getByRole('button', { name: 'Undo all', exact: true })
+    await expect(review).toBeVisible()
+    await expect(keep).toBeVisible()
+    await expect(undo).toBeVisible()
+    if (width === 1280) {
+      await dock.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/file-review-supervised.png') })
+    }
+
+    await dock.getByRole('button', { name: 'Runtime: Supervised' }).click()
+    await page.getByRole('menuitem', { name: /Full access/ }).click()
+    await expect(review).toHaveCount(0)
+    await expect(keep).toHaveCount(0)
+    await expect(undo).toHaveCount(0)
+    await expect(dock.getByRole('textbox')).toBeVisible()
+    if (width === 1280) {
+      await dock.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/file-review-full-access.png') })
+    }
+
+    await dock.getByRole('button', { name: 'Runtime: Full access' }).click()
+    await page.getByRole('menuitem', { name: /Supervised/ }).click()
+    await expect(review).toBeVisible()
+    await expect(keep).toBeVisible()
+    await expect(undo).toBeVisible()
+  })
+}
+
+for (const width of [320, 390, 1280]) {
   test(`queued editing expands the card and restores the draft at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 })
     await page.route('**/api/**', route => route.fulfill({ json: { providers: [], models: [], skills: [], agents: [], projects: [], sessions: [] } }))

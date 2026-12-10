@@ -15,7 +15,6 @@ const AndroidMeeting = registerPlugin<{
   state: (options: { owner: string }) => Promise<NativeState>
   read: (options: { offset: number; length: number; owner: string; preview?: boolean }) => Promise<{ audio: string }>
   discard: (options: { owner: string }) => Promise<void>
-  openNote: (options: { url: string }) => Promise<void>
 }>('MeetingRecorder')
 
 type PendingAudio = { id: string; startedAt: string; size: number; mimeType: string; read: (offset: number) => Promise<string>; cleanup: () => Promise<unknown> }
@@ -31,6 +30,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
   const [phase, setPhase] = useState<'idle' | 'starting' | 'recording' | 'uploading'>('idle')
   const [started, setStarted] = useState(0)
   const [seconds, setSeconds] = useState(0)
+  const [processingClock, setProcessingClock] = useState<{ stage: string; startedAt: number }>()
   const [pending, setPending] = useState<PendingAudio>()
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
@@ -65,7 +65,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
     live.current?.close()
     live.current = null
     setOpen(false); setTranscript(emptyMeetingTranscript); setSaving(false); setReviewEdit(undefined)
-    setSetup(undefined); setJob(null); setPending(undefined); setPhase('idle'); setError('')
+    setSetup(undefined); setSeconds(0); setJob(null); setPending(undefined); setPhase('idle'); setError('')
     if (!owner) return
     let ignore = false
     void meetingRecordingApi.settings().then(result => { if (!ignore) setSetup(result) }).catch(() => {})
@@ -94,7 +94,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
       if (current.stage === 'uploading') {
         const review = await getDraft(audio.id).review()
         if (liveOwner.current !== owner) return
-        current = await meetingRecordingApi.submit(audio.id, { ...review, autoSave: true })
+        current = await meetingRecordingApi.submit(audio.id, { ...review, autoSave: false })
       }
       if (liveOwner.current !== owner) return
       setJob(current); setPending(undefined)
@@ -196,6 +196,13 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
       document.removeEventListener('visibilitychange', tick)
     }
   }, [phase, started])
+
+  const processingStage = phase === 'uploading' ? 'uploading'
+    : job && activeStages.includes(job.stage) ? `${job.id}:${job.stage}` : undefined
+  useEffect(() => {
+    setProcessingClock(processingStage ? { stage: processingStage, startedAt: Date.now() } : undefined)
+  }, [owner, processingStage])
+  const processingStartedAt = processingClock?.stage === processingStage ? processingClock?.startedAt : undefined
 
   const stop = useCallback(async () => {
     if (native) await AndroidMeeting.stop({ owner }).catch(() => setError('Could not stop the recording.'))
@@ -314,7 +321,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
     operation.current = true; setSaving(true); setError('')
     try {
       const saved = await meetingRecordingApi.save(job.id, text)
-      if (liveOwner.current === owner) { setReviewEdit(undefined); setJob(saved) }
+      if (liveOwner.current === owner) { setReviewEdit({ id: job.id, text }); setJob(saved) }
     } catch (failure) {
       if (liveOwner.current === owner) setError(String((failure as Error).message ?? failure))
     } finally {
@@ -345,16 +352,15 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
     if (job?.stage === 'reviewing') setReviewEdit({ id: job.id, text })
   }
 
-  async function openNote() {
-    const openNativeNote = native ? (url: string) => AndroidMeeting.openNote({ url }) : window.jaitDesktop?.openMeetingNote
-    if (job?.stage !== 'complete' || !job.noteUrl || !openNativeNote) return
-    setError('')
-    try { await openNativeNote(job.noteUrl) }
-    catch { if (liveOwner.current === owner) setError('Obsidian could not open this note on this device.') }
+  function openNote() {
+    if (job?.stage !== 'complete' || !job.noteUrl?.startsWith('/memory?meeting=')) return
+    setOpen(false)
+    window.history.pushState(null, '', `/memory?meeting=${encodeURIComponent(job.id)}`)
+    window.dispatchEvent(new PopStateEvent('popstate'))
   }
 
   const suggestedSpeakerLabels = [speakerLabels.self, ...speakerLabels.participants].filter(Boolean)
-  return { suggestedSpeakerLabels, speakerMessage: phase === 'recording' && speakerMessage?.owner === owner ? speakerMessage : undefined, rememberSpeakers, setup, setSetup, job, phase, seconds, pending: !!pending, error, open, setOpen, transcript, saving, review, start, stop, retry, discard, editReview, saveTranscript, editLine, openNote, nativeApp: platform !== 'web' }
+  return { suggestedSpeakerLabels, speakerMessage: phase === 'recording' && speakerMessage?.owner === owner ? speakerMessage : undefined, rememberSpeakers, setup, setSetup, job, phase, seconds, processingStartedAt, pending: !!pending, error, open, setOpen, transcript, saving, review, start, stop, retry, discard, editReview, saveTranscript, editLine, openNote, nativeApp: platform !== 'web' }
 }
 
 export const MeetingRecordingContext = createContext<ReturnType<typeof useMeetingRecording> | null>(null)

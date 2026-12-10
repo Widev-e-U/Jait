@@ -3,6 +3,7 @@ import { VoiceSettings } from './VoiceSettings'
 import type { WakeWordPreset } from '@/lib/wake-word'
 import { MeetingRecordingSettings } from '@/components/meetings/MeetingRecordingSettings'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
+import { SignInMethods } from "./SignInMethods"
 import { AccountInvitations } from "./AccountInvitations"
 import { DesktopGatewaySetup } from '@/components/onboarding/DesktopGatewaySetup'
 import { OpenCodeGoConnection } from './opencode-go-connection'
@@ -1345,7 +1346,7 @@ export function SettingsPage({
     draft.OPENAI_REALTIME_MODEL,
     draft.OPENAI_REALTIME_VOICE,
   )
-  const showMeetingSection = matchesSearch('Meeting recording', 'Parakeet', 'Nemotron', 'Obsidian')
+  const showMeetingSection = matchesSearch('Meeting recording', 'Parakeet', 'Nemotron', 'Memory')
   const filteredApiFields = API_KEY_FIELDS.filter((field) => matchesSearch(
     field,
     field.replaceAll('_', ' '),
@@ -1854,6 +1855,7 @@ const providerAccountsCard = (
             </Card>
           )}
 
+          <SignInMethods token={token} />
           <AccountInvitations token={token} />
           {showAndroidPermissionsSection && (
             <Card className="space-y-3 p-5">

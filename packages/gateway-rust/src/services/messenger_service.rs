@@ -148,7 +148,7 @@ pub fn encode_uri_component(value: &str) -> String {
     out
 }
 
-fn now_ms() -> f64 {
+pub(crate) fn now_ms() -> f64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -294,6 +294,77 @@ pub struct Room {
     /// Insertion-ordered `eventId -> userId -> receipt` map.
     pub receipts: Vec<(String, Vec<(String, Receipt)>)>,
     pub peer: Option<Peer>,
+}
+
+fn mention_members(room: &Room, session_user: Option<&str>) -> Vec<Value> {
+    if room.membership().as_deref() != Some("join") {
+        return Vec::new();
+    }
+    let bridge_bots: std::collections::HashSet<&str> = room
+        .states
+        .iter()
+        .filter(|event| matches!(event.kind.as_str(), "m.bridge" | "uk.half-shot.bridge"))
+        .filter_map(|event| event.content["bridgebot"].as_str())
+        .collect();
+    room.states
+        .iter()
+        .filter_map(|event| {
+            let user_id = event.state_key.as_deref()?;
+            if event.kind != "m.room.member"
+                || event.content["membership"] != "join"
+                || Some(user_id) == session_user
+                || bridge_bots.contains(user_id)
+                || !route_validation::valid_matrix_user_id(user_id)
+            {
+                return None;
+            }
+            let name = event.content["displayname"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(user_id);
+            Some(json!({"userId": user_id, "name": truncate_name(name)}))
+        })
+        .collect()
+}
+
+fn format_mentions(parts: &[Value], text: &str, members: &[Value]) -> Result<Value, String> {
+    let escape = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\n', "<br>")
+    };
+    let error = || "A mentioned participant is unavailable.".to_string();
+    let mut remaining = text;
+    let mut html = String::new();
+    let mut users = Vec::new();
+    for part in parts {
+        let label = part["text"].as_str().ok_or_else(error)?;
+        remaining = remaining.strip_prefix(label).ok_or_else(error)?;
+        let label = escape(label);
+        if let Some(user_id) = part["userId"].as_str() {
+            if !members.iter().any(|member| member["userId"] == user_id) {
+                return Err(error());
+            }
+            if !users.contains(&user_id) {
+                users.push(user_id);
+            }
+            let encoded: String =
+                url::form_urlencoded::byte_serialize(user_id.as_bytes()).collect();
+            html.push_str(&format!(
+                r#"<a href="https://matrix.to/#/{encoded}">{label}</a>"#
+            ));
+        } else {
+            html.push_str(&label);
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(error());
+    }
+    Ok(
+        json!({"format": "org.matrix.custom.html", "formatted_body": html, "m.mentions": {"user_ids": users}}),
+    )
 }
 
 impl Room {
@@ -461,6 +532,8 @@ pub struct MessengerMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender_presence: Option<String>,
     pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formatted_body: Option<String>,
     pub timestamp: f64,
     pub own: bool,
     pub encrypted: bool,
@@ -502,6 +575,28 @@ fn upsert_reader(readers: &mut Vec<(String, FurthestRead)>, user: &str, next: Fu
     } else {
         readers.push((user.to_string(), next));
     }
+}
+
+pub(crate) fn matrix_relation_hidden(relation: &Value) -> bool {
+    let kind = &relation["rel_type"];
+    json_truthy(kind) && kind != "m.thread"
+}
+
+pub(crate) fn matrix_thread_root_id(relation: &Value) -> Option<&str> {
+    if relation["rel_type"] != "m.thread" {
+        return None;
+    }
+    relation["event_id"].as_str().filter(|id| !id.is_empty())
+}
+
+pub(crate) fn matrix_reply_target<'a>(
+    relation: &'a Value,
+    thread_root_id: Option<&str>,
+) -> Option<&'a str> {
+    if thread_root_id.is_some() && relation["is_falling_back"] == true {
+        return None;
+    }
+    relation["m.in_reply_to"]["event_id"].as_str()
 }
 
 /// Pure projection of a room's event log into UI messages.
@@ -782,8 +877,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 && matches!(event.kind.as_str(), "m.room.message" | "m.room.encrypted")
                 && event
                     .relates_to()
-                    .and_then(|relation| relation.get("rel_type"))
-                    .is_none_or(|relation| !json_truthy(relation) || relation == "m.thread")
+                    .is_none_or(|relation| !matrix_relation_hidden(relation))
                 && !event.is_redacted()
         })
         .map(|event| {
@@ -887,25 +981,11 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 .and_then(|unsigned| unsigned.get("jaitEncrypted"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let thread_root_id = event
-                .relates_to()
-                .filter(|relation| relation["rel_type"] == "m.thread")
-                .and_then(|relation| relation.get("event_id"))
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned);
-            let falling_back = path(&event.content, &["m.relates_to", "is_falling_back"])
-                .and_then(Value::as_bool)
-                == Some(true);
-            let reply_target = if falling_back && thread_root_id.is_some() {
-                None
-            } else {
-                path(
-                    &event.content,
-                    &["m.relates_to", "m.in_reply_to", "event_id"],
-                )
-                .and_then(Value::as_str)
-            };
+            let relation = event.relates_to();
+            let thread_root_id = relation.and_then(matrix_thread_root_id);
+            let reply_target =
+                relation.and_then(|relation| matrix_reply_target(relation, thread_root_id));
+            let thread_root_id = thread_root_id.map(str::to_owned);
             let is_reply = reply_target.is_some();
             let reply_to = reply_target.and_then(|target| {
                 let original = originals.get(target)?;
@@ -944,6 +1024,9 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 } else {
                     strip_reply_fallback(&body).to_string()
                 },
+                formatted_body: (!failed && content["format"] == "org.matrix.custom.html")
+                    .then(|| text_at(content, &["formatted_body"]))
+                    .flatten(),
                 timestamp,
                 own: event.sender.as_deref() == session_user,
                 encrypted: failed || jait_encrypted,
@@ -970,6 +1053,8 @@ pub struct MessengerSnapshot {
     pub session: Option<PublicSession>,
     pub rooms: Vec<Value>,
     pub selected_room_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mention_members: Option<Vec<Value>>,
     pub messages: Vec<MessengerMessage>,
     pub has_earlier: bool,
     pub history_limited: bool,
@@ -1123,37 +1208,9 @@ impl<C> Connection<C> {
 
     /// Cache `m.presence` events from a sync payload.
     pub fn track_presence(&self, presence: &Value) {
-        let events = match presence.get("events").and_then(|v| v.as_array()) {
-            Some(events) => events,
-            None => return,
-        };
-        let mut state = self.lock();
-        for event in events {
-            if event.get("type").and_then(|v| v.as_str()) != Some("m.presence") {
-                continue;
-            }
-            let sender = match event.get("sender").and_then(|v| v.as_str()) {
-                Some(sender) => sender,
-                None => continue,
-            };
-            let content = match event.get("content") {
-                Some(content) => content,
-                None => continue,
-            };
-            let value = match content.get("presence").and_then(|v| v.as_str()) {
-                Some(value @ ("online" | "unavailable" | "offline")) => value,
-                _ => continue,
-            };
-            let last_active_ago = number_at(content, &["last_active_ago"]).filter(|v| *v >= 0.0);
-            state.presence.insert(
-                sender.to_string(),
-                PresenceEntry {
-                    presence: value.to_string(),
-                    at: now_ms(),
-                    last_active_ago,
-                },
-            );
-        }
+        self.lock()
+            .presence
+            .extend(matrix_presence_entries(presence));
     }
 
     /// Record a probed presence result (`probePresence` completion handler).
@@ -1197,15 +1254,6 @@ impl<C> Connection<C> {
         true
     }
 
-    fn display_presence(cached: Option<&PresenceEntry>, bridged: bool) -> Option<&str> {
-        let presence = cached?.presence.as_str();
-        match presence {
-            "online" | "unavailable" => Some(presence),
-            "offline" if !bridged => Some(presence),
-            _ => None,
-        }
-    }
-
     /// Merge cached presence into a room summary before it leaves the gateway.
     ///
     /// Pure projection of `(state, room)`; callers already holding the state
@@ -1225,7 +1273,7 @@ impl<C> Connection<C> {
             map.insert(
                 "presence".to_string(),
                 Value::String(
-                    Self::display_presence(cached, room.summary["service"] != "Matrix")
+                    matrix_display_presence(cached, room.summary["service"] != "Matrix")
                         .unwrap_or("unknown")
                         .to_string(),
                 ),
@@ -1288,7 +1336,7 @@ impl<C> Connection<C> {
                     .as_deref()
                     .and_then(|sender| state.presence.get(sender));
                 message.sender_presence =
-                    Self::display_presence(cached, bridged).map(str::to_owned);
+                    matrix_display_presence(cached, bridged).map(str::to_owned);
             }
         }
         let (has_earlier, history_limited) = match selected {
@@ -1307,6 +1355,9 @@ impl<C> Connection<C> {
             session: state.session.as_ref().map(PublicSession::from),
             rooms,
             selected_room_id: room_id.map(|id| id.to_string()),
+            mention_members: selected
+                .filter(|(_, room)| room.summary["service"] == "Teams")
+                .map(|(_, room)| mention_members(room, session_user.as_deref())),
             messages,
             has_earlier,
             history_limited,
@@ -1571,16 +1622,26 @@ impl<C> Connection<C> {
             "send" => {
                 let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 let reply_to = body.get("replyToEventId").and_then(|v| v.as_str());
-                let event_id = match reply_to {
-                    Some(reply_to) => {
-                        let content = json!({
-                            "msgtype": "m.text",
-                            "body": text,
-                            "m.relates_to": {"m.in_reply_to": {"event_id": reply_to}},
-                        });
-                        self.send_message(&room_id, content, ctx).await?
+                let parts = body.get("mentionParts").and_then(Value::as_array);
+                let event_id = if parts.is_none() && reply_to.is_none() {
+                    self.send_text(&room_id, text, ctx).await?
+                } else {
+                    let mut content = match parts {
+                        Some(parts) => {
+                            let members = self.with_room(&room_id, |room| {
+                                room.map(|room| mention_members(room, Some(&session_user)))
+                                    .unwrap_or_default()
+                            });
+                            format_mentions(parts, text, &members)?
+                        }
+                        None => json!({}),
+                    };
+                    content["msgtype"] = json!("m.text");
+                    content["body"] = json!(text);
+                    if let Some(reply_to) = reply_to {
+                        content["m.relates_to"] = json!({"m.in_reply_to": {"event_id": reply_to}});
                     }
-                    None => self.send_text(&room_id, text, ctx).await?,
+                    self.send_message(&room_id, content, ctx).await?
                 };
                 Ok(json!({"eventId": event_id}))
             }
@@ -3138,33 +3199,7 @@ impl<C> Connection<C> {
                 .states
                 .iter()
                 .find(|event| matches!(event.kind.as_str(), "m.bridge" | "uk.half-shot.bridge"));
-            let protocol = bridge.and_then(|event| event.content.get("protocol"));
-            let protocol_id = protocol
-                .and_then(|value| value.get("id"))
-                .map(js_string)
-                .unwrap_or_else(|| "undefined".into())
-                .to_lowercase();
-            let service = match protocol_id.as_str() {
-                "whatsapp" => "WhatsApp".to_string(),
-                "telegram" => "Telegram".to_string(),
-                "signal" => "Signal".to_string(),
-                "discord" => "Discord".to_string(),
-                "slack" => "Slack".to_string(),
-                "msteams" | "teams" | "microsoft-teams" | "go.mau.fi/mautrix-teams" => {
-                    "Teams".to_string()
-                }
-                _ => protocol
-                    .and_then(|value| value.get("displayname"))
-                    .filter(|value| !value.is_null())
-                    .map(js_string)
-                    .unwrap_or_else(|| "Matrix".into()),
-            };
-            let network = bridge
-                .and_then(|event| event.content.get("network"))
-                .and_then(|value| value.get("displayname"))
-                .filter(|value| !value.is_null())
-                .map(js_string)
-                .unwrap_or_default();
+            let (service, network) = matrix_bridge_labels(bridge.map(|event| &event.content));
             let truncate = |value: String, limit: usize| {
                 let mut units = 0;
                 value
@@ -3464,8 +3499,79 @@ impl<C> Connection<C> {
     }
 }
 
+pub(crate) fn matrix_presence_entries(
+    presence: &Value,
+) -> impl Iterator<Item = (String, PresenceEntry)> + '_ {
+    presence["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|event| {
+            if event["type"] != "m.presence" {
+                return None;
+            }
+            let sender = event["sender"].as_str()?;
+            let content = &event["content"];
+            let presence = match content["presence"].as_str()? {
+                state @ ("online" | "unavailable" | "offline") => state,
+                _ => return None,
+            };
+            Some((
+                sender.to_owned(),
+                PresenceEntry {
+                    presence: presence.to_owned(),
+                    at: now_ms(),
+                    last_active_ago: content["last_active_ago"]
+                        .as_f64()
+                        .filter(|value| *value >= 0.0),
+                },
+            ))
+        })
+}
+
+pub(crate) fn matrix_display_presence(
+    cached: Option<&PresenceEntry>,
+    bridged: bool,
+) -> Option<&str> {
+    let presence = cached?.presence.as_str();
+    match presence {
+        "online" | "unavailable" => Some(presence),
+        "offline" if !bridged => Some(presence),
+        _ => None,
+    }
+}
+
+pub(crate) fn matrix_bridge_labels(bridge: Option<&Value>) -> (String, String) {
+    let protocol = bridge.and_then(|content| content.get("protocol"));
+    let protocol_id = protocol
+        .and_then(|value| value.get("id"))
+        .map(js_string)
+        .unwrap_or_else(|| "undefined".into())
+        .to_lowercase();
+    let service = match protocol_id.as_str() {
+        "whatsapp" => "WhatsApp".to_string(),
+        "telegram" => "Telegram".to_string(),
+        "signal" => "Signal".to_string(),
+        "discord" => "Discord".to_string(),
+        "slack" => "Slack".to_string(),
+        "msteams" | "teams" | "microsoft-teams" | "go.mau.fi/mautrix-teams" => "Teams".to_string(),
+        _ => protocol
+            .and_then(|value| value.get("displayname"))
+            .filter(|value| !value.is_null())
+            .map(js_string)
+            .unwrap_or_else(|| "Matrix".into()),
+    };
+    let network = bridge
+        .and_then(|content| content.get("network"))
+        .and_then(|value| value.get("displayname"))
+        .filter(|value| !value.is_null())
+        .map(js_string)
+        .unwrap_or_default();
+    (service, network)
+}
+
 // String conversion for JSON values used by Matrix summary fields.
-fn js_string(value: &Value) -> String {
+pub(crate) fn js_string(value: &Value) -> String {
     match value {
         Value::Null => "null".into(),
         Value::Bool(value) => value.to_string(),
@@ -5527,13 +5633,32 @@ pub mod route_validation {
                 Ok(Value::Object(map.clone()))
             }
             "send" => {
-                let parsed = with_room_id(&["action", "roomId", "text"], &["replyToEventId"])?;
+                let parsed = with_room_id(
+                    &["action", "roomId", "text"],
+                    &["replyToEventId", "mentionParts"],
+                )?;
                 let mut map = parsed.as_object().cloned().unwrap();
                 let text = trimmed(&map, "text", 10_000).ok_or(INVALID_ACTION)?;
                 map.insert("text".into(), Value::String(text));
                 if map.contains_key("replyToEventId") {
                     let reply_to = bounded(&map, "replyToEventId", 512).ok_or(INVALID_ACTION)?;
                     map.insert("replyToEventId".into(), Value::String(reply_to));
+                }
+                if let Some(parts) = map.get("mentionParts") {
+                    let parts = parts
+                        .as_array()
+                        .filter(|parts| (1..=101).contains(&parts.len()))
+                        .ok_or(INVALID_ACTION)?;
+                    for part in parts {
+                        let part = object(part, &["text"], &["userId"]).ok_or(INVALID_ACTION)?;
+                        bounded(part, "text", 10_000).ok_or(INVALID_ACTION)?;
+                        if part.contains_key("userId")
+                            && !bounded(part, "userId", 512)
+                                .is_some_and(|id| valid_matrix_user_id(&id))
+                        {
+                            return Err(INVALID_ACTION);
+                        }
+                    }
                 }
                 Ok(Value::Object(map))
             }

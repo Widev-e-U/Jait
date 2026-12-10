@@ -4,20 +4,20 @@
 //! setting wins over the server key, and `voice_assistant::RealtimeSession`
 //! translates frames in both directions.
 //!
-//! Not yet native: the voice tool catalogue (only `stop_voice` is offered) and
-//! saving the spoken transcript to a "GPT Live" chat.
+//! The host saves finalized turns to an owner-scoped "GPT Live" chat. The
+//! host also supports inspecting the active workspace and navigating the browser.
 use crate::{
     app_config::AppConfig,
     routes::auth::AuthState,
     security::http_auth::{current_timestamp, verify_auth_token_claims_at},
-    services::users::UserService,
+    services::{sessions::SessionService, users::UserService},
     voice::VoiceFuture,
     voice_assistant::{
+        TranscriptMessage,
         config::{self, DEFAULT_REALTIME_URL, Identity, SessionConfig},
-        relay::{self, Input, RelayIo, RelayTools, ToolCall},
-        tools::ToolSchema,
+        relay::{self, Input, RelayIo},
     },
-    ws::HandshakeRequest,
+    ws::{HandshakeRequest, WsHub},
 };
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
@@ -37,6 +37,8 @@ use tokio_tungstenite::{
     },
 };
 
+mod workspace;
+
 pub const VOICE_ASSISTANT_PATH: &str = "/ws/voice-assistant";
 /// The relay refuses frames over 1 MiB; leave room for the JSON envelope.
 const MAX_FRAME_BYTES: usize = 2 << 20;
@@ -52,13 +54,18 @@ const TURN_DETECTION_ENV: [&str; 5] = [
 
 pub struct VoiceAssistantHost {
     auth: AuthState,
+    hub: Arc<WsHub>,
     config: SessionConfig,
 }
 
 impl VoiceAssistantHost {
     /// `JAIT_RUST_OPENAI_REALTIME_URL` lets the operator point the relay at another
     /// Realtime-compatible `ws`/`wss` endpoint; users cannot change the destination.
-    pub fn from_lookup(auth: AuthState, lookup: impl Fn(&str) -> Option<String>) -> Self {
+    pub fn from_lookup(
+        auth: AuthState,
+        hub: Arc<WsHub>,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Self {
         let app: AppConfig = crate::app_config::load_with(&lookup);
         let nonempty = |key: &str| lookup(key).filter(|v| !v.trim().is_empty());
         let environment = TURN_DETECTION_ENV
@@ -67,6 +74,7 @@ impl VoiceAssistantHost {
             .collect();
         Self {
             auth,
+            hub,
             config: SessionConfig {
                 model: app.realtime_model,
                 transcribe_model: app.realtime_transcribe_model,
@@ -128,13 +136,14 @@ impl VoiceAssistantHost {
         else {
             return reject(&mut client, "Unauthorized", 4001, "Unauthorized").await;
         };
-        let connection = match config::authorize(Some(user), keys, &self.config, &tools()) {
-            Ok(connection) => connection,
-            Err((4002, message)) => {
-                return reject(&mut client, message, 4002, "Not configured").await;
-            }
-            Err((code, message)) => return reject(&mut client, message, code, message).await,
-        };
+        let connection =
+            match config::authorize(Some(user), keys, &self.config, &workspace::tool_schemas()) {
+                Ok(connection) => connection,
+                Err((4002, message)) => {
+                    return reject(&mut client, message, 4002, "Not configured").await;
+                }
+                Err((code, message)) => return reject(&mut client, message, code, message).await,
+            };
         let Some(provider) = connect(&connection.provider_url, &connection.api_key).await else {
             return reject(
                 &mut client,
@@ -145,15 +154,21 @@ impl VoiceAssistantHost {
             .await;
         };
         let remaining = expires_at.saturating_sub(current_timestamp());
+        let tools = workspace::ConnectionTools::new(&self.auth, &connection.user.id);
         let mut io = Io {
             client,
             provider,
+            transcript: TranscriptWriter {
+                host: &self,
+                owner: connection.user.id.clone(),
+                chat_id: None,
+            },
             expires: tokio::time::Instant::now() + Duration::from_secs(remaining),
             expired: false,
             close: None,
         };
         let outcome = tokio::select! {
-            result = relay::run(&mut io, &StopVoiceOnly, connection.session_update) => Some(result),
+            result = relay::run(&mut io, &tools, connection.session_update) => Some(result),
             _ = stopped(&mut stop) => None,
         };
         let (code, reason, error) = match outcome {
@@ -198,31 +213,6 @@ fn socket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME_BYTES))
         .max_frame_size(Some(MAX_FRAME_BYTES))
-}
-
-fn tools() -> Vec<ToolSchema> {
-    vec![ToolSchema {
-        kind: "function".into(),
-        name: "stop_voice".into(),
-        description: "Stop/end the voice assistant session. Use when the user says goodbye, asks you to stop, or says they're done talking.".into(),
-        parameters: json!({"type":"object","properties":{},"required":[]}),
-    }]
-}
-
-struct StopVoiceOnly;
-impl RelayTools for StopVoiceOnly {
-    fn announcements(&self) -> Vec<String> {
-        vec![]
-    }
-    fn cancel_all(&self) {}
-    fn execute(&self, call: ToolCall) -> VoiceFuture<'_, String> {
-        Box::pin(async move {
-            Ok(match call.name.as_str() {
-                "stop_voice" => "__STOP_VOICE__".into(),
-                name => format!("Unknown tool: {name}"),
-            })
-        })
-    }
 }
 
 type Provider = WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -276,9 +266,50 @@ async fn close<S: AsyncRead + AsyncWrite + Unpin>(
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, socket.close(Some(frame))).await;
 }
 
-struct Io<C> {
+struct TranscriptWriter<'a> {
+    host: &'a VoiceAssistantHost,
+    owner: String,
+    chat_id: Option<String>,
+}
+
+impl TranscriptWriter<'_> {
+    async fn save(&mut self, message: TranscriptMessage) -> Result<(), String> {
+        let owner = self.owner.clone();
+        let chat_id = self.chat_id.clone();
+        let session = self
+            .host
+            .auth
+            .with_database(move |db| {
+                Ok(SessionService::new(db).append_voice_transcript(
+                    chat_id.as_deref(),
+                    &owner,
+                    message,
+                )?)
+            })
+            .await
+            .map_err(|_| "GPT Live message persistence failed".to_owned())?;
+        if let Some(session) = session {
+            let kind = if self.chat_id.is_none() {
+                "chat.created"
+            } else {
+                "chat.updated"
+            };
+            self.chat_id = Some(session.id.clone());
+            self.host.hub.broadcast_user_event(&self.owner, json!({
+                "type": kind,
+                "sessionId": session.id,
+                "timestamp": session.last_active_at,
+                "payload": {"session": session, "projectId": session.project_id, "transcriptUpdated": true},
+            }));
+        }
+        Ok(())
+    }
+}
+
+struct Io<'a, C> {
     client: WebSocketStream<C>,
     provider: Provider,
+    transcript: TranscriptWriter<'a>,
     expires: tokio::time::Instant,
     expired: bool,
     close: Option<(u16, &'static str)>,
@@ -298,7 +329,11 @@ fn frame(message: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>
     }
 }
 
-impl<C: AsyncRead + AsyncWrite + Unpin + Send> RelayIo for Io<C> {
+impl<C: AsyncRead + AsyncWrite + Unpin + Send> RelayIo for Io<'_, C> {
+    fn save_transcript(&mut self, message: TranscriptMessage) -> VoiceFuture<'_, ()> {
+        Box::pin(self.transcript.save(message))
+    }
+
     fn next(&mut self) -> VoiceFuture<'_, Input> {
         Box::pin(async move {
             loop {

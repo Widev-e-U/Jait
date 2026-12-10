@@ -8,7 +8,7 @@
 //!
 //! A request may name a model, an effort or a registered provider. Each choice is checked against
 //! this owner's configuration, and a choice that cannot be honored is refused, never replaced.
-use super::chat_turn::{TurnConfig, TurnProvider};
+use super::chat_turn::{TurnConfig, TurnProvider, TurnTools};
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
@@ -19,12 +19,23 @@ use crate::{
     },
     routes::auth::AuthState,
     routes::chat::{ChatFactory, PrepareError, PreparedChat, TurnSelection},
-    security::{consent_manager::ConsentManager, http_auth::AuthUser},
+    security::{
+        consent_executor::{ConsentAwareExecutor, ToolExecutionContext, ToolResult},
+        consent_manager::ConsentManager,
+        http_auth::AuthUser,
+    },
     services::{
+        chat_loops::{LoopRuntime, read_chat_loop},
         jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
         jait_models::JaitBackend,
         sessions::SessionRecord,
+        system_one::{Cancellation, HttpDecisionTransport, SystemOne},
         users::UserService,
+    },
+    tools::{
+        chat_modes::{ask_mode_tools, get_system_prompt_for_mode},
+        loop_tools::{self, LoopContext, MonitoredLoopTools},
+        tool_names::is_tool_disabled,
     },
 };
 use futures_util::future::BoxFuture;
@@ -38,10 +49,15 @@ use std::{
 const PROMPT: &str = "You are Jait, a coding and security workbench assistant. Be concise, distinguish observations from assumptions, and never claim tools ran without evidence.";
 
 /// The system prompt for a turn: the base prompt, then the response style the user chose.
-fn system_prompt(response_style: Option<&str>) -> String {
+fn system_prompt(response_style: Option<&str>, question_branch: bool) -> String {
+    let prompt = if question_branch {
+        get_system_prompt_for_mode(&json!("ask"))
+    } else {
+        PROMPT
+    };
     match crate::prompts::response_style_block(response_style) {
-        Some(block) => format!("{PROMPT}\n\n{block}"),
-        None => PROMPT.to_owned(),
+        Some(block) => format!("{prompt}\n\n{block}"),
+        None => prompt.to_owned(),
     }
 }
 
@@ -54,6 +70,79 @@ pub struct SettingsChatFactory {
     providers: Option<ProviderRegistry>,
     acp_definitions: Vec<AcpDefinition>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
+    messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
+    loops: Option<Arc<MonitoredLoopTools>>,
+}
+
+struct SavedLoopTools {
+    project: Arc<ConsentAwareExecutor>,
+    loops: Arc<MonitoredLoopTools>,
+    api_keys: HashMap<String, String>,
+    questions: Option<crate::services::input_requests::UserQuestionService>,
+}
+
+// A turn timeout or cancellation can drop the tool future while the final
+// database operation is queued. Signal the worker before it applies the review.
+struct CancelLoopReviewOnDrop(Cancellation);
+
+impl Drop for CancelLoopReviewOnDrop {
+    fn drop(&mut self) {
+        self.0
+            .abort("The chat turn ended during loop verification.");
+    }
+}
+
+impl TurnTools for SavedLoopTools {
+    fn execute<'a>(
+        &'a self,
+        name: &'a str,
+        input: &'a Value,
+        context: &'a ToolExecutionContext,
+    ) -> BoxFuture<'a, Result<ToolResult, String>> {
+        if !matches!(name, "loop.status" | "loop.check") {
+            return TurnTools::execute(self.project.as_ref(), name, input, context);
+        }
+        Box::pin(async move {
+            if name == "loop.check"
+                && input["outcome"] == "waiting"
+                && !self.questions.as_ref().is_some_and(|questions| {
+                    questions
+                        .list_pending(Some(&context.session_id), Some(&context.user_id))
+                        .iter()
+                        .any(|question| {
+                            question.user_id.as_deref() == Some(context.user_id.as_str())
+                        })
+                })
+            {
+                return Ok(ToolResult::message(
+                    false,
+                    "Waiting requires a pending user.ask Q&A request in this chat",
+                ));
+            }
+            let signal = CancelLoopReviewOnDrop(Cancellation::default());
+            let loop_context = LoopContext {
+                session_id: context.session_id.clone(),
+                user_id: Some(context.user_id.clone()),
+                api_keys: Some(self.api_keys.clone()),
+                ..Default::default()
+            };
+            let result = self
+                .loops
+                .execute(name, input, &loop_context, Some(&signal.0));
+            let result = tokio::select! {
+                biased;
+                _ = context.cancellation.wait_cancelled() => {
+                    return Ok(ToolResult::message(false, "The chat turn ended during loop verification."));
+                }
+                result = result => result,
+            };
+            Ok(ToolResult {
+                ok: result.ok,
+                message: result.message,
+                data: result.data.map(|state| json!(state)),
+            })
+        })
+    }
 }
 
 impl SettingsChatFactory {
@@ -78,7 +167,37 @@ impl SettingsChatFactory {
             providers: None,
             acp_definitions: Vec::new(),
             terminals: None,
+            messenger: None,
+            loops: None,
         }
+    }
+
+    pub(crate) fn with_saved_loops(
+        mut self,
+        events: crate::routes::repositories::RepositoryEventSink,
+    ) -> Self {
+        self.loops = HttpDecisionTransport::new(1 << 20).ok().map(|transport| {
+            Arc::new(MonitoredLoopTools {
+                database: self.auth.worker(),
+                runtime: LoopRuntime {
+                    broadcast: Some(Arc::new(move |owner, event| {
+                        events(owner, "chat.updated", event["payload"].clone());
+                        Ok(())
+                    })),
+                    ..LoopRuntime::default()
+                },
+                engine: Arc::new(SystemOne::new(Arc::new(transport))),
+            })
+        });
+        self
+    }
+
+    pub(crate) fn with_messenger(
+        mut self,
+        messenger: Arc<crate::services::messenger_bridge::MessengerBridge>,
+    ) -> Self {
+        self.messenger = Some(messenger);
+        self
     }
 
     pub fn with_questions(
@@ -133,6 +252,7 @@ impl SettingsChatFactory {
         config: AcpProviderConfig,
         selection: &TurnSelection,
         disabled_tools: HashSet<String>,
+        question_branch: bool,
     ) -> Result<PreparedChat, PrepareError> {
         let cwd = session
             .project_path
@@ -149,6 +269,7 @@ impl SettingsChatFactory {
                 disabled_tools,
                 terminals: self.terminals.clone(),
                 proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
+                messenger: self.messenger.clone(),
                 allowed_tools: None,
             },
         )?;
@@ -159,6 +280,7 @@ impl SettingsChatFactory {
         );
         drop(tools);
         Ok(PreparedChat {
+            notification_model: None,
             config: TurnConfig {
                 model: "acp-agent".into(),
                 tools: Vec::new(),
@@ -176,6 +298,7 @@ impl SettingsChatFactory {
                 model: selection.model.clone(),
                 reasoning_effort: selection.reasoning_effort.clone(),
                 response_style: selection.response_style.clone(),
+                question_branch,
             }),
             tools: executor,
         })
@@ -190,6 +313,7 @@ impl SettingsChatFactory {
         provider: &str,
         selection: &TurnSelection,
         disabled_tools: HashSet<String>,
+        question_branch: bool,
     ) -> Result<PreparedChat, PrepareError> {
         let not_configured = || PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED");
         let definition = self
@@ -211,6 +335,7 @@ impl SettingsChatFactory {
             definition.config.clone(),
             selection,
             disabled_tools,
+            question_branch,
         )
     }
 }
@@ -272,7 +397,8 @@ impl ChatFactory for SettingsChatFactory {
             {
                 return Err(PrepareError::refused(409, "TODO_REQUIRES_NATIVE_JAIT"));
             }
-            let allowed_tools: Option<HashSet<String>> = todo_delivery
+            let question_branch = metadata["branch"]["kind"] == "question";
+            let todo_allowed_tools: Option<HashSet<String>> = todo_delivery
                 .and_then(|todo| todo["allowedTools"].as_array())
                 .map(|tools| {
                     tools
@@ -280,29 +406,83 @@ impl ChatFactory for SettingsChatFactory {
                         .filter_map(Value::as_str)
                         .map(str::to_owned)
                         .collect()
+                })
+                .filter(|tools: &HashSet<String>| !tools.is_empty());
+            let llm_defaults = JaitLlmConfig::default();
+            let jait_backend = JaitBackend::parse(&settings.jait_backend);
+            let with_acp_summary = |mut prepared: PreparedChat| {
+                // A CLI model choice belongs to the ACP agent. Summaries use the owner's
+                // configured Jait backend defaults, like other one-shot model utilities.
+                prepared.notification_model = resolve_jait_llm_config(ResolveJaitLlmOptions {
+                    config: &llm_defaults,
+                    api_keys: &api_keys,
+                    requested_model: None,
+                    jait_backend,
+                    strict_model: false,
+                })
+                .ok()
+                // Avoid sending a CLI transcript to the default public endpoint without a key.
+                .filter(|model| {
+                    !model.openai_api_key.is_empty()
+                        || model.openai_base_url.trim_end_matches('/')
+                            != llm_defaults.openai_base_url
                 });
+                prepared
+            };
             if let Some(provider) = selection.provider.as_deref() {
                 return self
-                    .registered_acp_turn(&user, &session, provider, &selection, disabled_tools)
-                    .await;
+                    .registered_acp_turn(
+                        &user,
+                        &session,
+                        provider,
+                        &selection,
+                        disabled_tools,
+                        question_branch,
+                    )
+                    .await
+                    .map(with_acp_summary);
             }
             if api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp") {
                 let config = self
                     .acp
                     .clone()
                     .ok_or("ACP chat is not enabled by the gateway operator")?;
-                return self.acp_turn(&user, &session, config, &selection, disabled_tools);
+                return self
+                    .acp_turn(
+                        &user,
+                        &session,
+                        config,
+                        &selection,
+                        disabled_tools,
+                        question_branch,
+                    )
+                    .map(with_acp_summary);
             }
+            let allowed_tools = if question_branch {
+                Some(
+                    ask_mode_tools()
+                        .iter()
+                        .filter(|tool| {
+                            todo_allowed_tools
+                                .as_ref()
+                                .is_none_or(|allowed| allowed.contains(*tool))
+                        })
+                        .cloned()
+                        .collect(),
+                )
+            } else {
+                todo_allowed_tools
+            };
             // A model the user picked for this turn replaces the saved one, and is refused when this
             // owner's backend cannot serve it.
             let resolved = resolve_jait_llm_config(ResolveJaitLlmOptions {
-                config: &JaitLlmConfig::default(),
+                config: &llm_defaults,
                 api_keys: &api_keys,
                 requested_model: selection
                     .model
                     .as_deref()
                     .or(settings.selected_model.as_deref()),
-                jait_backend: JaitBackend::parse(&settings.jait_backend),
+                jait_backend,
                 strict_model: true,
             })
             .map_err(|error| {
@@ -312,15 +492,16 @@ impl ChatFactory for SettingsChatFactory {
                     PrepareError::from(error)
                 }
             })?;
-            let (tools, mut executor) = super::chat_tools::project_tools_with_terminals(
+            let (mut tools, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user.id,
                 &session.id,
                 self.consent.clone(),
                 super::chat_tools::ProjectToolOptions {
                     questions: self.questions.clone(),
-                    disabled_tools,
+                    disabled_tools: disabled_tools.clone(),
                     terminals: self.terminals.clone(),
                     proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
+                    messenger: self.messenger.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                 },
             )?;
@@ -329,6 +510,33 @@ impl ChatFactory for SettingsChatFactory {
                 self.auth.clone(),
                 self.project_root.clone(),
             );
+            let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops
+                && read_chat_loop(session.metadata.as_deref()).is_some()
+            {
+                tools.extend(
+                    loop_tools::metadata()
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|definition| {
+                            let name = definition["name"].as_str()?;
+                            (matches!(name, "loop.status" | "loop.check")
+                                && allowed_tools
+                                    .as_ref()
+                                    .is_none_or(|allowed| allowed.contains(name))
+                                && !is_tool_disabled(name, &disabled_tools))
+                            .then(|| super::chat_tools::turn_tool(definition, name))
+                        }),
+                );
+                Arc::new(SavedLoopTools {
+                    project: executor,
+                    loops: loops.clone(),
+                    api_keys,
+                    questions: self.questions.clone(),
+                })
+            } else {
+                executor
+            };
             Ok(PreparedChat {
                 config: TurnConfig {
                     model: resolved.openai_model.clone(),
@@ -349,9 +557,10 @@ impl ChatFactory for SettingsChatFactory {
                     reasoning_effort: (resolved.backend != JaitBackend::Ollama)
                         .then(|| selection.reasoning_effort.clone())
                         .flatten(),
-                    system: system_prompt(selection.response_style.as_deref()),
+                    system: system_prompt(selection.response_style.as_deref(), question_branch),
                 }),
-                tools: executor,
+                tools: turn_tools,
+                notification_model: Some(resolved),
             })
         })
     }
@@ -363,8 +572,8 @@ mod tests {
 
     #[test]
     fn the_response_style_follows_the_base_prompt() {
-        assert_eq!(system_prompt(None), PROMPT);
-        let caveman = system_prompt(Some("caveman"));
+        assert_eq!(system_prompt(None, false), PROMPT);
+        let caveman = system_prompt(Some("caveman"), false);
         assert!(
             caveman.starts_with(&format!(
                 "{PROMPT}\n\n<responseStyle>\nWrite in concise caveman style."

@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 import { providerTypeFromId } from '@jait/shared'
 import { providerIconFor } from '@/components/chat/provider-model-selector'
 import { providerBrandAccentClass } from '@/components/icons/provider-icons'
-import { formatSessionChatSelectionLabel, parseSessionChatSelection } from '@/lib/session-chat-selection'
+import { formatSessionChatSelectionLabel, parseSessionChatSelection, type SessionChatSelection } from '@/lib/session-chat-selection'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { getProviderSnapshot, subscribeToProviders } from '@/lib/provider-store'
 
@@ -12,8 +12,12 @@ import { getProviderSnapshot, subscribeToProviders } from '@/lib/provider-store'
  * icon, so e.g. a Jait chat running a deepseek model shows the Jait logo, not
  * DeepSeek). Hover for provider · model · mode.
  */
-export function SessionChatIcon({ metadata, unread = false }: { metadata: string | null; unread?: boolean }) {
-  const selection = useMemo(() => parseSessionChatSelection(metadata), [metadata])
+export function SessionChatIcon({ metadata, unread = false, fallback }: {
+  metadata: string | null
+  unread?: boolean
+  fallback?: SessionChatSelection
+}) {
+  const selection = useMemo(() => parseSessionChatSelection(metadata), [metadata]) ?? fallback
   const providerName = useSyncExternalStore(
     subscribeToProviders,
     () => getProviderSnapshot().providers.find((provider) => provider.id === selection?.provider)?.name,

@@ -25,6 +25,26 @@ function setup() {
   return { service, c, room, message };
 }
 
+describe('Messenger mentions', () => {
+  it('sends a Matrix mention for a joined participant and rejects an unknown participant', async () => {
+    const { c, room } = setup();
+    room.states = [{ type: 'm.room.member', state_key: '@carol:test', content: { membership: 'join', displayname: 'Carol Chen' } }] as any;
+    const text = '<Check> @Carol Chen';
+    const mentionParts = [{ text: '<Check> ' }, { text: '@Carol Chen', userId: '@carol:test' }];
+    const command = { action: 'send', roomId: '!room:test', text, replyToEventId: '$one', mentionParts };
+    await c.command(command);
+    expect(c.client.sendMessage).toHaveBeenCalledWith('!room:test', {
+      msgtype: 'm.text', body: text, format: 'org.matrix.custom.html',
+      formatted_body: '&lt;Check&gt; <a href="https://matrix.to/#/%40carol%3Atest">@Carol Chen</a>',
+      'm.mentions': { user_ids: ['@carol:test'] },
+      'm.relates_to': { 'm.in_reply_to': { event_id: '$one' } },
+    });
+    await expect(c.command({ ...command, mentionParts: [mentionParts[0], { text: '@Carol Chen', userId: '@other:test' }] }))
+      .rejects.toThrow('A mentioned participant is unavailable.');
+    expect(c.client.sendMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Messenger assistant access persistence', () => {
   it('keeps assistant access enabled across gateway restarts', async () => {
     const directory = fileURLToPath(new URL(`../../../../.jait/artifacts/messenger-access-${randomUUID()}`, import.meta.url));
@@ -113,6 +133,32 @@ describe('Notification image retrieval', () => {
       '/_matrix/client/v1/media/download/test/bob',
     ]);
   });
+  it('builds Teams group artwork from joined participants when there is no room photo', async () => {
+    const { service, c, room, message } = setup();
+    const sharp = (await import('sharp')).default;
+    const photo = (background: string) => sharp({ create: { width: 40, height: 40, channels: 3, background } }).png().toBuffer();
+    Object.assign(room.summary, { service: 'Teams' });
+    const member = (userId: string, media: string, membership = 'join') => ({
+      type: 'm.room.member', state_key: `@${userId}:test`, content: { membership, avatar_url: `mxc://test/${media}` },
+    });
+    room.states = [member('alice', 'self'), member('bob', 'red'), member('carol', 'blue'),
+      member('teamsbot', 'bot'), member('former', 'former', 'leave')] as any;
+    room.events.push(message('$message', '@bob:test'));
+    c.client.doRequest.mockImplementation(async (_method, url) => {
+      if (url === '/_matrix/client/v1/media/download/test/red') return photo('red');
+      if (url === '/_matrix/client/v1/media/download/test/blue') return photo('blue');
+      throw new Error('Unexpected Matrix request');
+    });
+
+    const avatar = await service.notificationAvatar('test', '!room:test', '$message', 'room');
+    expect(await sharp(avatar).metadata()).toMatchObject({ format: 'jpeg', width: 192, height: 192 });
+    const pixels = await sharp(avatar).raw().toBuffer();
+    expect(pixels[0]).toBeGreaterThan(240);
+    expect(pixels[(192 - 1) * 3 + 2]).toBeGreaterThan(240);
+    expect(c.client.doRequest.mock.calls.map(([, url]) => url)).toEqual([
+      '/_matrix/client/v1/media/download/test/red', '/_matrix/client/v1/media/download/test/blue',
+    ]);
+  });
   it('returns a bounded JPEG only for an image in the owner’s visible joined room', async () => {
     const { service, c, room, message } = setup();
     const sharp = (await import('sharp')).default;
@@ -133,6 +179,39 @@ describe('Notification image retrieval', () => {
 });
 
 describe('Messenger message actions and history', () => {
+  it('returns nested search hits in descending order, capped at fifty readable messages', async () => {
+    const { service, c, room, message } = setup();
+    Object.assign(room.summary, { name: 'Engineering', timestamp: 6000 });
+    const entry = (index: number) => ({
+      ...message(`$search-${index}`, '@bob:test', { msgtype: 'm.text', body: 'CAFÉ timeline' }),
+      origin_server_ts: 5000 + index,
+    });
+    room.events = Array.from({ length: 52 }, (_, index) => entry(index));
+    room.events.push(
+      { ...entry(100), type: 'm.room.encrypted' },
+      { ...entry(101), type: 'm.room.topic' },
+    );
+    c.rooms.set('!left:test', {
+      ...room,
+      summary: { id: '!left:test', name: 'Left', membership: 'leave', timestamp: 6001 },
+      events: [entry(102)],
+    });
+
+    const hits = await service.search('test', 'café');
+    expect(hits.map(hit => hit.message.id)).toEqual(
+      Array.from({ length: 50 }, (_, index) => `$search-${51 - index}`),
+    );
+    expect(hits[0]).toEqual({
+      roomId: '!room:test', roomName: 'Engineering',
+      message: {
+        id: '$search-51', sender: '@bob:test', senderId: '@bob:test',
+        body: 'CAFÉ timeline', timestamp: 5051,
+        own: false, encrypted: false, unableToDecrypt: false,
+        pending: false, failed: false, edited: false, reactions: [], readBy: [],
+      },
+    });
+  });
+
   it('shows synced presence for direct peers and group senders across providers', async () => {
     const { c, room, message } = setup();
     room.summary.service = 'Teams';

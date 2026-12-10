@@ -34,6 +34,8 @@ async fn start() -> Session {
             project_root: dir.clone(),
             jwt_secret: SECRET.into(),
             cors_origin: String::new(),
+            auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         },

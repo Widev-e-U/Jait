@@ -11,7 +11,11 @@ use crate::{
         consent_executor::{ToolExecutionContext, ToolResult},
         http_auth::AuthUser,
     },
-    services::sessions::SessionRecord,
+    services::{
+        jait_llm::{ResolvedJaitLlmConfig, infer_context_window},
+        jait_models::JaitBackend,
+        sessions::SessionRecord,
+    },
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -132,6 +136,14 @@ impl ChatFactory for ChatConfiguration {
                 prompt: turn_prompt(&self.prompt, selection.response_style.as_deref()),
             };
             Ok(PreparedChat {
+                notification_model: Some(ResolvedJaitLlmConfig {
+                    backend: JaitBackend::OpenAi,
+                    openai_api_key: self.api_key.clone(),
+                    openai_base_url: self.base_url.clone(),
+                    openai_model: self.model.clone(),
+                    context_window: infer_context_window(&self.model),
+                    num_ctx: None,
+                }),
                 config: TurnConfig {
                     model: self.model.clone(),
                     tools: vec![],

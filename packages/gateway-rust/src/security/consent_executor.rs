@@ -54,6 +54,7 @@ pub enum ExecutionOrigin {
     Agent,
     User,
     Scheduler,
+    Workflow,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuntimeMode {
@@ -172,6 +173,20 @@ impl ConsentAwareExecutor {
         context: &ToolExecutionContext,
         options: ExecuteOptions,
     ) -> Result<ToolResult, String> {
+        self.execute_with_delegate(name, input, context, options, &self.delegate)
+            .await
+    }
+
+    /// Admit a host-supplied effect under the same policy as ordinary tool calls.
+    /// A model can supply arguments to the registered delegate only.
+    pub(crate) async fn execute_with_delegate(
+        &self,
+        name: &str,
+        input: &Value,
+        context: &ToolExecutionContext,
+        options: ExecuteOptions,
+        delegate: &ToolDelegate,
+    ) -> Result<ToolResult, String> {
         if context.user_id != self.options.user_id || context.session_id != self.options.session_id
         {
             return Ok(ToolResult::message(
@@ -197,7 +212,8 @@ impl ConsentAwareExecutor {
             }
             return Ok(self.execute_project_batch(input, context, options).await);
         }
-        self.execute_single(name, input, context, options).await
+        self.execute_single(name, input, context, options, delegate)
+            .await
     }
 
     async fn execute_project_batch(
@@ -223,7 +239,7 @@ impl ConsentAwareExecutor {
                 if crate::tools::tool_names::is_tool_disabled(&step.tool, &self.disabled_tools) {
                     ToolResult::message(false, "Tool is disabled in user settings")
                 } else {
-                    self.execute_single(&step.tool, &step.input, &action, options)
+                    self.execute_single(&step.tool, &step.input, &action, options, &self.delegate)
                         .await
                         .unwrap_or_else(|_| ToolResult::message(false, "Step execution failed"))
                 };
@@ -251,6 +267,7 @@ impl ConsentAwareExecutor {
         input: &Value,
         context: &ToolExecutionContext,
         options: ExecuteOptions,
+        delegate: &ToolDelegate,
     ) -> Result<ToolResult, String> {
         // ToolParametersSchema.type is "object" in the shared tool contract.
         // Reject malformed model arguments before they can reach policy previews or a delegate.
@@ -325,7 +342,9 @@ impl ConsentAwareExecutor {
             if !options.scheduler_approved {
                 return Ok(ToolResult::schedule_review_required());
             }
-            return self.run_tool(name, input, context, Arc::new(permit)).await;
+            return self
+                .run_tool(name, input, context, Arc::new(permit), delegate)
+                .await;
         }
         let needs_consent = requires || irreversible.is_some();
         let approve_all = self
@@ -336,7 +355,7 @@ impl ConsentAwareExecutor {
             || (irreversible.is_none() && approve_all)
         {
             let result = self
-                .run_tool(name, input, context, Arc::new(permit))
+                .run_tool(name, input, context, Arc::new(permit), delegate)
                 .await?;
             if result.ok {
                 self.trust.record_approval(name).await?;
@@ -401,7 +420,7 @@ impl ConsentAwareExecutor {
         }
         let permit = pending.permit.take().expect("consent admission permit");
         let result = self
-            .run_tool(name, input, context, Arc::new(permit))
+            .run_tool(name, input, context, Arc::new(permit), delegate)
             .await?;
         if result.ok {
             self.trust.record_approval(name).await?;
@@ -417,6 +436,7 @@ impl ConsentAwareExecutor {
         input: &Value,
         context: &ToolExecutionContext,
         permit: Arc<OwnedSemaphorePermit>,
+        delegate: &ToolDelegate,
     ) -> Result<ToolResult, String> {
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
@@ -430,7 +450,7 @@ impl ConsentAwareExecutor {
             return Ok(cancelled());
         }
         let Some(authority) = self.authority.clone() else {
-            return (self.delegate)(name, input, context, permit).await;
+            return delegate(name, input, context, permit).await;
         };
         // The effect gets its own token, so revoked project authority stops this effect alone
         // and is reported as a refusal rather than as a user cancellation.
@@ -445,7 +465,7 @@ impl ConsentAwareExecutor {
             }
         }
         let _effect_guard = CancelEffectOnDrop(effect.clone());
-        let mut running = (self.delegate)(name, input, &effect_context, permit);
+        let mut running = delegate(name, input, &effect_context, permit);
         let revoked = tokio::select! {
             biased;
             result = &mut running => return result,
@@ -588,5 +608,101 @@ fn preview(name: &str, input: &Value) -> Map<String, Value> {
         "file.patch" => fields(input, &["path", "search", "replace"]),
         "os.install" => fields(input, &["package"]),
         _ => input.as_object().cloned().unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::security::consent_manager::ConsentManagerOptions;
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
+
+    struct Untrusted;
+
+    impl ToolTrust for Untrusted {
+        fn level<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<f64, String>> {
+            Box::pin(async { Ok(0.0) })
+        }
+
+        fn record_approval<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn host_effect_rechecks_authority_after_terminal_consent() {
+        let (requests, mut pending) = tokio::sync::mpsc::unbounded_channel();
+        let consent = ConsentManager::new(ConsentManagerOptions {
+            on_request: Some(Arc::new(move |request| {
+                requests.send(request.snapshot().id).unwrap();
+                Ok(())
+            })),
+            ..Default::default()
+        });
+        let name = "terminal.run";
+        let permission = ToolPermission {
+            tool_name: name.into(),
+            consent_level: ConsentLevel::Always,
+            risk: Risk::Medium,
+            allowed_commands: None,
+            denied_commands: None,
+            allowed_paths: None,
+            denied_paths: None,
+            description: "Test terminal policy".into(),
+        };
+        let mut executor = ConsentAwareExecutor::new(
+            ConsentExecutorOptions {
+                user_id: "owner".into(),
+                session_id: "session".into(),
+                permissions: HashMap::from([(name.into(), permission)]),
+                session_approvals: HashSet::new(),
+                profile_name: None,
+                max_concurrent: NonZeroU16::MIN,
+            },
+            consent.clone(),
+            Arc::new(Untrusted),
+            Arc::new(|_, _, _, _| panic!("the registered delegate must not run")),
+        );
+        let allowed = Arc::new(AtomicBool::new(true));
+        let authority = allowed.clone();
+        executor.set_effect_authority(Arc::new(move |_| {
+            let allowed = authority.load(Ordering::SeqCst);
+            Box::pin(async move { allowed.then_some(()).ok_or_else(|| "Project moved".into()) })
+        }));
+        let effect: ToolDelegate = Arc::new(|name, input, context, _| {
+            assert_eq!(name, "terminal.run");
+            assert_eq!(input["command"], "echo ready");
+            assert!(!context.cancellation.is_cancelled());
+            Box::pin(async { Ok(ToolResult::message(true, "Host effect ran")) })
+        });
+        let mut context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            action_id: "check".into(),
+            project_root: PathBuf::from("/project"),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+        };
+        let input = json!({"command":"echo ready"});
+        for (admitted, expected) in [(false, "Project moved"), (true, "Host effect ran")] {
+            context.action_id = uuid::Uuid::new_v4().to_string();
+            let approve = async {
+                let request = tokio::time::timeout(Duration::from_secs(5), pending.recv())
+                    .await
+                    .expect("a host terminal effect must request consent")
+                    .unwrap();
+                allowed.store(admitted, Ordering::SeqCst);
+                assert!(consent.approve(&request, None, None).unwrap());
+            };
+            let execute =
+                executor.execute_with_delegate(name, &input, &context, Default::default(), &effect);
+            let (result, ()) = tokio::join!(execute, approve);
+            assert_eq!(result.unwrap(), ToolResult::message(admitted, expected));
+        }
     }
 }

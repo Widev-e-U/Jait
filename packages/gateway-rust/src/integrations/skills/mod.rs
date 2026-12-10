@@ -168,7 +168,7 @@ pub fn parse_frontmatter(content: &str) -> SkillResult<SkillFrontmatter> {
     // YAML alias expansion is not needed for skill metadata. Reject aliases/tags
     // before parsing to avoid expansion work driven by untrusted markdown.
     let restricted = has_yaml_alias_or_tag(block);
-    if !restricted && let Ok(parsed) = serde_yaml::from_str::<Value>(block) {
+    if !restricted && let Ok(parsed) = serde_saphyr::from_str::<Value>(block) {
         let (requires, install) = tool_metadata(&parsed, 0);
         let result = SkillFrontmatter {
             name: parsed["name"].as_str().map(str::to_owned),

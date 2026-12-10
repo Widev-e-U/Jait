@@ -77,7 +77,7 @@ describe('SessionRow', () => {
   it('renders the session name and a non-empty relative time', () => {
     const html = renderRow()
     expect(html).toContain('Deploy fix')
-    expect(html).toMatch(/text-2xs text-muted-foreground">[^<]+<\/span>/)
+    expect(html).toMatch(/<time dateTime="2026-08-01T00:00:00.000Z">[^<]+<\/time>/)
   })
 
   it('falls back to the provided label for unnamed sessions', () => {
@@ -121,14 +121,14 @@ describe('SessionRow', () => {
       session: { id: 'chat-1', name: 'Deploy fix', viewedAt: null, lastActiveAt: '2026-08-01T00:00:00.000Z' },
     })
     expect(html).toContain('aria-current="page"')
-    expect(html).toContain('font-bold text-foreground">Deploy fix</div>')
+    expect(html).toContain('font-bold text-foreground">Deploy fix</span>')
   })
 
   it('shows bold text for inactive unviewed rows', () => {
     const html = renderRow({
       session: { id: 'chat-1', name: 'Deploy fix', viewedAt: null, lastActiveAt: '2026-08-01T00:00:00.000Z' },
     })
-    expect(html).toContain('font-bold text-foreground">Deploy fix</div>')
+    expect(html).toContain('font-bold text-foreground">Deploy fix</span>')
   })
 
   it('uses the same provider glyph at the same size for read and unread chats', () => {

@@ -25,6 +25,12 @@ async fn model(
     State(requests): State<Arc<Mutex<Vec<Value>>>>,
     Json(body): Json<Value>,
 ) -> Response {
+    // Completion notifications use a separate, non-streaming model request.
+    if body["stream"] == false {
+        return axum::Json(serde_json::json!({
+            "choices": [{"message": {"content": "Completed the fixture task"}, "finish_reason": "stop"}],
+        })).into_response();
+    }
     let hold = body["messages"].as_array().unwrap().last().unwrap()["content"] == "hold";
     let mut seen = requests.lock().unwrap();
     let index = seen.len();
@@ -76,6 +82,8 @@ async fn start(
             project_root: path.into(),
             jwt_secret: "fixture-signing-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         },
@@ -95,21 +103,47 @@ async fn start(
     });
     (base, send, task)
 }
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed() {
     let work: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.jait/artifacts/gateway-rust/chat-client-message-id")
         .join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(&work).unwrap();
+    let work = work.canonicalize().unwrap();
+    let skill_dir = work.join(".jait/skills/fixture-turn-context");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: Fixture turn context\ndescription: Zebrafrost calibration fixture\n---\nprivate fixture guidance",
+    ).unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let model_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let stub_origin = format!("http://{}", listener.local_addr().unwrap());
+    let model_url = format!("{stub_origin}/v1");
+    let ranking_base = "/decision";
+    let ranking_entered = Arc::new(tokio::sync::Notify::new());
+    let ranking_release = Arc::new(tokio::sync::Notify::new());
+    let rank = {
+        let entered = ranking_entered.clone();
+        let release = ranking_release.clone();
+        move |Json(body): Json<Value>| async move {
+            let question = body["messages"][1]["content"].as_str().unwrap();
+            assert!(question.contains("Fixture turn context: Zebrafrost calibration fixture"));
+            if question.starts_with("zebrafrost revoke") {
+                entered.notify_one();
+                release.notified().await;
+            }
+            let answer = json!({"item0":{"type":"noul","noul":0.95}});
+            Json(json!({"choices":[{"message":{"content":answer.to_string()}}]}))
+        }
+    };
     let (model_stop, model_stopped) = oneshot::channel();
     let server = tokio::spawn(
         axum::serve(
             listener,
             Router::new()
                 .route("/v1/chat/completions", post(model))
+                .route(&format!("{ranking_base}/chat/completions"), post(rank))
                 .with_state(requests.clone()),
         )
         .with_graceful_shutdown(async {
@@ -150,11 +184,70 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
             .json(&body)
             .send()
     };
-    let first = send(json!({"sessionId":id,"content":"hello","clientMessageId":"user-abcdefgh-1"}))
+    let first = send(json!({"sessionId":id,"content":"/fixture-turn-context hello","clientMessageId":"user-abcdefgh-1"}))
         .await
         .unwrap();
     assert_eq!(first.status(), 200);
-    assert!(first.text().await.unwrap().contains("\"type\":\"done\""));
+    let first = first.text().await.unwrap();
+    assert!(!first.contains("private fixture guidance"));
+    let frames: Vec<Value> = first
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .map(|payload| serde_json::from_str(payload).unwrap())
+        .collect();
+    let card_start = &frames[0];
+    let card_result = &frames[1];
+    assert_eq!(card_start["type"], "tool_start");
+    assert_eq!(card_start["tool"], "skill");
+    assert_eq!(card_start["args"], json!({"skills":"Fixture turn context"}));
+    assert_eq!(card_result["type"], "tool_result");
+    assert_eq!(card_result["call_id"], card_start["call_id"]);
+    assert_eq!(
+        card_result["data"],
+        json!({
+            "names":["Fixture turn context"],
+            "skills":[{"id":"fixture-turn-context", "name":"Fixture turn context", "description":"Zebrafrost calibration fixture"}]
+        })
+    );
+    assert_eq!(frames[2]["type"], "token");
+    assert_eq!(frames.last().unwrap()["type"], "done");
+
+    let mut replay = client
+        .get(format!("{base}/api/sessions/{id}/stream"))
+        .header("Last-Event-ID", "0")
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), 200);
+    let mut replay_bytes = Vec::new();
+    let replay_cards = loop {
+        replay_bytes.extend(replay.chunk().await.unwrap().expect("turn should replay"));
+        let text = String::from_utf8_lossy(&replay_bytes);
+        let replayed: Vec<Value> = text
+            .split("\n\n")
+            .filter_map(|frame| frame.lines().find_map(|line| line.strip_prefix("data: ")))
+            .filter_map(|payload| serde_json::from_str(payload).ok())
+            .collect();
+        if replayed.iter().any(|frame| frame["type"] == "done") {
+            assert!(!text.contains("private fixture guidance"));
+            break replayed
+                .into_iter()
+                .filter(|frame| frame["tool"] == "skill")
+                .collect::<Vec<_>>();
+        }
+    };
+    drop(replay);
+    let expected_cards: Vec<Value> = [card_start, card_result]
+        .into_iter()
+        .map(|frame| {
+            let mut frame = frame.clone();
+            frame["replay"] = json!(true);
+            frame
+        })
+        .collect();
+    assert_eq!(replay_cards, expected_cards);
+
     let duplicate =
         send(json!({"sessionId":id,"content":"again","clientMessageId":"user-abcdefgh-1"}))
             .await
@@ -164,12 +257,24 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         duplicate.json::<Value>().await.unwrap()["error"],
         "MESSAGE_ID_ALREADY_EXISTS"
     );
+    let disabled = client
+        .patch(format!("{base}/api/skills/fixture-turn-context"))
+        .bearer_auth(token)
+        .json(&json!({"enabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(disabled.status(), 200);
     for malformed in [json!("bad"), json!("user-short"), json!(7)] {
-        let ignored = send(json!({"sessionId":id,"content":"x","clientMessageId":malformed}))
-            .await
-            .unwrap();
+        let ignored = send(
+            json!({"sessionId":id,"content":"/fixture-turn-context","clientMessageId":malformed}),
+        )
+        .await
+        .unwrap();
         assert_eq!(ignored.status(), 200);
-        assert!(ignored.text().await.unwrap().contains("\"type\":\"done\""));
+        let stream = ignored.text().await.unwrap();
+        assert!(stream.contains("\"type\":\"done\""));
+        assert!(!stream.contains("tool_start"));
     }
     let messages: Value = client
         .get(format!("{base}/api/sessions/{id}/messages"))
@@ -185,6 +290,159 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         "user-abcdefgh-1"
     );
     assert_eq!(messages["total"], 8);
+    assert!(!messages.to_string().contains("private fixture guidance"));
+    let first_reply = &messages["messages"][1];
+    assert_eq!(first_reply["toolCalls"][0]["callId"], card_start["call_id"]);
+    assert_eq!(first_reply["toolCalls"][0]["data"], card_result["data"]);
+    assert_eq!(
+        first_reply["segments"][0],
+        json!({"type":"toolGroup","callIds":[card_start["call_id"]]})
+    );
+    {
+        let seen = requests.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        let first = seen[0]["messages"].as_array().unwrap();
+        let loaded = first
+            .iter()
+            .find(|message| {
+                message["role"] == "system"
+                    && message["content"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("private fixture guidance"))
+            })
+            .unwrap();
+        assert!(loaded["content"].as_str().unwrap().contains(&format!(
+            "<skill id=\"fixture-turn-context\" baseDirectory=\"{}\">",
+            skill_dir.display()
+        )));
+        assert!(
+            seen[1..]
+                .iter()
+                .all(|body| !body.to_string().contains("private fixture guidance"))
+        );
+    }
+    client
+        .patch(format!("{base}/api/skills/fixture-turn-context"))
+        .bearer_auth(token)
+        .json(&json!({"enabled": true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    client
+        .patch(format!("{base}/api/auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"api_keys":{"SYSTEM_ONE_BASE_URL":format!("{stub_origin}{ranking_base}")}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let profile_url = format!("{base}/api/persona-agents/skill-fixture");
+    let save_profile = |skill_ids: Value| {
+        client
+            .put(&profile_url)
+            .bearer_auth(token)
+            .json(&json!({
+                "name":"Skill fixture", "persona":"Test skill permissions", "avatar":"Nova",
+                "providerId":"jait", "usesAllSkills":false, "skillIds":skill_ids,
+                "requiresApproval":false, "paused":false, "repositoryIds":[], "allowedTools":[],
+                "schedule":{"kind":"adaptive", "rules":""},
+                "notificationChannels":[], "notificationEvents":[],
+            }))
+            .send()
+    };
+    save_profile(json!(["fixture-turn-context"]))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let profile_chat: Value = client
+        .post(format!("{profile_url}/chat"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let profile_session = profile_chat["sessionId"].as_str().unwrap();
+    let send_to_profile =
+        |content: &str| send(json!({"sessionId":profile_session,"content":content}));
+    let allowed = send_to_profile("zebrafrost")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let allowed = allowed.text().await.unwrap();
+    assert!(allowed.contains("\"type\":\"done\""));
+    assert!(allowed.contains("tool_start"));
+    let revoked = async {
+        let response = send_to_profile("zebrafrost revoke")
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let stream = response.text().await.unwrap();
+        assert!(stream.contains("\"type\":\"done\""));
+        assert!(!stream.contains("tool_start"));
+    };
+    let change_profile = async {
+        tokio::time::timeout(Duration::from_secs(5), ranking_entered.notified())
+            .await
+            .unwrap();
+        save_profile(json!([]))
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        ranking_release.notify_one();
+    };
+    tokio::join!(revoked, change_profile);
+    let excluded = send_to_profile("/fixture-turn-context")
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let excluded = excluded.text().await.unwrap();
+    assert!(excluded.contains("\"type\":\"done\""));
+    assert!(!excluded.contains("tool_start"));
+    {
+        let seen = requests.lock().unwrap();
+        assert_eq!(seen.len(), 7);
+        assert!(seen.iter().all(|body| {
+            !body
+                .to_string()
+                .contains(card_start["call_id"].as_str().unwrap())
+        }));
+        assert!(seen[4].to_string().contains("private fixture guidance"));
+        assert!(
+            seen[5..]
+                .iter()
+                .all(|body| !body.to_string().contains("private fixture guidance"))
+        );
+    }
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), app)
+        .await
+        .unwrap()
+        .unwrap();
+    let (restarted, stop, app) = start(&work, &model_url).await;
+    let reopened: Value = client
+        .get(format!("{restarted}/api/sessions/{id}/messages"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reopened["messages"][1], *first_reply);
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), app)
         .await
@@ -193,7 +451,7 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
     let _ = model_stop.send(());
     let _ = server.await;
 }
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_partial() {
     let work: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.jait/artifacts/gateway-rust/chat-http-application")

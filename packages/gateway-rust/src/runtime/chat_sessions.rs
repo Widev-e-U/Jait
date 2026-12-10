@@ -1,6 +1,7 @@
 //! Application-owned admission for the candidate native chat path. Construct one
 //! manager per runtime and share clones; no HTTP route or production activation.
 use super::{
+    chat_events::SkillCard,
     chat_store::SqliteTurnStore,
     chat_turn::{
         TurnConfig, TurnCoordinator, TurnError, TurnEvent, TurnOutcome, TurnPersistence,
@@ -138,6 +139,7 @@ impl SessionTurnManager {
             store,
             events,
             deadline,
+            system_context: None,
         })
     }
 
@@ -158,6 +160,7 @@ impl SessionTurnManager {
             store,
             events,
             deadline,
+            system_context,
         } = prepared;
         let (owner, session) = store.store.identity();
         if owner != request.context.user_id
@@ -167,6 +170,7 @@ impl SessionTurnManager {
             return Err(SessionTurnError::ContextMismatch);
         }
         request.config.validate().map_err(SessionTurnError::Turn)?;
+        let (system_context, skill_card) = system_context.unzip();
         let result = async {
             request.config.timeout = deadline
                 .checked_duration_since(Instant::now())
@@ -178,11 +182,16 @@ impl SessionTurnManager {
                 tools: request.tools,
                 persistence: &store,
             }
-            .run(
-                events.iter().map(|event| event.to_message()).collect(),
+            .run_with_skill_card(
+                events
+                    .iter()
+                    .map(TurnEvent::to_message)
+                    .chain(system_context)
+                    .collect(),
                 request.user_content,
                 request.context,
                 request.sink,
+                skill_card,
             )
             .await
             .map_err(SessionTurnError::Turn)
@@ -226,16 +235,49 @@ pub(crate) struct PreparedSessionTurn {
     store: LeasedStore,
     events: Vec<TurnEvent>,
     deadline: Instant,
+    system_context: Option<(serde_json::Value, SkillCard)>,
 }
 
 impl PreparedSessionTurn {
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    pub(crate) fn add_system_context(
+        &mut self,
+        block: String,
+        card: SkillCard,
+        content: &str,
+        max_history_bytes: usize,
+    ) {
+        self.system_context = Some((
+            serde_json::json!({"role": "system", "content": block}),
+            card,
+        ));
+        if self
+            .validate_user_content(content, max_history_bytes)
+            .is_err()
+        {
+            self.system_context = None;
+        }
+    }
+
     /// Validate the exact history including the incoming message before response headers.
     pub(crate) fn validate_user_content(
         &self,
         content: &str,
         max_history_bytes: usize,
     ) -> Result<(), TurnError> {
-        let mut history: Vec<_> = self.events.iter().map(TurnEvent::to_message).collect();
+        let mut history: Vec<_> = self
+            .events
+            .iter()
+            .map(TurnEvent::to_message)
+            .chain(
+                self.system_context
+                    .iter()
+                    .map(|(message, _)| message.clone()),
+            )
+            .collect();
         history.push(
             TurnEvent::User {
                 content: content.to_owned(),
@@ -612,22 +654,23 @@ mod tests {
         let (auth, store, _) = fixture();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        auth.with_database(move |db| {
-            let mut started = Some(started_tx);
-            db.progress_handler(
-                1,
-                Some(move || {
-                    if let Some(started) = started.take() {
-                        let _ = started.send(());
-                        let _ = release_rx.recv();
-                    }
-                    false
-                }),
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+        auth.worker()
+            .run_mut(move |db| {
+                let mut started = Some(started_tx);
+                db.progress_handler(
+                    1,
+                    Some(move || {
+                        if let Some(started) = started.take() {
+                            let _ = started.send(());
+                            let _ = release_rx.recv();
+                        }
+                        false
+                    }),
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         let manager = SessionTurnManager::new(NonZeroU16::new(1).unwrap());
         let leased = LeasedStore {
             store: Arc::new(store.clone()),
@@ -656,12 +699,13 @@ mod tests {
         ));
         release_tx.send(()).unwrap();
         // A subsequent worker request establishes that the started write completed.
-        auth.with_database(|db| {
-            db.progress_handler(0, None::<fn() -> bool>)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+        auth.worker()
+            .run_mut(|db| {
+                db.progress_handler(0, None::<fn() -> bool>)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         assert_eq!(store.load().await.unwrap().len(), 1);
         // The database reply can precede the supervisor releasing its lease.
         tokio::time::timeout(Duration::from_secs(5), manager.wait_drained())

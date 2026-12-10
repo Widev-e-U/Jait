@@ -1,6 +1,7 @@
 //! Authenticated lifecycle and inspection routes for persisted plan runs.
 use super::auth::{self, AuthState, response};
 use crate::runtime::plan_integration::{IntegrationError, PlanIntegration};
+use crate::security::control_access::owns_workflow_consent_session;
 use crate::services::{
     agent_control::DEFAULT_HALTED_MESSAGE,
     plan_runs::{
@@ -9,7 +10,6 @@ use crate::services::{
     },
     plan_templates,
     plan_worker::{PlanRunEvents, PlanWorker},
-    sessions::SessionService,
 };
 use axum::{
     Json, Router,
@@ -56,17 +56,6 @@ impl PlanRunRoutes {
 
 fn internal_error() -> Response {
     response(500, json!({"error":"Internal Server Error"}))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CreateBody {
-    #[serde(default = "default_workers")]
-    max_workers: u8,
-}
-
-fn default_workers() -> u8 {
-    2
 }
 
 #[derive(Deserialize)]
@@ -126,23 +115,22 @@ async fn resume(
 
 async fn create(
     State(state): State<PlanRunRoutes>,
-    headers: HeaderMap,
     Path(id): Path<String>,
-    body: Result<Json<CreateBody>, JsonRejection>,
+    request: Request,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
+    let (parts, body) = request.into_parts();
+    let user = match auth::require_user(&state.auth, &parts.headers).await {
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let Ok(Json(body)) = body else {
-        return response(400, json!({"error":"Invalid run request"}));
+    let body = match auth::parse_body(body, &parts.headers).await {
+        Ok(body) => body,
+        Err(error) => return *error,
     };
-    if !(1..=8).contains(&body.max_workers) {
-        return response(
-            400,
-            json!({"error":"maxWorkers must be an integer from 1 to 8"}),
-        );
-    }
+    let max_workers = match create_run_workers(&body) {
+        Ok(workers) => workers,
+        Err(message) => return validation_error(message),
+    };
     let Some(worker) = state.worker else {
         return response(501, json!({"error":"Native plan workers are unavailable"}));
     };
@@ -152,7 +140,7 @@ async fn create(
             if !worker.accepting() {
                 return Ok(None);
             }
-            let result = PlanRunStore(db).create_text_run(&user.id, &id, body.max_workers)?;
+            let result = PlanRunStore(db).create_text_run(&user.id, &id, max_workers)?;
             // Notify on the committing job even if the client disconnected.
             if let CreateRun::Created(run) = &result {
                 if let Some(run_id) = run["id"].as_str() {
@@ -177,12 +165,53 @@ async fn create(
         }
         Ok(Some(CreateRun::Unsupported)) => response(
             501,
-            json!({"error":"Native execution supports an approved single Jait task with explicit empty resources, no dependencies and no verification gates"}),
+            json!({"error":"Native plan execution currently supports Jait workers only"}),
         ),
         Ok(Some(CreateRun::Full)) => response(503, json!({"error":"The plan run queue is full"})),
         Ok(None) => response(409, json!({"error":"orchestration is shutting down"})),
         Err(_) => internal_error(),
     }
+}
+
+fn create_run_workers(body: &Value) -> Result<Option<u8>, &'static str> {
+    let fields = body.as_object().ok_or("body must be object")?;
+    let Some(value) = fields.get("maxWorkers") else {
+        return Ok(Some(2));
+    };
+    let value = match value.as_array().map(Vec::as_slice) {
+        Some([item]) => item,
+        _ => value,
+    };
+    let number = match value {
+        Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
+        Value::String(text) if !text.is_empty() => crate::text::parse_js_number_string(text),
+        Value::Bool(flag) => f64::from(u8::from(*flag)),
+        Value::Null => 0.0,
+        _ => f64::NAN,
+    };
+    // Fastify lets coerced infinities through to orchestration validation.
+    if number.is_infinite() {
+        return Ok(None);
+    }
+    if number.fract() != 0.0 {
+        return Err("body/maxWorkers must be integer");
+    }
+    if number < 1.0 {
+        return Err("body/maxWorkers must be >= 1");
+    }
+    if number > 8.0 {
+        return Err("body/maxWorkers must be <= 8");
+    }
+    Ok(Some(number as u8))
+}
+
+fn validation_error(message: impl AsRef<str>) -> Response {
+    response(
+        400,
+        json!({
+            "statusCode": 400, "code": "FST_ERR_VALIDATION", "error": "Bad Request", "message": message.as_ref(),
+        }),
+    )
 }
 
 async fn list_templates(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {
@@ -208,14 +237,7 @@ async fn instantiate_template(
     };
     let params = match template_parameters(&body) {
         Ok(params) => params,
-        Err(message) => {
-            return response(
-                400,
-                json!({
-                    "statusCode": 400, "code": "FST_ERR_VALIDATION", "error": "Bad Request", "message": message,
-                }),
-            );
-        }
+        Err(message) => return validation_error(message),
     };
     if let Err(error) = auth::require_user(&state.auth, &parts.headers).await {
         return *error;
@@ -272,10 +294,7 @@ fn attach_pending_approvals(
     let (Some(consent), Some(worker_session)) = (consent, run["workerSessionId"].as_str()) else {
         return Ok(());
     };
-    if SessionService::new(db)
-        .get(worker_session, Some(owner))?
-        .is_none()
-    {
+    if !owns_workflow_consent_session(db, worker_session, owner)? {
         return Ok(());
     }
     let approvals = consent

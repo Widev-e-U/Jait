@@ -157,7 +157,6 @@ fn snapshot(db: &rusqlite::Connection, table: &str) -> rusqlite::Result<Value> {
     let mut query = db.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))?;
     let names = query
         .column_names()
-        .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
     let rows = query

@@ -1,16 +1,20 @@
 //! Explicit development turn log on the existing bounded SQLite worker.
 //! Ownership is checked in every transaction, including after transfer/deletion.
 //! This log is separate from the production UI message/tool projection.
-use super::chat_events::{EventBus, provider_tool_frame};
+use super::chat_events::{EventBus, client_tool_frame};
+use super::chat_projection::{has_fork_messages, require_native_history};
 use super::chat_turn::{TurnEvent, TurnPersistence};
 use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::todo_result::extract_todo_result_items;
-use crate::routes::{auth::AuthState, repositories::RepositoryEventSink};
+use crate::routes::{
+    auth::{AuthState, Error},
+    repositories::RepositoryEventSink,
+};
 use crate::services::{
     thread_activity::append_committed_activity, thread_provider_events::tool_activity,
 };
 use futures_util::future::BoxFuture;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -22,6 +26,34 @@ const MAX_STREAM_EVENTS: i64 = 8192;
 const MAX_STREAM_BYTES: i64 = 16 * 1024 * 1024;
 const MAX_STREAM_EVENT_BYTES: usize = 64 * 1024;
 const MAX_HISTORY_BYTES: usize = 8 * 1024 * 1024;
+
+// Forked tool summaries and system notices remain display-only. Model history is
+// seeded with copied user and assistant messages before replaying native events.
+const FORK_MODEL_ROWS: &str = "FROM rust_chat_fork_messages f
+    JOIN messages m ON m.id=f.message_id AND m.session_id=f.session_id
+    WHERE f.session_id=? AND m.role IN ('user','assistant')";
+
+fn history_usage(db: &Connection, session: &str, has_fork: bool) -> Result<(usize, usize), Error> {
+    let (mut count, mut bytes): (i64, i64) = db.query_row(
+        "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
+        params![session, EVENT_TYPE],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if has_fork {
+        let (fork_count, fork_bytes): (i64, i64) = db.query_row(
+            &format!("SELECT count(*),COALESCE(sum(length(CAST(m.content AS BLOB)) +
+                CASE WHEN m.role='assistant' THEN COALESCE(length(CAST(m.thinking AS BLOB)),0) ELSE 0 END),0) {FORK_MODEL_ROWS}"),
+            [session],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        count = count.saturating_add(fork_count);
+        bytes = bytes.saturating_add(fork_bytes);
+    }
+    Ok((
+        usize::try_from(count).map_err(|_| "Invalid stored history count")?,
+        usize::try_from(bytes).map_err(|_| "Invalid stored history size")?,
+    ))
+}
 
 // Serialize directly so fields that already implement lossless JSON encoding do
 // not first pass through serde_json::Value. Replay still uses the v1 reader.
@@ -312,6 +344,10 @@ impl SqliteTurnStore {
         self.with_turn()
     }
 
+    pub(crate) fn turn_id(&self) -> Option<&str> {
+        self.turn_id.as_deref()
+    }
+
     pub(crate) fn identity(&self) -> (&str, &str) {
         (&self.owner, &self.session)
     }
@@ -323,22 +359,42 @@ impl SqliteTurnStore {
         self.with_database(move |db| {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
-            super::chat_projection::require_native_history(&tx,&session)?;
-            let mut events = Vec::new();
-            let mut bytes = 0;
+            require_native_history(&tx, &session)?;
+            let has_fork = has_fork_messages(&tx)?;
+            let (count, bytes) = history_usage(&tx, &session, has_fork)?;
+            if count > MAX_HISTORY_EVENTS || bytes > MAX_HISTORY_BYTES {
+                return Err("Stored turn history exceeds migration runtime limits".into());
+            }
+            let mut events = Vec::with_capacity(count);
+            if has_fork {
+                let mut statement = tx.prepare(&format!(
+                    "SELECT m.role,m.content,CASE WHEN m.role='assistant' THEN m.thinking END
+                     {FORK_MODEL_ROWS} ORDER BY m.created_at,m.id"
+                ))?;
+                let mut rows = statement.query([&session])?;
+                while let Some(row) = rows.next()? {
+                    let content = row.get(1)?;
+                    let event = if row.get::<_, String>(0)? == "user" {
+                        TurnEvent::User { content }
+                    } else {
+                        TurnEvent::Assistant {
+                            content,
+                            thinking: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                            tool_calls: vec![],
+                        }
+                    };
+                    events.push(event);
+                }
+            }
             {
-                let mut statement = tx.prepare("SELECT payload,length(CAST(payload AS BLOB)) FROM session_events WHERE session_id=? AND type=? ORDER BY log_id LIMIT ?")?;
-                let mut rows = statement.query(params![session, EVENT_TYPE, (MAX_HISTORY_EVENTS + 1) as i64])?;
+                let mut statement = tx.prepare("SELECT payload,length(CAST(payload AS BLOB)) FROM session_events WHERE session_id=? AND type=? ORDER BY log_id")?;
+                let mut rows = statement.query(params![session, EVENT_TYPE])?;
                 while let Some(row) = rows.next()? {
                     let length: i64 = row.get(1)?;
                     if length < 0 || length as usize > MAX_EVENT_BYTES {
                         return Err("Stored turn event exceeds migration runtime limits".into());
                     }
                     let payload: String = row.get(0)?;
-                    bytes += payload.len();
-                    if bytes > MAX_HISTORY_BYTES || events.len() == MAX_HISTORY_EVENTS {
-                        return Err("Stored turn history exceeds migration runtime limits".into());
-                    }
                     let value: Value = serde_json::from_str(&payload)?;
                     if value["version"] != 1 {
                         return Err("Unsupported stored turn history version".into());
@@ -469,7 +525,7 @@ impl SqliteTurnStore {
             }
             _ => None,
         };
-        let client_data = provider_tool_frame(&event).map(|frame| frame.to_string());
+        let client_data = client_tool_frame(&event).map(|frame| frame.to_string());
         let thread_activity = self.thread_activity.clone().zip(thread_event_type);
         let project_activity = if terminal {
             self.project_activity.clone()
@@ -580,7 +636,7 @@ impl SqliteTurnStore {
         self.with_database(move |db| {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
-            super::chat_projection::require_native_history(&tx,&session)?;
+            require_native_history(&tx, &session)?;
             if start.is_none() && let Some(ref turn_id) = turn_id {
                 ensure_lifecycle_schema(&tx)?;
                 let active: bool = tx.query_row(
@@ -589,8 +645,8 @@ impl SqliteTurnStore {
                 )?;
                 if !active { return Err("Chat turn is no longer active".into()); }
             }
-            let (count, bytes): (i64, i64) = tx.query_row("SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?", params![session,EVENT_TYPE], |row| Ok((row.get(0)?,row.get(1)?)))?;
-            if count >= MAX_HISTORY_EVENTS as i64 || bytes + payload.len() as i64 > MAX_HISTORY_BYTES as i64 {
+            let (count, bytes) = history_usage(&tx, &session, has_fork_messages(&tx)?)?;
+            if count >= MAX_HISTORY_EVENTS || bytes.saturating_add(payload.len()) > MAX_HISTORY_BYTES {
                 return Err("Stored turn history exceeds migration runtime limits".into());
             }
             // Allocate against every event type to preserve the shared append-only sequence.
@@ -678,13 +734,17 @@ impl TurnPersistence for SqliteTurnStore {
             let owner = self.owner.clone();
             let session = self.session.clone();
             self.with_database(move |db| {
-                require_owner(db,&owner,&session)?;
-                let (count,stored_bytes):(i64,i64)=db.query_row("SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",params![session,EVENT_TYPE],|row|Ok((row.get(0)?,row.get(1)?)))?;
-                if count as usize + events > MAX_HISTORY_EVENTS || stored_bytes as usize + bytes > MAX_HISTORY_BYTES {
+                require_owner(db, &owner, &session)?;
+                let (count, stored_bytes) = history_usage(db, &session, has_fork_messages(db)?)?;
+                if count.saturating_add(events) > MAX_HISTORY_EVENTS
+                    || stored_bytes.saturating_add(bytes) > MAX_HISTORY_BYTES
+                {
                     return Err("Stored turn history has insufficient capacity".into());
                 }
                 Ok(())
-            }).await.map_err(|_| "Turn batch could not be admitted".into())
+            })
+            .await
+            .map_err(|_| "Turn batch could not be admitted".into())
         })
     }
     fn check_authority(&self) -> BoxFuture<'_, Result<(), String>> {
@@ -985,7 +1045,21 @@ mod tests {
         release_tx.send(()).unwrap();
         // Drain the worker after the in-flight job before checking release.
         auth.with_database(|_| Ok(())).await.unwrap();
-        contender.try_lock().unwrap();
+        // A concurrent test can fork while the lock is held. The child retains
+        // the descriptor until exec closes it, even after the worker drops it.
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                match contender.try_lock() {
+                    Ok(()) => break,
+                    Err(std::fs::TryLockError::WouldBlock) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("failed to acquire released database lock: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("the completed job must release the database lock");
         auth.shutdown().await.unwrap();
     }
 

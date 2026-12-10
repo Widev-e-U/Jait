@@ -24,7 +24,7 @@ const partial = [
   'prog = Progress("Migration Progress", 78, 100, "78% complete")',
   'charts = Grid(2, [bar, line])',
   'bar = BarChart("Latency by Service", ["Gateway", "Web UI", "SQLite", "MCP"], [42, 18, 9, 27], "ms")',
-  'line = LineChart("Requests / min", ["10:00", "10:05", "10:10", "10:15", "10:20"], [120, 165, 148, 210, 195])',
+  'line = LineChart("Requests / min", ["10:00", "10:05 UTC after the first rollout", "10:10", "10:15", "10:20"], [120, 165, 148, 210, 195])',
   'tabs = Tabs([tab1, tab2])',
   'tab1 = Tab("Overview", [notice, tbl, notes])',
   'notes = Form("deployForm", "Release Notes", [note])',
@@ -51,6 +51,16 @@ const complete = [
   '```',
   '',
   'After',
+  '',
+  'A self-contained dashboard can still ask for a card:',
+  '',
+  '```openui',
+  'root = Panel("Deploy summary", [deployStats, deployNote], "card")',
+  'deployStats = Grid(2, [build, coverage])',
+  'build = Metric("Build", "Passed", "4m 12s")',
+  'coverage = Metric("Coverage", "87%", "+2.1% since last run")',
+  'deployNote = Callout("success", "Ready to ship", "All checks are green.")',
+  '```',
 ].join('\n')
 
 function useFixtureComposer(onSendReply: (reply: string) => void) {
@@ -117,6 +127,8 @@ function Fixture() {
 }
 
 const sampleResponse = [
+  'Die Partnerliste ist abgeglichen, zwei Dateien haben sich geändert:',
+  '',
   '```openui',
   'root = Panel("Projektstatus", [sync, files, notice, actions])',
   'sync = Metric("Nextcloud-Sync", "Aktiv", "Partnerliste abgeglichen")',

@@ -179,9 +179,8 @@ test.describe('real Synapse integration', () => {
       expect(JSON.stringify(events)).not.toContain('Encrypted hello from Jait')
       await page.getByLabel('Attach a file', { exact: true }).setInputFiles({ name: 'hello.txt', mimeType: 'text/plain', buffer: Buffer.from('private attachment') })
       await expect(other.getByRole('log', { name: 'Messages' }).getByText('hello.txt', { exact: true })).toBeVisible({ timeout: 30_000 })
-      await other.getByRole('button', { name: 'Load attachment' }).click()
       const downloadPromise = other.waitForEvent('download')
-      await other.getByRole('link', { name: 'Download hello.txt' }).click()
+      await other.getByRole('button', { name: 'Download hello.txt' }).click()
       const download = await downloadPromise
       await download.saveAs(path.resolve(__dirname, '../../.jait/artifacts/messenger-download.txt'))
       expect(readFileSync(path.resolve(__dirname, '../../.jait/artifacts/messenger-download.txt'), 'utf8')).toBe('private attachment')

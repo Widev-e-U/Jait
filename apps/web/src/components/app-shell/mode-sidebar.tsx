@@ -1,5 +1,5 @@
 import { MeetingRecordingControl } from '@/components/meetings/MeetingRecordingControl'
-import { BarChart3, LogIn, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Settings, Sun, Network, type LucideIcon } from 'lucide-react'
+import { BarChart3, LogIn, LogOut, Monitor, Moon, PanelLeft, Settings, Sun, Network, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -119,8 +119,9 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
     buttonHeights === null ? 36 : (!collapsed && item.description ? buttonHeights.description : buttonHeights.regular)
   const navigationHeights = navigationItems.map(heightFor)
   const toolsHeights = items.map(heightFor)
-  // Account for pb-2 on the main navigation and py-2 on the tools navigation.
-  const wrapperChrome = (navigationItems.length > 0 ? 8 : 0) + (items.length > 0 ? 16 : 0)
+  // Wrapper chrome around each section's content: the separated nav adds
+  // pb-2 + border-b (9px), the plain nav py-2 (16px).
+  const wrapperChrome = (navigationItems.length > 0 ? 9 : 0) + (items.length > 0 ? 16 : 0)
   const availableContent = railHeight === null ? Number.POSITIVE_INFINITY : Math.max(0, railHeight - wrapperChrome)
   const [navigationAllocation, toolsAllocation] = allocateRailSections(
     [{ itemHeights: navigationHeights }, { itemHeights: toolsHeights }],
@@ -165,7 +166,7 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
           <span className="relative">
             <Icon className="h-4 w-4" />
             {!!item.badge && (
-              <span id={`sidebar-badge-${item.id}`} aria-label={item.badgeLabel ?? String(item.badge)} className="absolute -right-2 -top-1.5 z-10 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-muted bg-primary/85 px-0.5 text-[9px] font-semibold leading-none tabular-nums text-primary-foreground">
+              <span id={`sidebar-badge-${item.id}`} aria-label={item.badgeLabel ?? String(item.badge)} className="absolute -right-2 -top-1.5 z-10 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-background bg-primary/85 px-0.5 text-[9px] font-semibold leading-none tabular-nums text-primary-foreground">
                 {item.badge > 99 ? '99+' : item.badge}
               </span>
             )}
@@ -181,13 +182,13 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
   }
 
   return (
-    <aside data-browser-sidebar aria-label="Workspace sidebar" className={`flex ${collapsed ? 'w-14' : 'w-56'} shrink-0 flex-col overflow-hidden bg-muted/50 px-2 py-3 transition-[width] duration-200 ease-out motion-reduce:transition-none`}>
+    <aside data-browser-sidebar data-desktop-side-panel="navigation" aria-label="Workspace sidebar" className={`flex ${collapsed ? 'w-14' : 'w-56'} shrink-0 flex-col overflow-hidden bg-muted/50 px-2 py-3 transition-[width] duration-200 ease-out motion-reduce:transition-none`}>
       <div className="mb-3 flex h-9 shrink-0 items-center overflow-hidden">
         <div className="flex w-[207px] shrink-0 items-center justify-between pr-1">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-9 w-[39px] shrink-0 justify-center px-0" onClick={() => setCollapsed(value => !value)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-                {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+              <Button variant="ghost" size="sm" className="h-9 w-[39px] shrink-0 justify-center px-0" onClick={() => setCollapsed(value => !value)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed}>
+                <PanelLeft aria-hidden="true" className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side={collapsed ? 'right' : 'bottom'}>{collapsed ? 'Expand sidebar' : 'Collapse sidebar'}</TooltipContent>
@@ -200,7 +201,7 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
         {navigationItems.length > 0 && <OverflowSidebarNavigation label="Main navigation" moreLabel="More navigation options" items={navigationItems} collapsed={collapsed} renderItem={renderItem} visibleCount={navigationAllocation.visibleCount} separated menuDragProps={menuDragProps} />}
         {items.length > 0 && <OverflowSidebarNavigation label="Workspace tools" moreLabel="More workspace tools" items={items} collapsed={collapsed} renderItem={renderItem} visibleCount={toolsAllocation.visibleCount} />}
       </div>
-      <div className="flex shrink-0 flex-col gap-1 pt-3">
+      <div className="flex shrink-0 flex-col gap-1 border-t pt-2">
         {footerControl?.(collapsed)}
         <MeetingRecordingControl compact={collapsed} />
         {account?.updateControl?.(collapsed)}

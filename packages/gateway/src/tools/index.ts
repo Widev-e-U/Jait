@@ -2,6 +2,7 @@ import { meetingSetup, readMeetingConfiguration } from "../meetings/configuratio
 import { createBrowserWorkflowTools } from "./browser-workflow-tools.js";
 import type { BrowserWorkflowService } from "../services/browser-workflows.js";
 import { createChatAttachmentTools } from "./chat-attachment-tools.js";
+import { createMeetingNoteTools } from "./meeting-note-tools.js";
 import type { SqliteDatabase } from "../db/sqlite-shim.js";
 import { createSettingsTools } from "./settings-tools.js";
 import { configureContextEvidence, createContextReadTool } from "./context-evidence.js";
@@ -348,6 +349,7 @@ export interface ToolRegistryDeps {
   sessionSqlService?: SessionSqlService;
   chatTracesService?: ChatTracesService;
   chatAttachmentDatabase?: SqliteDatabase;
+  meetingNoteDatabase?: SqliteDatabase;
   gitService?: GitService;
   maintenanceService?: import("../services/maintenance.js").MaintenanceService;
   notifications?: import("../services/notifications.js").NotificationService;
@@ -580,6 +582,9 @@ export function createToolRegistry(
   }
 
   // Memory tools
+  if (deps.meetingNoteDatabase && deps.userService) {
+    for (const tool of createMeetingNoteTools(deps.meetingNoteDatabase, deps.userService)) tools.register(tool);
+  }
   if (deps.memoryService) {
     tools.register(createMemorySaveTool(deps.memoryService, deps.reminderService));
     tools.register(createMemorySearchTool(deps.memoryService, deps.reminderService));

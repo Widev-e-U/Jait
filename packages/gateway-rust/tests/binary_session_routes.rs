@@ -409,6 +409,50 @@ async fn session_sub_routes_are_owned_through_the_binary() {
             Some(user_id),
         )
         .unwrap();
+    let mut checkpoint = json!({
+        "revision": goal.revision, "outcome":"continue", "summary":"Progress",
+        "nextMessage":"Keep working", "evidence":["a".repeat(2001)]
+    });
+    assert!(
+        loop_service
+            .prepare_review(&id, &checkpoint, Some(user_id))
+            .is_err()
+    );
+    checkpoint["evidence"] = json!([]);
+    let review = loop_service
+        .prepare_review(&id, &checkpoint, Some(user_id))
+        .unwrap();
+    let original_goal_id: String = db
+        .query_row(
+            "SELECT json_extract(metadata, '$.loop.id') FROM sessions WHERE id=?1",
+            [&id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // A replacement loaded at the same revision cannot inherit another goal's review.
+    db.execute(
+        "UPDATE sessions SET metadata=json_set(metadata, '$.loop.id', 'restored-goal') WHERE id=?1",
+        [&id],
+    )
+    .unwrap();
+    let error = loop_service.commit_review(review).unwrap_err();
+    assert!(error.contains("Loop changed or is stopped"), "{error}");
+    assert_eq!(
+        loop_service
+            .get(&id, Some(user_id))
+            .unwrap()
+            .unwrap()
+            .revision,
+        goal.revision
+    );
+    db.execute(
+        "UPDATE sessions SET metadata=json_set(metadata, '$.loop.id', ?1) WHERE id=?2",
+        rusqlite::params![original_goal_id, id],
+    )
+    .unwrap();
+    let review = loop_service
+        .prepare_review(&id, &checkpoint, Some(user_id))
+        .unwrap();
     let checks = json!([
         {"id":"agent-1", "source":"agent", "command":"bun test"},
         {"id":"user-1", "source":"user", "command":"hidden-test-fixture", "hidden":true}
@@ -419,6 +463,10 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         rusqlite::params![checks.to_string(), guard.to_string(), gateway.directory.to_str(), id],
     )
     .unwrap();
+    // Adding verification requirements at the same revision invalidates an in-flight review.
+    let error = loop_service.commit_review(review).unwrap_err();
+    assert!(error.contains("Loop changed or is stopped"), "{error}");
+    assert!(!error.contains("hidden-test-fixture"));
     let completion = json!({
         "revision": goal.revision, "outcome":"complete", "summary":"Done", "evidence":["Claimed pass"]
     });
@@ -466,6 +514,7 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     )
     .await;
     assert_eq!(st, 404, "{b}");
+    assert!(!b.to_string().contains("hidden-test-fixture"));
     let (st, b) = call(
         M::POST,
         loop_path.clone(),
@@ -476,18 +525,31 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     assert_eq!(st, 200, "{b}");
     assert_eq!(b["loop"]["status"], "paused");
     assert_eq!(b["loop"]["revision"].as_f64(), Some(goal.revision + 1.0));
-    assert!(!b.to_string().contains("hidden-test-fixture"));
+    assert_eq!(b["loop"]["checks"], checks);
+    assert_eq!(b["loop"]["guard"], guard);
+    assert_eq!(
+        b["loop"]["workspaceRoot"].as_str(),
+        gateway.directory.to_str()
+    );
     let (st, b) = call(M::POST, loop_path, o, Some(json!({"action":"resume"}))).await;
-    assert_eq!(st, 409, "{b}");
-    assert_eq!(b["error"], "LOOP_CONFLICT");
-    assert!(!b.to_string().contains("hidden-test-fixture"));
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(b["loop"]["status"], "running");
+    assert_eq!(b["loop"]["revision"].as_f64(), Some(goal.revision + 2.0));
+    assert_eq!(b["loop"]["checks"], checks);
+    assert_eq!(b["loop"]["guard"], guard);
+    let model_view = loop_service.get(&id, Some(user_id)).unwrap().unwrap();
+    assert!(
+        !serde_json::to_string(&model_view)
+            .unwrap()
+            .contains("hidden-test-fixture")
+    );
     let metadata: String = db
         .query_row("SELECT metadata FROM sessions WHERE id=?1", [&id], |row| {
             row.get(0)
         })
         .unwrap();
     let metadata: Value = serde_json::from_str(&metadata).unwrap();
-    assert_eq!(metadata["loop"]["status"], "paused");
+    assert_eq!(metadata["loop"]["status"], "running");
     assert_eq!(metadata["loop"]["checks"], checks);
     assert_eq!(metadata["loop"]["guard"], guard);
     assert_eq!(
@@ -507,6 +569,71 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         let kind = r.headers()["content-type"].to_str().unwrap().to_owned();
         assert!(kind.starts_with("text/event-stream"), "{tail} {kind}");
     }
+
+    let (status, foreign) = call(
+        M::POST,
+        "/api/sessions".into(),
+        other.clone(),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let now = s["createdAt"].as_str().unwrap();
+    let foreign_id = foreign["id"].as_str().unwrap();
+    let foreign_owner = foreign["userId"].as_str().unwrap();
+    for (profile, owner, session) in [
+        ("owned-profile", user_id, id.as_str()),
+        ("foreign-profile", foreign_owner, id.as_str()),
+        ("foreign-chat", user_id, foreign_id),
+    ] {
+        db.execute(
+            "INSERT INTO persona_agents (id,user_id,data,updated_at) VALUES (?1,?2,?3,?4)",
+            rusqlite::params![
+                profile,
+                owner,
+                json!({"chatSessionId":session}).to_string(),
+                now
+            ],
+        )
+        .unwrap();
+    }
+    let reply = "Reply ".repeat(60);
+    for (message, role, content) in [
+        ("agent-01", "user", "Question"),
+        ("agent-02", "assistant", reply.as_str()),
+        ("agent-03", "tool", "Tool output"),
+        ("agent-04", "assistant", " "),
+    ] {
+        db.execute(
+            "INSERT INTO messages (id,session_id,role,content,created_at) VALUES (?1,?2,?3,?4,?5)",
+            rusqlite::params![message, id, role, content, now],
+        )
+        .unwrap();
+    }
+    let agent_chats = "/api/sessions/agent-chats";
+    let unauthenticated = client.get(url(agent_chats)).send().await.unwrap();
+    assert_eq!(unauthenticated.status(), 401);
+    let (status, listed) = call(M::GET, agent_chats.into(), owner.clone(), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
+    let (status, current) = call(M::GET, format!("/api/sessions/{id}"), owner.clone(), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        listed["sessions"][0],
+        json!({
+            "id": id, "createdAt": current["createdAt"], "lastActiveAt": current["lastActiveAt"],
+            "viewedAt": current["viewedAt"], "metadata": current["metadata"], "preview": "Reply ".repeat(40),
+        })
+    );
+    let (status, listed) = call(M::GET, agent_chats.into(), other, None).await;
+    assert_eq!((status, listed), (200, json!({"sessions":[]})));
+    db.execute(
+        "UPDATE sessions SET status = 'archived' WHERE id = ?1",
+        [&id],
+    )
+    .unwrap();
+    let (status, listed) = call(M::GET, agent_chats.into(), owner, None).await;
+    assert_eq!((status, listed), (200, json!({"sessions":[]})));
 }
 
 #[tokio::test]
@@ -878,8 +1005,9 @@ async fn managed_preview_live_view_works_through_the_binary() {
     let artifact_root = std::env::var_os("JAIT_PREVIEW_TEST_ARTIFACTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts"));
+    let id = uuid::Uuid::new_v4().simple().to_string();
     let gateway = Gateway::start_in(
-        artifact_root.join(format!("pv-{}", uuid::Uuid::new_v4().simple())),
+        artifact_root.join(format!("pv-{}", &id[..16])),
         &[
             ("PATH", &path),
             ("JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE", fixture),
@@ -2502,7 +2630,8 @@ async fn background_services_janitor_reaper_and_recovery_run_through_the_binary(
 
 #[tokio::test]
 async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
-    let gateway = Gateway::start();
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let gateway = Gateway::start_with_env(&[("PATH", &path)]);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
@@ -2521,10 +2650,32 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .as_str()
         .unwrap()
         .to_owned();
+    let workspace = gateway.directory.join("loop-project");
+    std::fs::create_dir_all(workspace.join("tests")).unwrap();
+    std::fs::write(workspace.join("tests/original.txt"), b"baseline\n").unwrap();
+    std::fs::write(workspace.join("jest.config.js"), b"configuration\n").unwrap();
+    std::fs::write(workspace.join("README.md"), b"ordinary project content\n").unwrap();
+    std::fs::create_dir(workspace.join(".aws")).unwrap();
+    std::fs::write(workspace.join(".aws/test_denied.py"), b"denied fixture\n").unwrap();
+    let external = gateway.directory.join("outside.txt");
+    std::fs::write(&external, b"outside project\n").unwrap();
+    std::os::unix::fs::symlink(&external, workspace.join("tests/external.txt")).unwrap();
+    let project = client
+        .post(format!("{}/api/projects", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"title":"Loop test project", "nodeId":"gateway", "rootPath": workspace}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
     let session: Value = client
         .post(format!("{}/api/sessions", gateway.base))
         .bearer_auth(&owner)
-        .json(&json!({}))
+        .json(&json!({"projectId":project["id"], "projectPath":workspace}))
         .send()
         .await
         .unwrap()
@@ -2577,13 +2728,70 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .unwrap();
     }
 
-    // PUT /api/sessions/:sessionId/loop/checks
-    let loop_resp: Value = client
-        .put(format!("{}/api/sessions/{sid}/loop/checks", gateway.base))
+    let invitation = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
         .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let stranger = client
+        .post(format!("{}/api/auth/register", gateway.base))
         .json(&json!({
-            "checks": [{"command": "bun run test", "criterion": 0, "timeoutSeconds": 60}]
+            "username": "chat-plan-stranger",
+            "password": "chat-plan-pass-123",
+            "invitation": invitation["invitation"],
         }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let stranger_token = stranger["access_token"].as_str().unwrap();
+    let checks_url = format!("{}/api/sessions/{sid}/loop/checks", gateway.base);
+    let valid_checks = json!({"checks": [{"command": "bun run test", "hidden": true}]});
+    let malformed_checks = json!({"checks": [{"hidden": true}]});
+    for payload in [&valid_checks, &malformed_checks] {
+        let denied = client
+            .put(&checks_url)
+            .bearer_auth(stranger_token)
+            .json(payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 404);
+    }
+    let malformed = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&malformed_checks)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(malformed.status(), 400);
+    let conflict = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&valid_checks)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), 409);
+    assert_eq!(
+        conflict.json::<Value>().await.unwrap(),
+        json!({"error":"LOOP_CONFLICT","details":"This goal has no project directory for checks"})
+    );
+    let saved: Value = client
+        .get(format!("{}/api/sessions/{sid}/loop", gateway.base))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -2592,7 +2800,257 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert!(loop_resp["loop"].is_object(), "{loop_resp}");
+    assert_eq!(saved["loop"]["revision"].as_f64(), Some(1.0));
+    assert!(saved["loop"].get("checks").is_none());
+
+    let agent_check = json!({"id":"agent-1", "source":"agent", "command":"bun run lint"});
+    {
+        let conn = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let metadata: String = conn
+            .query_row(
+                "SELECT metadata FROM sessions WHERE id = ?1",
+                [&sid],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut metadata: Value = serde_json::from_str(&metadata).unwrap();
+        let goal = &mut metadata["loop"];
+        goal["workspaceRoot"] = json!(workspace);
+        goal["checks"] = json!([agent_check, {"id":"user-1", "source":"user", "command":"old"}]);
+        goal["checkResults"] = json!({"passed": false});
+        goal["completionRetry"] = json!({"paused":true});
+        conn.execute(
+            "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+            rusqlite::params![metadata.to_string(), &sid],
+        )
+        .unwrap();
+    }
+
+    for (check, detail) in [
+        (
+            json!({"command":" \n "}),
+            "String must contain at least 1 character(s)",
+        ),
+        (
+            json!({"command":"test", "criterion":0.5}),
+            "Check 1 names an invalid criterion",
+        ),
+        (
+            json!({"command":"test", "criterion":1}),
+            "Check 1 names an invalid criterion",
+        ),
+        (
+            json!({"command":"test", "timeoutSeconds":0}),
+            "Number must be greater than 0",
+        ),
+    ] {
+        let invalid = client
+            .put(&checks_url)
+            .bearer_auth(&owner)
+            .json(&json!({"checks": [check]}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(invalid.status(), 409);
+        let body: Value = invalid.json().await.unwrap();
+        assert_eq!(body["error"], "LOOP_CONFLICT");
+        assert!(body["details"].as_str().unwrap().contains(detail), "{body}");
+    }
+    let configured: Value = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&json!({"checks": [{
+            "id":"forged", "source":"agent", "command":"\u{feff} bun run test  ",
+            "criterion":0.0, "hidden":true, "timeoutSeconds":60.0,
+        }]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(configured["loop"]["revision"].as_f64(), Some(3.0));
+    assert_eq!(
+        configured["loop"]["checks"],
+        json!([
+            agent_check,
+            {"id":"user-1", "source":"user", "command":"bun run test", "criterion":0,
+             "hidden":true, "timeoutSeconds":60},
+        ])
+    );
+    assert!(configured["loop"].get("checkResults").is_none());
+    assert!(configured["loop"].get("completionRetry").is_none());
+    let guard = &configured["loop"]["guard"];
+    assert_eq!(guard["count"], 2);
+    // Same digest as the TypeScript fallback capture of these two files.
+    assert_eq!(
+        guard["digest"],
+        "047b6b7feae0e9536b70fe06cbf3c2051315768613a8300de634b1185bd2dbd6"
+    );
+    assert!(guard["takenAt"].as_str().is_some());
+    assert!(guard.get("entries").is_none());
+    let snapshot = std::fs::read_dir(gateway.directory.join("loop-guards"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(
+        snapshot
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(&format!("-{}.json", guard["digest"].as_str().unwrap(),))
+    );
+    let entries: Value = serde_json::from_slice(&std::fs::read(snapshot).unwrap()).unwrap();
+    assert_eq!(entries.as_object().unwrap().len(), 2);
+    assert!(entries["tests/original.txt"].as_str().is_some());
+    assert!(entries["jest.config.js"].as_str().is_some());
+    assert!(guard.get("baseCommit").is_none());
+
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&workspace)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(workspace.join(".gitignore"), b"tests/ignored.txt\n").unwrap();
+    std::fs::write(workspace.join("tests/ignored.txt"), b"ignored fixture\n").unwrap();
+    git(&[
+        "add",
+        "--",
+        ".gitignore",
+        "jest.config.js",
+        "tests/original.txt",
+        "tests/external.txt",
+    ]);
+    git(&[
+        "-c",
+        "user.name=Loop Fixture",
+        "-c",
+        "user.email=loop@example.test",
+        "commit",
+        "-qm",
+        "Initial test fixture",
+    ]);
+    let head = git(&["rev-parse", "HEAD"]);
+    std::fs::write(workspace.join("tests/original.txt"), b"new baseline\n").unwrap();
+    let cleared: Value = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&json!({"checks": []}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cleared["loop"]["revision"].as_f64(), Some(5.0));
+    assert_eq!(cleared["loop"]["checks"], json!([agent_check]));
+    assert_eq!(cleared["loop"]["milestones"], json!(["Pass tests"]));
+    assert_eq!(cleared["loop"]["completedMilestones"], 0);
+    assert_eq!(cleared["loop"]["guard"]["count"], 2);
+    assert_eq!(cleared["loop"]["guard"]["baseCommit"], head);
+    assert_ne!(cleared["loop"]["guard"]["digest"], guard["digest"]);
+    let persisted: String = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite"))
+        .unwrap()
+        .query_row(
+            "SELECT metadata FROM sessions WHERE id = ?1",
+            [&sid],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let persisted: Value = serde_json::from_str(&persisted).unwrap();
+    assert_eq!(persisted["loop"]["checks"], cleared["loop"]["checks"]);
+    assert!(persisted["loop"].get("completionRetry").is_none());
+
+    let loop_url = format!("{}/api/sessions/{sid}/loop", gateway.base);
+    for (action, status, revision) in [("resume", "running", 6.0), ("pause", "paused", 7.0)] {
+        let updated: Value = client
+            .post(&loop_url)
+            .bearer_auth(&owner)
+            .json(&json!({"action":action}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let current = &updated["loop"];
+        assert_eq!(current["status"], status);
+        assert_eq!(current["revision"].as_f64(), Some(revision));
+        for field in [
+            "checks",
+            "guard",
+            "milestones",
+            "completedMilestones",
+            "workspaceRoot",
+        ] {
+            assert_eq!(current[field], cleared["loop"][field]);
+        }
+        assert_eq!(current["checkedIteration"].as_f64(), Some(-1.0));
+    }
+
+    // Simulate a saved goal whose final check came from the owner.
+    {
+        let conn = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        conn.execute(
+            "UPDATE sessions SET metadata = json_set(metadata, '$.loop.checks[0].source', 'user')
+             WHERE id = ?1",
+            [&sid],
+        )
+        .unwrap();
+    }
+    let unchecked: Value = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&json!({"checks": []}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(unchecked["loop"].get("checks").is_none());
+    let resumed: Value = client
+        .post(&loop_url)
+        .bearer_auth(&owner)
+        .json(&json!({"action": "resume"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resumed["loop"]["status"], "running");
+    assert!(resumed["loop"].get("checks").is_none());
+    for field in [
+        "guard",
+        "milestones",
+        "completedMilestones",
+        "workspaceRoot",
+    ] {
+        assert_eq!(unchecked["loop"][field], cleared["loop"][field]);
+        assert_eq!(resumed["loop"][field], cleared["loop"][field]);
+    }
 
     // GET /api/sessions/:sessionId/plan
     let got_plan: Value = client

@@ -325,10 +325,11 @@ describe('SessionSelector', () => {
         onChangeDirectory={() => {}}
       />
     )
-    const expanded = (markup: string) => markup.match(/aria-expanded="true"/g)?.length ?? 0
-    expect(expanded(render('project-1'))).toBe(1)
+    const expandedProjects = (markup: string) => (markup.match(/<button[^>]*aria-label="Chats in [^"]*"[^>]*>/g) ?? [])
+      .filter(button => button.includes('aria-expanded="true"'))
+    expect(expandedProjects(render('project-1'))).toHaveLength(1)
     expect(render('project-1')).toMatch(/aria-label="Chats in Jait"[^>]*aria-expanded="true"|aria-expanded="true"[^>]*aria-label="Chats in Jait"/)
-    expect(expanded(render(null))).toBe(0)
+    expect(expandedProjects(render(null))).toHaveLength(0)
   })
 
   it('keeps project actions visible on mobile alongside the editor state', () => {
@@ -397,7 +398,7 @@ describe('SessionSelector', () => {
     expect(getSessionContextMenuPosition(100, 300, 400, 400, 240)).toEqual({ left: 100, top: 152, })
   })
 
-  it('creates projects and personal chats from their section headers', () => {
+  it('puts search above the section headers and keeps creation actions in their sections', () => {
     const markup = renderToStaticMarkup(
       <SessionSelector
         projects={[createProject()]}
@@ -410,20 +411,19 @@ describe('SessionSelector', () => {
     )
 
     const searchField = markup.indexOf('type="search"')
-    const projectsHeader = markup.indexOf('Projects')
+    const projectsHeader = markup.indexOf('>Projects<')
     const newProject = markup.indexOf('aria-label="New project"')
-    const personalHeader = markup.indexOf('>Chats<')
+    const personalHeader = markup.indexOf('>Personal chats<')
     const newPersonalChat = markup.indexOf('aria-label="New personal chat"')
 
-    // The search field owns its whole row — no trailing + button anymore.
     expect(searchField).toBeGreaterThan(-1)
     expect(projectsHeader).toBeGreaterThan(searchField)
     expect(markup.slice(searchField, markup.indexOf('role="group" aria-label="Filter chats by status"'))).not.toContain('<button')
 
-    // One + sits with "Projects & Chats", the other with "Chats".
     expect(newProject).toBeGreaterThan(projectsHeader)
     expect(personalHeader).toBeGreaterThan(newProject)
     expect(newPersonalChat).toBeGreaterThan(personalHeader)
+    expect(markup.match(/aria-label="New personal chat"/g)).toHaveLength(1)
   })
 
   describe('folder tree', () => {

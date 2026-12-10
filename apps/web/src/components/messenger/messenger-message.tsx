@@ -1,12 +1,16 @@
 import { scrollBehavior } from '@/lib/motion'
 import { ConversationBubble, ConversationMessageText } from '@/components/chat/conversation-bubble'
+import { MessageLink } from '@/components/ui/message-link'
+import { linkedBodyFromHtml } from '@/lib/messenger/linked-body'
+import { isMatrixUserLink } from '@/lib/messenger/mentions'
 import { MessageText } from '@/components/ui/message-text'
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithRef } from 'react'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronLeft, ChevronRight, Forward, Play, Reply, Search, Smile } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { ZoomableImage } from '@/components/chat/image-viewer'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { MessageReadStatus } from '@/components/chat/message-read-status'
 import { DeliveryIndicator } from '@/components/chat/delivery-indicator'
@@ -17,9 +21,16 @@ import { EmojiPickerDialog, QUICK_REACTIONS } from './messenger-emoji-picker'
 import { MessengerPeerAvatar } from './messenger-peer'
 import { CenteredBadgeText } from '@/components/ui/centered-badge-text'
 import { CenteredEmoji } from './centered-emoji'
+import { MessengerFileCard } from './messenger-file-card'
 import { ForwardDialog } from './messenger-forward-dialog'
 import { useMessenger } from './messenger-provider'
 import { TooltipHint } from '@/components/ui/tooltip'
+
+function MessengerMessageLink(props: ComponentPropsWithRef<'a'>) {
+  return isMatrixUserLink(props.href)
+    ? <MessageLink {...props} data-messenger-mention className="font-semibold text-blue-700 dark:text-blue-300" />
+    : <MessageLink {...props} />
+}
 
 type MessengerAttachmentData = NonNullable<MessengerMessage['attachment']>
 
@@ -69,7 +80,9 @@ function AlbumSlide({ attachment, active }: { attachment: MessengerAttachmentDat
       {url ? video
         ? <video controls playsInline preload="metadata" src={url} aria-label={attachment.name}
             className="h-full min-h-0 w-full bg-black object-contain" onError={() => setPlaybackError(true)} />
-        : <img src={url} alt={attachment.name} className="h-full min-h-0 w-full object-contain" />
+        : active ? <div className="flex size-full min-h-0 min-w-0 flex-col gap-1.5">
+          <ZoomableImage src={url} alt={attachment.name} />
+        </div> : <img src={url} alt={attachment.name} className="h-full min-h-0 w-full object-contain" />
         : tooLarge ? <p role="alert" className="text-sm text-muted-foreground">Attachment exceeds 20 MB</p>
         : error && active ? <Button variant="outline" onClick={() => setAttempt(n => n + 1)}>Retry attachment</Button>
         : <p role="status" className="text-sm text-muted-foreground">Loading {video ? 'video' : 'image'}…</p>}
@@ -97,12 +110,13 @@ export function AlbumViewer({ attachments, index, onIndexChange, onClose }: {
     <DialogContent
       className="max-w-4xl"
       onKeyDown={event => {
-        if (event.target instanceof HTMLVideoElement) return
+        if (event.defaultPrevented || event.target instanceof HTMLVideoElement) return
         if (event.key === 'ArrowLeft' && hasPrev) { event.preventDefault(); onIndexChange(index - 1) }
         if (event.key === 'ArrowRight' && hasNext) { event.preventDefault(); onIndexChange(index + 1) }
       }}
     >
       <DialogTitle className="truncate">{attachment.name} <span className="text-sm font-normal text-muted-foreground">({index + 1} / {attachments.length})</span></DialogTitle>
+      <DialogDescription className="sr-only">Use the arrow keys to browse. Scroll over a photo to zoom and drag to pan.</DialogDescription>
       <div className="relative h-[calc(min(65dvh,42rem)+2rem)]">
         <div className="h-full overflow-hidden">
           <div className="flex h-full transition-transform duration-200 ease-out motion-reduce:transition-none" style={{ transform: `translateX(-${index * 100}%)` }}>
@@ -126,6 +140,13 @@ export function MessengerAttachment({ attachment, large = false, moreAttachments
   moreAttachments?: number
   /** When set, opening the attachment is delegated so the viewer can page through siblings. */
   onOpen?: () => void
+}) {
+  if (!attachment.image && !isVideoAttachment(attachment)) return <MessengerFileCard attachment={attachment} />
+  return <MessengerImageOrVideo {...{ attachment, large, moreAttachments, onOpen }} />
+}
+
+function MessengerImageOrVideo({ attachment, large, moreAttachments, onOpen }: {
+  attachment: MessengerAttachmentData; large: boolean; moreAttachments: number; onOpen?: () => void
 }) {
   const video = isVideoAttachment(attachment)
   const [playbackError, setPlaybackError] = useState(false)
@@ -160,7 +181,14 @@ export function MessengerAttachment({ attachment, large = false, moreAttachments
       <button type="button" aria-label={'Open image ' + attachment.name} onClick={() => setExpanded(true)} className={(large ? 'block w-full' : 'block max-w-full') + ' overflow-hidden rounded-lg focus-visible:outline focus-visible:outline-primary'}>
         <img src={url} alt={attachment.name} className={large ? 'max-h-[70vh] w-full object-contain' : 'max-h-80 max-w-full object-contain'} />
       </button>
-      <Dialog open={expanded} onOpenChange={setExpanded}><DialogContent className="max-w-4xl"><DialogTitle className="truncate">{attachment.name}</DialogTitle><img src={url} alt={attachment.name} className="max-h-[75vh] w-full object-contain" /><a href={url} download={attachment.name} className="text-sm underline">Download image</a></DialogContent></Dialog>
+      <Dialog open={expanded} onOpenChange={setExpanded}>
+        <DialogContent className="flex h-[min(83dvh,52rem)] max-w-4xl flex-col gap-2 p-4">
+          <DialogTitle className="truncate pr-9">{attachment.name}</DialogTitle>
+          <DialogDescription className="sr-only">Scroll to zoom. Drag to pan. Pinch to zoom on touchscreens.</DialogDescription>
+          <ZoomableImage src={url} alt={attachment.name} />
+          <a href={url} download={attachment.name} className="self-start text-sm underline">Download image</a>
+        </DialogContent>
+      </Dialog>
     </> : <div className="space-y-1">
       {video && <video controls playsInline preload="metadata" src={url} aria-label={attachment.name}
         className="aspect-video max-h-80 w-full rounded-lg bg-black object-contain" onError={() => setPlaybackError(true)} />}
@@ -262,6 +290,25 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
     )
   }, [message.id, takeArrival])
 
+  const previousReactions = useRef<{ id: string; reactions: MessengerMessage['reactions'] } | null>(null)
+  useLayoutEffect(() => {
+    const previous = previousReactions.current
+    previousReactions.current = { id: message.id, reactions: message.reactions }
+    if (previous?.id !== message.id || !message.reactions?.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const before = new Map(previous.reactions?.map(reaction => [reaction.key, reaction]))
+    for (const glyph of root.current?.querySelectorAll<HTMLElement>('[data-messenger-reaction-key]') ?? []) {
+      const key = glyph.dataset.messengerReactionKey
+      const reaction = message.reactions.find(item => item.key === key)
+      if (!reaction) continue
+      const old = before.get(reaction.key)
+      if (old && reaction.count <= old.count && (!reaction.own || old.own)) continue
+      glyph.animate(
+        [{ scale: 0.88 }, { scale: 1.18, offset: 0.55 }, { scale: 1 }],
+        { duration: 180, easing: 'ease-out' },
+      )
+    }
+  }, [message.id, message.reactions])
+
   const run = async (action: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true); setError('')
@@ -272,6 +319,8 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
   const unavailable = disabled || busy || message.pending || message.failed || message.unableToDecrypt
   /** A photo sent on its own fills the bubble; with a caption it stays normal size. */
   const standaloneImage = isStandaloneImage(message)
+  const fileNameOnly = message.attachment && message.body === message.attachment.name
+    && !message.attachment.image && !isVideoAttachment(message.attachment)
   /** A body made only of a short emoji run gets the jumbo treatment. */
   const emojiOnly = !albumTile && !standaloneImage && !editing && isStandaloneEmoji(message.body)
   const hasStatus = message.edited || message.pending || message.failed
@@ -401,7 +450,7 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
   const afterBubble = <>
       {hasReactions && <div
         data-reaction-pills
-        className={'relative z-10 col-start-1 flex max-w-full flex-wrap items-center gap-1 ' +
+        className={'relative z-10 col-start-1 row-start-3 flex max-w-full flex-wrap items-center gap-1 ' +
           (message.own ? 'justify-end pr-1 ' : 'justify-start pl-1 ') +
           (standaloneImage ? '-mt-3.5' : emojiOnly ? 'mt-1' : '-mt-1.5')}
       >
@@ -419,11 +468,11 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
               : 'border-border/70 bg-background/95 hover:bg-muted')}
         >
           {/* Centre the glyph's rendered pixels; line-box and advance-width centring is always a bit off for colour emoji. */}
-          <span className="flex size-4 shrink-0 items-center justify-center overflow-visible">
+          <span data-messenger-reaction-key={reaction.key} className="flex size-4 shrink-0 items-center justify-center overflow-visible">
             <CenteredEmoji
               emoji={reaction.key}
               className="text-[15px]"
-              fontFamily='"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'
+              fontFamily='"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","Jait Twemoji",emoji'
             />
           </span>
           {reaction.count > 1 && <CenteredBadgeText
@@ -469,7 +518,7 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
     {editing ? <form className="space-y-2" onSubmit={event => { event.preventDefault(); if (text.trim()) void run(async () => { await store.edit!(roomId, message.id, text); setEditing(false) }) }}>
       <textarea autoFocus aria-label="Edit message" className="min-h-24 w-full resize-y rounded-md border bg-background p-2 text-sm" maxLength={10000} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape' && !busy) setEditing(false) }} />
       <div className="flex gap-2"><Button size="sm" type="submit" disabled={busy || !text.trim()}>Save</Button><Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button></div>
-    </form> : standaloneImage || albumTile ? null : <ConversationMessageText emojiOnly={emojiOnly} muted={message.unableToDecrypt}><MessageText>{message.linkedBody ?? message.body}</MessageText></ConversationMessageText>}
+    </form> : standaloneImage || albumTile || fileNameOnly ? null : <ConversationMessageText emojiOnly={emojiOnly} muted={message.unableToDecrypt}><MessageText Link={MessengerMessageLink}>{linkedBodyFromHtml(message.formattedBody) ?? message.linkedBody ?? message.body}</MessageText></ConversationMessageText>}
     {message.attachment && <MessengerAttachment key={message.attachment.url} attachment={message.attachment} large={standaloneImage} moreAttachments={moreAttachments} {...(onOpenAttachment ? { onOpen: onOpenAttachment } : {})} />}
   </ConversationBubble>
 }

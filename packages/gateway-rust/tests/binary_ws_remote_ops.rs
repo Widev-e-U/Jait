@@ -5,6 +5,7 @@
 //! - Paired-node `provider.op-request`, `provider.op-response`, `provider.event`
 
 use futures_util::{SinkExt, StreamExt};
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -33,14 +34,30 @@ impl Gateway {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         let db_path = directory.join("gateway.sqlite");
+        let (child, base) = Self::spawn(&directory, &db_path);
+        Self {
+            child,
+            directory,
+            db_path,
+            base,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        (self.child, self.base) = Self::spawn(&self.directory, &self.db_path);
+    }
+
+    fn spawn(directory: &std::path::Path, db_path: &std::path::Path) -> (Child, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
-            .env("HOME", &directory)
+            .env("HOME", directory)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", &db_path)
+            .env("JAIT_RUST_PROJECT_ROOT", directory)
+            .env("JAIT_RUST_DB", db_path)
             .env("JWT_SECRET", "binary-ws-remote-ops-secret")
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -67,12 +84,7 @@ impl Gateway {
             }
         };
         assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            db_path,
-            base: format!("http://{address}"),
-        }
+        (child, format!("http://{address}"))
     }
 }
 
@@ -264,44 +276,8 @@ async fn ws_browser_snapshot_ui_command_and_architecture_render_result_through_t
     assert_eq!(follow_up["type"], "browser.updated");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary() {
-    let gw = Gateway::start();
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .unwrap();
-    let (owner_token, owner_id, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
-
-    // Pair `remote-node-1` owned by `owner`.
-    let mut issuer = ws_connect(&gw.base, Some(&owner_token)).await;
-    assert_eq!(
-        ws_recv_json(&mut issuer).await["payload"]["authenticated"],
-        true
-    );
-    ws_send(
-        &mut issuer,
-        json!({
-            "type": "node.hello",
-            "payload": {
-                "id": "remote-node-1",
-                "name": "Remote Node 1",
-                "platform": "linux",
-                "role": "remote",
-                "pairCredential": true
-            }
-        }),
-    )
-    .await;
-    let paired_resp = ws_wait_type(&mut issuer, "node.credential").await;
-    let node_cred = paired_resp["payload"]["credential"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    drop(issuer);
-
-    // Connect paired node with its node credential and register it live.
-    let mut paired_ws = ws_connect(&gw.base, Some(&node_cred)).await;
+async fn connect_registered_node(base: &str, node_cred: &str) -> WsStream {
+    let mut paired_ws = ws_connect(base, Some(node_cred)).await;
     assert_eq!(
         ws_recv_json(&mut paired_ws).await["payload"]["authenticated"],
         true
@@ -335,6 +311,196 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     )
     .await;
     let _ = ws_wait_type(&mut paired_ws, "node.registration").await;
+    paired_ws
+}
+
+async fn issue_node_credential(base: &str, owner_token: &str) -> String {
+    let mut issuer = ws_connect(base, Some(owner_token)).await;
+    assert_eq!(
+        ws_recv_json(&mut issuer).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut issuer,
+        json!({
+            "type": "node.hello",
+            "payload": {
+                "id": "remote-node-1",
+                "name": "Remote Node 1",
+                "platform": "linux",
+                "role": "remote",
+                "pairCredential": true
+            }
+        }),
+    )
+    .await;
+    let paired_resp = ws_wait_type(&mut issuer, "node.credential").await;
+    paired_resp["payload"]["credential"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn remote_thread_start_respects_owned_repository_and_requires_provider_startup() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let (owner_token, owner_id, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let foreign_id: String = conn
+            .query_row("SELECT id FROM users WHERE username='foreign'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let local = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        for (id, owner, root, device) in [
+            ("owner-repo", &owner_id, local.as_str(), "remote-node-1"),
+            ("windows-repo", &owner_id, r"C:\Work\Repo", "remote-node-1"),
+            ("foreign-repo", &foreign_id, "/foreign-repo", "foreign-node"),
+        ] {
+            conn.execute(
+                "INSERT INTO automation_repositories
+                 (id, user_id, device_id, name, local_path, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?1, ?4, 'now', 'now')",
+                rusqlite::params![id, owner, device, root],
+            )
+            .unwrap();
+        }
+        let descendant = format!("{local}/src");
+        for (id, directory, node, provider_session, status) in [
+            ("owned-remote-repo", local.as_str(), None, None, "idle"),
+            (
+                "owned-remote-child",
+                descendant.as_str(),
+                None,
+                None,
+                "idle",
+            ),
+            (
+                "owned-remote-windows",
+                "c:/work/repo/SRC",
+                None,
+                None,
+                "idle",
+            ),
+            ("sibling", "c:/work/repo-sibling", None, None, "idle"),
+            ("foreign-path", "/foreign-repo/worktree", None, None, "idle"),
+            (
+                "bound-remote",
+                "/other",
+                Some("remote-node-1"),
+                Some("old-session"),
+                "interrupted",
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO agent_threads
+                 (id, user_id, title, provider_id, provider_session_id, status,
+                  working_directory, execution_node_id, created_at, updated_at)
+                 VALUES (?1, ?2, 'Remote Startup', 'claude', ?3, ?4, ?5, ?6, 'now', 'now')",
+                rusqlite::params![id, owner_id, provider_session, status, directory, node],
+            )
+            .unwrap();
+        }
+    }
+    for (path, token, status, error) in [
+        (
+            "/api/threads/owned-remote-repo/start",
+            &owner_token,
+            503,
+            "REMOTE_NODE_UNAVAILABLE",
+        ),
+        (
+            "/api/threads/owned-remote-child/start",
+            &owner_token,
+            503,
+            "REMOTE_NODE_UNAVAILABLE",
+        ),
+        (
+            "/api/threads/owned-remote-windows/send",
+            &owner_token,
+            503,
+            "REMOTE_NODE_UNAVAILABLE",
+        ),
+        (
+            "/api/threads/bound-remote/resume",
+            &owner_token,
+            503,
+            "REMOTE_NODE_UNAVAILABLE",
+        ),
+        (
+            "/api/threads/sibling/start",
+            &owner_token,
+            409,
+            "Thread has no chat session",
+        ),
+        (
+            "/api/threads/foreign-path/start",
+            &owner_token,
+            409,
+            "Thread has no chat session",
+        ),
+        (
+            "/api/threads/owned-remote-repo/start",
+            &foreign_token,
+            404,
+            "Thread not found",
+        ),
+    ] {
+        let result = http
+            .post(format!("{}{path}", gw.base))
+            .bearer_auth(token)
+            .json(&json!({"message":"Start work"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(result.status().as_u16(), status, "{path}");
+        assert_eq!(result.json::<Value>().await.unwrap()["error"], error);
+    }
+
+    let node_cred = issue_node_credential(&gw.base, &owner_token).await;
+    let mut paired_ws = connect_registered_node(&gw.base, &node_cred).await;
+    for path in [
+        "/api/threads/bound-remote/start",
+        "/api/threads/bound-remote/resume",
+    ] {
+        let request = http
+            .post(format!("{}{path}", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({"message":"Start work"}));
+        let result = tokio::select! {
+            biased;
+            operation = ws_wait_type(&mut paired_ws, "provider.op-request") => {
+                panic!("{path} dispatched {} using the saved provider binding", operation["payload"]["op"]);
+            }
+            result = request.send() => result.unwrap(),
+        };
+        assert_eq!(result.status().as_u16(), 503, "{path}");
+        assert_eq!(
+            result.json::<Value>().await.unwrap()["error"],
+            "REMOTE_NODE_UNAVAILABLE"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary() {
+    let mut gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner_token, owner_id, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
+
+    let node_cred = issue_node_credential(&gw.base, &owner_token).await;
+    let mut paired_ws = connect_registered_node(&gw.base, &node_cred).await;
 
     {
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
@@ -551,64 +717,979 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     assert_eq!(bg_done["payload"]["backgroundId"], "bg-job-9");
     assert_eq!(bg_done["payload"]["output"], "background done");
 
-    // 5. Remote provider op: seed owned remote thread, POST /api/threads/:id/turns ->
-    //    provider.op-request -> provider.event -> provider.op-response.
-    let thread_id = "remote-thread-1";
+    let remote_threads = [
+        ("legacy-remote-thread", None),
+        ("remote-thread-for-send", Some("send-provider-session")),
+    ];
+    for (thread_id, provider_session) in remote_threads {
+        {
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            let now = "2026-12-06T10:00:00Z";
+            conn.execute(
+                "INSERT INTO agent_threads (id, user_id, title, provider_id, session_id, provider_session_id,
+                    status, execution_node_id, created_at, updated_at)
+                 VALUES (?1, ?2, 'Remote Thread', 'claude', ?3, ?4, 'idle', 'remote-node-1', ?5, ?5)",
+                rusqlite::params![thread_id, &owner_id, &session_id, provider_session, now],
+            )
+            .unwrap();
+        }
+        let send_url = format!("{}/api/threads/{thread_id}/send", gw.base);
+        let foreign = http
+            .post(&send_url)
+            .bearer_auth(&foreign_token)
+            .json(&json!({"message": "Foreign turn"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(foreign.status().as_u16(), 404);
+
+        let Some(remote_session) = provider_session else {
+            for (status, action, code, error) in [
+                (
+                    "idle",
+                    "send",
+                    409,
+                    json!({"error":"Thread has no active session — use /start instead"}),
+                ),
+                (
+                    "completed",
+                    "send",
+                    503,
+                    json!({"error":"REMOTE_NODE_UNAVAILABLE"}),
+                ),
+                (
+                    "running",
+                    "steer",
+                    409,
+                    json!({"error":"CONFLICT","details":"No running thread session to steer"}),
+                ),
+            ] {
+                rusqlite::Connection::open(&gw.db_path)
+                    .unwrap()
+                    .execute(
+                        "UPDATE agent_threads SET status = ?1 WHERE id = ?2",
+                        rusqlite::params![status, thread_id],
+                    )
+                    .unwrap();
+                let request = http
+                    .post(format!("{}/api/threads/{thread_id}/{action}", gw.base))
+                    .bearer_auth(&owner_token)
+                    .json(&json!({"message":"Do not use the chat ID as a provider session"}));
+                let response = tokio::select! {
+                    biased;
+                    operation = ws_wait_type(&mut paired_ws, "provider.op-request") => {
+                        panic!("Unbound thread dispatched a provider operation: {}", operation["payload"]["op"]);
+                    }
+                    response = request.send() => response.unwrap(),
+                };
+                assert_eq!(response.status().as_u16(), code, "{status} {action}");
+                assert_eq!(response.json::<Value>().await.unwrap(), error);
+            }
+            continue;
+        };
+        let image = "data:image/png;base64,AA==";
+        let request = http
+            .post(&send_url)
+            .bearer_auth(&owner_token)
+            .json(&json!({"message": "hello remote provider", "attachments": [image]}));
+        let mut pending = tokio::spawn(async move { request.send().await.unwrap() });
+        let operation = tokio::select! {
+            operation = ws_wait_type(&mut paired_ws, "provider.op-request") => operation,
+            response = &mut pending => {
+                let response = response.unwrap();
+                let status = response.status();
+                panic!("{thread_id} returned {status} before dispatch: {}", response.text().await.unwrap());
+            }
+        };
+        let payload = &operation["payload"];
+        assert_eq!(payload["op"], "send-turn");
+        assert_eq!(payload["sessionId"], remote_session);
+        assert_eq!(payload["providerThreadId"], remote_session);
+        assert_eq!(payload["attachments"], json!([image]));
+        let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+        assert_eq!(activity["payload"]["threadId"], thread_id);
+        assert_eq!(activity["payload"]["activity"]["payload"]["role"], "user");
+        assert_eq!(
+            activity["payload"]["activity"]["payload"]["fullContent"],
+            "hello remote provider"
+        );
+        let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+        assert_eq!(status["payload"]["threadId"], thread_id);
+        assert_eq!(status["payload"]["status"], "running");
+        let duplicate = http
+            .post(&send_url)
+            .bearer_auth(&owner_token)
+            .json(&json!({"message":"Do not start a second turn"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(duplicate.status().as_u16(), 409);
+        let steer = http
+            .post(format!("{}/api/threads/{thread_id}/steer", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({"message":"Do not overlap the active paired turn"}));
+        let conflict = tokio::select! {
+            biased;
+            operation = ws_wait_type(&mut paired_ws, "provider.op-request") => {
+                panic!("Steering dispatched an overlapping provider operation: {}", operation["payload"]["op"]);
+            }
+            response = steer.send() => response.unwrap(),
+        };
+        assert_eq!(conflict.status().as_u16(), 409);
+        assert_eq!(
+            conflict.json::<Value>().await.unwrap(),
+            json!({"error":"CONFLICT","details":"No running thread session to steer"})
+        );
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let persisted: (String, i64) = conn
+            .query_row(
+                "SELECT status, (SELECT count(*) FROM agent_thread_activities WHERE thread_id = ?1)
+               FROM agent_threads WHERE id = ?1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(persisted, ("running".to_owned(), 1));
+        ws_send(
+            &mut paired_ws,
+            json!({
+                "type": "provider.event",
+                "payload": {
+                    "sessionId": remote_session,
+                    "event": { "type": "token", "content": "remote-reply" }
+                }
+            }),
+        )
+        .await;
+        let event = ws_wait_type(&mut owner_ws, "session.event").await;
+        assert_eq!(event["payload"]["sessionId"], remote_session);
+        assert_eq!(event["payload"]["event"]["content"], "remote-reply");
+        let checkpoint: (String, String) = conn
+            .query_row(
+                "SELECT id, payload FROM agent_thread_activities WHERE thread_id = ?1
+             AND json_extract(payload, '$.partial') = 1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&checkpoint.1).unwrap(),
+            json!({
+                "role":"assistant", "content":"remote-reply", "partial":true,
+            })
+        );
+        ws_send(
+            &mut paired_ws,
+            json!({
+                "type": "provider.op-response",
+                "payload": {
+                    "requestId": payload["requestId"],
+                    "result": { "turnId": "remote-turn-1", "completed": true }
+                }
+            }),
+        )
+        .await;
+        let result = pending.await.unwrap();
+        assert_eq!(result.status().as_u16(), 200);
+        let body: Value = result.json().await.unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["remote"], true);
+        assert_eq!(body["sessionId"], remote_session);
+        assert_eq!(body["result"]["turnId"], "remote-turn-1");
+        assert_eq!(body["result"]["completed"], true);
+        let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+        assert_eq!(activity["payload"]["activity"]["id"], checkpoint.0);
+        assert_eq!(activity["payload"]["activity"]["payload"]["partial"], false);
+        assert_eq!(activity["payload"]["event"]["content"], "remote-reply");
+        let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+        assert_eq!(activity["payload"]["event"]["type"], "turn.completed");
+        assert_eq!(activity["payload"]["threadId"], thread_id);
+        let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+        assert_eq!(status["payload"]["status"], "completed");
+        assert_eq!(
+            status["payload"]["thread"]["providerSessionId"],
+            remote_session
+        );
+        let persisted: (String, String, i64) = conn
+            .query_row(
+                "SELECT status, provider_session_id,
+                    (SELECT count(*) FROM agent_thread_activities
+                      WHERE thread_id = ?1 AND summary = 'Turn completed — ready for input')
+                 FROM agent_threads WHERE id = ?1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            persisted,
+            ("completed".to_owned(), remote_session.to_owned(), 1)
+        );
+        for (provider_error, replaced) in [
+            (Some("Execution blocked: review required"), false),
+            (Some("Provider failed"), true),
+            (None, true),
+            (Some("Provider failed"), false),
+        ] {
+            {
+                let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+                conn.execute(
+                    "UPDATE agent_threads SET status = 'completed', provider_session_id = ?2 WHERE id = ?1",
+                    rusqlite::params![thread_id, remote_session],
+                )
+                .unwrap();
+            }
+            let request = http
+                .post(&send_url)
+                .bearer_auth(&owner_token)
+                .json(&json!({"message": "Record this even if the provider refuses"}));
+            let mut pending = tokio::spawn(async move { request.send().await.unwrap() });
+            let request = tokio::select! {
+                request = ws_wait_type(&mut paired_ws, "provider.op-request") => request,
+                response = &mut pending => {
+                    let response = response.unwrap();
+                    let status = response.status();
+                    panic!("Follow-up for {thread_id} returned {status} before dispatch: {}", response.text().await.unwrap());
+                }
+            };
+            assert_eq!(request["payload"]["sessionId"], remote_session);
+            let _ = ws_wait_type(&mut owner_ws, "thread.activity").await;
+            let _ = ws_wait_type(&mut owner_ws, "thread.status").await;
+            if replaced {
+                let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+                conn.execute(
+                    "UPDATE agent_threads SET provider_session_id = 'replacement' WHERE id = ?1",
+                    [thread_id],
+                )
+                .unwrap();
+            }
+            let mut reply = json!({"requestId": request["payload"]["requestId"]});
+            if let Some(error) = provider_error {
+                reply["error"] = json!(error);
+            } else {
+                reply["result"] = json!({"completed":true});
+            }
+            ws_send(
+                &mut paired_ws,
+                json!({"type":"provider.op-response","payload":reply}),
+            )
+            .await;
+            let response = pending.await.unwrap();
+            let code = response.status().as_u16();
+            let response = response.json::<Value>().await.unwrap();
+            if let Some(error) = provider_error {
+                assert_eq!(code, 502);
+                assert_eq!(response["error"], error);
+            } else {
+                assert_eq!(code, 200);
+                assert_eq!(response["result"]["completed"], true);
+            }
+            if replaced {
+                let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+                let active: (String, String) = conn
+                    .query_row(
+                        "SELECT status, provider_session_id FROM agent_threads WHERE id = ?1",
+                        [thread_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(active, ("running".to_owned(), "replacement".to_owned()));
+                continue;
+            }
+            let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+            let (expected, session) = if provider_error.unwrap().starts_with("Execution blocked:") {
+                ("blocked", json!(remote_session))
+            } else {
+                ("error", Value::Null)
+            };
+            assert_eq!(status["payload"]["status"], expected);
+            assert_eq!(status["payload"]["thread"]["providerSessionId"], session);
+        }
+    }
+
+    // A provider event can only write to its current owner and execution node's binding.
+    let owner_activity_thread = "remote-activity-thread";
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let other_owner: String = conn
+            .query_row("SELECT id FROM users WHERE id <> ?1", [&owner_id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        for (id, owner, node) in [
+            (owner_activity_thread, &owner_id, "remote-node-1"),
+            ("remote-activity-other-owner", &other_owner, "remote-node-1"),
+            ("remote-activity-other-node", &owner_id, "another-node"),
+        ] {
+            conn.execute(
+                "INSERT INTO agent_threads (id, user_id, title, provider_id, provider_session_id,
+                    status, execution_node_id, created_at, updated_at)
+                 VALUES (?1, ?2, 'Remote Activity', 'codex', 'activity-session',
+                    'running', ?3, '2026-12-06T10:00:00Z', '2026-12-06T10:00:00Z')",
+                rusqlite::params![id, owner, node],
+            )
+            .unwrap();
+        }
+    }
+    let remote_message = |session: &str, content: &str| {
+        let notification = json!({
+            "method": "item/completed",
+            "params": {"item": {"type": "agentMessage", "text": content}}
+        });
+        json!({"type": "provider.event", "payload": {
+            "sessionId": session,
+            "event": {"type": "provider.line", "line": notification.to_string()}
+        }})
+    };
+    let remote_token = |content: &str| {
+        let notification = json!({
+            "method": "item/agentMessage/delta", "params": {"delta": content},
+        });
+        json!({"type":"provider.event", "payload": {
+            "sessionId":"activity-session",
+            "event":{"type":"provider.line", "line":notification.to_string()},
+        }})
+    };
+    ws_send(&mut paired_ws, remote_token("Remote")).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    let checkpoint_id: String = rusqlite::Connection::open(&gw.db_path).unwrap().query_row(
+        "SELECT id FROM agent_thread_activities WHERE thread_id = ?1
+         AND json_extract(payload, '$.partial') = 1 AND json_extract(payload, '$.content') = 'Remote'",
+        [owner_activity_thread], |row| row.get(0),
+    ).unwrap();
+    let turn_started = json!({"method": "turn/started", "params": {}});
+    ws_send(
+        &mut paired_ws,
+        json!({"type":"provider.event", "payload": {
+            "sessionId":"activity-session",
+            "event":{"type":"provider.line", "line":turn_started.to_string()},
+        }}),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    let partial: bool = rusqlite::Connection::open(&gw.db_path)
+        .unwrap()
+        .query_row(
+            "SELECT json_extract(payload, '$.partial') FROM agent_thread_activities WHERE id = ?1",
+            [&checkpoint_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        partial,
+        "turn.started finalized an active assistant checkpoint"
+    );
+    ws_send(&mut paired_ws, remote_token(" reply")).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    ws_send(
+        &mut paired_ws,
+        remote_message("activity-session", "Remote reply"),
+    )
+    .await;
+    let event = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(event["sessionId"], "");
+    assert_eq!(event["payload"]["threadId"], owner_activity_thread);
+    assert_eq!(event["payload"]["activity"]["id"], checkpoint_id);
+    assert_eq!(
+        event["payload"]["activity"]["payload"],
+        json!({"role":"assistant", "content":"Remote reply", "partial":false}),
+    );
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+
+    ws_send(&mut paired_ws, remote_token("  ")).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    ws_send(
+        &mut paired_ws,
+        json!({"type": "provider.event", "payload": {
+            "sessionId": "activity-session",
+            "event": {"type": "tool.result", "tool": "read", "ok": true, "message": "Read done"}
+        }}),
+    )
+    .await;
+    let event = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(event["sessionId"], "");
+    assert_eq!(event["payload"]["activity"]["kind"], "tool.result");
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+
+    let todo_items = json!([{"id":1,"title":"Confirm paired activity","status":"completed"}]);
+    let mut extended_items = todo_items.clone();
+    extended_items[0]["extra"] = json!("internal detail");
+    for (ok, items, expect_todo) in [
+        (true, extended_items, true),
+        (false, todo_items.clone(), false),
+        (
+            true,
+            json!([{"id":1,"title":"Invalid","status":"unknown"}]),
+            false,
+        ),
+    ] {
+        ws_send(
+            &mut paired_ws,
+            json!({"type":"provider.event","payload":{
+                "sessionId":"activity-session",
+                "event":{"type":"tool.result","tool":"mcp-tool","ok":ok,"message":"Todo response","data":{"items":items}},
+            }}),
+        )
+        .await;
+        let event = ws_wait_type(&mut owner_ws, "thread.activity").await;
+        let kind = if ok { "tool.result" } else { "tool.error" };
+        assert_eq!(event["payload"]["activity"]["kind"], kind);
+        if expect_todo {
+            let event = ws_wait_type(&mut owner_ws, "thread.activity").await;
+            assert_eq!(event["sessionId"], "");
+            assert_eq!(event["payload"]["threadId"], owner_activity_thread);
+            assert_eq!(event["payload"]["activity"]["kind"], "todo");
+            assert_eq!(
+                event["payload"]["activity"]["payload"],
+                json!({"items":todo_items})
+            );
+            assert!(event["payload"].get("event").is_none());
+        }
+        let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    }
+
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let persisted_todos = conn.query_row(
+            "SELECT payload FROM agent_thread_activities WHERE thread_id = ?1 AND kind = 'todo'",
+            [owner_activity_thread],
+            |row| row.get::<_, String>(0),
+        ).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&persisted_todos).unwrap(),
+            json!({"items":todo_items})
+        );
+        conn.execute(
+            "UPDATE agent_threads SET provider_session_id = 'activity-replacement' WHERE id = ?1",
+            [owner_activity_thread],
+        )
+        .unwrap();
+    }
+    ws_send(
+        &mut paired_ws,
+        remote_message("activity-session", "Stale reply"),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+
+    for grant in [false, true] {
+        ws_send(
+            &mut owner_ws,
+            json!({
+                "type": "nodes.update-permissions",
+                "payload": {"nodeId": "remote-node-1", "grants": {"agent": grant}}
+            }),
+        )
+        .await;
+        let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+        if !grant {
+            ws_send(
+                &mut paired_ws,
+                remote_message("activity-replacement", "Revoked reply"),
+            )
+            .await;
+            // A subsequent frame on the same socket establishes that the event was processed.
+            ws_send(&mut paired_ws, json!({"type": "test.barrier"})).await;
+            let _ = ws_wait_type(&mut paired_ws, "error").await;
+        }
+    }
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let activities = conn
+            .prepare(
+                "SELECT thread_id, kind, summary FROM agent_thread_activities
+             WHERE thread_id LIKE 'remote-activity-%' ORDER BY rowid",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            activities,
+            [
+                (
+                    owner_activity_thread.into(),
+                    "message".into(),
+                    "Remote reply".into()
+                ),
+                (
+                    owner_activity_thread.into(),
+                    "tool.result".into(),
+                    "read: Read done".into()
+                ),
+                (
+                    owner_activity_thread.into(),
+                    "tool.result".into(),
+                    "mcp-tool: Todo response".into()
+                ),
+                (
+                    owner_activity_thread.into(),
+                    "todo".into(),
+                    "Todo list updated".into()
+                ),
+                (
+                    owner_activity_thread.into(),
+                    "tool.error".into(),
+                    "mcp-tool: Todo response".into()
+                ),
+                (
+                    owner_activity_thread.into(),
+                    "tool.result".into(),
+                    "mcp-tool: Todo response".into()
+                ),
+            ]
+        );
+    }
+
+    // A turn completion keeps the paired worker available. The worker's later
+    // exit clears the binding without touching stale or interrupted threads.
+    let terminal_event = |session: &str, kind: &str| {
+        json!({
+            "type": "provider.event", "payload": {
+                "sessionId": session, "event": {"type": kind},
+            },
+        })
+    };
+    ws_send(
+        &mut paired_ws,
+        terminal_event("activity-session", "provider.turn-completed"),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    ws_send(
+        &mut paired_ws,
+        terminal_event("activity-replacement", "provider.turn-completed"),
+    )
+    .await;
+    let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(
+        activity["payload"]["activity"]["summary"],
+        "Turn completed — ready for input"
+    );
+    let completed = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(completed["payload"]["threadId"], owner_activity_thread);
+    assert_eq!(completed["payload"]["status"], "completed");
+    assert_eq!(
+        completed["payload"]["thread"]["providerSessionId"],
+        "activity-replacement"
+    );
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+
+    ws_send(
+        &mut paired_ws,
+        terminal_event("activity-replacement", "provider.turn-completed"),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    ws_send(
+        &mut paired_ws,
+        terminal_event("activity-replacement", "provider.stopped"),
+    )
+    .await;
+    let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(
+        activity["payload"]["activity"]["summary"],
+        "Session completed"
+    );
+    let exited = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(exited["payload"]["threadId"], owner_activity_thread);
+    assert_eq!(exited["payload"]["status"], "completed");
+    assert!(exited["payload"]["thread"]["providerSessionId"].is_null());
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        assert_eq!(conn.query_row(
+            "SELECT count(*) FROM agent_thread_activities WHERE thread_id = ?1 AND kind = 'session'",
+            [owner_activity_thread], |row| row.get::<_, i64>(0),
+        ).unwrap(), 2);
+        assert_eq!(conn.query_row(
+            "SELECT count(*) FROM agent_threads WHERE id IN ('remote-activity-other-owner', 'remote-activity-other-node') AND status = 'running'",
+            [], |row| row.get::<_, i64>(0),
+        ).unwrap(), 2);
+    }
+
+    let bind_activity_worker = |session: &str, status: &str| {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "UPDATE agent_threads SET provider_session_id = ?1, status = ?2 WHERE id = ?3",
+            rusqlite::params![session, status, owner_activity_thread],
+        )
+        .unwrap();
+    };
+    let provider_error = |session: &str, reason: &str| {
+        json!({
+            "type": "provider.event", "payload": {
+                "sessionId": session, "event": {"type": "provider.error", "message": reason},
+            },
+        })
+    };
+    bind_activity_worker("blocked-worker", "running");
+    let blocked = "Execution blocked: approval required";
+    ws_send(&mut paired_ws, provider_error("blocked-worker", blocked)).await;
+    let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(activity["payload"]["activity"]["summary"], blocked);
+    let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(status["payload"]["status"], "blocked");
+    assert_eq!(status["payload"]["error"], blocked);
+    assert_eq!(
+        status["payload"]["thread"]["providerSessionId"],
+        "blocked-worker"
+    );
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    ws_send(&mut paired_ws, provider_error("blocked-worker", blocked)).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+
+    bind_activity_worker("failed-worker", "interrupted");
+    ws_send(
+        &mut paired_ws,
+        provider_error("failed-worker", "Cancelled turn"),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    bind_activity_worker("failed-worker", "completed");
+    ws_send(
+        &mut paired_ws,
+        provider_error("blocked-worker", "Stale session"),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    let failure = "Paired worker exited unexpectedly";
+    ws_send(&mut paired_ws, provider_error("failed-worker", failure)).await;
+    let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(activity["payload"]["activity"]["summary"], failure);
+    let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(status["payload"]["status"], "error");
+    assert_eq!(status["payload"]["error"], failure);
+    assert!(status["payload"]["thread"]["providerSessionId"].is_null());
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    let cleanup = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+    assert_eq!(cleanup["payload"]["op"], "stop-session");
+    assert_eq!(cleanup["payload"]["sessionId"], "failed-worker");
+    ws_send(
+        &mut paired_ws,
+        json!({"type": "provider.op-response", "payload": {
+            "requestId": cleanup["payload"]["requestId"], "ok": true, "result": {"stopped": true},
+        }}),
+    )
+    .await;
+    ws_send(&mut paired_ws, provider_error("failed-worker", failure)).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let mut statement = conn.prepare(
+            "SELECT summary FROM agent_thread_activities WHERE thread_id = ?1 AND kind = 'error' ORDER BY rowid",
+        ).unwrap();
+        let errors = statement
+            .query_map([owner_activity_thread], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(errors, [blocked, failure]);
+    }
+
+    let thread_id = "remote-thread-with-provider-session";
     {
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
         let now = "2026-12-06T10:00:00Z";
         conn.execute(
-            "INSERT INTO agent_threads (id, user_id, title, provider_id, session_id, status, execution_node_id, created_at, updated_at)
-             VALUES (?1, ?2, 'Remote Thread', 'claude', ?3, 'idle', 'remote-node-1', ?4, ?4)",
+            "INSERT INTO agent_threads (id, user_id, title, provider_id, session_id, provider_session_id,
+                status, execution_node_id, created_at, updated_at)
+             VALUES (?1, ?2, 'Remote Stop', 'claude', ?3, 'remote-provider-session',
+                'idle', 'remote-node-1', ?4, ?4)",
             rusqlite::params![thread_id, &owner_id, &session_id, now],
         )
         .unwrap();
     }
-    let http_prov = http.clone();
-    let base_prov = gw.base.clone();
-    let tok_prov = owner_token.clone();
-    let prov_req = tokio::spawn(async move {
-        http_prov
-            .post(format!("{base_prov}/api/threads/{thread_id}/send"))
-            .bearer_auth(&tok_prov)
-            .json(&json!({ "message": "hello remote provider" }))
+    let stop_url = format!("{}/api/threads/{thread_id}/stop", gw.base);
+    let foreign_stop = http
+        .post(&stop_url)
+        .bearer_auth(&foreign_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign_stop.status().as_u16(), 404);
+
+    let db_path = gw.db_path.clone();
+    let binding = || {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.query_row(
+            "SELECT status, provider_session_id FROM agent_threads WHERE id = ?1",
+            [thread_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .unwrap()
+    };
+    for (session, stopped, replacement, expected) in [
+        ("remote-provider-session", false, None, 502),
+        (
+            "remote-provider-session",
+            true,
+            Some("replacement-session"),
+            409,
+        ),
+        ("replacement-session", true, None, 200),
+    ] {
+        let stop = tokio::spawn(http.post(&stop_url).bearer_auth(&owner_token).send());
+        let frame = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        let payload = &frame["payload"];
+        assert_eq!(payload["op"], "stop-session");
+        assert_eq!(payload["sessionId"], session);
+        assert_eq!(binding(), ("idle".into(), Some(session.into())));
+        if let Some(replacement) = replacement {
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            conn.execute(
+                "UPDATE agent_threads SET provider_session_id = ?1 WHERE id = ?2",
+                rusqlite::params![replacement, thread_id],
+            )
+            .unwrap();
+        }
+        ws_send(
+            &mut paired_ws,
+            json!({
+                "type": "provider.op-response",
+                "payload": {"requestId": payload["requestId"], "result": {"stopped": stopped}},
+            }),
+        )
+        .await;
+        let response = stop.await.unwrap().unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        if expected == 200 {
+            assert_eq!(binding(), ("interrupted".into(), None));
+            let event = ws_wait_type(&mut owner_ws, "thread.status").await;
+            assert_eq!(event["payload"]["threadId"], thread_id);
+            assert_eq!(event["payload"]["status"], "interrupted");
+        } else {
+            assert_eq!(
+                binding(),
+                ("idle".into(), Some(replacement.unwrap_or(session).into()))
+            );
+        }
+    }
+
+    let interrupt_url = format!("{}/api/threads/{thread_id}/interrupt", gw.base);
+    for (token, expected) in [(&foreign_token, 404), (&owner_token, 409)] {
+        let response = tokio::select! {
+            response = http.post(&interrupt_url).bearer_auth(token).send() => response.unwrap(),
+            frame = ws_wait_type(&mut paired_ws, "provider.op-request") => {
+                panic!("interrupt without authority or a session reached the node: {frame}");
+            }
+        };
+        assert_eq!(response.status().as_u16(), expected);
+    }
+
+    let set_running = |session: &str| {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "UPDATE agent_threads SET provider_session_id = ?1, status = 'running', error = 'previous error'
+             WHERE id = ?2",
+            rusqlite::params![session, thread_id],
+        )
+        .unwrap();
+    };
+    set_running("interrupt-session");
+    ws_send(
+        &mut owner_ws,
+        json!({"type":"nodes.update-permissions", "payload": {
+            "nodeId":"remote-node-1", "grants":{"agent":false}
+        }}),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+    let response = tokio::select! {
+        response = http.post(&interrupt_url).bearer_auth(&owner_token).send() => response.unwrap(),
+        frame = ws_wait_type(&mut paired_ws, "provider.op-request") => {
+            panic!("interrupt reached a node without the agent grant: {frame}");
+        }
+    };
+    assert_eq!(response.status().as_u16(), 403);
+    assert_eq!(
+        binding(),
+        ("running".into(), Some("interrupt-session".into()))
+    );
+    ws_send(
+        &mut owner_ws,
+        json!({"type":"nodes.update-permissions", "payload": {
+            "nodeId":"remote-node-1", "grants":{"agent":true}
+        }}),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+
+    for (stopped, replacement, expected) in [
+        (false, None, 500),
+        (true, Some("next-interrupt-session"), 409),
+        (true, None, 200),
+    ] {
+        let (_, session) = binding();
+        let session = session.unwrap();
+        let interrupt = tokio::spawn(http.post(&interrupt_url).bearer_auth(&owner_token).send());
+        let frame = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        assert_eq!(frame["payload"]["op"], "stop-session");
+        assert_eq!(frame["payload"]["sessionId"], session);
+        assert_eq!(binding(), ("interrupted".into(), Some(session.clone())));
+        if let Some(replacement) = replacement {
+            set_running(replacement);
+        }
+        ws_send(
+            &mut paired_ws,
+            json!({"type":"provider.op-response", "payload": {
+                "requestId":frame["payload"]["requestId"], "result":{"stopped":stopped}
+            }}),
+        )
+        .await;
+        let response = interrupt.await.unwrap().unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        if expected == 200 {
+            assert_eq!(response.json::<Value>().await.unwrap(), json!({"ok":true}));
+            assert_eq!(binding(), ("interrupted".into(), Some(session.clone())));
+            let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+            assert_eq!(status["payload"]["threadId"], thread_id);
+            assert_eq!(status["payload"]["status"], "interrupted");
+            assert_eq!(status["payload"]["thread"]["providerSessionId"], session);
+        } else {
+            assert_eq!(
+                binding(),
+                (
+                    "running".into(),
+                    Some(replacement.unwrap_or(&session).into())
+                )
+            );
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            let error: String = conn
+                .query_row(
+                    "SELECT error FROM agent_threads WHERE id = ?1",
+                    [thread_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(error, "previous error");
+        }
+    }
+
+    // Seed independent workers for the owner-wide halt, including a foreign owner and a
+    // failed stop on the same node. Existing thread fixtures are used again after restart.
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "UPDATE agent_threads SET status = 'idle' WHERE user_id = ?1 AND status IN ('running', 'blocked')",
+            [&owner_id],
+        )
+        .unwrap();
+        let foreign_id: String = conn
+            .query_row(
+                "SELECT id FROM users WHERE username = 'foreign'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        for (id, owner, status, node) in [
+            ("halt-running", &owner_id, "running", "remote-node-1"),
+            ("halt-blocked", &owner_id, "blocked", "remote-node-1"),
+            ("halt-rebound", &owner_id, "running", "remote-node-1"),
+            ("halt-disconnected", &owner_id, "running", "another-node"),
+            ("halt-foreign", &foreign_id, "running", "remote-node-1"),
+        ] {
+            conn.execute(
+                "INSERT INTO agent_threads (id, user_id, title, provider_id, provider_session_id,
+                    status, execution_node_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?1, 'claude', ?1, ?3, ?4, '2026-12-06T10:00:00Z', '2026-12-06T10:00:00Z')",
+                rusqlite::params![id, owner, status, node],
+            )
+            .unwrap();
+        }
+    }
+    let halt = tokio::spawn(
+        http.post(format!("{}/api/agent-control/halt", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({"reason":"Stop paired work"}))
+            .send(),
+    );
+    let mut dispatched = std::collections::BTreeSet::new();
+    for _ in 0..3 {
+        let stop = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        let payload = &stop["payload"];
+        assert_eq!(payload["op"], "stop-session");
+        let handle = payload["sessionId"].as_str().unwrap();
+        assert!(dispatched.insert(handle.to_owned()));
+        let control: Value = http
+            .get(format!("{}/api/agent-control", gw.base))
+            .bearer_auth(&owner_token)
             .send()
             .await
             .unwrap()
-    });
-    let prov_op = ws_wait_type(&mut paired_ws, "provider.op-request").await;
-    assert_eq!(prov_op["payload"]["op"], "send-turn");
-    let prov_req_id = prov_op["payload"]["requestId"].as_str().unwrap().to_owned();
-    ws_send(
-        &mut paired_ws,
-        json!({
-            "type": "provider.event",
-            "payload": {
-                "sessionId": session_id,
-                "event": { "type": "token", "text": "remote-reply" }
-            }
-        }),
-    )
-    .await;
-    let prov_evt = ws_wait_type(&mut owner_ws, "session.event").await;
-    assert_eq!(prov_evt["payload"]["event"]["text"], "remote-reply");
-    ws_send(
-        &mut paired_ws,
-        json!({
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(control["state"]["halted"], true);
+        if handle == "halt-rebound" {
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            conn.execute(
+                "UPDATE agent_threads SET provider_session_id = 'halt-replacement' WHERE id = 'halt-rebound'",
+                [],
+            )
+            .unwrap();
+        }
+        ws_send(&mut paired_ws, json!({
             "type": "provider.op-response",
-            "payload": {
-                "requestId": prov_req_id,
-                "result": { "turnId": "remote-turn-1" }
-            }
-        }),
-    )
-    .await;
-    let prov_res = prov_req.await.unwrap();
-    assert_eq!(prov_res.status().as_u16(), 200);
-    let prov_body: Value = prov_res.json().await.unwrap();
-    assert_eq!(prov_body["ok"], true);
-    assert_eq!(prov_body["remote"], true);
-    assert_eq!(prov_body["result"]["turnId"], "remote-turn-1");
+            "payload": {"requestId": payload["requestId"], "result": {"stopped": handle != "halt-blocked"}},
+        })).await;
+    }
+    assert_eq!(
+        dispatched,
+        ["halt-blocked", "halt-rebound", "halt-running"]
+            .map(str::to_owned)
+            .into()
+    );
+    let response: Value = tokio::select! {
+        biased;
+        extra = ws_wait_type(&mut paired_ws, "provider.op-request") => panic!("Unexpected halt stop: {extra}"),
+        result = halt => result.unwrap().unwrap().error_for_status().unwrap().json().await.unwrap(),
+    };
+    assert_eq!(response["stopped"], 2);
+    assert_eq!(response["state"]["halted"], true);
+    let errors = response["stopError"].as_str().unwrap();
+    assert!(errors.contains("halt-blocked:"), "{errors}");
+    assert!(errors.contains("halt-disconnected:"), "{errors}");
+    let event = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(event["payload"]["threadId"], "halt-running");
+    assert_eq!(event["payload"]["status"], "interrupted");
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        for (id, status, handle) in [
+            ("halt-running", "interrupted", None),
+            ("halt-blocked", "blocked", Some("halt-blocked")),
+            ("halt-rebound", "running", Some("halt-replacement")),
+            ("halt-disconnected", "running", Some("halt-disconnected")),
+            ("halt-foreign", "running", Some("halt-foreign")),
+        ] {
+            let state: (String, Option<String>) = conn
+                .query_row(
+                    "SELECT status, provider_session_id FROM agent_threads WHERE id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                state,
+                (status.to_owned(), handle.map(str::to_owned)),
+                "{id}"
+            );
+        }
+        conn.execute("DELETE FROM agent_threads WHERE id LIKE 'halt-%'", [])
+            .unwrap();
+    }
+    http.post(format!("{}/api/agent-control/resume", gw.base))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
 
     // Drain any unrelated initial node events on foreign_ws and verify none of owner's private relay frames leaked.
     while let Ok(Some(Ok(Message::Text(text)))) =
@@ -624,8 +1705,121 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
                     | "tool.output"
                     | "tool.result"
                     | "session.event"
+                    | "thread.activity"
+                    | "thread.status"
             ),
             "private remote node frame leaked to foreign client: {frame}"
         );
     }
+
+    // A real process restart moves each running provider handle into thread recovery.
+    let offline_thread = "legacy-remote-thread";
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "UPDATE agent_threads SET provider_session_id = 'before-restart', status = 'running'
+             WHERE id IN (?1, ?2)",
+            [thread_id, offline_thread],
+        )
+        .unwrap();
+    }
+    drop(paired_ws);
+    drop(owner_ws);
+    drop(foreign_ws);
+    gw.restart();
+    let recovery_session = |id: &str| {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.query_row(
+            "SELECT stale_provider_session_id FROM thread_recovery WHERE thread_id = ?1",
+            [id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .unwrap()
+    };
+    assert_eq!(binding(), ("interrupted".into(), None));
+    assert_eq!(
+        recovery_session(thread_id).as_deref(),
+        Some("before-restart")
+    );
+    assert_eq!(
+        recovery_session(offline_thread).as_deref(),
+        Some("before-restart")
+    );
+    let offline_stop = http
+        .post(format!("{}/api/threads/{offline_thread}/stop", gw.base))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(offline_stop.status(), 200);
+    assert_eq!(recovery_session(offline_thread), None);
+
+    let mut paired_ws = connect_registered_node(&gw.base, &node_cred).await;
+    let mut owner_ws = ws_connect(&gw.base, Some(&owner_token)).await;
+    assert_eq!(
+        ws_recv_json(&mut owner_ws).await["payload"]["authenticated"],
+        true
+    );
+    let stop_url = format!("{}/api/threads/{thread_id}/stop", gw.base);
+    for agent in [false, true] {
+        ws_send(
+            &mut owner_ws,
+            json!({
+                "type": "nodes.update-permissions",
+                "payload": {"nodeId": "remote-node-1", "grants": {"agent": agent}},
+            }),
+        )
+        .await;
+        let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+        if !agent {
+            let response = http
+                .post(&stop_url)
+                .bearer_auth(&owner_token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 502);
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(body["error"], "STOP_FAILED");
+            assert_eq!(
+                body["details"],
+                "permission_denied: node remote-node-1 not granted agent"
+            );
+            assert_eq!(
+                recovery_session(thread_id).as_deref(),
+                Some("before-restart")
+            );
+        }
+    }
+    for (session, replacement, expected) in [
+        ("before-restart", Some("new-recovery-session"), 409),
+        ("new-recovery-session", None, 200),
+    ] {
+        let stop = tokio::spawn(http.post(&stop_url).bearer_auth(&owner_token).send());
+        let frame = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        let payload = &frame["payload"];
+        assert_eq!(payload["op"], "stop-session");
+        assert_eq!(payload["sessionId"], session);
+        assert_eq!(recovery_session(thread_id).as_deref(), Some(session));
+        if let Some(replacement) = replacement {
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            conn.execute(
+                "UPDATE thread_recovery SET stale_provider_session_id = ?1 WHERE thread_id = ?2",
+                [replacement, thread_id],
+            )
+            .unwrap();
+        }
+        ws_send(
+            &mut paired_ws,
+            json!({
+                "type": "provider.op-response",
+                "payload": {"requestId": payload["requestId"], "result": {"stopped": false}},
+            }),
+        )
+        .await;
+        assert_eq!(stop.await.unwrap().unwrap().status(), expected);
+        assert_eq!(recovery_session(thread_id).as_deref(), replacement);
+    }
+    assert_eq!(binding(), ("interrupted".into(), None));
 }

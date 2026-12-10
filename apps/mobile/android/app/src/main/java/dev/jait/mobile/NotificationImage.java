@@ -18,7 +18,7 @@ final class NotificationImage {
     private static final java.util.concurrent.ThreadPoolExecutor WORKERS =
         new java.util.concurrent.ThreadPoolExecutor(2, 2, 30, java.util.concurrent.TimeUnit.SECONDS,
             new java.util.concurrent.ArrayBlockingQueue<>(16), new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
-    private enum Media { IMAGE, SENDER_AVATAR, ROOM_AVATAR }
+    private enum Media { IMAGE, SENDER_AVATAR }
 
     private NotificationImage() {}
 
@@ -31,15 +31,6 @@ final class NotificationImage {
         if (roomId.isEmpty() || eventId.isEmpty()) return;
         Context app = context.getApplicationContext();
         WORKERS.execute(() -> fetchAvatarNow(app, cardId, notificationId, roomId, eventId));
-    }
-
-    static void fetchRoomAvatar(Context context, String cardId, String notificationId, String roomId, String eventId) {
-        Context app = context.getApplicationContext();
-        WORKERS.execute(() -> fetchRoomAvatarNow(app, cardId, notificationId, roomId, eventId));
-    }
-
-    static void fetchRoomAvatarNow(Context context, String cardId, String notificationId, String roomId, String eventId) {
-        fetchNow(context, cardId, notificationId, roomId, eventId, Media.ROOM_AVATAR);
     }
 
     // Firebase invokes its message callback on a worker thread. Completing the fetch before
@@ -72,7 +63,6 @@ final class NotificationImage {
             connection.setRequestProperty("Content-Type", "application/json");
             connection.setDoOutput(true);
             JSONObject reference = new JSONObject().put("roomId", roomId).put("eventId", eventId);
-            if (media == Media.ROOM_AVATAR) reference.put("kind", "room");
             byte[] request = reference.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream out = connection.getOutputStream()) { out.write(request); }
             if (connection.getResponseCode() != 200 || connection.getContentLengthLong() > MAX_BYTES) return;
@@ -96,7 +86,7 @@ final class NotificationImage {
             Bitmap image = BitmapFactory.decodeByteArray(data, 0, data.length, options);
             if (image != null) {
                 if (media == Media.IMAGE) ChatNotifications.attachImage(app, cardId, notificationId, image);
-                else ChatNotifications.attachAvatar(app, cardId, notificationId, image, media == Media.ROOM_AVATAR);
+                else ChatNotifications.attachAvatar(app, cardId, notificationId, image);
             }
         } catch (Exception ignored) {
             // The notification remains useful if the gateway or image is unavailable.

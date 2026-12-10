@@ -14,6 +14,27 @@ pub fn metadata() -> &'static Value {
     });
     &DATA
 }
+pub(crate) fn runnable_definitions() -> impl Iterator<Item = &'static Value> {
+    metadata()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|definition| {
+            matches!(
+                definition["name"].as_str(),
+                Some(
+                    "messenger.connect"
+                        | "messenger.status"
+                        | "messenger.rooms"
+                        | "messenger.messages"
+                        | "messenger.attachment"
+                        | "messenger.open"
+                        | "messenger.search"
+                )
+            )
+        })
+}
+
 fn fail(message: impl Into<String>) -> Value {
     json!({"ok":false,"message":message.into()})
 }
@@ -153,7 +174,13 @@ fn command_errors(action: &str, input: &Value) -> Vec<String> {
             room(input, false, &mut errors);
             limit(input, &mut errors);
             expected(input, "earlier", "boolean", true, &mut errors);
-            &["action", "roomId", "limit", "earlier"]
+            expected(input, "attachmentsOnly", "boolean", true, &mut errors);
+            &["action", "roomId", "limit", "earlier", "attachmentsOnly"]
+        }
+        "attachment" => {
+            room(input, false, &mut errors);
+            string(input, "eventId", false, 1, 512, false, &mut errors);
+            &["action", "roomId", "eventId"]
         }
         "search" => {
             string(input, "query", false, 1, 200, true, &mut errors);
@@ -243,6 +270,8 @@ fn connect(input: &Value) -> Value {
 
 /// A bridge request receives the original cancellation host, owner, and validated
 /// command. It is never retried here. Executor consent remains mandatory.
+/// A bridge request receives the original cancellation host, owner, and validated
+/// command. It is never retried here. Executor consent remains mandatory.
 pub struct MessengerTools<C> {
     pub request: JaitPort<C>,
 }
@@ -262,7 +291,7 @@ impl<C: Send + Sync> MessengerTools<C> {
         }
         if !matches!(
             action,
-            "status" | "rooms" | "messages" | "search" | "send" | "open"
+            "status" | "rooms" | "messages" | "attachment" | "search" | "send" | "open"
         ) {
             return Ok(fail("Unknown Messenger tool."));
         }

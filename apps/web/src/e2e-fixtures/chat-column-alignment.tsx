@@ -30,6 +30,7 @@ function Harness() {
   const overflowFixture = new URLSearchParams(window.location.search).has('overflow')
   const longHistory = new URLSearchParams(window.location.search).has('long')
   const compactActions = new URLSearchParams(window.location.search).has('compactActions')
+  const firstPrompt = new URLSearchParams(window.location.search).has('firstPrompt')
   const longMessages = new URLSearchParams(window.location.search).has('longMessages')
   const assistantText = longMessages
     ? 'I checked the mobile layout at two widths. The reply wraps inside its own column, and the menu stays beside it even with a long word like antidisestablishmentarianism.'
@@ -39,19 +40,23 @@ function Harness() {
     : LAST_PROMPT
   const compactPrompt = { role: 'user', content: 'merge into main' } as const
   const assistantMessage = { role: 'assistant', content: assistantText } as const
-  const messages = compactActions
-    ? [compactPrompt, assistantMessage, prompt]
-    : [...(longHistory ? LONG_HISTORY : [assistantMessage]), prompt]
+  const messages = firstPrompt
+    ? [prompt, assistantMessage]
+    : compactActions
+      ? [compactPrompt, assistantMessage, prompt]
+      : [...(longHistory ? LONG_HISTORY : [assistantMessage]), prompt]
   return <TooltipProvider><ConfirmDialogProvider>
     <div data-testid="fixture-shell" className="flex h-screen w-full flex-col">
       {overflowFixture && <button onClick={() => setWideContent(true)}>Stream wide content</button>}
       <div data-testid="fixture-transcript-boundary" className={getChatTranscriptBoundaryClassName()}>
         <Conversation
           className="h-full w-full"
+          mobile={firstPrompt && window.innerWidth < 768}
           showMinimap={window.innerWidth >= 768}
           messageEstimateInputs={messages}
           messageContents={messages.map(message => message.content)}
         >
+          {firstPrompt && <Message {...prompt} />}
           {compactActions && <Message key="compact-prompt" {...compactPrompt} compact messageId="compact-prompt" onEditMessage={() => true} />}
           {longHistory
             ? LONG_HISTORY.map((message, index) => <Message key={index} {...message} />)
@@ -63,9 +68,9 @@ function Harness() {
                 content={reloadedFixture ? '' : wideContent ? wideMarkdown : assistantText}
                 segments={reloadedFixture ? [{ type: 'text', content: assistantText }] : overflowFixture ? [{ type: 'text', content: wideContent ? wideMarkdown : MESSAGE_TEXT }] : undefined}
               />}
-          {compactActions
+          {!firstPrompt && (compactActions
             ? <Message {...prompt} compact messageId="latest-prompt" sendState="sent" onEditMessage={() => true} />
-            : <Message {...prompt} />}
+            : <Message {...prompt} />)}
         </Conversation>
       </div>
       <div data-testid="fixture-composer-boundary" className={getChatComposerBoundaryClassName(window.innerWidth < 768)}>

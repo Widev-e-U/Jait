@@ -125,7 +125,7 @@ pub fn repository_id(project: Option<&ProjectRecord>) -> Option<String> {
         .or_else(|| metadata.get("repoId"))?;
     trimmed(value.as_str())
 }
-fn normalize_root(root: &str) -> String {
+pub(crate) fn normalize_root(root: &str) -> String {
     let root = crate::text::js_trim(root)
         .replace('\\', "/")
         .trim_end_matches('/')

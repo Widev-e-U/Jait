@@ -71,47 +71,72 @@ impl MeetingWorker {
     }
 
     async fn advance(&self) -> Result<bool, DatabaseError> {
-        let Some(row) = self.db.run(|db| Ok(MeetingJobStore(db).next()?)).await? else {
+        let Some(mut row) = self.db.run(|db| Ok(MeetingJobStore(db).next()?)).await? else {
             return Ok(false);
         };
         let owner = row.user_id.clone();
         let secrets = self.secrets.clone();
-        let configuration = self
+        // Keep one settings snapshot through this run's durable checkpoints.
+        // Review, retry and restart admit a new run with current settings.
+        let configuration = match self
             .db
             .run(move |db| MeetingConfiguration::load(db, &secrets, &owner))
-            .await;
-        let result = match configuration {
-            Ok(configuration) => self.process(&row, &configuration).await?,
+            .await
+        {
+            Ok(configuration) => Some(configuration),
             Err(DatabaseError::Operation(_)) => None,
             Err(error) => return Err(error),
         };
-        let stage = match row.stage.as_str() {
-            "transcribing" => "Parakeet could not transcribe this recording.",
-            "summarizing" => "Nemotron could not summarize this transcript.",
-            _ => "Obsidian could not save the note.",
-        };
+        loop {
+            let result = match &configuration {
+                Some(configuration) => self.process(&row, configuration).await?,
+                None => None,
+            };
+            let Some(next) = self.checkpoint(row, result).await? else {
+                return Ok(true);
+            };
+            row = next;
+        }
+    }
+
+    async fn checkpoint(
+        &self,
+        row: Recording,
+        result: Option<Checkpoint>,
+    ) -> Result<Option<Recording>, DatabaseError> {
         self.db
             .run(move |db| {
                 let store = MeetingJobStore(db);
                 match result {
                     Some(Checkpoint::Transcript(transcript, keep_audio)) => {
-                        store.checkpoint_transcript(
-                            &row,
-                            &transcript,
-                            row.live_edits.is_none() || row.auto_save,
-                            keep_audio,
-                        )?;
+                        let auto_save = row.live_edits.is_none() || row.auto_save;
+                        store.checkpoint_transcript(&row, &transcript, auto_save, keep_audio)?;
+                        if !auto_save {
+                            return Ok(None);
+                        }
                     }
                     Some(Checkpoint::Summary(summary)) => {
-                        store.checkpoint_summary(&row, &summary)?
+                        store.checkpoint_summary(&row, &summary)?;
                     }
-                    Some(Checkpoint::Note(path, url)) => store.complete(&row, &path, &url)?,
-                    None => store.fail(&row, stage)?,
+                    Some(Checkpoint::Note(path, markdown)) => {
+                        if store.complete(&row, &path, &markdown).is_err() {
+                            store.fail(&row, "Jait Memory could not save the note.")?;
+                        }
+                        return Ok(None);
+                    }
+                    None => {
+                        let reason = match row.stage.as_str() {
+                            "transcribing" => "Parakeet could not transcribe this recording.",
+                            "summarizing" => "Nemotron could not summarize this transcript.",
+                            _ => "Jait Memory could not save the note.",
+                        };
+                        store.fail(&row, reason)?;
+                        return Ok(None);
+                    }
                 }
-                Ok(())
+                Ok(store.find(&row.user_id, &row.id)?)
             })
-            .await?;
-        Ok(true)
+            .await
     }
 
     async fn finish_audio(
@@ -227,7 +252,12 @@ impl MeetingWorker {
         {
             return Ok(None);
         }
-        let file = format!("{date} Meeting {}.md", row.id);
+        let path = format!(
+            "Meetings/{}/{}/{date} Meeting {}.md",
+            &date[..4],
+            &date[5..7],
+            row.id
+        );
         let transcript = transcript
             .split('\n')
             .map(|line| format!("    {line}"))
@@ -237,11 +267,7 @@ impl MeetingWorker {
             "# Meeting {date}\n\nRecorded at {}\n\n{summary}\n\n## Transcript\n\n{transcript}\n",
             row.started_at
         );
-        Ok(
-            meeting_recordings::save_note(&self.client, configuration, &file, markdown)
-                .await
-                .map(|(path, url)| Checkpoint::Note(path, url)),
-        )
+        Ok(Some(Checkpoint::Note(path, markdown)))
     }
 }
 

@@ -51,7 +51,7 @@ async function authenticate(page: Page, token: string) {
   await page.goto('/')
 }
 
-test('global new chat stays personal after opening a project', async ({ page, request }, testInfo) => {
+test('the Personal chats action starts a personal draft after opening a project', async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name.startsWith('mobile'), 'desktop composer regression only')
   test.setTimeout(60_000)
 
@@ -63,7 +63,7 @@ test('global new chat stays personal after opening a project', async ({ page, re
   await page.getByRole('button', { name: `Chats in ${projectTitle}`, exact: true }).click()
   await expect(page.locator(`[data-dnd-key="session:${sessionId}"]`)).toHaveClass(/cursor-default/)
 
-  const newChatButton = page.getByRole('button', { name: 'New personal chat', exact: true })
+  const newChatButton = page.getByRole('region', { name: 'Chats', exact: true }).getByRole('button', { name: 'New personal chat', exact: true })
   await expect(newChatButton).toBeVisible({ timeout: 15_000 })
 
   const createdSession = page.waitForResponse(async (response) => {

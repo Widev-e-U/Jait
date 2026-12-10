@@ -206,6 +206,12 @@ mod tests {
         }
     }
 
+    fn socket_test_dir() -> PathBuf {
+        std::env::var_os("JAIT_PREVIEW_TEST_ARTIFACTS")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+    }
+
     async fn fixture() -> (TcpListener, SocketAddr, Url) {
         let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let addr = origin.local_addr().unwrap();
@@ -235,7 +241,7 @@ mod tests {
         let (origin, addr, url) = fixture().await;
         let (other, other_addr, _) = fixture().await;
         let authority = Arc::new(Authority(AtomicBool::new(true)));
-        let state = std::env::temp_dir();
+        let state = socket_test_dir();
         assert!(
             PreviewOriginRelay::start(&state, &url, addr.port(), other_addr, authority.clone())
                 .await
@@ -321,7 +327,7 @@ mod tests {
         let (origin, addr, url) = fixture().await;
         let authority = Arc::new(Authority(AtomicBool::new(true)));
         let relay = PreviewOriginRelay::start(
-            &std::env::temp_dir(),
+            &socket_test_dir(),
             &url,
             addr.port(),
             addr,
@@ -378,7 +384,7 @@ mod tests {
         );
         let https = Url::parse(&format!("https://{addr}/")).unwrap();
         let result =
-            PreviewOriginRelay::start(&std::env::temp_dir(), &https, addr.port(), addr, authority)
+            PreviewOriginRelay::start(&socket_test_dir(), &https, addr.port(), addr, authority)
                 .await;
         assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::Unsupported));
         relay.stop().await;
@@ -395,7 +401,7 @@ mod tests {
         let (origin, addr, url) = fixture().await;
         let authority = Arc::new(Authority(AtomicBool::new(true)));
         let relay =
-            PreviewOriginRelay::start(&std::env::temp_dir(), &url, addr.port(), addr, authority)
+            PreviewOriginRelay::start(&socket_test_dir(), &url, addr.port(), addr, authority)
                 .await
                 .unwrap();
         let ordinary = format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n");
@@ -429,7 +435,7 @@ mod tests {
         let (origin, addr, url) = fixture().await;
         let authority = Arc::new(Authority(AtomicBool::new(true)));
         let relay = PreviewOriginRelay::start(
-            &std::env::temp_dir(),
+            &socket_test_dir(),
             &url,
             addr.port(),
             addr,

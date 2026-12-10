@@ -91,7 +91,7 @@ export function nodeWsOutboundTypes(allFiles, wsSource = '') {
 
 // Client-to-server types are the ws.ts switch cases plus the voice-assistant socket's switch arms. Server-to-client
 // types are the Node emitters, the voice-assistant frames and the screen-share relays, and each client-only literal
-// (see clientOnlyWsEntries) is added in its direction. Rust inbound evidence comes from hub dispatch. Outbound
+// (see clientOnlyWsEntries) is added in its direction. Rust inbound evidence comes from the hub or the separate voice client dispatch. Outbound
 // evidence is a quoted Rust name outside the direct dispatch guards, which is still a lexical hint.
 export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) {
   const voice = nodeFiles.find((file) => file.path === VOICE_SOURCE);
@@ -101,7 +101,10 @@ export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) 
     ...frames.handled,
   ]);
   const outbound = new Set([...nodeWsOutboundTypes(nodeFiles, wsSource), ...frames.emitted, ...relayedWsTypes(wsSource)]);
-  const armed = rustInboundArms(rust.ws);
+  const hubArms = rustInboundArms(rust.ws);
+  const voiceTypes = new Set(frames.handled);
+  const voiceClient = rust.voice?.match(/^    pub fn client\(.*?^    pub fn provider\(/ms)?.[0] ?? '';
+  const voiceArms = rustInboundArms(voiceClient);
   const outboundSource = rust.all.replaceAll(RUST_INBOUND_GUARD, '');
   return [
     ...[...inbound].map((type) => ({ type, direction: 'client-to-server-candidate' })),
@@ -111,7 +114,9 @@ export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) 
     .map(({ type, direction, ...rest }) => ({
       type,
       direction,
-      rustReference: direction === 'client-to-server-candidate' ? armed.has(type) : outboundSource.includes(`"${type}"`),
+      rustReference: direction === 'client-to-server-candidate'
+        ? (voiceTypes.has(type) ? voiceArms : hubArms).has(type)
+        : outboundSource.includes(`"${type}"`),
       ...rest,
     }))
     .sort((a, b) => a.direction.localeCompare(b.direction) || a.type.localeCompare(b.type));
@@ -120,7 +125,7 @@ export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) 
 // The hub handles authentication and paired-node messages in guards before the user match.
 const RUST_INBOUND_GUARD = /\b(?:kind\s*==\s*Some\(\s*"[a-z][\w.:-]*"\s*\)|matches!\(\s*kind\s*,\s*Some\(\s*"[a-z][\w.:-]*"(?:\s*\|\s*"[a-z][\w.:-]*")*\s*\)\s*\))/g;
 
-// Rust handler arms named by a client-to-server type: `"type" =>` or `"a" | "b" =>` in the Rust hub.
+// Rust handler arms named by a client-to-server type: `"type" =>` or `"a" | "b" =>`.
 function rustInboundArms(rustSource) {
   const arms = new Set();
   for (const [guard] of rustSource.matchAll(RUST_INBOUND_GUARD)) {
@@ -289,7 +294,7 @@ for (const route of gatewayRoutes(nodeSources)) {
 
 // Modules whose routers the production composition root (runtime/application.rs, Gateway
 // mount_* helpers) actually serves. Everything else is a library router no binary serves yet.
-const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/terminals.rs', 'routes/projects.rs', 'routes/project.rs', 'routes/chat.rs', 'routes/chat_usage.rs', 'routes/store.rs', 'routes/threads.rs', 'routes/reminders.rs', 'routes/filesystem.rs', 'routes/secrets.rs', 'routes/git.rs', 'routes/plans.rs', 'routes/plan_runs.rs', 'routes/meeting_recordings.rs', 'routes/meeting_recordings/participant_voices.rs', 'routes/repo_proposals.rs', 'routes/repositories.rs', 'routes/assistant_profiles.rs', 'routes/architecture.rs', 'routes/user_questions.rs', 'routes/code_graph.rs', 'routes/update.rs', 'routes/environment.rs', 'routes/calendar.rs', 'routes/voice.rs', 'routes/skills.rs', 'routes/consent.rs', 'routes/providers.rs', 'routes/pull_requests.rs', 'routes/jobs.rs', 'routes/maintenance.rs', 'routes/trust.rs', 'routes/network.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/mobile.rs', 'routes/security_assessments.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/messenger.rs', 'routes/browser_devtools.rs', 'routes/node_credentials.rs', 'routes/preview_file.rs', 'routes/browser_screenshot.rs', 'routes/preview_proxy.rs', 'runtime/tools_mount.rs', 'runtime/application.rs', 'runtime/team_chat_mount.rs']);
+const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/terminals.rs', 'routes/projects.rs', 'routes/project.rs', 'routes/chat.rs', 'routes/chat_usage.rs', 'routes/store.rs', 'routes/threads.rs', 'routes/reminders.rs', 'routes/filesystem.rs', 'routes/secrets.rs', 'routes/git.rs', 'routes/plans.rs', 'routes/plan_runs.rs', 'routes/meeting_recordings.rs', 'routes/meeting_recordings/participant_voices.rs', 'routes/meeting_recordings/notes.rs', 'routes/repo_proposals.rs', 'routes/repositories.rs', 'routes/assistant_profiles.rs', 'routes/architecture.rs', 'routes/user_questions.rs', 'routes/code_graph.rs', 'routes/update.rs', 'routes/environment.rs', 'routes/calendar.rs', 'routes/voice.rs', 'routes/skills.rs', 'routes/consent.rs', 'routes/providers.rs', 'routes/pull_requests.rs', 'routes/jobs.rs', 'routes/maintenance.rs', 'routes/trust.rs', 'routes/network.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/mobile.rs', 'routes/security_assessments.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/messenger.rs', 'routes/browser_devtools.rs', 'routes/node_credentials.rs', 'routes/preview_file.rs', 'routes/browser_screenshot.rs', 'routes/preview_proxy.rs', 'runtime/tools_mount.rs', 'runtime/application.rs', 'runtime/team_chat_mount.rs']);
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
 const FAIL_CLOSED = new Set([]);
@@ -300,8 +305,6 @@ const FAIL_CLOSED = new Set([]);
 const FAIL_CLOSED_ROUTES = new Set([]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
-const INCOMPLETE_ROUTES = new Set([]);
-
 // --- Rust routes (axum) ---
 const rustRoutes = new Set();
 const rustFile = new Map();
@@ -434,6 +437,7 @@ const wsEntries = websocketInventory(
   {
     ws: [join(rustSrc, 'ws.rs'), ...walk(join(rustSrc, 'ws'), ['.rs'])]
       .map((file) => readFileSync(file, 'utf8')).join('\n'),
+    voice: readFileSync(join(rustSrc, 'voice_assistant/mod.rs'), 'utf8'),
     // These modules implement the paired node's side of the connection to a primary gateway.
     all: walk(rustSrc, ['.rs'])
       .filter((file) => !RUST_PRIMARY_LINK_SOURCES.has(relative(rustSrc, file)))
@@ -447,6 +451,18 @@ const wsEntries = websocketInventory(
   },
   wsClientFiles,
 );
+// The shared event union includes this literal, but the reference has no sender
+// and the client scan finds no consumer. Keep it visible as an inventory candidate.
+const sessionClosed = wsEntries.find(({ type, direction }) =>
+  type === 'session.closed' && direction === 'server-to-client-candidate');
+if (sessionClosed) {
+  const declaration = 'packages/shared/src/types/message.ts';
+  if (!sessionClosed.clientOnly || sessionClosed.rustReference
+    || sessionClosed.clientFiles.length !== 1 || sessionClosed.clientFiles[0] !== declaration) {
+    throw new Error('Review the session.closed WebSocket candidate: its source references changed');
+  }
+  sessionClosed.disposition = 'Shared type declaration only. The reference has no sender and the clients have no handler.';
+}
 // The production binary mounts the hub's default path. The HTTP focus, status and grant
 // routes for the other transports do not upgrade connections.
 const wsUpgradeMounts = new Map();
@@ -502,7 +518,6 @@ const routeStatus = (key) => {
   const file = rustFile.get(key);
   if (!MOUNTED.has(file)) return 'router-unmounted';
   if (FAIL_CLOSED.has(file) || FAIL_CLOSED_ROUTES.has(key)) return 'mounted-fail-closed';
-  if (INCOMPLETE_ROUTES.has(key)) return 'mounted-incomplete';
   return 'native-untested';
 };
 const nodeEntries = [...nodeRoutes.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, r]) => ({
@@ -728,9 +743,9 @@ if (write || check) {
     '',
     '## WS message candidates (heuristic)',
     '',
-    'Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates come from client handlers, serialized frames and the API client event union when the Node scan has no entry in that direction. Forwarded web events are read from their reviewed downstream switches. These are source candidates and can include events declared by the client that the server never emits. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.',
+    'Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates come from client handlers, serialized frames and the API client event union when the Node scan has no entry in that direction. Forwarded web events are read from their reviewed downstream switches. These are source candidates and can include events declared by the client that the server never emits. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub or voice client dispatch, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.',
     '',
-    ...wsEntries.filter((w) => w.direction !== 'upgrade').map((w) => `- ${w.direction}: \`${w.type}\` — ${w.rustStatus} — ${w.binaryTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') || 'no binary test'}${w.clientOnly ? ' — clientOnly' : ''}`),
+    ...wsEntries.filter((w) => w.direction !== 'upgrade').map((w) => `- ${w.direction}: \`${w.type}\` — ${w.rustStatus} — ${w.binaryTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') || 'no binary test'}${w.clientOnly ? ' — clientOnly' : ''}${w.disposition ? ` — ${w.disposition}` : ''}`),
     '',
     '### Reviewed client literals outside the WebSocket protocol',
     '',

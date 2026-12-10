@@ -1,6 +1,6 @@
 //! Bounded socket relay supervisor. Concrete sockets implement RelayIo; this
 //! module does not grant authentication or network destination authority.
-use super::{Effect, RealtimeSession};
+use super::{Effect, RealtimeSession, TranscriptMessage};
 use crate::voice::VoiceFuture;
 use serde_json::Value;
 use std::{collections::VecDeque, time::Duration};
@@ -18,6 +18,7 @@ pub trait RelayIo: Send {
     fn next(&mut self) -> VoiceFuture<'_, Input>;
     fn client(&mut self, message: Value) -> VoiceFuture<'_, ()>;
     fn provider(&mut self, message: Value) -> VoiceFuture<'_, ()>;
+    fn save_transcript(&mut self, message: TranscriptMessage) -> VoiceFuture<'_, ()>;
     fn close(&mut self, code: u16, reason: &str);
 }
 pub struct ToolCall {
@@ -25,13 +26,20 @@ pub struct ToolCall {
     pub name: String,
     pub arguments: Value,
 }
+#[derive(Default)]
+pub struct ToolOutput {
+    pub text: String,
+    pub browser_event: Option<Value>,
+}
+
 pub trait RelayTools: Send + Sync {
+    fn set_workspace_context(&self, context: Value) -> VoiceFuture<'_, ()>;
     /// Drain bounded background completions from the connection supervisor.
     fn announcements(&self) -> Vec<String>;
     fn cancel_all(&self);
     /// Uses per-connection authenticated identity/project/consent. Future Drop
     /// cancels the owned execution; no detached mutations may remain.
-    fn execute(&self, call: ToolCall) -> VoiceFuture<'_, String>;
+    fn execute(&self, call: ToolCall) -> VoiceFuture<'_, ToolOutput>;
 }
 struct OwnedTools<'a, T: RelayTools>(&'a T);
 impl<T: RelayTools> Drop for OwnedTools<'_, T> {
@@ -74,6 +82,17 @@ pub async fn run(
                         .await
                         .map_err(|_| "Slow voice consumer")??;
                 }
+                Effect::SaveTranscript(message) => {
+                    if owner.0.save_transcript(message).await.is_err() {
+                        let error = serde_json::json!({"type":"error","message":"Could not save a GPT Live chat message."});
+                        tokio::time::timeout(Duration::from_secs(5), owner.0.client(error))
+                            .await
+                            .map_err(|_| "Slow voice consumer")??;
+                    }
+                }
+                Effect::WorkspaceContext(context) => {
+                    tools.set_workspace_context(context).await?;
+                }
                 Effect::Close { code, reason } => {
                     owner.0.close(code, reason);
                     return Ok(());
@@ -103,7 +122,7 @@ pub async fn run(
         }
         enum Ready {
             Frame(Result<Input, String>),
-            Tool(Result<String, String>),
+            Tool(Result<ToolOutput, String>),
             Tick,
         }
         let ready = tokio::select! {
@@ -125,11 +144,15 @@ pub async fn run(
             }
             Ready::Tool(result) => {
                 active = None;
-                let text = match result {
-                    Ok(s) => s,
-                    Err(e) => format!("Tool error: {e}"),
-                };
-                effects.extend(state.tool_completed(&active_id, &active_name, &text)?);
+                let output = result.unwrap_or_else(|error| ToolOutput {
+                    text: format!("Tool error: {error}"),
+                    browser_event: None,
+                });
+                let completion = state.tool_completed(&active_id, &active_name, &output.text)?;
+                if let Some(event) = output.browser_event {
+                    effects.push_back(Effect::Client(event));
+                }
+                effects.extend(completion);
             }
             Ready::Frame(input) => {
                 match input? {
@@ -175,6 +198,9 @@ mod tests {
         closes: usize,
     }
     impl RelayIo for Io {
+        fn save_transcript(&mut self, _message: TranscriptMessage) -> VoiceFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
         fn next(&mut self) -> VoiceFuture<'_, Input> {
             Box::pin(async move { Ok(self.inputs.pop_front().unwrap_or(Input::ClientClosed)) })
         }
@@ -196,16 +222,19 @@ mod tests {
     }
     struct Tools(Arc<AtomicUsize>);
     impl RelayTools for Tools {
+        fn set_workspace_context(&self, _: Value) -> VoiceFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
         fn announcements(&self) -> Vec<String> {
             vec![]
         }
         fn cancel_all(&self) {}
-        fn execute(&self, _: ToolCall) -> VoiceFuture<'_, String> {
+        fn execute(&self, _: ToolCall) -> VoiceFuture<'_, ToolOutput> {
             let guard = Guard(self.0.clone());
             Box::pin(async move {
                 let _guard = guard;
                 std::future::pending::<()>().await;
-                Ok(String::new())
+                Ok(ToolOutput::default())
             })
         }
     }

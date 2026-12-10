@@ -20,6 +20,7 @@ import { formatTerminalCommandNotice, TERMINAL_RECEIPT_PREFIX } from './terminal
 
 interface ConversationProps {
   variant?: 'assistant' | 'messenger'
+  animateAppends?: boolean
   sessionId?: string | null
   authToken?: string | null
   children: React.ReactNode
@@ -509,7 +510,7 @@ export function TerminalReceiptGroup({ receipts }: { receipts: string[] }) {
   )
 }
 
-export function Conversation({ variant = 'assistant', sessionId, authToken, children, className, mobile = false, loading, openingLayoutPending = false, isStreaming, loadingLabel = 'Loading conversation', logLabel = 'Messages', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, promptIndex, onJumpToUnloadedPrompt, historyJump, onLoadLater, onReturnToLatest, historyRequest, historyError, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
+export function Conversation({ variant = 'assistant', animateAppends = false, sessionId, authToken, children, className, mobile = false, loading, openingLayoutPending = false, isStreaming, loadingLabel = 'Loading conversation', logLabel = 'Messages', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, promptIndex, onJumpToUnloadedPrompt, historyJump, onLoadLater, onReturnToLatest, historyRequest, historyError, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   // The scroll container mounts once there is history to position.
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
@@ -518,6 +519,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     setScrollElement(el)
   }, [])
   const sizerRef = useRef<HTMLDivElement | null>(null)
+  const previousAnimatedTail = useRef<React.Key | undefined>(undefined)
   const childItems = useMemo(() => Children.toArray(children), [children])
   const receiptGroups = useMemo(() => groupTerminalReceipts(messageEstimateInputs), [messageEstimateInputs])
   const hiddenReceiptIndices = useMemo(() => {
@@ -545,6 +547,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       ),
     [messageEstimateInputs],
   )
+  const startsWithUserMessage = variant === 'assistant' && !hasMore && messageRoles[0] === 'user'
   // Mirrored so the scroll callbacks that consult roles stay identity-stable.
   const messageRolesRef = useRef(messageRoles)
   messageRolesRef.current = messageRoles
@@ -1445,6 +1448,26 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   }, [newTurnTailPadding, committedSize, scrollToBottom, topAnchoredMessageId])
 
   useLayoutEffect(() => {
+    const currentVirtualizer = virtualizerRef.current
+    const count = childItems.length
+    const tail = animateAppends && count > 0 ? currentVirtualizer.options.getItemKey(count - 1) : undefined
+    const previousTail = previousAnimatedTail.current
+    previousAnimatedTail.current = tail
+    if (tail === undefined || previousTail === undefined || tail === previousTail || !initialScrollReady || loading) return
+    if (!stickToBottomRef.current || detachedRef.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const oldLast = currentVirtualizer.measurementsCache.find(item => item.key === previousTail)
+    if (!oldLast || oldLast.index >= count - 1) return
+    // Keep the movement inside the last row's bottom padding so it doesn't
+    // increase the scroll extent. Animate the contents together to keep gaps
+    // between rows steady and leave the virtualizer's transforms alone.
+    const rise = Math.min(24, committedSize - oldLast.end)
+    if (rise <= 0) return
+    for (const content of sizerRef.current?.querySelectorAll(':scope > [data-index] > :first-child') ?? []) {
+      content.animate([{ translate: `0 ${rise}px` }, { translate: '0 0' }], { duration: 180, easing: 'ease-out' })
+    }
+  }, [animateAppends, childItems, committedSize, initialScrollReady, loading])
+
+  useLayoutEffect(() => {
     updateBottomState()
   }, [updateBottomState, childItems.length, loading])
 
@@ -1675,7 +1698,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
               )}
               <div
                 ref={sizerRef}
-                className="mt-auto shrink-0"
+                className={cn('shrink-0', !startsWithUserMessage && 'mt-auto')}
                 style={{
                   height: committedSize + newTurnTailPadding,
                   width: '100%',

@@ -7,7 +7,7 @@ use crate::{
     routes::{
         architecture::ArchitectureRoutes,
         assistant_profiles::AssistantProfileRoutes,
-        auth::AuthState,
+        auth::{AuthState, OidcSettings},
         calendar::CalendarRoutes,
         chat::{ChatFactory, ChatRoutes},
         environment::EnvironmentRoutes,
@@ -47,6 +47,8 @@ pub struct ApplicationConfig {
     pub project_root: PathBuf,
     pub jwt_secret: String,
     pub cors_origin: String,
+    pub auth_origin: Option<String>,
+    pub auth_oidc: Option<OidcSettings>,
     pub health: Option<HealthConfig>,
     /// Built web UI directory served on the gateway port; `None` serves no UI.
     pub web_root: Option<PathBuf>,
@@ -71,6 +73,10 @@ impl ApplicationConfig {
                 .filter(|value| !value.is_empty())
                 .ok_or("JWT_SECRET is required for the Rust application")?,
             cors_origin: lookup("CORS_ORIGIN").unwrap_or_default(),
+            auth_origin: lookup("JAIT_AUTH_ORIGIN")
+                .map(|value| crate::text::js_trim(&value).to_owned())
+                .filter(|value| !value.is_empty()),
+            auth_oidc: OidcSettings::from_lookup(&lookup),
             // Provider activation is separate; do not imply configured model execution.
             health: None,
             web_root: lookup("JAIT_WEB_DIR")
@@ -90,6 +96,22 @@ impl ApplicationConfig {
         }
         if crate::text::js_trim(&self.jwt_secret).is_empty() {
             return Err("JWT_SECRET is required for the Rust application".into());
+        }
+        if let Some(origin) = &self.auth_origin {
+            let error =
+                "JAIT_AUTH_ORIGIN must be an HTTPS origin or http://localhost for development";
+            let url = url::Url::parse(origin).map_err(|_| error)?;
+            if url.origin().ascii_serialization() != origin.strip_suffix('/').unwrap_or(origin)
+                || !(url.scheme() == "https"
+                    || (url.scheme() == "http" && url.host_str() == Some("localhost")))
+            {
+                return Err(error.into());
+            }
+        }
+        if self.auth_origin.is_some()
+            && let Some(oidc) = &self.auth_oidc
+        {
+            oidc.validate()?;
         }
         if self
             .web_root
@@ -182,8 +204,8 @@ struct OwnedDatabase {
     _owner: Arc<File>,
 }
 impl db::worker::ConnectionOwner for OwnedDatabase {
-    fn connection(&self) -> &rusqlite::Connection {
-        &self.connection
+    fn connection_mut(&mut self) -> &mut rusqlite::Connection {
+        &mut self.connection
     }
 }
 
@@ -963,6 +985,10 @@ impl Application {
         #[cfg(not(unix))]
         let () = managed_preview;
         auth.cors_origin = config.cors_origin;
+        auth.auth_origin = config
+            .auth_origin
+            .map(|origin| origin.trim_end_matches('/').to_owned());
+        auth.configure_oidc(config.auth_oidc);
         // The settings page lists the tools this gateway can really run, the same set `/api/tools` offers.
         auth.tools = Some(
             super::chat_tools::project_tool_definitions()
@@ -1006,6 +1032,57 @@ impl Application {
             gateway_node_platform(),
         ));
         let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
+        let messenger_bridge =
+            Arc::new(crate::services::messenger_bridge::MessengerBridge::default());
+        let messenger = Arc::new(crate::routes::messenger::NativeMessengerService::new(
+            state_dir.clone(),
+            Arc::downgrade(&ws_hub),
+        ));
+        messenger_bridge.set_gateway_handler(Some(messenger.gateway_assistant()));
+        let owner_events: crate::routes::threads::ThreadLifecycleSink = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, kind, payload| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_user_event(owner, serde_json::json!({
+                        "type": kind,
+                        "sessionId": "",
+                        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        "payload": payload,
+                    }));
+                }
+            })
+        };
+        let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
+        // Reconcile scheduler state before starting services that retain database ownership.
+        let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
+            auth.worker(),
+            config.project_root.to_string_lossy().into_owned(),
+            super::tools_mount::scheduled_tool_executor(
+                auth.clone(),
+                consent.clone(),
+                config.project_root.clone(),
+                scheduler_stop.clone(),
+                messenger_bridge.clone(),
+            ),
+        );
+        scheduler_options.on_executed = Some({
+            let events = owner_events.clone();
+            Arc::new(move |owner, result| {
+                if let Some(owner) = owner {
+                    let mut payload = result.clone();
+                    payload["type"] = serde_json::json!("scheduler.executed");
+                    events(owner, "session.created", payload);
+                }
+                Ok(())
+            })
+        });
+        let scheduler = crate::scheduler::service::SchedulerService::new(scheduler_options);
+        if let Err(error) = scheduler.reconcile_interrupted_runs().await {
+            auth.shutdown().await?;
+            return Err(error.into());
+        }
         let screen_shares: crate::ws::ScreenShares = Arc::new(Mutex::new(Default::default()));
         let screen_routes = super::channels_mount::screen_share_routes(
             &auth,
@@ -1018,6 +1095,8 @@ impl Application {
             registry: nodes.clone(),
             hub: ws_hub.clone(),
         });
+        let mobile_push = super::mobile_mount::mobile_push_service(&auth);
+        let runtime = tokio::runtime::Handle::current();
         // Every raise or clear sends the chat's full wait list to its owners (`index.ts`
         // `sessionWaits.setBroadcaster`).
         let session_waits = super::session_waits_host::SessionWaits::spawn(
@@ -1032,11 +1111,20 @@ impl Application {
                     }
                 })
             },
-            Some(Box::new(super::session_waits_host::HubAttention {
-                hub: Arc::downgrade(&ws_hub),
-                database: auth.worker(),
-                runtime: tokio::runtime::Handle::current(),
-            })),
+            Some(super::session_waits_host::AttentionHost {
+                transport: Box::new(super::session_waits_host::HubAttention {
+                    hub: Arc::downgrade(&ws_hub),
+                    database: auth.worker(),
+                    runtime: runtime.clone(),
+                }),
+                sink: mobile_push.clone().map(|push| {
+                    Arc::new(crate::services::mobile_push::MobilePushAttentionSink(push))
+                        as Arc<dyn crate::services::attention::AttentionSink>
+                }),
+                spawn: Box::new(move |delivery| {
+                    runtime.spawn(delivery);
+                }),
+            }),
         );
         let session_waits = match session_waits {
             Ok(waits) => waits,
@@ -1121,6 +1209,16 @@ impl Application {
         let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
         #[cfg(unix)]
         let terminals = terminals.with_control(local_terminals.clone());
+        let repository_events: crate::routes::repositories::RepositoryEventSink = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, kind, payload| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_to_user(owner, kind, payload);
+                }
+            })
+        };
         // The settings factory needs the opened auth state, so it is built here on request.
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
@@ -1133,6 +1231,8 @@ impl Application {
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                 .with_questions(questions.clone())
+                .with_messenger(messenger_bridge.clone())
+                .with_saved_loops(repository_events.clone())
                 // Only Unix builds attach a local terminal runtime to the routes.
                 .with_terminals(cfg!(unix).then(|| {
                     super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
@@ -1141,16 +1241,6 @@ impl Application {
             ) as Arc<dyn ChatFactory>),
             (None, false) => None,
         };
-        let repository_events: crate::routes::repositories::RepositoryEventSink = {
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, kind, payload| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_to_user(owner, kind, payload);
-                }
-            })
-        };
         let thread_events: crate::routes::threads::ThreadEventSink = {
             let hub = ws_hub.clone();
             Arc::new(move |kind: &str, payload: serde_json::Value| {
@@ -1158,21 +1248,6 @@ impl Application {
                     && let Some(hub) = slot.as_ref()
                 {
                     hub.broadcast_all(kind, payload);
-                }
-            })
-        };
-        let owner_events: crate::routes::threads::ThreadLifecycleSink = {
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, kind, payload| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_user_event(owner, serde_json::json!({
-                        "type": kind,
-                        "sessionId": "",
-                        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                        "payload": payload,
-                    }));
                 }
             })
         };
@@ -1204,6 +1279,14 @@ impl Application {
         };
         let consent_routes = settings_chat
             .then(|| super::consent_mount::composed_consent_routes(&auth, consent.clone()));
+        let (skill_routes, turn_skills) = super::skills_mount::composed_skill_routes(
+            auth.clone(),
+            &config.project_root,
+            &std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| config.project_root.clone()),
+            state_dir.to_str(),
+        );
         let chat = factory
             .map(|factory| {
                 ChatRoutes::new(
@@ -1213,6 +1296,13 @@ impl Application {
                     config.project_root.clone(),
                 )
                 .map(|mut chat| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        chat.loop_guards = Some(super::chat_loop_guard::LoopGuardStore::new(
+                            state_dir.clone(),
+                        ));
+                    }
+                    chat.turn_skills = turn_skills.clone();
                     chat.project_activity = Some(project_activity.clone());
                     chat.consent = Some(consent.clone());
                     chat.consent_claim = consent_routes
@@ -1221,7 +1311,11 @@ impl Application {
                     chat.completion = Some(super::chat_completion::completion_sink(
                         auth.worker(),
                         ws_hub.clone(),
-                        super::mobile_mount::mobile_push_service(&auth),
+                        mobile_push.clone(),
+                    ));
+                    chat.thread_completion = Some(super::chat_completion::user_notification_sink(
+                        ws_hub.clone(),
+                        mobile_push.clone(),
                     ));
                     chat.with_database_owner(database_owner.clone())
                         .with_user_events(repository_events.clone())
@@ -1313,23 +1407,38 @@ impl Application {
                 omniroute_api_key: std::env::var("OMNIROUTE_API_KEY").unwrap_or_default(),
             },
         });
-        let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Consent requests raise "Waiting for approval" and an attention item for the chat's
         // owner until decided; the bridge stops with the scheduler at shutdown.
-        let session_owner: super::session_waits_host::SessionOwner = {
+        use super::session_waits_host::{ConsentAttentionResolver, ConsentAttentionTarget};
+        let session_owner: ConsentAttentionResolver = {
             let auth = auth.clone();
             Arc::new(move |session: String| {
                 let auth = auth.clone();
                 Box::pin(async move {
                     auth.with_database(move |db| {
-                        Ok(crate::services::sessions::SessionService::new(db)
-                            .get(&session, None)?)
+                        if session.starts_with("workflow:") {
+                            let owner = crate::security::control_access::workflow_consent_owner(
+                                db, &session,
+                            )?;
+                            return Ok(owner.map_or_else(
+                                ConsentAttentionTarget::default,
+                                |owner| ConsentAttentionTarget {
+                                    user_id: Some(owner.user_id),
+                                    origin_session_id: owner.origin_session_id,
+                                },
+                            ));
+                        }
+                        let user_id = crate::services::sessions::SessionService::new(db)
+                            .get(&session, None)?
+                            .and_then(|record| record.user_id)
+                            .filter(|user| !user.is_empty());
+                        Ok(ConsentAttentionTarget {
+                            user_id,
+                            origin_session_id: None,
+                        })
                     })
                     .await
-                    .ok()
-                    .flatten()
-                    .and_then(|record| record.user_id)
-                    .filter(|user| !user.is_empty())
+                    .unwrap_or_default()
                 })
             })
         };
@@ -1338,32 +1447,6 @@ impl Application {
             Some(session_owner),
             scheduler_stop.clone(),
         ) {
-            auth.shutdown().await?;
-            return Err(error.into());
-        }
-        let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
-            auth.worker(),
-            config.project_root.to_string_lossy().into_owned(),
-            super::tools_mount::scheduled_tool_executor(
-                auth.clone(),
-                consent.clone(),
-                config.project_root.clone(),
-                scheduler_stop.clone(),
-            ),
-        );
-        scheduler_options.on_executed = Some({
-            let events = owner_events.clone();
-            Arc::new(move |owner, result| {
-                if let Some(owner) = owner {
-                    let mut payload = result.clone();
-                    payload["type"] = serde_json::json!("scheduler.executed");
-                    events(owner, "session.created", payload);
-                }
-                Ok(())
-            })
-        });
-        let scheduler = crate::scheduler::service::SchedulerService::new(scheduler_options);
-        if let Err(error) = scheduler.reconcile_interrupted_runs().await {
             auth.shutdown().await?;
             return Err(error.into());
         }
@@ -1387,7 +1470,11 @@ impl Application {
             })
         };
         let plan_worker = settings_chat.then(|| {
-            crate::services::plan_worker::PlanWorker::new(auth.worker(), plan_run_events.clone())
+            crate::services::plan_worker::PlanWorker::new(
+                auth.worker(),
+                plan_run_events.clone(),
+                consent.clone(),
+            )
         });
         let git_routes = GitRoutes::new(auth.clone())
             .with_authority(super::git_mount::git_authority(
@@ -1436,6 +1523,7 @@ impl Application {
                 consent.clone(),
                 config.project_root.clone(),
                 ws_hub.clone(),
+                messenger_bridge.clone(),
             ))
             .merge(projects.router())
             .merge(project_collection.router())
@@ -1447,7 +1535,6 @@ impl Application {
                         registry.is_visible_to(provider, user)
                     })
                 })
-                .with_thread_events(thread_events.clone())
                 .with_consent(consent.clone())
                 .with_persona_node_provider_check({
                     let nodes = nodes.clone();
@@ -1464,8 +1551,9 @@ impl Application {
                         })
                     })
                 })
-                .with_thread_lifecycle(owner_events)
+                .with_thread_lifecycle(owner_events.clone())
                 .with_turn_cancel(turn_cancel.clone())
+                .with_ws_hub(ws_hub.clone())
                 .with_pr_runner({
                     let git_routes = git_routes.clone();
                     Arc::new(move |owner, cwd, commit_message, base_branch, expected_branch| {
@@ -1571,17 +1659,7 @@ impl Application {
                     .route("/api/voice-assistant/status", get(voice_assistant_status))
                     .with_state(auth.clone()),
             )
-            .merge(
-                super::skills_mount::composed_skill_routes(
-                    auth.clone(),
-                    &config.project_root,
-                    &std::env::var_os("HOME")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| config.project_root.clone()),
-                    state_dir.to_str(),
-                )
-                .router(),
-            )
+            .merge(skill_routes.router())
             .merge(
                 EnvironmentRoutes {
                     auth: auth.clone(),
@@ -1604,7 +1682,6 @@ impl Application {
                     .router(),
             )
             .merge({
-                // Other agent runtimes remain unavailable, so halt still reports a partial stop.
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
                 let halt_chat = chat.clone();
                 let halt_plans = plan_worker.clone();
@@ -1638,13 +1715,24 @@ impl Application {
                 });
                 let halt_auth = auth.clone();
                 let halt_worker = plan_worker.clone();
+                let halt_hub = ws_hub.clone();
+                let thread_events = owner_events.clone();
                 routes.stop_running = std::sync::Arc::new(move |owner| {
                     let halt_auth = halt_auth.clone();
                     let halt_worker = halt_worker.clone();
+                    let halt_hub = halt_hub.lock().ok().and_then(|slot| slot.clone());
+                    let thread_events = thread_events.clone();
                     Box::pin(async move {
+                        let paired_owner = owner.clone();
+                        let paired_auth = halt_auth.clone();
+                        let stop_paired = async move {
+                            crate::routes::threads::halt_paired_threads(
+                                &paired_auth, halt_hub, &paired_owner, &thread_events,
+                            ).await
+                        };
                         let now = chrono::Utc::now()
                             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                        let stopped = halt_auth
+                        let stop_local = halt_auth
                             .with_database(move |db| {
                                 let mut count: u64 = 0;
                                 // Stop running chat loops persisted in sessions.metadata.
@@ -1686,12 +1774,17 @@ impl Application {
                                     count += 1;
                                 }
                                 Ok(count)
-                            })
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        Ok(crate::services::agent_control::AgentStopResult::Count(
-                            stopped as f64,
-                        ))
+                            });
+                        let (local, paired) = tokio::join!(stop_local, stop_paired);
+                        let (mut stopped, mut errors) = paired.unwrap_or_else(|error| (0, vec![error]));
+                        match local {
+                            Ok(count) => stopped += count,
+                            Err(error) => errors.push(error.to_string()),
+                        }
+                        Ok(crate::services::agent_control::AgentStopResult::Details {
+                            stopped: stopped as f64,
+                            errors,
+                        })
                     })
                 });
                 routes.router()
@@ -1764,6 +1857,7 @@ impl Application {
                     &auth,
                     consent.clone(),
                     config.project_root.clone(),
+                    messenger_bridge.clone(),
                 )
                 .map_err(std::io::Error::other)?,
             );
@@ -1939,13 +2033,6 @@ impl Application {
             consent_decisions = Some(Arc::new(routes.clone()));
             router = router.merge(routes.router());
         }
-        let messenger_bridge =
-            Arc::new(crate::services::messenger_bridge::MessengerBridge::default());
-        let messenger = Arc::new(crate::routes::messenger::NativeMessengerService::new(
-            state_dir.clone(),
-            messenger_bridge.clone(),
-            Arc::downgrade(&ws_hub),
-        ));
         router = router.merge(
             crate::routes::messenger::MessengerRoutes {
                 auth: auth.clone(),
@@ -2141,6 +2228,7 @@ impl Application {
         self.gateway.mount_websocket(transport.clone());
         let voice = crate::runtime::voice_assistant_ws::VoiceAssistantHost::from_lookup(
             self.auth.clone(),
+            transport.hub(),
             |key| std::env::var(key).ok(),
         );
         self.gateway
@@ -2601,6 +2689,8 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().to_path_buf(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -2661,6 +2751,8 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().to_path_buf(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -2711,6 +2803,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -2772,6 +2866,8 @@ mod ownership_tests {
                     project_root: path.parent().unwrap().to_path_buf(),
                     jwt_secret: "fixture-secret".into(),
                     cors_origin: String::new(),
+                    auth_origin: None,
+                    auth_oidc: None,
                     web_root: None,
                     health: None,
                 },
@@ -2842,6 +2938,8 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().to_path_buf(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -2906,6 +3004,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -2998,6 +3098,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3184,6 +3286,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3241,6 +3345,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3304,6 +3410,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3461,6 +3569,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3656,6 +3766,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3779,6 +3891,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3836,6 +3950,8 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3885,6 +4001,8 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().to_path_buf(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3950,6 +4068,8 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().into(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -3987,6 +4107,8 @@ mod ownership_tests {
             project_root: path.parent().unwrap().to_path_buf(),
             jwt_secret: "fixture-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         };
@@ -4007,7 +4129,14 @@ mod ownership_tests {
         })
         .await
         .unwrap();
-        assert!(Application::bind(listener.clone(), config()).await.is_err());
+        let conflict = Application::bind(listener.clone(), config())
+            .await
+            .err()
+            .expect("a second application must not open the live database");
+        assert_eq!(
+            conflict.to_string(),
+            "Gateway database is already owned or cannot be locked"
+        );
         let state: String = first
             .auth
             .with_database(|db| {
@@ -4019,6 +4148,18 @@ mod ownership_tests {
         drop(turn);
         first.auth.shutdown().await.unwrap();
         drop(first);
+        // Parallel tests can fork while the lock descriptor is open. An inherited
+        // descriptor can retain the lock briefly, until the child execs.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if acquire_database_owner(&path).is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("database lock was not released after shutdown");
         let restarted = Application::bind(listener, config()).await.unwrap();
         let state: String = restarted
             .auth

@@ -11,6 +11,15 @@ export interface SessionInfo {
   metadata: string | null; // JSON string
 }
 
+export interface AgentChatSummary {
+  id: string;
+  createdAt: string;
+  lastActiveAt: string;
+  viewedAt: string | null;
+  metadata: string | null;
+  preview: string | null;
+}
+
 export interface SessionCreateParams {
   projectId?: string;
   name?: string;

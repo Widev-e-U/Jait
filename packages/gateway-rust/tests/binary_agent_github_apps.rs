@@ -152,7 +152,7 @@ async fn start_mock_github(pem: String) -> (String, tokio::task::JoinHandle<()>)
 fn sign_webhook(secret: &str, body: &[u8]) -> String {
     let sig = crypto::sign(
         body,
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(secret.as_bytes()).expect("valid fixture webhook secret"),
         Algorithm::HS256,
     )
     .unwrap();

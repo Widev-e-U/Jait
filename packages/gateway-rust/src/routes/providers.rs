@@ -1192,17 +1192,11 @@ async fn ollama_api_key(
 /// nodes over the control-plane WebSocket and a snapshot cache that keeps
 /// provider metadata warm. The native gateway has neither, so this handler
 /// reports local providers only and returns an empty `remoteProviders` array.
-async fn list_providers(
-    State(state): State<ProviderRoutes>,
-    headers: HeaderMap,
-    uri: axum::http::Uri,
-) -> Response {
+async fn list_providers(State(state): State<ProviderRoutes>, headers: HeaderMap) -> Response {
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let query = query_params(&uri);
-    let force = parse_fresh(query.get("fresh").map(String::as_str));
     let runtime = match state.runtime() {
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
@@ -1229,19 +1223,12 @@ async fn list_providers(
             .get("providerType")
             .and_then(Value::as_str)
             .unwrap_or(&id);
-        if let Some(updates) = updates.as_ref()
-            && updates.supports(provider_type)
+        if let Some(update) = updates
+            .as_ref()
+            .and_then(|updates| updates.cached_status(provider_type))
+            && let Value::Object(map) = &mut item
         {
-            let update = if force {
-                updates.get_status(provider_type, true).await.ok().flatten()
-            } else {
-                updates.cached_status(provider_type)
-            };
-            if let Some(update) = update
-                && let Value::Object(map) = &mut item
-            {
-                map.insert("update".into(), json!(update));
-            }
+            map.insert("update".into(), json!(update));
         }
         providers.push(item);
     }
@@ -1713,7 +1700,12 @@ mod tests {
         let mut seen: Vec<(&str, &str)> = ROUTE_TABLE.to_vec();
         seen.sort_unstable();
         seen.dedup();
-        assert_eq!(seen.len(), 19, "duplicate method+path pair");
+        assert_eq!(seen.len(), ROUTE_TABLE.len(), "duplicate method+path pair");
+        assert_eq!(seen.len(), 20);
+        assert!(ROUTE_TABLE.contains(&(
+            "POST",
+            "/api/provider-usage/codex/{account_id}/reset-credit"
+        )));
         assert!(ROUTE_TABLE.contains(&("GET", "/api/provider-accounts")));
         assert!(ROUTE_TABLE.contains(&("POST", "/api/provider-accounts/{id}/opencode-go")));
         assert!(ROUTE_TABLE.contains(&("GET", "/api/provider-usage/summary")));

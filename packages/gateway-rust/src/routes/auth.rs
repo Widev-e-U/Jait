@@ -1,4 +1,10 @@
 //! Account HTTP adapter. Database work and password derivation run off async workers.
+mod oidc;
+mod passkeys;
+mod sign_in;
+
+pub use oidc::OidcSettings;
+
 use crate::{
     db::worker::{DatabaseError, DatabaseWorker},
     runtime::blocking::BlockingLane,
@@ -9,10 +15,11 @@ use crate::{
     services::users::{Patch, UserService, UserSettings, UserSettingsPatch},
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::to_bytes,
-    extract::{Request, State},
+    extract::{Path, Request, State},
     http::{HeaderMap, StatusCode, header},
+    middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
@@ -75,6 +82,9 @@ pub struct AuthState {
     passwords: BlockingLane,
     secret: Arc<String>,
     pub cors_origin: String,
+    pub(crate) auth_origin: Option<String>,
+    oidc: Option<Arc<oidc::Provider>>,
+    sign_in_attempts: sign_in::Attempts,
     pub env_set: BTreeMap<String, bool>,
     pub tools: Option<Vec<ToolSettingsInfo>>,
 }
@@ -110,10 +120,19 @@ impl AuthState {
             passwords: BlockingLane::new(NonZeroU16::new(2).expect("fixed CPU capacity")),
             secret: Arc::new(secret),
             cors_origin: String::new(),
+            auth_origin: None,
+            oidc: None,
+            sign_in_attempts: sign_in::Attempts::default(),
             env_set: BTreeMap::new(),
             tools: None,
         }
     }
+    pub(crate) fn configure_oidc(&mut self, settings: Option<OidcSettings>) {
+        if self.auth_origin.is_some() {
+            self.oidc = settings.map(|settings| Arc::new(oidc::Provider::new(settings)));
+        }
+    }
+
     pub(crate) fn resolve_user(&self, headers: &HeaderMap) -> Option<AuthUser> {
         auth_user(headers, &self.secret)
     }
@@ -154,19 +173,52 @@ impl AuthState {
         self.db.shutdown().await
     }
     pub fn router(self) -> Router {
-        Router::new()
+        let router = Router::new()
             .route("/api/auth/register", post(handle))
             .route("/api/auth/login", post(handle))
             .route("/api/auth/logout", post(handle))
             .route("/api/auth/refresh", post(handle))
             .route("/api/auth/invitations", post(handle))
+            .route("/api/auth/methods", get(sign_in_methods))
             .route("/api/auth/me", get(handle))
             .route("/api/auth/settings", get(handle).patch(handle))
             .route("/api/auth/settings/archive", delete(handle))
             .route("/api/auth/settings/env-status", get(handle))
             .route("/api/auth/settings/tools", get(handle).patch(handle))
-            .route("/api/auth/session/bind", post(handle))
-            .with_state(self)
+            .route("/api/auth/session/bind", post(handle));
+        if self.auth_origin.is_none() {
+            return router.with_state(self);
+        }
+        let sign_in = Router::new()
+            .route("/api/auth/account-methods", get(account_methods))
+            .route("/api/auth/passkeys/{id}", delete(remove_passkey))
+            .route(
+                "/api/auth/passkeys/register/options",
+                post(passkeys::register_options),
+            )
+            .route(
+                "/api/auth/passkeys/register/verify",
+                post(passkeys::register_verify),
+            )
+            .route(
+                "/api/auth/passkeys/login/options",
+                post(passkeys::login_options),
+            )
+            .route(
+                "/api/auth/passkeys/login/verify",
+                post(passkeys::login_verify),
+            );
+        let sign_in = if self.oidc.is_some() {
+            sign_in
+                .route("/api/auth/oidc/start", post(oidc::start))
+                .route("/api/auth/oidc/callback", get(oidc::callback))
+                .route("/api/auth/oidc/link", post(oidc::link).delete(oidc::unlink))
+        } else {
+            sign_in
+        };
+        let router =
+            router.merge(sign_in.route_layer(from_fn_with_state(self.clone(), sign_in_guard)));
+        router.with_state(self)
     }
 }
 pub(crate) fn response(status: u16, body: Value) -> Response {
@@ -206,6 +258,127 @@ pub(crate) fn internal_error() -> Response {
         json!({"statusCode":500,"error":"Internal Server Error","message":"Internal Server Error"}),
     )
 }
+fn methods_response(body: Value) -> Response {
+    no_store(response(200, body))
+}
+
+fn no_store(mut result: Response) -> Response {
+    result.headers_mut().insert(
+        header::CACHE_CONTROL,
+        "no-store".parse().expect("fixed header"),
+    );
+    result
+}
+
+async fn sign_in_guard(
+    State(state): State<AuthState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if !state.origin_allowed(request.headers()) {
+        return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
+    }
+    if !http_auth::is_public_api_path(request.uri().path()) {
+        let user = match require_user(&state, request.headers()).await {
+            Ok(user) => user,
+            Err(error) => return *error,
+        };
+        request.extensions_mut().insert(user);
+    }
+    next.run(request).await
+}
+
+async fn sign_in_methods(State(state): State<AuthState>, headers: HeaderMap) -> Response {
+    if !state.origin_allowed(&headers) {
+        return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
+    }
+    let oidc = state.oidc.as_ref().map(|provider| provider.appearance());
+    methods_response(json!({"passkeys":state.auth_origin.is_some(),"oidc":oidc}))
+}
+
+async fn account_methods(
+    State(state): State<AuthState>,
+    Extension(user): Extension<AuthUser>,
+) -> Response {
+    let oidc = state.oidc.clone();
+    match state
+        .with_database(move |db| {
+            let users = UserService::new(db);
+            let passkeys = users.list_passkeys(&user.id)?;
+            let linked = match oidc {
+                Some(oidc) => users.has_oidc_link(&user.id, oidc.issuer())?,
+                None => false,
+            };
+            Ok((passkeys, linked))
+        })
+        .await
+    {
+        Ok((passkeys, linked)) => {
+            methods_response(json!({"passkeys":passkeys,"oidcLinked":linked}))
+        }
+        Err(error) => no_store(database_failure(&error)),
+    }
+}
+
+async fn remove_passkey(
+    State(state): State<AuthState>,
+    Extension(user): Extension<AuthUser>,
+    Path(credential_id): Path<String>,
+    request: sign_in::SignInRequest,
+) -> Response {
+    let verified_hash = match reauthenticate(&state, &user, &request.body).await {
+        Ok(hash) => hash,
+        Err(error) => return no_store(*error),
+    };
+    let result = match state
+        .with_database(move |db| {
+            Ok(UserService::new(db).remove_passkey(&user.id, &credential_id, &verified_hash)?)
+        })
+        .await
+    {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => response(404, json!({"detail":"Passkey not found"})),
+        Err(error) => database_failure(&error),
+    };
+    no_store(result)
+}
+
+fn sign_in_origin_matches(state: &AuthState, headers: &HeaderMap) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    origins
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|origin| {
+            state.auth_origin.as_deref() == Some(origin) && origins.next().is_none()
+        })
+}
+
+async fn reauthenticate(
+    state: &AuthState,
+    user: &AuthUser,
+    body: &Value,
+) -> Result<String, Box<Response>> {
+    let incorrect_password = || Box::new(response(403, json!({"detail":"Incorrect password"})));
+    let password = body["password"]
+        .as_str()
+        .ok_or_else(incorrect_password)?
+        .to_owned();
+    let owner = user.clone();
+    let hash = state
+        .with_database(move |db| {
+            Ok(UserService::new(db).passkey_password_hash(&owner.id, &owner.username)?)
+        })
+        .await
+        .map_err(|error| Box::new(database_failure(&error)))?
+        .ok_or_else(incorrect_password)?;
+    state
+        .passwords
+        .run(move || crate::services::users::verify_password_hash(&password, &hash).then_some(hash))
+        .await
+        .map_err(|_| Box::new(unavailable()))?
+        .ok_or_else(incorrect_password)
+}
+
 fn cookie_value(headers: &HeaderMap) -> Option<String> {
     // fastify-cookie keeps the first occurrence and decodes percent encoding.
     for header in headers.get_all(header::COOKIE) {
@@ -238,9 +411,19 @@ fn auth_user(headers: &HeaderMap, secret: &str) -> Option<AuthUser> {
         secret,
     )
 }
-fn token_response(user: AuthUser, secret: &str) -> Result<Response, Error> {
-    let token = http_auth::sign_auth_token(&user, secret)?;
-    let cookie = format!("jait_token={token}; Max-Age=604800; Path=/; HttpOnly; SameSite=Lax");
+fn token_response(user: AuthUser, state: &AuthState) -> Result<Response, Error> {
+    let token = http_auth::sign_auth_token(&user, &state.secret)?;
+    let secure = if state
+        .auth_origin
+        .as_deref()
+        .is_some_and(|origin| origin.starts_with("https://"))
+    {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie =
+        format!("jait_token={token}; Max-Age=604800; Path=/; HttpOnly; SameSite=Lax{secure}");
     let mut result = response(200, json!({"access_token":token,"user":user}));
     result
         .headers_mut()
@@ -547,7 +730,7 @@ fn dispatch(
                     id: user.id,
                     username: user.username,
                 },
-                &state.secret,
+                state,
             );
         }
         let PasswordWork::Login {
@@ -578,7 +761,7 @@ fn dispatch(
                 id: user.id,
                 username: user.username,
             },
-            &state.secret,
+            state,
         );
     }
     let user = auth_user(headers, &state.secret);
@@ -594,7 +777,7 @@ fn dispatch(
                 id: user.id,
                 username: user.username,
             },
-            &state.secret,
+            state,
         );
     }
     let Some(user) = user else {

@@ -1,6 +1,6 @@
 //! End-to-end binary verification of startup/maintenance background services
 //! (`pluginBootstrap`, `graphifyBootstrap`, `sandboxMaintenance`, `mcpConfiguredConnections`)
-//! and owner-scoped session WS frames (`session.closed`, `message.delta`, `tool.call`).
+//! and owner-scoped session WS frames (`chat.deleted`, `message.delta`, `tool.call`).
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
@@ -763,7 +763,7 @@ async fn assert_profile_changed(stream: &mut WsStream) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ws_session_closed_message_delta_and_tool_call_stream_through_the_binary() {
+async fn ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary() {
     // Mock OpenAI server: first request emits a `file_list` tool call, second emits a text delta.
     let turn_counter = Arc::new(AtomicUsize::new(0));
     let counter_clone = turn_counter.clone();
@@ -894,7 +894,7 @@ async fn ws_session_closed_message_delta_and_tool_call_stream_through_the_binary
     assert!(saw_tool_call, "expected tool.call WS frame");
     assert!(saw_delta, "expected message.delta WS frame");
 
-    // Delete the session and verify owner receives `session.closed`.
+    // Delete the session and verify owner receives `chat.deleted`.
     let del = http
         .delete(format!("{}/api/sessions/{session_id}", gw.base))
         .bearer_auth(&owner_token)
@@ -902,9 +902,11 @@ async fn ws_session_closed_message_delta_and_tool_call_stream_through_the_binary
         .await
         .unwrap();
     assert_eq!(del.status().as_u16(), 200);
-    let closed = ws_wait_type(&mut owner_ws, "session.closed").await;
-    assert_eq!(closed["payload"]["sessionId"], session_id);
-    assert_eq!(closed["payload"]["reason"], "deleted");
+    let deleted = ws_wait_type(&mut owner_ws, "chat.deleted").await;
+    assert_eq!(
+        deleted["payload"],
+        json!({"sessionId":session_id,"projectId":null})
+    );
 
     // Foreign user must not receive any of owner's private chat/session frames.
     while let Ok(Some(Ok(Message::Text(text)))) =
@@ -913,7 +915,7 @@ async fn ws_session_closed_message_delta_and_tool_call_stream_through_the_binary
         let frame: Value = serde_json::from_str(&text).unwrap();
         let kind = frame["type"].as_str().unwrap_or("");
         assert!(
-            !matches!(kind, "tool.call" | "message.delta" | "session.closed"),
+            !matches!(kind, "tool.call" | "message.delta" | "chat.deleted"),
             "private frame leaked to foreign client: {frame}"
         );
     }

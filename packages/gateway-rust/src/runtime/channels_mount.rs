@@ -1418,6 +1418,7 @@ struct ProjectMcpTools {
     project_root: std::path::PathBuf,
     auth: crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
+    messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
 }
 
@@ -1443,6 +1444,7 @@ impl ProjectMcpTools {
         auth: crate::routes::auth::AuthState,
         consent: crate::security::consent_manager::ConsentManager,
         project_root: std::path::PathBuf,
+        messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     ) -> Result<Self, String> {
         let descriptors = super::chat_tools::project_tool_definitions()?
             .iter()
@@ -1451,6 +1453,7 @@ impl ProjectMcpTools {
                 let risk = match name {
                     "file.read" | "file.list" => "read",
                     "terminal.run" => "execute",
+                    name if name.starts_with("messenger.") => "read",
                     _ => "write",
                 };
                 crate::routes::mcp_server::McpToolDescriptor::from_registry_entry(
@@ -1468,6 +1471,7 @@ impl ProjectMcpTools {
             project_root,
             auth,
             consent,
+            messenger,
             descriptors,
         })
     }
@@ -1545,6 +1549,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 super::chat_tools::ProjectToolOptions {
                     disabled_tools,
                     proposal_db: Some(self.auth.worker()),
+                    messenger: Some(self.messenger.clone()),
                     ..Default::default()
                 },
             )?;
@@ -1585,6 +1590,7 @@ pub fn mcp_routes(
     auth: &crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
     project_root: std::path::PathBuf,
+    messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
         crate::routes::mcp_server::McpRoutes::new()
@@ -1592,6 +1598,7 @@ pub fn mcp_routes(
                 auth.clone(),
                 consent,
                 project_root.clone(),
+                messenger,
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),

@@ -1,7 +1,7 @@
-import { Boxes, FolderOpen, Folders, GitBranch, Globe, MessagesSquare, Terminal as TerminalIcon } from 'lucide-react'
+import { Boxes, FolderOpen, GitBranch, Globe, MessagesSquare, PanelsTopLeft, Terminal as TerminalIcon } from 'lucide-react'
 import { useRef, type FocusEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type ReactNode } from 'react'
 
-import { SessionSelector } from '@/components/chat/session-selector'
+import { SessionSelector, type RecentChat } from '@/components/chat/session-selector'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
@@ -21,6 +21,8 @@ import {
 interface DeveloperSidebarsProps {
   onOpenTeamChats: () => void
   renderAgentChats?: (query: string) => ReactNode
+  recentChats?: readonly RecentChat[]
+  onSelectRecentAgent?: (agentId: string) => void
   changedFilesCount?: number
   account: SidebarAccount
   voiceControls?: VoiceSidebarControlProps
@@ -87,6 +89,8 @@ interface DeveloperSidebarsProps {
 export function DeveloperSidebars({
   onOpenTeamChats,
   renderAgentChats,
+  recentChats,
+  onSelectRecentAgent,
   changedFilesCount = 0,
   account,
   voiceControls,
@@ -177,7 +181,7 @@ export function DeveloperSidebars({
           currentView={currentView}
           onNavigate={onNavigate}
           items={[
-            { id: 'projects', label: 'Projects & Chats', icon: Folders, active: showSidebar && sidebarView === 'projects', onSelect: () => onSelectSidebarView('projects') },
+            { id: 'projects', label: 'Projects & Chats', icon: PanelsTopLeft, active: showSidebar && sidebarView === 'projects', onSelect: () => onSelectSidebarView('projects') },
             ...((activeProjectId || activeProject) ? [
               { id: 'files', label: 'Files', icon: FolderOpen, active: showSidebar && sidebarView === 'files', onSelect: () => onSelectSidebarView('files') },
               { id: 'git', label: 'Source Control', icon: GitBranch, active: showSidebar && sidebarView === 'git', badge: changedFilesCount, onSelect: () => onSelectSidebarView('git') },
@@ -196,6 +200,7 @@ export function DeveloperSidebars({
       {showSidebar && sidebarView === 'projects' && !isMobile && (
         <aside
           data-browser-sidebar
+          data-desktop-side-panel
           ref={sidebarRef}
           tabIndex={-1}
           onBlur={onBlur}
@@ -207,6 +212,8 @@ export function DeveloperSidebars({
               projects={projects}
               personalSessions={personalSessions}
               renderAgentChats={renderAgentChats}
+              recentChats={recentChats}
+              onSelectRecentAgent={onSelectRecentAgent}
               activeProjectId={activeProjectId}
               activeSessionId={activeSessionId}
               openSessionIds={openSessionIds}

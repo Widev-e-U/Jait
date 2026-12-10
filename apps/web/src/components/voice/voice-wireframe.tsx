@@ -38,12 +38,13 @@ const sinTilt = Math.sin(tilt)
 const cosTilt = Math.cos(tilt)
 
 interface VoiceWireframeProps {
+  compact?: boolean
   state: VoiceOrbState
   getAudioLevel: UseVoiceAssistantReturn['getAudioLevel']
   animate: boolean
 }
 
-export function VoiceWireframe({ state, getAudioLevel, animate }: VoiceWireframeProps) {
+export function VoiceWireframe({ state, getAudioLevel, animate, compact }: VoiceWireframeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const angleRef = useRef(0.6)
   const levelRef = useRef(0)
@@ -114,6 +115,6 @@ export function VoiceWireframe({ state, getAudioLevel, animate }: VoiceWireframe
 
   return (
     <canvas ref={canvasRef} width={size} height={size} aria-hidden="true" data-voice-orb-state={state}
-      className="size-24 shrink-0 sm:size-28" />
+      className={compact ? 'size-full shrink-0' : 'size-24 shrink-0 sm:size-28'} />
   )
 }

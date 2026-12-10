@@ -420,3 +420,75 @@ async fn skill_tool_install_executes_npm_and_refreshes_bin_cache_through_the_bin
     );
     assert!(err_msg.contains("simulated npm failure"), "{err_body}");
 }
+
+#[tokio::test]
+async fn skill_rescan_picks_up_install_edit_and_removal_without_losing_disable_override() {
+    let gateway = start_gateway("directory");
+    let (client, token) = authenticated_client(&gateway).await;
+    let base = format!("{}/api/skills", gateway.base);
+    let id = "rescan-fixture";
+    let read_skill = || async {
+        client
+            .get(&base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Vec<Value>>()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|skill| skill["id"] == id)
+    };
+    assert!(read_skill().await.is_none());
+
+    let skill_dir = gateway.root.join("project/.jait/skills").join(id);
+    std::fs::create_dir(&skill_dir).unwrap();
+    let skill_path = skill_dir.join("SKILL.md");
+    let write = |name| {
+        std::fs::write(
+            &skill_path,
+            format!("---\nname: {name}\ndescription: Skill rescan fixture\n---\n"),
+        )
+        .unwrap();
+    };
+    write("New skill");
+    let wait_for_name = |name| async move {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                if let Some(skill) = read_skill().await
+                    && skill["name"] == name
+                {
+                    return skill;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(wait_for_name("New skill").await["enabled"], true);
+
+    client
+        .patch(format!("{base}/{id}"))
+        .bearer_auth(&token)
+        .json(&json!({"enabled": false}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    write("Edited skill");
+    assert_eq!(wait_for_name("Edited skill").await["enabled"], false);
+
+    std::fs::remove_file(skill_path).unwrap();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while read_skill().await.is_some() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+}

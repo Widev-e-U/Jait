@@ -11,12 +11,14 @@ rust-version = "1.98"
 publish = false
 
 [dependencies]
-serde_yaml = "0.9"
-zip = { version = "4.6.1", default-features = false, features = ["deflate"] }
+webauthn-kit = "=1.0.0"
+serde-saphyr = "3.0"
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 jiff = { version = "0.2.35", default-features = false, features = ["std"] }
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 icu_collator = "2"
 icu_normalizer = "2"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "tiff", "webp"] }
 libc = "0.2"
 ryu-js = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls", "stream", "gzip", "brotli", "deflate", "zstd"] }
@@ -31,18 +33,19 @@ sha2 = "0.10"
 aes-gcm = "0.10"
 hex = "0.4"
 subtle = "2.6"
-rsa = "0.9"
-jsonwebtoken = { version = "10.3.0", default-features = false, features = ["rust_crypto"] }
+rsa = "0.10"
+aws-lc-rs = { version = "1.18", default-features = false, features = ["non-fips"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 base64 = "0.22"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 rustls-native-certs = "0.8.5"
-rusqlite = { version = "0.40.2", features = ["bundled", "backup", "hooks"] }
+rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
 uuid = { version = "1.0", features = ["v4"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 hyper = { version = "1", features = ["http1", "client", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["raw_value", "preserve_order", "float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["raw_value", "preserve_order", "float_roundtrip"] }
 tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "process", "io-util", "fs"] }
 regress = { version = "0.12.0", features = ["utf16"] }
 tower-http = { version = "0.7.1", features = ["fs"] }
@@ -50,7 +53,7 @@ tower = { version = "0.5", features = ["util"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 
 [build-dependencies]
-serde_json = { version = "1.0", features = ["raw_value", "preserve_order", "float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["raw_value", "preserve_order", "float_roundtrip"] }
 
 [profile.dev]
 debug = 0

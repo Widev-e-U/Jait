@@ -1,4 +1,5 @@
 import { scrollBehavior } from '@/lib/motion'
+import { loadPdfRenderer } from '@/lib/pdf-renderer'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -20,7 +21,7 @@ const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
  * iframe, but Android's WebView has no built-in PDF viewer, so the app would
  * show nothing there.
  */
-export function ProjectPdfViewer({ src, path }: { src: string; path: string }) {
+export function ProjectPdfViewer({ src, path }: { src: string | Blob; path: string }) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [zoomIndex, setZoomIndex] = useState(2)
@@ -140,7 +141,7 @@ export function ProjectPdfViewer({ src, path }: { src: string; path: string }) {
     const container = containerRef.current
     const scroll = scrollRef.current
     if (!container || !scroll || !width) return
-    if (!src.startsWith('data:')) { setState('error'); return }
+    if (typeof src === 'string' && !src.startsWith('data:')) { setState('error'); return }
     let cancelled = false
     let destroy: (() => void) | undefined
     let observer: IntersectionObserver | undefined
@@ -162,11 +163,11 @@ export function ProjectPdfViewer({ src, path }: { src: string; path: string }) {
     container.replaceChildren()
     void (async () => {
       try {
-        const pdfjs = await import('pdfjs-dist')
-        const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url')
+        const pdfjs = await loadPdfRenderer()
         if (cancelled) return
-        pdfjs.GlobalWorkerOptions.workerSrc = worker.default
-        const task = pdfjs.getDocument({ data: dataUrlToBytes(src) })
+        const data = typeof src === 'string' ? dataUrlToBytes(src) : new Uint8Array(await src.arrayBuffer())
+        if (cancelled) return
+        const task = pdfjs.getDocument({ data, isEvalSupported: false })
         destroy = () => { void task.destroy() }
         const pdf = await task.promise
         if (cancelled) return

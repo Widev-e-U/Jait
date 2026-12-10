@@ -1,6 +1,7 @@
 import { isValidElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as auth from './auth-token'
 import { getNotifications } from './notification-center'
 import {
   normalizeSystemNotification,
@@ -124,6 +125,36 @@ describe('normalizeSystemNotification', () => {
       data: expect.objectContaining({ id: 'matrix-room:!room', link, markReadLink: undefined, clientId: 'tab-1' }),
     })
     expect(NotificationMock.instances).toHaveLength(0)
+  })
+
+  it('uses the event sender’s picture as the browser group notification icon', async () => {
+    NotificationMock.permission = 'granted'
+    const token = vi.spyOn(auth, 'getAuthToken').mockReturnValue('test-token')
+    const fetchPhoto = vi.fn(async (_url: string, _init?: RequestInit) => new Response(new Uint8Array([0xff, 0xd8, 0xff, 1]), {
+      headers: { 'Content-Type': 'image/jpeg' },
+    }))
+    vi.stubGlobal('fetch', fetchPhoto)
+    vi.stubGlobal('navigator', {})
+    try {
+      await triggerSystemNotification({
+        id: 'matrix-message:$group', title: 'Teams group', body: 'Alice: Ready',
+        groupSender: 'Alice', roomId: '!teams:test', eventId: '$group', link: '/messenger?roomId=!teams:test',
+      })
+      expect(fetchPhoto).toHaveBeenCalledWith(expect.stringMatching(/\/api\/messenger\/notification-avatar$/), expect.objectContaining({
+        body: JSON.stringify({ roomId: '!teams:test', eventId: '$group' }),
+      }))
+      expect(NotificationMock.instances.at(-1)?.options.icon).toBe('data:image/jpeg;base64,/9j/AQ==')
+
+      const iconUrl = 'data:image/png;base64,iVBORw=='
+      await triggerSystemNotification({
+        id: 'matrix-message:$next', title: 'Teams group', body: 'Bob: Hello', iconUrl,
+        groupSender: 'Bob', roomId: '!teams:test', eventId: '$next', link: '/messenger?roomId=!teams:test',
+      })
+      expect(fetchPhoto).toHaveBeenCalledTimes(1)
+      expect(NotificationMock.instances.at(-1)?.options.icon).toBe(iconUrl)
+    } finally {
+      token.mockRestore()
+    }
   })
 
   it('uses the installed Android bridge when LocalNotifications is absent', async () => {

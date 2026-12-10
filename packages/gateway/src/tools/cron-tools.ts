@@ -1,6 +1,6 @@
 import { withJaitDestination } from "@jait/shared";
 import type { ToolDefinition, ToolResult } from "./contracts.js";
-import type { SchedulerService } from "../scheduler/service.js";
+import type { ScheduledJobRecord, SchedulerService } from "../scheduler/service.js";
 import { formatEllipsedList } from "./list-preview.js";
 
 function normalizeString(value: unknown, fallback = ""): string {
@@ -13,6 +13,15 @@ function normalizeToolName(value: unknown): string {
   const firstUnderscore = raw.indexOf("_");
   if (firstUnderscore === -1) return raw;
   return `${raw.slice(0, firstUnderscore)}.${raw.slice(firstUnderscore + 1)}`;
+}
+
+export function cronJobResult(scheduler: SchedulerService, job: ScheduledJobRecord, message: string, label?: string) {
+  const review = scheduler.getReview?.(job);
+  const linkLabel = review ? "Review scheduled job" : label;
+  return {
+    message: review ? `${message}. It will not run until the user reviews and approves its action in Jobs. Tell them and share the job link.` : message,
+    data: linkLabel ? withJaitDestination(job, "jobs.job", { jobId: job.id }, linkLabel) : job,
+  };
 }
 
 export function createCronAddTool(scheduler: SchedulerService): ToolDefinition {
@@ -51,7 +60,11 @@ export function createCronAddTool(scheduler: SchedulerService): ToolDefinition {
         sessionId,
         projectRoot,
       });
-      return { ok: true, message: "Cron job created", changeFields: ["schedule", "toolName", "input"], data: withJaitDestination(job, "jobs.job", { jobId: job.id }, "View scheduled job") };
+      return {
+        ok: true,
+        changeFields: ["schedule", "toolName", "input"],
+        ...cronJobResult(scheduler, job, "Cron job created", "View scheduled job"),
+      };
     },
   };
 }
@@ -126,11 +139,11 @@ export function createCronUpdateTool(scheduler: SchedulerService): ToolDefinitio
         enabled: typeof body["enabled"] === "boolean" ? body["enabled"] : undefined,
         input: body["input"] as unknown,
       }, context.userId);
+      if (!updated) return { ok: false, message: "Cron job not found", data: { id } };
       return {
-        ok: !!updated,
-        message: updated ? "Cron job updated" : "Cron job not found",
-        ...(updated ? { changeFields: ["name", "cron", "enabled", "input"].filter(key => Object.hasOwn(body, key)) } : {}),
-        data: updated ? withJaitDestination(updated, "jobs.job", { jobId: updated.id }, "View updated job") : { id },
+        ok: true,
+        changeFields: ["name", "cron", "enabled", "input"].filter(key => Object.hasOwn(body, key)),
+        ...cronJobResult(scheduler, updated, "Cron job updated", "View updated job"),
       };
     },
   };

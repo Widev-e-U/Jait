@@ -3,6 +3,116 @@
   "http": [
     {
       "method": "GET",
+      "path": "/api/auth/methods",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/account-methods",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/oidc/start",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oidc/callback",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/oidc/link",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/oidc/link",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/register/options",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/register/verify",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/login/options",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/login/verify",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/passkeys/:id",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "sign_in_method_reads_advertise_available_methods_and_scope_passkeys"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/chat/usage",
       "tests": [
         {
@@ -1506,6 +1616,16 @@
         {
           "file": "tests/binary_project_files.rs",
           "name": "project_files_are_confined_and_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/agent-chats",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
         }
       ]
     },
@@ -5036,6 +5156,10 @@
         {
           "file": "tests/binary_coverage_100_batch4.rs",
           "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        },
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5095,7 +5219,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5105,7 +5229,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5115,7 +5239,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5125,7 +5249,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5135,7 +5259,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5145,7 +5269,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5156,6 +5280,36 @@
         {
           "file": "tests/binary_coverage_100_batch4.rs",
           "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/notes",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/notes/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/meeting-recordings/notes/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
         }
       ]
     }
@@ -5451,7 +5605,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -5461,7 +5615,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -6687,21 +6841,11 @@
     },
     {
       "direction": "server-to-client-candidate",
-      "type": "session.closed",
-      "tests": [
-        {
-          "file": "tests/binary_boot_services.rs",
-          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
       "type": "message.delta",
       "tests": [
         {
           "file": "tests/binary_boot_services.rs",
-          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+          "name": "ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary"
         }
       ]
     },
@@ -6711,7 +6855,7 @@
       "tests": [
         {
           "file": "tests/binary_boot_services.rs",
-          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+          "name": "ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary"
         }
       ]
     },
@@ -6767,31 +6911,21 @@
     },
     {
       "direction": "client-to-server-candidate",
-      "type": "messenger.register",
+      "type": "workspace.context",
       "tests": [
         {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
-        }
-      ]
-    },
-    {
-      "direction": "client-to-server-candidate",
-      "type": "messenger.result",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_scopes_workspace_context_and_navigation_to_the_calling_browser"
         }
       ]
     },
     {
       "direction": "server-to-client-candidate",
-      "type": "messenger.request",
+      "type": "workspace.navigate",
       "tests": [
         {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_scopes_workspace_context_and_navigation_to_the_calling_browser"
         }
       ]
     }
@@ -7076,7 +7210,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -7103,7 +7237,7 @@
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },

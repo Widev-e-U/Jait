@@ -8,11 +8,12 @@ const decode = (value: string) => value.replace(/&(?:lt|gt|quot|#39|#x27|nbsp|am
 
 export function linkedBodyFromHtml(html: unknown): string | undefined {
   if (typeof html !== 'string' || !/<a\s/i.test(html)) return undefined
+  const withoutReply = html.replace(/<mx-reply(?:\s[^>]*)?>[\s\S]*?<\/mx-reply>/gi, '')
   const links: string[] = []
   const found = () => links.length > 0
-  const withLinks = html.replace(/<a\s[^>]*?href\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_m, dq: string | undefined, sq: string | undefined, inner: string) => {
+  const withLinks = withoutReply.replace(/<a\s[^>]*?href\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_m, dq: string | undefined, sq: string | undefined, inner: string) => {
     const href = decode(dq ?? sq ?? '').trim()
-    const label = decode(inner.replace(/<[^>]*>/g, '')).replace(/[[\]\n]/g, ' ').trim()
+    const label = decode(inner.replace(/<[^>]*>/g, '')).replace(/\n/g, ' ').trim().replace(/[\\[\]*_`]/g, '\\$&')
     let safe = false
     try { safe = ['http:', 'https:', 'mailto:'].includes(new URL(href).protocol) } catch { /* relative or invalid */ }
     if (!safe || !label) return inner

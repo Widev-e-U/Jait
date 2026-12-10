@@ -15,7 +15,7 @@ export function MessageReadStatus({ readers: rawReaders, inline = false, bridgeS
   if (!readers.length) return <TooltipHint content="Accepted by Matrix. No public read receipt received."><span className="block pt-1 text-right text-2xs text-muted-foreground">Sent</span></TooltipHint>
   return <Popover>
     <PopoverTrigger asChild>
-      <button type="button" aria-label={inline ? 'Read; show receipts' : 'Read receipts'} className={inline ? 'flex items-center' : 'ml-auto flex items-center gap-1 pt-1 text-2xs text-muted-foreground hover:text-foreground'} data-no-message-edit>
+      <button type="button" aria-label={inline ? 'Read; show receipts' : 'Read receipts'} className={inline ? 'inline-read-receipt flex items-center' : 'ml-auto flex items-center gap-1 pt-1 text-2xs text-muted-foreground hover:text-foreground'} data-no-message-edit>
         {inline ? <DeliveryIndicator state="read" tooltip={false} className="hover:text-blue-600" /> : <>
           <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
           {readers.length === 1 ? 'Seen' : `Seen by ${readers.length}`}

@@ -39,6 +39,7 @@ pub struct AcpModel {
     pub reasoning_effort: Option<String>,
     /// The response style the user chose. Its block leads the prompt text, as Node's CLI path does.
     pub response_style: Option<String>,
+    pub(crate) question_branch: bool,
 }
 
 /// Public text for a choice the agent refuses or does not offer. The turn shows it as its error, so
@@ -129,7 +130,10 @@ fn failure(error: impl ToString) -> StreamFailure {
 }
 
 fn transcript(body: &Value) -> String {
-    let messages = body["messages"].as_array().cloned().unwrap_or_default();
+    let messages = body["messages"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let (history, last) = match messages.split_last() {
         Some((last, history)) => (history, last),
         None => return String::new(),
@@ -149,10 +153,98 @@ fn transcript(body: &Value) -> String {
     text
 }
 
-/// The prompt text for a turn: the transcript, led by the response style block when the user chose
-/// a style. The agent sees the style on every turn, because each turn starts a new session.
-fn prompt_text(body: &Value, response_style: Option<&str>) -> String {
-    let text = transcript(body);
+const ASK_INSTRUCTIONS: &str = "You are in ASK mode. The user is asking a question and expects an answer — not code changes. Respond with helpful, accurate information. You may read files and search the codebase for context, but do NOT make any file modifications or run any destructive commands.";
+
+fn question_prompt(body: &Value) -> String {
+    const CONTEXT_LIMIT: usize = 20;
+    const MESSAGE_LIMIT: usize = 1200;
+    let mut text =
+        format!("Jait session instructions:\n<system>\n{ASK_INSTRUCTIONS}\n</system>\n\n");
+    let messages = body["messages"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let Some((request, history)) = messages.split_last() else {
+        return text;
+    };
+    let recent: Vec<_> = history
+        .iter()
+        .rev()
+        .filter_map(|message| {
+            let role = match message["role"].as_str()? {
+                "user" => "User",
+                "assistant" => "Assistant",
+                _ => return None,
+            };
+            let content = match &message["content"] {
+                Value::Null => return None,
+                Value::String(text) => std::borrow::Cow::Borrowed(text.as_str()),
+                content => std::borrow::Cow::Owned(content.to_string()),
+            };
+            // Match ECMAScript whitespace, including BOM and excluding NEL.
+            let compact = content
+                .split(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if compact.is_empty() {
+                return None;
+            }
+            let mut line = format!("{role}: ");
+            if compact.encode_utf16().count() > MESSAGE_LIMIT {
+                // Count UTF-16 units like the reference while keeping full Unicode characters.
+                let mut remaining = MESSAGE_LIMIT - 3;
+                line.extend(compact.chars().take_while(|c| {
+                    let units = c.len_utf16();
+                    if units > remaining {
+                        return false;
+                    }
+                    remaining -= units;
+                    true
+                }));
+                line.push_str("...");
+            } else {
+                line.push_str(&compact);
+            }
+            Some(line)
+        })
+        .take(CONTEXT_LIMIT)
+        .collect();
+    if !recent.is_empty() {
+        text.push_str(&format!(
+            "Recent active chat context (last {CONTEXT_LIMIT} messages before this turn):\n"
+        ));
+        for line in recent.iter().rev() {
+            text.push_str(line);
+            text.push('\n');
+        }
+        text.push('\n');
+    }
+    text.push_str("User request:\n");
+    text.push_str(request["content"].as_str().unwrap_or_default());
+    text
+}
+
+/// The agent receives instructions on every turn because ACP starts a fresh session per turn.
+fn prompt_text(body: &Value, response_style: Option<&str>, question_branch: bool) -> String {
+    let text = if question_branch {
+        question_prompt(body)
+    } else {
+        transcript(body)
+    };
+    let system_context = body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|message| message["role"] == "system")
+        .filter_map(|message| message["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let text = if system_context.is_empty() {
+        text
+    } else {
+        format!("{system_context}\n\n{text}")
+    };
     match crate::prompts::response_style_block(response_style) {
         Some(block) => format!("{block}\n\n{text}"),
         None => text,
@@ -237,13 +329,14 @@ impl TurnProvider for AcpModel {
                 }
             };
             let turn_id = uuid::Uuid::new_v4().to_string();
+            let text = prompt_text(&body, self.response_style.as_deref(), self.question_branch);
             let (owner, mut owned) = AcpSessionOwner::start_cancellable(
                 transport,
                 events,
                 self.session_id.clone(),
                 acp_session,
                 turn_id,
-                json!([{"type": "text", "text": prompt_text(&body, self.response_style.as_deref())}]),
+                json!([{"type": "text", "text": text}]),
                 cancellation.clone(),
             )
             .map_err(failure)?;
@@ -443,6 +536,7 @@ mod tests {
             model: None,
             reasoning_effort: None,
             response_style: None,
+            question_branch: false,
         };
         let entered = Arc::new(tokio::sync::Semaphore::new(0));
         let signal = entered.clone();
@@ -546,16 +640,30 @@ mod tests {
             {"role": "assistant", "content": "answer"},
             {"role": "user", "content": "second"},
         ]});
-        let plain = prompt_text(&body, None);
+        let plain = prompt_text(&body, None, false);
         assert_eq!(
             plain,
             "Conversation so far:\nuser: first\nassistant: answer\n\nCurrent request:\nsecond"
         );
-        let simple = prompt_text(&body, Some("simple"));
+        let simple = prompt_text(&body, Some("simple"), false);
         let style = crate::prompts::response_style("simple").unwrap();
         assert_eq!(
             simple,
             format!("<responseStyle>\n{style}\n</responseStyle>\n\n{plain}")
         );
+    }
+
+    #[test]
+    fn current_turn_system_context_reaches_both_acp_prompt_modes() {
+        let body = json!({"messages": [
+            {"role": "user", "content": "previous request"},
+            {"role": "system", "content": "fixture skill guidance"},
+            {"role": "user", "content": "current request"},
+        ]});
+        for ask in [false, true] {
+            let prompt = prompt_text(&body, None, ask);
+            assert_eq!(prompt.matches("fixture skill guidance").count(), 1);
+            assert!(prompt.ends_with("current request"));
+        }
     }
 }

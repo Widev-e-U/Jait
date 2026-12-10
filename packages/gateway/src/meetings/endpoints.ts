@@ -3,10 +3,12 @@ import type { MeetingSettings, MeetingSpeechSegment } from "@jait/shared";
 
 import { parseVoiceEmbedding, voiceMatchHeaders, type VoiceProfile } from "./voice-profile.js";
 
-export const emptyMeetingSettings: MeetingSettings = {
+type StoredMeetingSettings = Required<Omit<MeetingSettings, "dictationVoiceLabel">>;
+
+export const emptyMeetingSettings: StoredMeetingSettings = {
   parakeetUrl: "", nemotronUrl: "", nemotronModel: "nemotron", obsidianUrl: "", obsidianVault: "",
 };
-export type MeetingConfiguration = Omit<MeetingSettings, "dictationVoiceLabel"> & { obsidianToken: string; voiceProfile?: VoiceProfile; learnMeetingVoices?: boolean };
+export type MeetingConfiguration = StoredMeetingSettings & { obsidianToken: string; voiceProfile?: VoiceProfile; learnMeetingVoices?: boolean };
 
 const localAddresses = new BlockList();
 for (const [network, prefix] of [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["127.0.0.0", 8], ["100.64.0.0", 10]] as const) {
@@ -30,7 +32,7 @@ export function meetingEndpoint(value: string): string {
   return url.href.replace(/\/+$/, "");
 }
 
-export const meetingServices = ["Parakeet", "Nemotron", "Obsidian"] as const;
+export const meetingServices = ["Parakeet", "Nemotron"] as const;
 
 export class MeetingEndpoints {
   constructor(private readonly configuration: MeetingConfiguration, private readonly signal?: AbortSignal) {}
@@ -67,10 +69,6 @@ export class MeetingEndpoints {
     }
   }
 
-  private get obsidianHeaders() {
-    return { authorization: `Bearer ${this.configuration.obsidianToken}` };
-  }
-
   async test(service: typeof meetingServices[number]) {
     const settings = this.configuration;
     switch (service) {
@@ -83,13 +81,6 @@ export class MeetingEndpoints {
       }
       case "Nemotron": {
         if (!(await this.summaryModels()).includes(settings.nemotronModel)) throw new Error("Configured model was not found");
-        break;
-      }
-      case "Obsidian": {
-        const response = await this.request(meetingEndpoint(settings.obsidianUrl) + "/vault/Meetings/", {
-          headers: this.obsidianHeaders,
-        });
-        await response.body?.cancel();
         break;
       }
     }
@@ -174,13 +165,5 @@ export class MeetingEndpoints {
       notes = choice.message.content.trim().replace(/^# /gm, "## ");
     }
     return notes;
-  }
-
-  async saveNote(path: string, body: string): Promise<string> {
-    const response = await this.request(meetingEndpoint(this.configuration.obsidianUrl) + "/vault/" + path.split("/").map(encodeURIComponent).join("/"), {
-      method: "PUT", headers: { ...this.obsidianHeaders, "content-type": "text/markdown; charset=utf-8" }, body,
-    }, 30_000);
-    await response.body?.cancel();
-    return `obsidian://open?vault=${encodeURIComponent(this.configuration.obsidianVault)}&file=${encodeURIComponent(path)}`;
   }
 }

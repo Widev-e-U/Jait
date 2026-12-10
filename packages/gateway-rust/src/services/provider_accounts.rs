@@ -1846,6 +1846,9 @@ mod private_storage {
                 self.0.join("accounts/account-1")
             }
             fn open(&self) -> Result<PrivateHome, String> {
+                self.open_account("account-1")
+            }
+            fn open_account(&self, id: &str) -> Result<PrivateHome, String> {
                 let directory = CString::new(self.0.as_os_str().as_bytes()).unwrap();
                 let root = opened(unsafe {
                     libc::open(
@@ -1853,7 +1856,7 @@ mod private_storage {
                         libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                     )
                 })?;
-                let relative = Path::new("/accounts/account-1");
+                let relative = Path::new("/accounts").join(id);
                 PrivateHome::open_components(root, &relative.components().collect::<Vec<_>>())
             }
             fn bind(&self, service: &ProviderAccountService) {
@@ -2253,12 +2256,13 @@ mod private_storage {
             })
             .await
             .unwrap();
+            let home = Arc::new(f.open_account("account-2").unwrap());
+            home.write_go("other-fixture-key").unwrap();
             service
-                .private_home("account-2")
-                .await
+                .homes
+                .write()
                 .unwrap()
-                .write_go("other-fixture-key")
-                .unwrap();
+                .insert("account-2".into(), home);
             assert!(
                 service
                     .refresh_usage("owner".into(), &usage, &transport, false)

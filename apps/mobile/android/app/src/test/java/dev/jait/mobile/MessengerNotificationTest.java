@@ -63,6 +63,22 @@ public class MessengerNotificationTest {
         }
     }
 
+    @Test public void directChatDropsGroupPresentationOnceThePeerIsKnown() {
+        ChatNotifications.show(context, "first", "Bob", "Bob: Hello", ROOM, LINK, SCOPE, "", false,
+            null, "Bob", "@bob:test", 1000, false);
+        assertTrue(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(card()).isGroupConversation());
+
+        ChatNotifications.show(context, "second", "Bob", "Are you there?", ROOM, LINK, SCOPE, "", false,
+            null, null, null, 2000, false);
+        ChatNotifications.attachAvatar(context, ROOM, "second", bitmap());
+
+        NotificationCompat.MessagingStyle style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(card());
+        assertFalse(style.isGroupConversation());
+        assertEquals("Hello", style.getMessages().get(0).getText().toString());
+        assertEquals("Are you there?", style.getMessages().get(1).getText().toString());
+        assertNotNull(style.getMessages().get(0).getPerson().getIcon());
+    }
+
     @Test public void aLateImageStaysWithItsUnreadMessageAndKeepsTheCaption() throws Exception {
         show("photo", "Alice", "Evening sky", 1000);
         show("next", "Bob", "Hello", 2000);
@@ -103,24 +119,28 @@ public class MessengerNotificationTest {
         assertNull(messages().get(2).getPerson().getIcon());
     }
 
-    @Test public void roomPhotoAndSenderPhotosStaySeparateAcrossUpdates() {
+    @Test public void theGroupCardShowsTheLatestSendersPhotoAndEachMessageKeepsItsOwn() {
         show("first", "Alex", "Hi", 1000, "@alex:test");
         show("second", "Alex", "Hello", 2000, "@alex:test");
         show("third", "Alex", "Hey", 3000, "@other-alex:test");
+        ChatNotifications.attachAvatar(context, ROOM, "third", Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888));
         ChatNotifications.attachAvatar(context, ROOM, "second", bitmap());
-        assertNull(card().getLargeIcon());
-        assertNotNull(messages().get(0).getPerson().getIcon());
-        assertNotNull(messages().get(1).getPerson().getIcon());
-        assertNotEquals(messages().get(1).getPerson().getKey(), messages().get(2).getPerson().getKey());
-        assertNull(messages().get(2).getPerson().getIcon());
 
-        Bitmap roomPhoto = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
-        ChatNotifications.attachAvatar(context, ROOM, "third", roomPhoto, true);
-        ChatNotifications.attachAvatar(context, ROOM, "second", bitmap(), true);
+        List<NotificationCompat.MessagingStyle.Message> messages = messages();
+        assertEquals(8, avatarWidth(messages.get(0).getPerson().getIcon().loadDrawable(context)));
+        assertEquals(8, avatarWidth(messages.get(1).getPerson().getIcon().loadDrawable(context)));
+        assertEquals(24, avatarWidth(messages.get(2).getPerson().getIcon().loadDrawable(context)));
+        assertEquals(24, avatarWidth(card().getLargeIcon().loadDrawable(context)));
+
         show("fourth", "Chris", "Hi", 4000, "@chris:test");
-        assertEquals(24, ((BitmapDrawable) card().getLargeIcon().loadDrawable(context)).getBitmap().getWidth());
-        assertEquals(8, ((BitmapDrawable) messages().get(0).getPerson().getIcon().loadDrawable(context)).getBitmap().getWidth());
-        assertNull(messages().get(2).getPerson().getIcon());
+        assertNull(card().getLargeIcon());
+        assertNull(messages().get(3).getPerson().getIcon());
+        ChatNotifications.clear(context, ROOM, "fourth");
+        assertEquals(24, avatarWidth(card().getLargeIcon().loadDrawable(context)));
+    }
+
+    private static int avatarWidth(android.graphics.drawable.Drawable drawable) {
+        return ((BitmapDrawable) drawable).getBitmap().getWidth();
     }
 
     private void show(String id, String sender, String text, long timestamp) {

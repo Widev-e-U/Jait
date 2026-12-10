@@ -18,6 +18,10 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+pub(crate) const START_SESSION_TIMEOUT: Duration = Duration::from_secs(90);
+pub(crate) const STOP_SESSION_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const SEND_TURN_TIMEOUT: Duration = Duration::from_secs(1830);
+
 pub type OperationFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
 pub type RemoteEventHandler = Arc<dyn Fn(&str, Value) + Send + Sync>;
 pub type Unsubscribe = Box<dyn FnOnce() + Send + Sync>;
@@ -334,7 +338,7 @@ impl RemoteCliProvider {
                 &self.node_id,
                 "start-session",
                 params,
-                Duration::from_secs(90),
+                START_SESSION_TIMEOUT,
             )
             .await
         {
@@ -413,12 +417,7 @@ impl RemoteCliProvider {
         }
         let result = self
             .transport
-            .operation(
-                &self.node_id,
-                "send-turn",
-                params,
-                Duration::from_secs(1830),
-            )
+            .operation(&self.node_id, "send-turn", params, SEND_TURN_TIMEOUT)
             .await?;
         if result.get("completed").is_some_and(truthy) {
             let pending = self.state.lock().unwrap().completions.remove(&key);
@@ -440,7 +439,7 @@ impl RemoteCliProvider {
                 &self.node_id,
                 "stop-session",
                 json!({"sessionId":id}),
-                Duration::from_secs(15),
+                STOP_SESSION_TIMEOUT,
             )
             .await?;
         if result.get("stopped") == Some(&Value::Bool(false)) {
@@ -557,10 +556,25 @@ fn truthy(value: &Value) -> bool {
         _ => true,
     }
 }
-fn handle_remote_event(state: &Arc<Mutex<State>>, id: &str, mut event: Value) {
+fn handle_remote_event(state: &Arc<Mutex<State>>, id: &str, event: Value) {
     if !state.lock().unwrap().sessions.contains_key(id) {
         return;
     }
+    for_each_remote_event(id, event, |normalized, terminal| {
+        emit(state, normalized);
+        if terminal {
+            remove_session(state, id);
+        }
+    });
+}
+
+/// Decode both desktop runner envelopes and provider notifications. The second
+/// callback argument follows the adapter's subscription cleanup contract.
+pub(crate) fn for_each_remote_event(
+    id: &str,
+    mut event: Value,
+    mut receive: impl FnMut(Value, bool),
+) {
     // Iterative unwrapping prevents a nested provider.line from exhausting the
     // native stack; input/output byte limits remain the transport's responsibility.
     loop {
@@ -591,10 +605,7 @@ fn handle_remote_event(state: &Arc<Mutex<State>>, id: &str, mut event: Value) {
                 event["type"].as_str(),
                 Some("session.completed" | "session.error")
             );
-            emit(state, event);
-            if terminal {
-                remove_session(state, id);
-            }
+            receive(event, terminal);
             return;
         }
         if event.get("type").is_some_and(Value::is_string)
@@ -608,10 +619,7 @@ fn handle_remote_event(state: &Arc<Mutex<State>>, id: &str, mut event: Value) {
                 event["type"].as_str(),
                 Some("session.completed" | "session.error")
             );
-            emit(state, event);
-            if terminal {
-                remove_session(state, id);
-            }
+            receive(event, terminal);
             return;
         }
         let Some(method) = event.get("method").and_then(Value::as_str) else {
@@ -621,10 +629,7 @@ fn handle_remote_event(state: &Arc<Mutex<State>>, id: &str, mut event: Value) {
         for mapped in map_codex_notification(method, &params, id) {
             let event = serde_json::to_value(mapped).expect("provider event serializes");
             let terminal = event["type"] == "session.completed";
-            emit(state, event);
-            if terminal {
-                remove_session(state, id);
-            }
+            receive(event, terminal);
         }
         return;
     }

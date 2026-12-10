@@ -107,14 +107,56 @@ pub(crate) trait ConsentOwnershipLease {
     fn acquire<'a>(&'a self, session: &str, user: &str) -> AccessResult<Option<Self::Lease<'a>>>;
 }
 
+/// Ownership of a virtual plan worker session, for consent only.
+pub(crate) fn owns_workflow_consent_session(
+    db: &rusqlite::Connection,
+    session: &str,
+    user: &str,
+) -> rusqlite::Result<bool> {
+    Ok(workflow_consent_owner(db, session)?.is_some_and(|owner| owner.user_id == user))
+}
+
+pub(crate) struct WorkflowConsentOwner {
+    pub(crate) user_id: String,
+    pub(crate) origin_session_id: Option<String>,
+}
+
+/// Resolve the workflow owner and a chat link the same owner can access.
+/// A stored session or thread for another owner makes the identity ambiguous.
+pub(crate) fn workflow_consent_owner(
+    db: &rusqlite::Connection,
+    session: &str,
+) -> rusqlite::Result<Option<WorkflowConsentOwner>> {
+    use rusqlite::OptionalExtension;
+
+    let Some(run) = session
+        .strip_prefix("workflow:")
+        .filter(|run| !run.is_empty())
+    else {
+        return Ok(None);
+    };
+    db.query_row(
+        "SELECT r.user_id, s.id FROM orchestration_runs r
+         LEFT JOIN sessions s ON s.user_id = r.user_id AND s.id =
+             CASE WHEN json_valid(r.definition) THEN json_extract(r.definition, '$.originSessionId') END
+         WHERE r.id = ?1 AND r.user_id IS NOT NULL AND r.user_id <> ''
+         AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ?2 AND user_id IS NOT r.user_id)
+         AND NOT EXISTS (SELECT 1 FROM agent_threads WHERE id = ?2 AND user_id IS NOT r.user_id)",
+        rusqlite::params![run, session],
+        |row| Ok(WorkflowConsentOwner { user_id: row.get(0)?, origin_session_id: row.get(1)? }),
+    )
+    .optional()
+}
+
 /// SQLite ownership authority for claims executed on the database worker. An
 /// immediate transaction prevents other SQLite writers from changing ownership
-/// until the claim is made. Sessions and agent_threads must be in this same
-/// database, and every ownership revocation must write to that database.
+/// until the claim is made. Sessions, agent_threads and orchestration_runs must
+/// be in this same database, and every ownership revocation must write to it.
 /// This is not suitable for callbacks or persistence while the lease is held.
 #[allow(dead_code, reason = "Staged migration code has no runtime caller yet")]
 pub(crate) struct SqliteConsentOwnership<'a> {
     pub(crate) db: &'a rusqlite::Connection,
+    pub(crate) allow_workflows: bool,
 }
 
 impl ConsentOwnershipLease for SqliteConsentOwnership<'_> {
@@ -130,12 +172,32 @@ impl ConsentOwnershipLease for SqliteConsentOwnership<'_> {
         let tx =
             rusqlite::Transaction::new_unchecked(self.db, rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| e.to_string())?;
-        let owned: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2) OR EXISTS(SELECT 1 FROM agent_threads WHERE id=?1 AND user_id=?2)",
-            rusqlite::params![session, user], |row| row.get(0),
-        ).map_err(|e| e.to_string())?;
+        let owned = owns_sqlite_consent_session(&tx, session, user, self.allow_workflows)
+            .map_err(|error| error.to_string())?;
         if owned { Ok(Some(tx)) } else { Ok(None) }
     }
+}
+
+/// Read consent-specific ownership. Decision callers must still hold the lease.
+pub(crate) fn owns_sqlite_consent_session(
+    db: &rusqlite::Connection,
+    session: &str,
+    user: &str,
+    allow_workflows: bool,
+) -> rusqlite::Result<bool> {
+    if session.starts_with("workflow:") {
+        return if allow_workflows {
+            owns_workflow_consent_session(db, session, user)
+        } else {
+            Ok(false)
+        };
+    }
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2)
+             OR EXISTS(SELECT 1 FROM agent_threads WHERE id=?1 AND user_id=?2)",
+        rusqlite::params![session, user],
+        |row| row.get(0),
+    )
 }
 
 /// Claim only while the host confirms the authenticated user's ownership under
@@ -212,7 +274,10 @@ mod sqlite_ownership_tests {
         let db = Connection::open_with_flags(uri, flags).unwrap();
         let other = Connection::open_with_flags(uri, flags).unwrap();
         db.execute_batch("CREATE TABLE sessions(id TEXT PRIMARY KEY, user_id TEXT); CREATE TABLE agent_threads(id TEXT PRIMARY KEY, user_id TEXT); INSERT INTO sessions VALUES('session','owner');").unwrap();
-        let authority = SqliteConsentOwnership { db: &db };
+        let authority = SqliteConsentOwnership {
+            db: &db,
+            allow_workflows: false,
+        };
         assert!(authority.acquire("session", "wrong").unwrap().is_none());
         let lease = authority.acquire("session", "owner").unwrap().unwrap();
         // A distinct connection cannot revoke while the decision is claimed.
@@ -247,7 +312,10 @@ mod sqlite_ownership_tests {
         let db = Connection::open_with_flags(uri, flags).unwrap();
         let other = Connection::open_with_flags(uri, flags).unwrap();
         db.execute_batch("CREATE TABLE sessions(id TEXT PRIMARY KEY, user_id TEXT); CREATE TABLE agent_threads(id TEXT PRIMARY KEY, user_id TEXT); INSERT INTO sessions VALUES('thread','different-owner'); INSERT INTO agent_threads VALUES('thread','owner');").unwrap();
-        let authority = SqliteConsentOwnership { db: &db };
+        let authority = SqliteConsentOwnership {
+            db: &db,
+            allow_workflows: false,
+        };
         let lease = authority.acquire("thread", "owner").unwrap().unwrap();
         assert!(
             other
@@ -306,7 +374,10 @@ pub(crate) async fn supervised_sqlite_consent_decision(
         let worker_manager = manager.clone();
         let claim = runtime
             .block_on(worker.run(move |db| {
-                let authority = SqliteConsentOwnership { db };
+                let authority = SqliteConsentOwnership {
+                    db,
+                    allow_workflows: false,
+                };
                 let Some(lease) = authority
                     .acquire(&request.session_id, &user)
                     .map_err(std::io::Error::other)?

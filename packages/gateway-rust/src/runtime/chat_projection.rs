@@ -4,6 +4,7 @@ use super::chat_turn::TurnEvent;
 use crate::{
     routes::auth::{AuthState, Error},
     security::consent_manager::ConsentManager,
+    services::sessions::LiveSnapshot,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -19,6 +20,22 @@ pub(crate) const CLIENT_IDS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat
 /// The display segments a user turn was sent with, keyed by the turn's user log entry. They are the
 /// user message's `segments`, which the Node gateway stores the same way.
 pub(crate) const USER_SEGMENTS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_user_segments (session_id TEXT NOT NULL, log_id INTEGER NOT NULL, segments TEXT NOT NULL, PRIMARY KEY (session_id, log_id))";
+
+// Only the fork service records these IDs, in the same transaction as the copy.
+pub(crate) const FORK_MESSAGES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_fork_messages (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS rust_chat_fork_message_id ON rust_chat_fork_messages(message_id)";
+
+pub(crate) fn has_fork_messages(db: &Connection) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_fork_messages')",
+        [],
+        |row| row.get(0),
+    )?)
+}
 
 fn has_user_segments(db: &Connection) -> Result<bool, Error> {
     Ok(db.query_row(
@@ -39,12 +56,21 @@ fn has_client_ids(db: &Connection) -> Result<bool, Error> {
 pub(crate) fn require_native_history(db: &Connection, session: &str) -> Result<(), Error> {
     let prefix = prefix(session);
     // Client-supplied user message IDs are native once recorded for this session.
-    let sql = if has_client_ids(db)? {
-        "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND substr(id,1,length(?2))<>?2 AND id NOT IN (SELECT client_id FROM rust_chat_client_ids WHERE session_id=?1))"
-    } else {
-        "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND substr(id,1,length(?2))<>?2)"
-    };
-    let foreign: bool = db.query_row(sql, params![session, prefix], |row| row.get(0))?;
+    let mut sql = String::from(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND substr(id,1,length(?2))<>?2",
+    );
+    if has_client_ids(db)? {
+        sql.push_str(
+            " AND id NOT IN (SELECT client_id FROM rust_chat_client_ids WHERE session_id=?1)",
+        );
+    }
+    if has_fork_messages(db)? {
+        sql.push_str(
+            " AND id NOT IN (SELECT message_id FROM rust_chat_fork_messages WHERE session_id=?1)",
+        );
+    }
+    sql.push(')');
+    let foreign: bool = db.query_row(&sql, params![session, prefix], |row| row.get(0))?;
     if foreign {
         return Err("Existing non-native model history requires an explicit importer".into());
     }
@@ -147,9 +173,9 @@ fn add_tool_group(segments: &mut Vec<Value>, id: &str) {
     }
 }
 
-// External providers own these calls. They are display data and have no local model
-// call or execution record. Keep the durable checks for underscore frames separate.
-fn apply_provider_tool_frame(
+// These frames carry display data without a local model call or execution record.
+// The caller keeps provider and synthetic skill calls separate from local calls.
+fn apply_display_tool_frame(
     calls: &mut Vec<Value>,
     segments: &mut Vec<Value>,
     frame: &Value,
@@ -160,7 +186,7 @@ fn apply_provider_tool_frame(
     };
     let existing = calls.iter_mut().find(|call| call["callId"] == id);
     match (frame["type"].as_str(), existing) {
-        (Some("tool.start"), existing) => {
+        (Some("tool.start" | "skill.start"), existing) => {
             let args = frame
                 .get("args")
                 .filter(|args| !args.is_null())
@@ -185,7 +211,7 @@ fn apply_provider_tool_frame(
                 message.push_str(frame["content"].as_str().unwrap_or_default());
             }
         }
-        (Some("tool.result"), Some(call)) => {
+        (Some("tool.result" | "skill.result"), Some(call)) => {
             call["ok"] = frame["ok"].clone();
             call["status"] = json!(if frame["ok"] == true {
                 "success"
@@ -527,6 +553,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         let (mut provider_content, mut provider_thinking, mut provider_segments) =
             (String::new(), String::new(), Vec::new());
         let mut provider_calls = Vec::new();
+        let (mut skill_calls, mut skill_segments) = (Vec::new(), Vec::new());
         while let Some(row) = rows.next()? {
             let size: i64 = row.get(1)?;
             if !(0..=65536).contains(&size) {
@@ -538,6 +565,19 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 return Err("Stream history exceeds limits".into());
             }
             let frame: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            // Skills are announced before the first provider response, regardless of
+            // how many later model records the turn writes.
+            if matches!(frame["type"].as_str(), Some("skill.start" | "skill.result"))
+                && frame["sessionId"] == session
+            {
+                apply_display_tool_frame(
+                    &mut skill_calls,
+                    &mut skill_segments,
+                    &frame,
+                    row.get(2)?,
+                );
+                continue;
+            }
             if row.get::<_, i64>(3)? < last_model {
                 if frame["sessionId"] == session {
                     match frame["type"].as_str() {
@@ -551,7 +591,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                             )?;
                         }
                         Some("tool.start" | "tool.output" | "tool.result") => {
-                            apply_provider_tool_frame(
+                            apply_display_tool_frame(
                                 &mut provider_calls,
                                 &mut provider_segments,
                                 &frame,
@@ -584,7 +624,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 Some("tool.start" | "tool.output" | "tool.result")
                     if frame["sessionId"] == session =>
                 {
-                    calls_changed |= apply_provider_tool_frame(
+                    calls_changed |= apply_display_tool_frame(
                         &mut provider_calls,
                         &mut segments,
                         &frame,
@@ -613,6 +653,18 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 assistant.segments = provider_segments;
             }
             calls = provider_calls;
+            calls_changed = true;
+        }
+        if !skill_calls.is_empty() {
+            skill_calls.append(&mut calls);
+            calls = skill_calls;
+            if let Some(index) = assistant_index {
+                skill_segments.append(&mut projected[index].segments);
+                projected[index].segments = skill_segments;
+            } else {
+                skill_segments.append(&mut segments);
+                segments = skill_segments;
+            }
             calls_changed = true;
         }
         if !segments.is_empty() || calls_changed {
@@ -644,7 +696,21 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     }
     // Synthetic assistants must sort between their user and the next turn,
     // including when original events share the same millisecond.
-    let mut last_stamp = None;
+    let mut last_stamp = if has_fork_messages(db)? {
+        let last: Option<String> = db.query_row(
+            "SELECT MAX(m.created_at) FROM rust_chat_fork_messages f
+             JOIN messages m ON m.id=f.message_id AND m.session_id=f.session_id
+             WHERE f.session_id=?",
+            [session],
+            |row| row.get(0),
+        )?;
+        last.map(|stamp| {
+            chrono::DateTime::parse_from_rfc3339(&stamp).map(|date| date.timestamp_millis())
+        })
+        .transpose()?
+    } else {
+        None
+    };
     for row in &mut projected {
         let millis = chrono::DateTime::parse_from_rfc3339(&row.created_at)?.timestamp_millis();
         row.created_at = next_stamp(millis, &mut last_stamp)?;
@@ -721,6 +787,7 @@ fn stream_tail(
             .collect::<std::collections::HashSet<_>>()
     });
     let mut slots = std::collections::HashMap::new();
+    let mut skill_calls = Vec::new();
     while let Some(row) = rows.next()? {
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
         match value["type"].as_str() {
@@ -743,7 +810,11 @@ fn stream_tail(
             }
             Some("tool.start" | "tool.output" | "tool.result") if value["sessionId"] == session => {
                 calls_changed |=
-                    apply_provider_tool_frame(&mut calls, &mut segments, &value, row.get(1)?);
+                    apply_display_tool_frame(&mut calls, &mut segments, &value, row.get(1)?);
+            }
+            Some("skill.start" | "skill.result") if value["sessionId"] == session => {
+                calls_changed |=
+                    apply_display_tool_frame(&mut skill_calls, &mut segments, &value, row.get(1)?);
             }
             Some("tool.approval-required") => {
                 // Display only approvals that are still pending in the consent owner.
@@ -767,7 +838,69 @@ fn stream_tail(
             _ => return Err("Unprojected stream frame".into()),
         }
     }
-    Ok((content, thinking, segments, calls_changed.then_some(calls)))
+    skill_calls.append(&mut calls);
+    Ok((
+        content,
+        thinking,
+        segments,
+        calls_changed.then_some(skill_calls),
+    ))
+}
+
+pub(crate) fn live_fork_snapshot(
+    db: &Connection,
+    session: &str,
+    owner: &str,
+    turn_id: &str,
+    consent: Option<&ConsentManager>,
+) -> Result<Option<LiveSnapshot>, Error> {
+    // The lease can start before the first write and outlive the terminal write.
+    // A matching durable start identifies both the live interval and its user event.
+    let request: Option<i64> = db.query_row(
+        "SELECT t.request_log_id FROM rust_chat_turns t JOIN sessions s ON s.id=t.session_id WHERE t.turn_id=?1 AND s.id=?2 AND t.owner_id=?3 AND s.user_id=?3 AND s.status='active' AND t.state='started'",
+        params![turn_id, session, owner], |row| row.get(0),
+    ).optional()?;
+    let Some(request) = request else {
+        return Ok(None);
+    };
+    let checkpoint_id = format!("{}{}:assistant", prefix(session), request - 1);
+    let mut snapshot = db.query_row(
+        "SELECT content,thinking,segments,tool_calls,persona FROM messages WHERE id=? AND session_id=? AND role='assistant'",
+        params![checkpoint_id, session],
+        |row| Ok(LiveSnapshot {
+            content: row.get(0)?,
+            thinking: row.get(1)?,
+            segments: row.get(2)?,
+            tool_calls: row.get(3)?,
+            persona: row.get(4)?,
+        }),
+    ).optional()?.unwrap_or_default();
+    let (content, thinking, segments, calls) = stream_tail(db, session, consent)?;
+    snapshot.content.push_str(&content);
+    if !thinking.is_empty() {
+        snapshot
+            .thinking
+            .get_or_insert_with(String::new)
+            .push_str(&thinking);
+    }
+    if !segments.is_empty() {
+        let mut existing: Vec<Value> = snapshot
+            .segments
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+        for segment in segments {
+            if segment["type"] != "error" || !existing.contains(&segment) {
+                existing.push(segment);
+            }
+        }
+        snapshot.segments = Some(serde_json::to_string(&existing)?);
+    }
+    if let Some(calls) = calls {
+        snapshot.tool_calls = Some(serde_json::to_string(&calls)?);
+    }
+    Ok(Some(snapshot))
 }
 
 pub async fn project_messages(
@@ -827,7 +960,7 @@ pub(crate) async fn project_messages_for_reader(
         let start=end.saturating_sub(limit);
         let db_end=end.min(total-usize::from(synthetic));
         let db_start=start.min(db_end);
-        let mut sizes=tx.prepare("SELECT length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)+COALESCE(length(CAST(segments AS BLOB)),0)+COALESCE(length(CAST(thinking AS BLOB)),0) FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
+        let mut sizes=tx.prepare("SELECT length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)+COALESCE(length(CAST(segments AS BLOB)),0)+COALESCE(length(CAST(thinking AS BLOB)),0)+COALESCE(length(CAST(author_user_id AS BLOB)),0) FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
         let mut page_bytes=0usize;
         for size in sizes.query_map(params![session,(db_end-db_start) as i64,db_start as i64],|row|row.get::<_,i64>(0))? {
             let size=usize::try_from(size?).map_err(|_|"Invalid stored message length")?;
@@ -835,13 +968,20 @@ pub(crate) async fn project_messages_for_reader(
             if page_bytes>MAX_BYTES{return Err("Message page exceeds output limits".into());}
         }
         drop(sizes);
-        let mut statement=tx.prepare("SELECT role,content,tool_calls,segments,thinking,id FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
+        let mut statement=tx.prepare("SELECT role,content,tool_calls,segments,thinking,id,author_user_id FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
         let messages=statement.query_map(params![session,(db_end-db_start) as i64,db_start as i64],|row|{
             let role:String=row.get(0)?;
             let mut value=json!({"role":role,"content":row.get::<_,String>(1)?});
             if role=="system"{value["systemNotice"]=json!(true);}
             let persisted_id: String = row.get(5)?;
-            if role=="user" && persisted_id.starts_with("user-"){value["clientMessageId"]=json!(persisted_id);}
+            if role == "user" {
+                if persisted_id.starts_with("user-") {
+                    value["clientMessageId"] = json!(persisted_id);
+                }
+                if let Some(author) = row.get::<_, Option<String>>(6)?.filter(|author| !author.is_empty()) {
+                    value["authorUserId"] = json!(author);
+                }
+            }
             for (index,key) in [(2,"toolCalls"),(3,"segments")] {
                 if let Some(raw)=row.get::<_,Option<String>>(index)? && let Ok(data)=serde_json::from_str::<Value>(&raw){value[key]=data;}
             }
@@ -1276,6 +1416,14 @@ mod tests {
             })
             .await
             .unwrap();
+        for frame in [
+            json!({"type":"skill.start","sessionId":"s","callId":"skill-fixture","tool":"skill","args":{"skills":"Fixture"}}),
+            json!({"type":"skill.result","sessionId":"s","callId":"skill-fixture","tool":"skill","ok":true,"message":"Using skills: Fixture"}),
+        ] {
+            store.append_stream_event(frame).await.unwrap();
+        }
+        let early = page(&auth, 10, None).await;
+        assert_eq!(early["messages"][1]["toolCalls"][0]["status"], "success");
         store
             .append(TurnEvent::Assistant {
                 content: String::new(),
@@ -1298,13 +1446,16 @@ mod tests {
             .await
             .unwrap();
         let snapshot = page(&auth, 10, None).await;
-        let call = &snapshot["messages"][1]["toolCalls"][0];
+        let call = &snapshot["messages"][1]["toolCalls"][1];
         assert_eq!(call["status"], "running");
         assert_eq!(call["tool"], "file.read");
         assert_eq!(call["args"], json!({"path":"a"}));
         assert_eq!(
-            snapshot["messages"][1]["segments"][0],
-            json!({"type":"toolGroup","callIds":["c"]})
+            snapshot["messages"][1]["segments"],
+            json!([
+                {"type":"toolGroup","callIds":["skill-fixture"]},
+                {"type":"toolGroup","callIds":["c"]},
+            ])
         );
         let start_seq = snapshot["seq"].as_i64().unwrap();
         store
@@ -1321,13 +1472,17 @@ mod tests {
             .unwrap();
         store.append_stream_event(json!({"type":"tool_result","call_id":"c","tool":"file.read","ok":true,"message":"read","data":{"value":1}})).await.unwrap();
         let snapshot = page(&auth, 10, None).await;
-        assert_eq!(snapshot["messages"][1]["toolCalls"][0]["status"], "success");
+        assert_eq!(snapshot["messages"][1]["toolCalls"][1]["status"], "success");
         assert_eq!(
-            snapshot["messages"][1]["toolCalls"][0]["data"],
+            snapshot["messages"][1]["toolCalls"][1]["data"],
             json!({"value":1})
         );
         assert!(snapshot["seq"].as_i64().unwrap() > start_seq);
         assert_eq!(page(&auth, 10, None).await, snapshot);
+        assert_eq!(
+            snapshot["messages"][1]["toolCalls"][0]["callId"],
+            "skill-fixture"
+        );
         auth.shutdown().await.unwrap();
     }
 

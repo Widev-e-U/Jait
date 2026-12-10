@@ -162,7 +162,7 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
     </span>
   )
 
-  return <div role="group" aria-label="Services and search" className="flex h-11 shrink-0 items-center gap-1 border-b bg-background pl-0.5 pr-1.5">
+  return <div data-desktop-no-drag role="group" aria-label="Services and search" className="flex h-11 shrink-0 items-center gap-1 border-b bg-background pl-0.5 pr-1.5">
     <div role="search" className="flex min-w-0 grow items-center rounded-md bg-muted/60">
       <Search aria-hidden className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
       <Input

@@ -202,6 +202,19 @@ struct Completion {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
 }
+
+impl Completion {
+    fn into_captured(self) -> CapturedProcessResult {
+        CapturedProcessResult {
+            stdout: self.stdout,
+            stderr: self.stderr,
+            exit_code: self.display.exit_code,
+            timed_out: self.display.timed_out,
+            cancelled: self.display.cancelled,
+            truncated: self.display.truncated,
+        }
+    }
+}
 #[derive(Default)]
 struct CancellationState {
     cancelled: AtomicBool,
@@ -261,14 +274,7 @@ impl ProcessPool {
                 None,
             )
             .await?;
-        Ok(CapturedProcessResult {
-            stdout: result.stdout,
-            stderr: result.stderr,
-            exit_code: result.display.exit_code,
-            timed_out: result.display.timed_out,
-            cancelled: result.display.cancelled,
-            truncated: result.display.truncated,
-        })
+        Ok(result.into_captured())
     }
     /// Capture raw output while revalidating after admission and before each spawn attempt.
     /// The callback does not itself grant authority or confine an already-started child.
@@ -288,14 +294,27 @@ impl ProcessPool {
                 None,
             )
             .await?;
-        Ok(CapturedProcessResult {
-            stdout: result.stdout,
-            stderr: result.stderr,
-            exit_code: result.display.exit_code,
-            timed_out: result.display.timed_out,
-            cancelled: result.display.cancelled,
-            truncated: result.display.truncated,
-        })
+        Ok(result.into_captured())
+    }
+    /// Capture output privately and await authority after admission and before each spawn attempt.
+    /// Cancellation interrupts the authority check while the process slot is held.
+    pub async fn run_captured_revalidated_async(
+        &self,
+        request: ProcessRequest,
+        cancellation: ProcessCancellation,
+        revalidate: &AsyncSpawnCheck,
+    ) -> io::Result<CapturedProcessResult> {
+        let result = self
+            .run_inner(
+                request,
+                cancellation,
+                true,
+                SpawnCheck::Async(revalidate),
+                None,
+                None,
+            )
+            .await?;
+        Ok(result.into_captured())
     }
     /// Like `run_captured_revalidated`, with conservative spawn evidence for
     /// an independently owned supervisor. The observation is one-shot; dropping
@@ -320,14 +339,7 @@ impl ProcessPool {
             .await;
         observation.finish();
         let result = result?;
-        Ok(CapturedProcessResult {
-            stdout: result.stdout,
-            stderr: result.stderr,
-            exit_code: result.display.exit_code,
-            timed_out: result.display.timed_out,
-            cancelled: result.display.cancelled,
-            truncated: result.display.truncated,
-        })
+        Ok(result.into_captured())
     }
     pub async fn run(
         &self,
@@ -1385,6 +1397,48 @@ mod captured_tests {
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(checks.load(Ordering::SeqCst), 1);
     }
+    #[tokio::test]
+    async fn captured_async_revalidation_waits_for_admission_and_honors_cancellation() {
+        use std::future::{Future, poll_fn};
+        use std::task::Poll;
+
+        let pool = ProcessPool::new(NonZeroU16::new(1).unwrap());
+        let held = pool.permits.clone().acquire_owned().await.unwrap();
+        let entered = Arc::new(Notify::new());
+        let active_check = entered.clone();
+        let check: Box<AsyncSpawnCheck> = Box::new(move |_| {
+            active_check.notify_one();
+            Box::pin(std::future::pending())
+        });
+        let cancellation = ProcessCancellation::default();
+        let mut req = request("exit 0", 128);
+        req.argv = vec!["/definitely-not-an-executable".into()];
+        let future = pool.run_captured_revalidated_async(req, cancellation.clone(), check.as_ref());
+        tokio::pin!(future);
+        poll_fn(|cx| match future.as_mut().poll(cx) {
+            Poll::Pending => Poll::Ready(()),
+            Poll::Ready(_) => panic!("runner completed before admission"),
+        })
+        .await;
+        let observed = entered.notified();
+        tokio::pin!(observed);
+        poll_fn(|cx| {
+            assert!(observed.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        drop(held);
+        tokio::select! {
+            _ = &mut observed => cancellation.cancel(),
+            _ = &mut future => panic!("runner completed before the authority check"),
+        }
+        let result = future.await.unwrap();
+        assert!(result.cancelled);
+        assert!(result.exit_code.is_none());
+        assert!(result.stdout.is_empty());
+        assert!(result.stderr.is_empty());
+    }
+
     #[tokio::test]
     async fn raw_streams_share_one_budget_and_honor_cancellation() {
         let pool = ProcessPool::new(NonZeroU16::new(1).unwrap());

@@ -589,6 +589,129 @@ async fn thread_routes_through_the_binary() {
 }
 
 #[tokio::test]
+async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let created = client
+        .post(format!("{}/api/threads", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"title":"From team handoff", "providerId":"jait"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let thread_id = created["id"].as_str().unwrap();
+    let url = format!("{}/api/threads/{thread_id}", gateway.base);
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute_batch(
+        r#"INSERT INTO team_rooms VALUES ('room', 'another-owner', 'agent', '{}');
+         INSERT INTO team_room_messages VALUES ('message', 'room', 'key',
+           '{"sender":{"kind":"agent","sourceSessionId":"source"}}');"#,
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO team_room_deliveries VALUES ('delivery', 'room', 'message', 'agent', ?1, 'running', NULL)",
+        [thread_id],
+    )
+    .unwrap();
+
+    let full_access = || {
+        client
+            .patch(&url)
+            .bearer_auth(token)
+            .json(&json!({"runtimeMode":"full-access"}))
+    };
+    assert_eq!(full_access().send().await.unwrap().status(), 200);
+    db.execute(
+        "UPDATE team_rooms SET user_id = (SELECT user_id FROM agent_threads WHERE id = ?1)",
+        [thread_id],
+    )
+    .unwrap();
+    assert_eq!(full_access().send().await.unwrap().status(), 403);
+
+    db.execute("UPDATE team_room_deliveries SET status = 'completed'", [])
+        .unwrap();
+    assert_eq!(full_access().send().await.unwrap().status(), 200);
+    db.execute(
+        "INSERT INTO team_room_messages VALUES ('other-message', 'room', 'other-key', ?1)",
+        [json!({"sender":{"kind":"agent"}, "handoffAuthority":{
+            "runtimeMode":"supervised", "allowedTools":[], "consentSessionId":"source"
+        }})
+        .to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO team_room_deliveries VALUES ('other-delivery', 'room', 'other-message', 'agent', ?1, 'completed', NULL)",
+        [thread_id],
+    )
+    .unwrap();
+    assert_eq!(full_access().send().await.unwrap().status(), 403);
+    db.execute(
+        "UPDATE agent_threads SET provider_id = 'codex', execution_node_id = 'paired-node' WHERE id = ?1",
+        [thread_id],
+    )
+    .unwrap();
+    for (action, expected) in [
+        (
+            "start",
+            "The provider cannot enforce this team handoff's tool limits.",
+        ),
+        (
+            "send",
+            "The active thread cannot enforce this team handoff's permissions.",
+        ),
+        (
+            "steer",
+            "The active thread cannot enforce this team handoff's permissions.",
+        ),
+    ] {
+        let response = client
+            .post(format!("{url}/{action}"))
+            .bearer_auth(token)
+            .json(&json!({"message":"Continue the team handoff."}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 403, "{action}");
+        assert_eq!(response.json::<Value>().await.unwrap()["error"], expected);
+    }
+    let saved = client
+        .patch(&url)
+        .bearer_auth(token)
+        .json(&json!({"title":"Renamed handoff"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(saved["title"], "Renamed handoff");
+    assert_eq!(saved["providerSessionId"], Value::Null);
+}
+
+#[tokio::test]
 async fn thread_creation_rechecks_halt_after_body_wait() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

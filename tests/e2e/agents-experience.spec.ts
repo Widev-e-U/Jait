@@ -103,6 +103,59 @@ test('agent chat creates a regular session and starts with all enabled skills', 
   expect(threadCreates).toBe(0)
 })
 
+test('direct chat reflects the approval required by the saved agent', async ({ page, request }) => {
+  test.setTimeout(90_000)
+  await includePiProvider(page)
+  const token = await registerAgentTestUser(request, API_URL, `agent-chat-${Date.now()}`, 'agent-chat-test-password')
+  const headers = { Authorization: `Bearer ${token}` }
+  await page.context().addCookies([{ name: 'jait_token', value: token, url: API_URL, httpOnly: true, sameSite: 'Lax' }])
+  await page.addInitScript(({ token, api }) => {
+    localStorage.setItem('jait-auth-token', token)
+    localStorage.setItem('jait-gateway-url', api)
+    localStorage.setItem('showSessionsSidebar', 'true')
+  }, { token, api: API_URL })
+  const created = await request.post(`${API_URL}/api/sessions`, { headers, data: { name: 'Chat with Researcher', runtimeMode: 'full-access' } })
+  expect(created.ok()).toBeTruthy()
+  const { id } = await created.json()
+  const agent = {
+    id: 'researcher', name: 'Researcher', avatar: 'Nova', providerId: 'jait', persona: 'Research and report',
+    chatSessionId: id, requiresApproval: true, paused: false, repositoryIds: [], skillIds: [], allowedTools: [],
+    schedule: { kind: 'adaptive', rules: '' }, notificationChannels: [], notificationEvents: [],
+  }
+  const saved = await request.put(`${API_URL}/api/persona-agents/${agent.id}`, { headers, data: agent })
+  expect(saved.ok(), await saved.text()).toBeTruthy()
+
+  const summaries = await request.get(`${API_URL}/api/sessions/agent-chats`, { headers })
+  expect(summaries.ok()).toBeTruthy()
+  const { sessions: [summary] } = await summaries.json()
+  expect(summary).toMatchObject({ id, preview: null })
+  const preview = 'I reviewed the signup flow and found three places where users lose their progress. The report includes screenshots and suggested fixes.'
+  const lastActiveAt = new Date(Date.now() - 3 * 60_000).toISOString()
+  await page.route('**/api/sessions/agent-chats', route => route.fulfill({ json: {
+    sessions: [{ ...summary, createdAt: new Date(Date.now() - 10 * 60_000).toISOString(), viewedAt: null, lastActiveAt, preview }],
+  } }))
+  await page.setViewportSize({ width: 1100, height: 800 })
+  await page.goto(`/chat?sessionId=${id}`)
+  const runtime = page.getByRole('button', { name: 'Runtime: Supervised' })
+  await expect(runtime).toBeVisible({ timeout: 30_000 })
+  const agentChat = page.getByRole('navigation', { name: 'Agents & Team Chats' }).getByRole('button', { name: 'Researcher', exact: true })
+  await expect(agentChat).toBeVisible()
+  await expect(agentChat.getByRole('img', { name: /Jait/ })).toBeVisible()
+  await expect(agentChat.locator('time')).toHaveAttribute('datetime', lastActiveAt)
+  await expect(agentChat.getByText('Researcher')).toHaveClass(/font-bold/)
+  const previewText = agentChat.getByText(preview)
+  await expect(previewText).toBeVisible()
+  expect(await previewText.evaluate(element => element.scrollWidth > element.clientWidth && getComputedStyle(element).textOverflow === 'ellipsis')).toBe(true)
+  await agentChat.screenshot({ path: path.join(shotsDir, 'agent-chat-sidebar-row.png'), animations: 'disabled' })
+  await runtime.click()
+  await page.getByRole('menuitem', { name: /^Full access/ }).click()
+  await expect(page.getByText('Researcher requires approval for actions. You can change this in the agent’s profile.')).toBeVisible()
+  await expect(runtime).toBeVisible()
+  const profiles = await (await request.get(`${API_URL}/api/persona-agents`, { headers })).json()
+  expect(profiles.agents).toContainEqual(expect.objectContaining({ id: agent.id, requiresApproval: true }))
+  await page.screenshot({ path: path.join(shotsDir, 'direct-agent-chat-supervision.png') })
+})
+
 test('agent overview uses creatures and play opens task selection independently', async ({ page, request }) => {
   await openAgents(page, request)
   await createAgent(page)

@@ -7,18 +7,19 @@ import { REASONING_EFFORT_VALUES } from "../services/users.js";
 // (isJaitBackend) would fail to resolve under test.
 import { isJaitBackend, type JaitBackend, type RuntimeMode } from "@jait/shared";
 import type { ToolRegistry } from "../tools/registry.js";
-import { requireAuth, resolveAuth, signAuthToken } from "../security/http-auth.js";
+import { authOrigin, registerAuthMethodRoutes } from "./auth-methods.js";
+import { requireAuth, resolveAuth, signAuthToken, type AuthUser } from "../security/http-auth.js";
 
 const AUTH_COOKIE_NAME = "jait_token";
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 days in seconds
 
-function setAuthCookie(reply: FastifyReply, token: string): void {
+function setAuthCookie(reply: FastifyReply, token: string, secure: boolean): void {
   reply.setCookie(AUTH_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
     maxAge: COOKIE_MAX_AGE,
-    secure: false, // Jait typically runs behind a reverse proxy; set to true if enforcing HTTPS directly
+    secure,
   });
 }
 
@@ -55,6 +56,15 @@ export function registerAuthRoutes(
   users: UserService,
   toolRegistry?: ToolRegistry,
 ) {
+  const secure = authOrigin(config)?.protocol === "https:";
+  async function issueSession(reply: FastifyReply, { id, username }: AuthUser) {
+    const user = { id, username };
+    const access_token = await signAuthToken(user, config.jwtSecret);
+    setAuthCookie(reply, access_token, secure);
+    return { access_token, user };
+  }
+  registerAuthMethodRoutes(app, config, users, issueSession);
+
   app.post("/api/auth/register", async (request, reply) => {
     const body = (request.body as Record<string, unknown>) ?? {};
     const username = typeof body.username === "string" ? body.username.trim() : "";
@@ -77,15 +87,7 @@ export function registerAuthRoutes(
       }
     }
     const created = users.createUser(username, password);
-    const token = await signAuthToken({ id: created.id, username: created.username }, config.jwtSecret);
-    setAuthCookie(reply, token);
-    return reply.send({
-      access_token: token,
-      user: {
-        id: created.id,
-        username: created.username,
-      },
-    });
+    return issueSession(reply, created);
   });
 
   app.post("/api/auth/invitations", async (request, reply) => {
@@ -109,15 +111,7 @@ export function registerAuthRoutes(
       return reply.status(401).send({ detail: "invalid_credentials" });
     }
 
-    const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
-    setAuthCookie(reply, token);
-    return reply.send({
-      access_token: token,
-      user: {
-        id: user.id,
-        username: user.username,
-      },
-    });
+    return issueSession(reply, user);
   });
 
   app.post("/api/auth/logout", async (_request, reply) => {
@@ -149,12 +143,7 @@ export function registerAuthRoutes(
     if (!authUser) return reply.status(204).send();
     const user = users.findById(authUser.id);
     if (!user) return reply.status(204).send();
-    const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
-    setAuthCookie(reply, token);
-    return reply.send({
-      access_token: token,
-      user: { id: user.id, username: user.username },
-    });
+    return issueSession(reply, user);
   });
 
   app.get("/api/auth/settings", async (request, reply) => {

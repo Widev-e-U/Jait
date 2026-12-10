@@ -185,7 +185,7 @@ describe('gateway Messenger refresh and notifications', () => {
     }
     browser = Object.assign(new EventTarget(), { localStorage: storage }) as unknown as Window
     vi.stubGlobal('window', browser)
-    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true })
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => true }))
     remote = snapshot([])
     stores = []
     vi.stubGlobal('fetch', vi.fn(async () => json({ snapshot: remote })))
@@ -230,10 +230,36 @@ describe('gateway Messenger refresh and notifications', () => {
     expect(fetches).toHaveBeenCalledTimes(2)
   })
 
+  it('reuses the inbox on navigation and accepts live room updates after closing a conversation', async () => {
+    const store = await start()
+    const initialRooms = store.getSnapshot().rooms
+    const fetches = vi.mocked(fetch)
+    fetches.mockClear()
+    store.selectRoom(null)
+    expect(store.getSnapshot().rooms).toBe(initialRooms)
+    expect(fetches).not.toHaveBeenCalled()
+
+    let resolveTimeline!: (response: Response) => void
+    fetches.mockImplementationOnce(() => new Promise(resolve => { resolveTimeline = resolve }))
+    store.selectRoom(ROOM_ID)
+    store.selectRoom(null)
+    expect(store.getSnapshot().rooms).toBe(initialRooms)
+    expect(fetches).toHaveBeenCalledTimes(1)
+
+    remote = { ...remote, rooms: [{ ...remote.rooms[0]!, preview: 'New message' }] }
+    resolveTimeline(json({ snapshot: { ...remote, messages: [message()] } }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.getSnapshot().rooms[0]?.preview).toBe('New message')
+    expect(store.getSnapshot().selectedRoomId).toBeNull()
+    expect(store.getSnapshot().messages).toEqual([])
+  })
+
   it('keeps the same snapshot on unchanged updates and publishes nested message changes', async () => {
     const reaction = { key: '👍', count: 1, own: false, senders: ['Alex'] }
     remote = snapshot([message({ reactions: [reaction] })])
     const store = await start()
+    store.selectRoom(ROOM_ID)
+    await vi.advanceTimersByTimeAsync(0)
     const listener = vi.fn()
     store.subscribe(listener)
     const initial = store.getSnapshot()
@@ -245,6 +271,7 @@ describe('gateway Messenger refresh and notifications', () => {
     remote = snapshot([message({ reactions: [{ ...reaction, senders: ['Morgan'] }] })])
     await notifyChanged()
     expect(store.getSnapshot().messages[0]?.reactions?.[0]?.senders).toEqual(['Morgan'])
+    expect(store.getSnapshot().rooms).toBe(initial.rooms)
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
@@ -373,7 +400,7 @@ describe('gateway Messenger refresh and notifications', () => {
   })
 
   it('keeps a room notification while the room is open in an unfocused window', async () => {
-    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => false })
+    Object.assign(document, { hasFocus: () => false })
     const store = await start()
     recordNotification({ id: 'matrix-room:' + ROOM_ID, title: 'Alice', body: 'Hello', level: 'info' })
     store.setVisibleRoom(ROOM_ID)
@@ -381,7 +408,7 @@ describe('gateway Messenger refresh and notifications', () => {
     expect(revokeSystemNotification).not.toHaveBeenCalled()
     expect(getNotifications().map(item => item.id)).toEqual(['matrix-room:' + ROOM_ID])
 
-    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true })
+    Object.assign(document, { hasFocus: () => true })
     await notifyChanged()
     expect(revokeSystemNotification).toHaveBeenCalledWith('matrix-room:' + ROOM_ID)
   })

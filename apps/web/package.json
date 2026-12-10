@@ -60,6 +60,7 @@
     "@radix-ui/react-tooltip": "1.2.8",
     "@shikijs/monaco": "4.6.0",
     "@shikijs/themes": "^4.6.0",
+    "@simplewebauthn/browser": "^13",
     "@tanstack/react-virtual": "^3.14.28",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",

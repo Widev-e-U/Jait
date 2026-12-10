@@ -12,6 +12,7 @@ import {
   TerminalSquare,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { useId } from 'react'
 import type {
   HTMLAttributes,
   MouseEventHandler,
@@ -21,7 +22,7 @@ import { isSessionUnread, readChatLoop, type SessionWait, type SessionWaitKind }
 import { SessionChatIcon } from '@/components/chat/session-chat-icon'
 import { formatAgo } from '@/lib/relative-time'
 import { TooltipHint } from '@/components/ui/tooltip'
-import { parseSessionChatError } from '@/lib/session-chat-selection'
+import { parseSessionChatError, type SessionChatSelection } from '@/lib/session-chat-selection'
 
 /** Minimal shape both ProjectSession and the switcher's session objects satisfy. */
 export interface SessionRowSession {
@@ -37,6 +38,10 @@ export { isSessionUnread } from '@jait/shared'
 
 export interface SessionRowProps {
   session: SessionRowSession
+  avatar?: ReactNode
+  asButton?: boolean
+  preview?: string | null
+  fallbackProvider?: SessionChatSelection
   branchDepth?: number
   branchCollapsed?: boolean
   onToggleBranch?: () => void
@@ -105,10 +110,14 @@ function SessionWaitIcon({ wait, Icon }: { wait: SessionWait; Icon: LucideIcon }
 
 /**
  * Single chat-session row in the sidebar: status icon, name, provider badge,
- * read state, relative time. Used for both project sessions and personal chats.
+ * read state, relative time. Shared across the sidebar’s chat lists.
  */
 export function SessionRow({
   session,
+  avatar,
+  asButton = false,
+  preview,
+  fallbackProvider,
   branchDepth = 0,
   branchCollapsed = false,
   onToggleBranch,
@@ -125,6 +134,8 @@ export function SessionRow({
   dndKey,
   longPressProps,
 }: SessionRowProps) {
+  const descriptionId = useId()
+  const buttonRow = asButton || Boolean(avatar)
   const chatError = parseSessionChatError(session.metadata)
   const loop = readChatLoop(session.metadata)
   const waitIcon = sessionWaitIcon(wait)
@@ -147,7 +158,6 @@ export function SessionRow({
   ) : null
   const showRunningLoop = !waitStatusIcon && loop?.status === 'running'
   const showStreamingSpinner = !waitStatusIcon && !showRunningLoop && loop?.status !== 'waiting' && isStreaming
-  const showLeadingStatus = !onToggleBranch || showRunningLoop || showStreamingSpinner
   const statusIcon = waitStatusIcon ?? (showRunningLoop ? (
     <TooltipHint content="Goal loop running">
       <span className="relative flex size-icon-sm shrink-0 items-center justify-center" role="status" aria-label="Goal loop running" data-testid="session-row-loop">
@@ -167,28 +177,21 @@ export function SessionRow({
       />
     </TooltipHint>
   ) : (
-    <MessageSquare className={`size-icon-sm shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
+    avatar ?? <MessageSquare className={`size-icon-sm shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
   ))
-  return (
-    <div
-      className={`group flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-sm transition-colors select-none [-webkit-touch-callout:none] ${
-        isActive ? 'bg-primary/15 cursor-default' : 'cursor-pointer hover:bg-muted/40'
-      }${branchDepth > 0 ? ' relative' : ''}`}
-      onClick={onRowClick}
-      onContextMenu={onRowContextMenu}
-      aria-current={isActive ? 'page' : undefined}
-      data-dnd-key={dndKey}
-      {...dragProps}
-      style={branchDepth ? { ...dragProps?.style, marginInlineStart: `${Math.min(branchDepth, 4) * 1.25}rem` } : dragProps?.style}
-      {...longPressProps}
-    >
+  const lastActivity = session.lastActiveAt || session.createdAt
+  const className = `group flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-sm transition-colors select-none [-webkit-touch-callout:none] ${
+    isActive ? 'bg-primary/15 cursor-default' : 'cursor-pointer hover:bg-muted/40'
+  }${branchDepth > 0 ? ' relative' : ''}`
+  const content = (
+    <>
       {branchDepth > 0 && (
         <>
           <CornerDownRight aria-hidden="true" className="pointer-events-none absolute -start-3 size-icon-xs text-muted-foreground rtl:-scale-x-100" />
           <span className="sr-only">Subchat</span>
         </>
       )}
-      <div className="flex shrink-0 items-center gap-1.5">
+      <span className={`flex shrink-0 items-center gap-1.5${avatar ? ' w-6 justify-center' : ''}`}>
         {dragHandle}
         {onToggleBranch ? (
           <TooltipHint content={branchToggleLabel}>
@@ -207,18 +210,54 @@ export function SessionRow({
             </button>
           </TooltipHint>
         ) : null}
-        {showLeadingStatus && statusIcon}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className={`truncate text-compact-label ${unread ? 'font-bold text-foreground' : 'font-normal'}`}>
-          {session.name || fallbackLabel}
-        </div>
-      </div>
-      {!showLeadingStatus && statusIcon}
-      <SessionChatIcon metadata={session.metadata ?? null} unread={unread} />
-      <span className="shrink-0 text-2xs text-muted-foreground">
-        {formatAgo(session.lastActiveAt || session.createdAt || '')}
+        {statusIcon}
       </span>
+      <span className="min-w-0 flex-1">
+        <span className={`block truncate text-compact-label ${unread ? 'font-bold text-foreground' : 'font-normal'}`}>
+          {session.name || fallbackLabel}
+        </span>
+        {buttonRow && unread && <span id={`${descriptionId}-unread`} className="sr-only">Unread</span>}
+        {preview && <span id={`${descriptionId}-preview`} className="block truncate text-2xs text-muted-foreground">{preview}</span>}
+      </span>
+      <SessionChatIcon metadata={session.metadata ?? null} unread={unread} fallback={fallbackProvider} />
+      <span className="w-14 shrink-0 truncate text-start text-2xs tabular-nums text-muted-foreground">
+        {lastActivity && (
+          <time id={buttonRow ? `${descriptionId}-time` : undefined} dateTime={lastActivity}>
+            {formatAgo(lastActivity)}
+          </time>
+        )}
+      </span>
+    </>
+  )
+
+  if (buttonRow) {
+    const description = [unread && 'unread', preview && 'preview', lastActivity && 'time']
+      .filter(Boolean).map(part => `${descriptionId}-${part}`).join(' ')
+    return (
+      <button
+        type="button"
+        className={`${className} w-full text-left`}
+        aria-label={session.name || fallbackLabel}
+        aria-describedby={description || undefined}
+        aria-current={isActive ? 'page' : undefined}
+        onClick={onRowClick}
+      >
+        {content}
+      </button>
+    )
+  }
+  return (
+    <div
+      className={className}
+      onClick={onRowClick}
+      onContextMenu={onRowContextMenu}
+      aria-current={isActive ? 'page' : undefined}
+      data-dnd-key={dndKey}
+      {...dragProps}
+      style={branchDepth ? { ...dragProps?.style, marginInlineStart: `${Math.min(branchDepth, 4) * 1.25}rem` } : dragProps?.style}
+      {...longPressProps}
+    >
+      {content}
     </div>
   )
 }

@@ -74,7 +74,7 @@ pub trait ConsentStore: Send + Sync {
     fn decide(&self, id: &str, user_id: &str, approve: bool) -> bool;
 }
 
-/// Port of `ControlAccess.session` / `ControlAccess.consentRequest`.
+/// Consent visibility corresponding to `ControlAccess.consentSession` and `consentRequest`.
 pub trait ControlAccessView: Send + Sync {
     fn session(&self, session_id: &str, user_id: &str) -> bool;
     fn consent_request(&self, id: &str, user_id: &str) -> bool;

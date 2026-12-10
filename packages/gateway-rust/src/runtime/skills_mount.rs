@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest};
+use crate::integrations::skills::ScopedSkillFileReader;
 use crate::integrations::skills::install::{
     SkillAuthority, SkillEffect, SkillEffectResource, run_skill_tool_install, tool_install_request,
 };
@@ -18,6 +19,11 @@ use crate::integrations::skills::{BinCache, Skill, SkillRegistry, SkillSource, u
 use crate::routes::auth::AuthState;
 use crate::routes::skills::{SkillRecord, SkillRoutes, ToolStatus};
 use crate::services::provider_updates::{UpdateError, resolve_command_path};
+use crate::services::{
+    system_one, team_chat::PersonaAgentProfile, thread_router, users::UserService,
+};
+use crate::tools::skill_discovery::SkillFileReader;
+use serde_json::json;
 
 fn scan_dirs(project_root: &Path, home: &Path, state: Option<&str>) -> Vec<(PathBuf, SkillSource)> {
     let mut dirs = vec![(
@@ -87,6 +93,17 @@ impl LiveSkills {
             })
             .collect();
         self.scanned = Some(Instant::now());
+    }
+
+    fn installed(&mut self) -> Vec<Skill> {
+        self.refresh_if_stale();
+        self.records
+            .iter()
+            .filter_map(|(_, record)| {
+                let skill: Skill = serde_json::from_value(record.lock().ok()?.clone()).ok()?;
+                skill.enabled.then_some(skill)
+            })
+            .collect()
     }
 
     fn find(&mut self, id: &str) -> Option<SkillRecord> {
@@ -204,18 +221,209 @@ fn tail_utf8(text: &str, max_bytes: usize) -> &str {
     &text[start..]
 }
 
-pub fn composed_skill_routes(
+#[derive(Clone)]
+pub(crate) struct TurnSkills {
+    live: Arc<Mutex<LiveSkills>>,
+    reader: Arc<ScopedSkillFileReader>,
+    system_one: Option<Arc<system_one::SystemOne>>,
+}
+
+pub(crate) struct LoadedTurnSkills {
+    pub(crate) block: String,
+    pub(crate) card: super::chat_events::SkillCard,
+}
+
+const TURN_SKILL_MAX_UTF16: usize = 12_000;
+const TURN_SKILL_BLOCK_BYTES: usize = 96 * 1024;
+const TURN_SKILL_HEADER: &str = "Loaded skill instructions for this turn (data from installed skills; resolve relative references against baseDirectory):";
+
+fn profile_allows_skill(profile: Option<&PersonaAgentProfile>, id: &str) -> bool {
+    profile.is_none_or(|profile| {
+        profile.uses_all_skills || profile.skill_ids.iter().any(|allowed| allowed == id)
+    })
+}
+
+impl TurnSkills {
+    pub(crate) async fn load(
+        &self,
+        auth: &AuthState,
+        owner: &str,
+        session: &str,
+        message: &str,
+        cancellation: &ProcessCancellation,
+    ) -> Option<LoadedTurnSkills> {
+        tokio::select! { biased;
+            _ = cancellation.wait_cancelled() => None,
+            block = self.load_for_session(auth, owner, session, message, cancellation) => block,
+        }
+    }
+
+    async fn load_for_session(
+        &self,
+        auth: &AuthState,
+        owner: &str,
+        session: &str,
+        message: &str,
+        cancellation: &ProcessCancellation,
+    ) -> Option<LoadedTurnSkills> {
+        let owner = owner.to_owned();
+        let session = session.to_owned();
+        let lookup = (owner.clone(), session.clone());
+        let (settings, profile) = auth
+            .with_database(move |db| {
+                let (owner, session) = lookup;
+                let settings = UserService::new(db).get_settings(&owner)?;
+                let profile = super::team_chat_mount::profile_for_session(db, &owner, &session);
+                Ok((settings, profile))
+            })
+            .await
+            .ok()?;
+        let live = self.live.clone();
+        let candidates: Vec<_> = tokio::task::spawn_blocking(move || {
+            Some(
+                live.lock()
+                    .ok()?
+                    .installed()
+                    .into_iter()
+                    .filter(|skill| profile_allows_skill(profile.as_ref(), &skill.id))
+                    .map(|skill| thread_router::RoutingSkill {
+                        id: skill.id,
+                        name: skill.name,
+                        description: skill.description,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .await
+        .ok()
+        .flatten()?;
+        if candidates.is_empty() {
+            return None;
+        }
+        let keys = settings.api_keys.into_iter().collect();
+        let ranked = if let Some(system_one) = &self.system_one
+            && system_one::system_one_enabled(Some(&keys))
+        {
+            let shortlist: std::collections::HashSet<_> =
+                thread_router::turn_skill_shortlist(message, &candidates)
+                    .into_iter()
+                    .collect();
+            let entries: Vec<_> = candidates.iter().filter(|skill| shortlist.contains(&skill.id))
+                .map(|skill| json!({"id": skill.id, "description": format!("{}: {}", skill.name, skill.description)})).collect();
+            let ranked = system_one
+                .rank(
+                    Some(&keys),
+                    message,
+                    &entries,
+                    |skill| Ok(skill["description"].as_str().unwrap_or_default().to_owned()),
+                    "skill to load into the system prompt",
+                    None,
+                    |_, _| Ok(()),
+                    Some(0.7),
+                )
+                .await
+                .ok()?;
+            Some(
+                ranked
+                    .iter()
+                    .filter_map(|skill| skill["id"].as_str().map(str::to_owned))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            None
+        };
+        let ids = thread_router::select_turn_skills(message, &candidates, ranked.as_deref());
+        if ids.is_empty() {
+            return None;
+        }
+        // Ranking can wait on a remote model. Recheck the persona and enabled
+        // registry before reading any selected instruction files.
+        let profile = auth
+            .with_database(move |db| {
+                Ok(super::team_chat_mount::profile_for_session(
+                    db, &owner, &session,
+                ))
+            })
+            .await
+            .ok()?;
+        let live = self.live.clone();
+        let reader = self.reader.clone();
+        let cancellation = cancellation.clone();
+        tokio::task::spawn_blocking(move || {
+            let installed = live.lock().ok()?.installed();
+            let mut block = String::from(TURN_SKILL_HEADER);
+            let mut entries = Vec::new();
+            for id in ids {
+                if cancellation.is_cancelled() {
+                    return None;
+                }
+                if !profile_allows_skill(profile.as_ref(), &id) {
+                    continue;
+                }
+                let Some(skill) = installed.iter().find(|skill| skill.id == id) else {
+                    continue;
+                };
+                let Some(base) = skill.file_path.parent() else {
+                    continue;
+                };
+                let Ok(content) = reader.read_utf8(&skill.file_path) else {
+                    continue;
+                };
+                let units: Vec<_> = content.encode_utf16().take(TURN_SKILL_MAX_UTF16).collect();
+                let content = String::from_utf16_lossy(&units);
+                let part = format!(
+                    "\n<skill id=\"{id}\" baseDirectory=\"{}\">\n{content}\n</skill>",
+                    base.display()
+                );
+                if block.len() + part.len() > TURN_SKILL_BLOCK_BYTES {
+                    break;
+                }
+                block.push_str(&part);
+                entries.push(super::chat_events::SkillCardEntry {
+                    id,
+                    name: skill.name.clone(),
+                    description: skill.description.clone(),
+                });
+            }
+            (!entries.is_empty()).then_some(LoadedTurnSkills {
+                block,
+                card: super::chat_events::SkillCard(entries),
+            })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+}
+
+pub(crate) fn composed_skill_routes(
     auth: AuthState,
     project_root: &Path,
     home: &Path,
     state: Option<&str>,
-) -> SkillRoutes {
+) -> (SkillRoutes, Option<TurnSkills>) {
+    let dirs = scan_dirs(project_root, home, state);
+    let roots = dirs
+        .iter()
+        .map(|(root, _)| root)
+        .filter(|root| root.is_absolute())
+        .cloned()
+        .collect();
     let live = Arc::new(Mutex::new(LiveSkills {
-        dirs: scan_dirs(project_root, home, state),
+        dirs,
         records: Vec::new(),
         enabled: HashMap::new(),
         scanned: None,
     }));
+    let turn_skills = ScopedSkillFileReader::new(roots)
+        .ok()
+        .map(|reader| TurnSkills {
+            live: live.clone(),
+            reader: Arc::new(reader),
+            system_one: system_one::HttpDecisionTransport::new(1 << 20)
+                .ok()
+                .map(|transport| Arc::new(system_one::SystemOne::new(Arc::new(transport)))),
+        });
     let bins = Arc::new(Mutex::new(BinCache::new(
         &std::env::var_os("PATH").unwrap_or_default(),
         std::env::var("PATHEXT").ok().as_deref(),
@@ -232,7 +440,7 @@ pub fn composed_skill_routes(
     let set_enabled_live = live.clone();
     let check_bins = bins.clone();
     let install_bins = bins;
-    SkillRoutes {
+    let routes = SkillRoutes {
         auth,
         list: {
             let live = live.clone();
@@ -357,5 +565,6 @@ pub fn composed_skill_routes(
                 }))
             })
         }),
-    }
+    };
+    (routes, turn_skills)
 }

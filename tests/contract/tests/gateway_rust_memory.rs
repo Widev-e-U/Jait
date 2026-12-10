@@ -30,7 +30,6 @@ fn rows(db: &rusqlite::Connection) -> rusqlite::Result<Value> {
     let mut query = db.prepare("SELECT * FROM memories ORDER BY id")?;
     let names = query
         .column_names()
-        .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
     Ok(json!(

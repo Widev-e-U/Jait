@@ -2,7 +2,7 @@
 use super::{
     jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
     jait_models::JaitBackend,
-    plan_runs::{PlanRunStore, TextAttempt, TextOutcome},
+    plan_runs::{PlanRunStore, TextAttempt, TextOutcome, VerificationCheck, normalize_gate_path},
     users::UserService,
 };
 use crate::{
@@ -10,14 +10,27 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::openai_stream::{EventSink, OpenAiHttp},
     routes::providers::redact_text,
+    runtime::chat_tools,
+    security::{
+        consent_executor::{
+            ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext, ToolResult,
+        },
+        consent_manager::ConsentManager,
+    },
 };
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 use tokio::{sync::Notify, task::JoinHandle};
+
+const GLOBAL_WORKERS: usize = 4;
+// The text queue uses one configured Jait provider per owner.
+const OWNER_PROVIDER_WORKERS: i64 = 2;
 
 const WORKER_FAILED: &str =
     "executor failed: the configured Jait model did not complete the task; outcome unknown";
@@ -36,18 +49,24 @@ pub(crate) type PlanRunEvents = Arc<dyn Fn(&str, &str, Option<&str>) + Send + Sy
 pub struct PlanWorker {
     database: DatabaseWorker,
     events: PlanRunEvents,
+    consent: ConsentManager,
     ready: Arc<Notify>,
-    active: Arc<Mutex<Option<ActiveAttempt>>>,
+    active: Arc<Mutex<HashMap<String, ActiveAttempt>>>,
     stop: ProcessCancellation,
 }
 
 impl PlanWorker {
-    pub(crate) fn new(database: DatabaseWorker, events: PlanRunEvents) -> Self {
+    pub(crate) fn new(
+        database: DatabaseWorker,
+        events: PlanRunEvents,
+        consent: ConsentManager,
+    ) -> Self {
         Self {
             database,
             events,
+            consent,
             ready: Arc::new(Notify::new()),
-            active: Arc::new(Mutex::new(None)),
+            active: Arc::new(Mutex::new(HashMap::new())),
             stop: ProcessCancellation::default(),
         }
     }
@@ -64,23 +83,24 @@ impl PlanWorker {
         self.cancel_active(|active| active.owner == owner && active.run == run);
     }
 
-    /// Aborts the owner's active attempt; returns whether one was stopped.
+    /// Aborts the owner's active attempts and returns whether any were stopped.
     pub fn cancel_owner(&self, owner: &str) -> bool {
         self.cancel_active(|active| active.owner == owner)
     }
 
-    fn cancel_active(&self, matches: impl FnOnce(&ActiveAttempt) -> bool) -> bool {
+    fn cancel_active(&self, matches: impl Fn(&ActiveAttempt) -> bool) -> bool {
         let active = self
             .active
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        match active.as_ref().filter(|active| matches(active)) {
-            Some(active) if !active.stopped.is_cancelled() => {
-                active.stopped.cancel();
-                true
+        let mut stopped = false;
+        for attempt in active.values().filter(|attempt| matches(attempt)) {
+            if !attempt.stopped.is_cancelled() {
+                attempt.stopped.cancel();
+                stopped = true;
             }
-            _ => false,
         }
+        stopped
     }
 
     pub fn close(&self) {
@@ -91,63 +111,89 @@ impl PlanWorker {
     pub fn start(self) -> PlanWorkerTask {
         let worker = self.clone();
         let task = tokio::spawn(async move {
+            let mut work = FuturesUnordered::new();
             while worker.accepting() {
-                match worker.advance().await {
-                    Ok(true) => continue,
-                    Ok(false) => tokio::select! {
-                        _ = worker.stop.wait_cancelled() => break,
-                        _ = worker.ready.notified() => {},
-                    },
-                    Err(_) => {
-                        eprintln!("Plan worker could not advance a database checkpoint");
-                        tokio::select! {
-                            _ = worker.stop.wait_cancelled() => break,
-                            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+                let mut retry = false;
+                if work.len() < GLOBAL_WORKERS {
+                    match worker.claim().await {
+                        Ok(Some(attempt)) => {
+                            let cancelled = worker.register_attempt(&attempt);
+                            work.push(worker.run_attempt(Arc::new(attempt), cancelled));
+                            continue;
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            eprintln!("Plan worker could not claim a database checkpoint");
+                            retry = true;
                         }
                     }
                 }
+                tokio::select! {
+                    _ = worker.stop.wait_cancelled() => break,
+                    _ = worker.ready.notified(), if !retry => {},
+                    _ = work.next(), if !work.is_empty() => {},
+                    _ = tokio::time::sleep(Duration::from_secs(1)), if retry => {},
+                }
             }
+            while work.next().await.is_some() {}
         });
         PlanWorkerTask { worker: self, task }
     }
 
-    async fn advance(&self) -> Result<bool, DatabaseError> {
-        let worker = self.clone();
-        let Some(attempt) = self
-            .database
-            .run(move |db| {
-                if worker.accepting() {
-                    let attempt = PlanRunStore(db).claim_text_attempt()?;
-                    if let Some(attempt) = &attempt {
-                        (worker.events)(&attempt.owner, &attempt.run, attempt.plan_id.as_deref());
-                    }
-                    Ok(attempt)
-                } else {
-                    Ok(None)
-                }
-            })
-            .await?
-        else {
-            return Ok(false);
-        };
-        let attempt = Arc::new(attempt);
-        let cancelled = ProcessCancellation::default();
-        {
-            let mut active = self
+    async fn claim(&self) -> Result<Option<TextAttempt>, DatabaseError> {
+        let active_owners = {
+            let active = self
                 .active
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            *active = Some(ActiveAttempt {
+            json!(
+                active
+                    .values()
+                    .map(|attempt| &attempt.owner)
+                    .collect::<Vec<_>>()
+            )
+            .to_string()
+        };
+        let worker = self.clone();
+        self.database
+            .run(move |db| {
+                if !worker.accepting() {
+                    return Ok(None);
+                }
+                let attempt =
+                    PlanRunStore(db).claim_text_attempt(&active_owners, OWNER_PROVIDER_WORKERS)?;
+                if let Some(attempt) = &attempt {
+                    (worker.events)(&attempt.owner, &attempt.run, attempt.plan_id.as_deref());
+                }
+                Ok(attempt)
+            })
+            .await
+    }
+
+    fn register_attempt(&self, attempt: &TextAttempt) -> ProcessCancellation {
+        let cancelled = ProcessCancellation::default();
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        active.insert(
+            attempt.id.clone(),
+            ActiveAttempt {
                 owner: attempt.owner.clone(),
                 run: attempt.run.clone(),
                 stopped: cancelled.clone(),
-            });
-            if !self.accepting() {
-                cancelled.cancel();
-            }
+            },
+        );
+        if !self.accepting() {
+            cancelled.cancel();
         }
+        cancelled
+    }
+
+    async fn run_attempt(&self, attempt: Arc<TextAttempt>, cancelled: ProcessCancellation) {
         let outcome = self.execute(attempt.clone(), &cancelled).await;
         let events = self.events.clone();
+        let attempt_id = attempt.id.clone();
         let saved = self
             .database
             .run(move |db| {
@@ -165,9 +211,10 @@ impl PlanWorker {
         self.active
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .take();
-        saved?;
-        Ok(true)
+            .remove(&attempt_id);
+        if saved.is_err() {
+            eprintln!("Plan worker could not advance a database checkpoint");
+        }
     }
 
     async fn execute(
@@ -238,8 +285,13 @@ impl PlanWorker {
                 let parsed = report(&attempt, &result.content_text, &model.openai_api_key);
                 match parsed {
                     TextOutcome::Passed { report, .. } => {
-                        run_verification_gates(&attempt, report, cancelled, &model.openai_api_key)
-                            .await
+                        self.run_verification_gates(
+                            attempt,
+                            report,
+                            cancelled,
+                            &model.openai_api_key,
+                        )
+                        .await
                     }
                     other => other,
                 }
@@ -248,65 +300,80 @@ impl PlanWorker {
             Err(_) => TextOutcome::Interrupted(WORKER_TIMED_OUT),
         }
     }
-}
 
-async fn run_verification_gates(
-    attempt: &TextAttempt,
-    report: Value,
-    cancelled: &ProcessCancellation,
-    api_key: &str,
-) -> TextOutcome {
-    if attempt.task.verification.is_empty() {
-        return TextOutcome::Passed {
-            report,
-            verification: Vec::new(),
-        };
-    }
-    let cwd = attempt
-        .repo_path
-        .as_deref()
-        .filter(|p| p.is_dir())
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(|| {
-            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-        });
-    let mut results = Vec::with_capacity(attempt.task.verification.len());
-    for gate in &attempt.task.verification {
-        if cancelled.is_cancelled() {
-            return TextOutcome::Interrupted(WORKER_STOPPED);
-        }
-        let mut cmd = tokio::process::Command::new("sh");
-        cmd.arg("-c")
-            .arg(&gate.command)
-            .current_dir(&cwd)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        let run = tokio::time::timeout(Duration::from_secs(gate.timeout_seconds), cmd.output());
-        let outcome = tokio::select! {
-            _ = cancelled.wait_cancelled() => return TextOutcome::Interrupted(WORKER_STOPPED),
-            res = run => res,
-        };
-        match outcome {
-            Ok(Ok(output)) => {
-                let exit_code = output.status.code().unwrap_or(-1);
-                let passed = output.status.success();
-                let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                if !stderr.is_empty() {
-                    if !combined.is_empty() {
-                        combined.push('\n');
-                    }
-                    combined.push_str(&stderr);
+    async fn run_verification_gates(
+        &self,
+        attempt: Arc<TextAttempt>,
+        report: Value,
+        cancelled: &ProcessCancellation,
+        api_key: &str,
+    ) -> TextOutcome {
+        let mut results = Vec::with_capacity(attempt.task.verification.len());
+        let mut failed_required = Vec::new();
+        for gate in &attempt.task.verification {
+            if cancelled.is_cancelled() {
+                return TextOutcome::Interrupted(WORKER_STOPPED);
+            }
+            let result = match &gate.check {
+                VerificationCheck::Command {
+                    command,
+                    timeout_seconds,
+                } => {
+                    self.run_verification_command(
+                        attempt.clone(),
+                        command,
+                        *timeout_seconds,
+                        cancelled,
+                    )
+                    .await
                 }
-                let output_clean = clean(&combined, 16_384, api_key);
+                VerificationCheck::Artifact { artifact_path } => {
+                    self.run_verification_artifact(attempt.clone(), artifact_path)
+                        .await
+                }
+            }
+            .unwrap_or_else(|message| ToolResult::message(false, message));
+            if cancelled.is_cancelled() {
+                return TextOutcome::Interrupted(WORKER_STOPPED);
+            }
+            let data = result.data.unwrap_or_default();
+            let unfinished = ["yielded", "isBackground", "timedOut"]
+                .iter()
+                .any(|field| data[*field].as_bool() == Some(true));
+            let passed = result.ok && !unfinished;
+            let output = if unfinished {
+                "command did not finish before its deadline, so the gate cannot pass"
+            } else if gate.id.is_some() {
+                if result.message.trim().is_empty() {
+                    "no output"
+                } else {
+                    &result.message
+                }
+            } else {
+                data["output"]
+                    .as_str()
+                    .filter(|output| !output.trim().is_empty())
+                    .unwrap_or(&result.message)
+            };
+            let detail = clean(output, 2_000, api_key);
+            if let Some(id) = &gate.id {
+                results.push(json!({
+                    "gateId": id,
+                    "label": gate.label,
+                    "required": gate.required,
+                    "passed": passed,
+                    "detail": detail,
+                }));
+                if gate.required && !passed {
+                    failed_required.push(gate.label.as_str());
+                }
+            } else if let VerificationCheck::Command { command, .. } = &gate.check {
                 results.push(json!({
                     "label": gate.label,
-                    "command": gate.command,
+                    "command": command,
                     "passed": passed,
-                    "exitCode": exit_code,
-                    "output": output_clean,
+                    "exitCode": data["exitCode"].as_i64().unwrap_or(-1),
+                    "output": detail,
                 }));
                 if !passed {
                     return TextOutcome::Failed {
@@ -317,41 +384,133 @@ async fn run_verification_gates(
                     };
                 }
             }
-            Ok(Err(err)) => {
-                results.push(json!({
-                    "label": gate.label,
-                    "command": gate.command,
-                    "passed": false,
-                    "exitCode": -1,
-                    "output": clean(&err.to_string(), 1000, api_key),
-                }));
-                return TextOutcome::Failed {
-                    error: format!("verification gate failed: {}", gate.label),
-                    report: Some(report),
-                    verification: Some(results),
-                    retryable: true,
-                };
-            }
-            Err(_) => {
-                results.push(json!({
-                    "label": gate.label,
-                    "command": gate.command,
-                    "passed": false,
-                    "exitCode": -1,
-                    "output": "verification gate timed out",
-                }));
-                return TextOutcome::Failed {
-                    error: format!("verification gate timed out: {}", gate.label),
-                    report: Some(report),
-                    verification: Some(results),
-                    retryable: true,
-                };
-            }
+        }
+        if !failed_required.is_empty() {
+            return TextOutcome::Failed {
+                error: format!("verification failed: {}", failed_required.join("; ")),
+                report: Some(report),
+                verification: Some(results),
+                retryable: true,
+            };
+        }
+        TextOutcome::Passed {
+            report,
+            verification: results,
         }
     }
-    TextOutcome::Passed {
-        report,
-        verification: results,
+
+    async fn run_verification_artifact(
+        &self,
+        attempt: Arc<TextAttempt>,
+        raw_path: &str,
+    ) -> Result<ToolResult, String> {
+        let path = normalize_gate_path(raw_path)
+            .ok_or_else(|| "gate path must be a repository-relative file".to_owned())?;
+        let root = self
+            .database
+            .run(move |db| Ok(PlanRunStore(db).text_attempt_verification_root(&attempt)?))
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "an owned gateway-local repository is required".to_owned())?;
+        let missing = |_| "artifact could not be verified".to_owned();
+        let root = tokio::fs::canonicalize(root).await.map_err(missing)?;
+        let file = tokio::fs::canonicalize(root.join(&path))
+            .await
+            .map_err(missing)?;
+        if file == root || !file.starts_with(&root) {
+            return Err("file resolves outside the repository".into());
+        }
+        if !tokio::fs::symlink_metadata(file)
+            .await
+            .map_err(missing)?
+            .is_file()
+        {
+            return Err(format!("{path} must be a regular file"));
+        }
+        Ok(ToolResult::message(
+            true,
+            "artifact file exists in the repository",
+        ))
+    }
+
+    async fn run_verification_command(
+        &self,
+        attempt: Arc<TextAttempt>,
+        command: &str,
+        timeout_seconds: u64,
+        cancelled: &ProcessCancellation,
+    ) -> Result<ToolResult, String> {
+        let admitted = attempt.clone();
+        let (root, disabled) = self
+            .database
+            .run(move |db| {
+                let root = PlanRunStore(db).text_attempt_verification_root(&admitted)?;
+                let disabled = UserService::new(db)
+                    .get_settings(&admitted.owner)?
+                    .disabled_tools;
+                Ok((root, disabled))
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        let Some(root) = root else {
+            return Err("command gates need an owned gateway-local repository".into());
+        };
+        let project_root = tokio::fs::canonicalize(root)
+            .await
+            .map_err(|_| "command gate repository is unavailable".to_owned())?;
+        let session_id = format!("workflow:{}", attempt.run);
+        let (_, mut executor) = chat_tools::project_tools_with_policy(
+            &attempt.owner,
+            &session_id,
+            self.consent.clone(),
+            None,
+            disabled.into_iter().collect(),
+        )?;
+        let database = self.database.clone();
+        let authority_attempt = attempt.clone();
+        Arc::get_mut(&mut executor)
+            .expect("new workflow tool executor")
+            .set_effect_authority(Arc::new(move |context| {
+                let database = database.clone();
+                let attempt = authority_attempt.clone();
+                Box::pin(async move {
+                    let root = database
+                        .run(move |db| {
+                            Ok(PlanRunStore(db).text_attempt_verification_root(&attempt)?)
+                        })
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    if let Some(root) = root
+                        && tokio::fs::canonicalize(root)
+                            .await
+                            .is_ok_and(|root| root == context.project_root)
+                    {
+                        return Ok(());
+                    }
+                    Err(
+                        "command gate attempt or repository changed while awaiting execution"
+                            .into(),
+                    )
+                })
+            }));
+        let context = ToolExecutionContext {
+            user_id: attempt.owner.clone(),
+            session_id,
+            action_id: attempt.id.clone(),
+            project_root,
+            origin: ExecutionOrigin::Workflow,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: cancelled.clone(),
+            on_output: None,
+        };
+        executor
+            .execute(
+                "terminal.run",
+                &json!({"command": command, "timeoutMs": timeout_seconds.clamp(1, 86_400) * 1000}),
+                &context,
+                ExecuteOptions::default(),
+            )
+            .await
     }
 }
 

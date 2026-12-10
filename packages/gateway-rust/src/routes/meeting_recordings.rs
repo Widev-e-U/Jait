@@ -1,4 +1,5 @@
 //! Owner-only meeting configuration and bounded live service requests.
+mod notes;
 mod participant_voices;
 
 use super::auth::{self, AuthState, response};
@@ -63,6 +64,7 @@ impl MeetingRecordingRoutes {
     pub fn router(self) -> Router {
         Router::new()
             .merge(participant_voices::router())
+            .merge(notes::router())
             .route(
                 "/api/meeting-recordings/settings",
                 get(settings).put(settings).patch(patch_settings),

@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'react'
+import { useState, useRef, useCallback, useEffect, type ComponentRef } from 'react'
 import {
   Animated,
   Easing,
@@ -50,7 +50,7 @@ export function VoiceAssistant({ apiBaseUrl, token, sessionId = 'mobile-voice', 
   const [state, setState] = useState<ListeningState>('idle')
   const [conversation, setConversation] = useState<ConversationItem[]>([])
   const [interimText, setInterimText] = useState('')
-  const scrollRef = useRef<ScrollView>(null)
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null)
 
   // Pulsing animation for the mic button
   const pulseAnim = useRef(new Animated.Value(1)).current

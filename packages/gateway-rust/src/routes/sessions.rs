@@ -99,6 +99,7 @@ impl SessionRoutes {
             .route("/api/sessions", get(handle).post(handle))
             .route("/api/sessions/last-active", get(handle))
             .route("/api/sessions/unread-count", get(handle))
+            .route("/api/sessions/agent-chats", get(handle))
             .route(
                 "/api/sessions/{id}",
                 get(handle).patch(handle).delete(handle),
@@ -245,7 +246,12 @@ fn truthy_id(id: Option<&str>) -> Option<&str> {
 fn value_string(body: &Value, key: &str) -> Option<String> {
     body[key].as_str().map(String::from)
 }
-fn new_audit(db: &rusqlite::Connection, now: &str, id: &str, kind: &str) -> Result<(), Error> {
+pub(super) fn new_audit(
+    db: &rusqlite::Connection,
+    now: &str,
+    id: &str,
+    kind: &str,
+) -> Result<(), Error> {
     AuditWriter::with_time(db, now).write(AuditEntry {
         session_id: Some(id.into()),
         action_id: crate::db::identifiers::uuidv7().to_string(),
@@ -397,13 +403,16 @@ fn dispatch(
             })?;
             project_id = Some(p.id);
         }
-        let s = sessions.create(CreateSession {
-            user_id: Some(user.id.clone()),
-            project_id,
-            name: value_string(&body, "name"),
-            project_path: value_string(&body, "projectPath"),
-            ..Default::default()
-        })?;
+        let s = sessions.create_with_runtime_mode(
+            CreateSession {
+                user_id: Some(user.id.clone()),
+                project_id,
+                name: value_string(&body, "name"),
+                project_path: value_string(&body, "projectPath"),
+                ..Default::default()
+            },
+            body["runtimeMode"].as_str(),
+        )?;
         new_audit(db, &now, &s.id, "create")?;
         state.runtime.hook("session.start",json!({"sessionId":s.id,"projectRoot":s.project_path.as_deref().unwrap_or(&state.project_root)}));
         if let Some(id) = truthy_id(s.project_id.as_deref()).filter(|_| state.projects) {
@@ -427,6 +436,12 @@ fn dispatch(
         return Ok(response(
             200,
             json!({"count":sessions.count_unread(&user.id)?}),
+        ));
+    }
+    if path == "/api/sessions/agent-chats" {
+        return Ok(response(
+            200,
+            json!({"sessions":sessions.list_agent_chats(&user.id)?}),
         ));
     }
     let remainder = path.trim_start_matches("/api/sessions/");
@@ -585,12 +600,6 @@ fn dispatch(
                 &user.id,
                 "chat.deleted",
                 json!({"projectId":session.project_id,"sessionId":id}),
-                &now,
-            );
-            state.event(
-                &user.id,
-                "session.closed",
-                json!({"sessionId":id,"reason":"deleted"}),
                 &now,
             );
             response(200, json!({"ok":true}))

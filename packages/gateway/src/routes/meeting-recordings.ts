@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { MEETING_LIVE_DRAFT_MAX_LENGTH, MEETING_MAX_BYTES, MEETING_TRANSCRIPT_MAX_LENGTH, MEETING_UPLOAD_CHUNK } from "@jait/shared";
+import { MEETING_LIVE_DRAFT_MAX_LENGTH, MEETING_MAX_BYTES, MEETING_NOTE_BODY_LIMIT, MEETING_TRANSCRIPT_MAX_LENGTH, MEETING_UPLOAD_CHUNK } from "@jait/shared";
 import type { SqliteDatabase } from "../db/sqlite-shim.js";
 import { requireAuth } from "../security/http-auth.js";
 import type { UserService } from "../services/users.js";
@@ -8,6 +8,7 @@ import type { UserSecretService } from "../services/user-secrets.js";
 import { MeetingEndpoints, meetingServices } from "../meetings/endpoints.js";
 import { meetingSettingsSchema, meetingSetup, patchMeetingConfiguration, readMeetingConfiguration, voiceLabel } from "../meetings/configuration.js";
 import { ParticipantVoices } from "../meetings/participant-voices.js";
+import { MeetingNotes, meetingNoteEdit } from "../meetings/notes.js";
 import { MeetingJobs } from "../meetings/jobs.js";
 
 const jobId = z.string().uuid();
@@ -32,6 +33,7 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
   const read = (userId: string) => readMeetingConfiguration(secrets, userId);
   const voices = new ParticipantVoices(secrets);
   const jobs = new MeetingJobs(sqlite, read, voices);
+  const notes = new MeetingNotes(sqlite);
   let testing = false;
   let previewing = false;
   app.addHook("onReady", async () => { jobs.start(); });
@@ -132,6 +134,24 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
       } finally {
         previewing = false;
       }
+    });
+
+    routes.get("/notes", async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      return notes.list(owner(request));
+    });
+    routes.get<{ Params: { id: string } }>("/notes/:id", async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const { id } = request.params;
+      const note = jobId.safeParse(id).success && notes.read(owner(request), id);
+      return note || reply.code(404).send({ error: "Meeting note not found." });
+    });
+    routes.put<{ Params: { id: string } }>("/notes/:id", { bodyLimit: MEETING_NOTE_BODY_LIMIT }, async (request, reply) => {
+      const parsed = meetingNoteEdit.safeParse(request.body);
+      const { id } = request.params;
+      if (!parsed.success || !jobId.safeParse(id).success) return reply.code(400).send({ error: "Invalid meeting note." });
+      const result = notes.update(owner(request), id, parsed.data);
+      return result ?? reply.code(409).send({ error: "This note changed. Copy your edits before reloading the note." });
     });
 
     routes.get("/jobs", async (request) => jobs.get(owner(request)));

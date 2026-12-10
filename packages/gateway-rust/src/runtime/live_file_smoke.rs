@@ -169,6 +169,7 @@ impl ChatFactory for SmokeFactory {
                 delegate,
             );
             Ok(PreparedChat {
+                notification_model: None,
                 config: TurnConfig {
                     model: "deepseek-v4.1-flash:cloud".into(),
                     tools: vec![TurnTool {
@@ -232,6 +233,8 @@ async fn live_ollama_file_edit() {
             project_root: work.clone(),
             jwt_secret: uuid::Uuid::new_v4().to_string(),
             cors_origin: String::new(),
+            auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         },

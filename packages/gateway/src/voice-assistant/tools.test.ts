@@ -33,6 +33,7 @@ import type {
   StartSessionOptions,
 } from "../providers/contracts.js";
 import { ProviderRegistry } from "../providers/registry.js";
+import { SessionService } from "../services/sessions.js";
 import { SessionStateService } from "../services/session-state.js";
 import { ThreadService } from "../services/threads.js";
 import { UserService } from "../services/users.js";
@@ -41,14 +42,17 @@ import { BackgroundTaskManager, executeVoiceTool, getVoiceToolSchemas } from "./
 const originalFetch = globalThis.fetch;
 
 class MockVoiceThreadProvider implements CliProviderAdapter {
-  readonly id = "codex" as const;
-  readonly info: ProviderInfo = {
-    id: "codex",
-    name: "Mock Codex",
-    description: "Test provider",
-    available: true,
-    modes: ["full-access", "supervised"],
-  };
+  readonly info: ProviderInfo;
+
+  constructor(readonly id = "codex", readonly ownerUserId?: string) {
+    this.info = {
+      id,
+      name: `Mock ${id}`,
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
 
   private emitter = new EventEmitter();
   private sessionCounter = 1;
@@ -172,6 +176,77 @@ describe("voice assistant tools", () => {
 
       expect(result).toBe("That is the deployed gateway node.");
       expect(threadService.list(user.id)).toHaveLength(0);
+    } finally {
+      sqlite.close();
+    }
+  });
+});
+
+describe("live workspace routing", () => {
+  it("routes the active or explicitly named chat through consent and checks ownership before reading or sending", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const users = new UserService(db);
+      const user = users.createUser("voice-user", "password");
+      const otherUser = users.createUser("other-user", "password");
+      const sessionService = new SessionService(db);
+      const current = sessionService.create({ userId: user.id, name: "Current chat" });
+      const other = sessionService.create({ userId: user.id, name: "Other chat" });
+      const foreign = sessionService.create({ userId: otherUser.id, name: "Hidden chat" });
+      sessionService.appendTranscriptMessage({ sessionId: current.id, userId: user.id,
+        role: "assistant", content: "An earlier answer", createdAt: new Date().toISOString() });
+      const toolExecutor = vi.fn(async () => ({ ok: true, message: "Accepted" }));
+      const deps = { config: loadConfig(), userId: user.id, sessionService, toolExecutor,
+        sessionId: "voice-transcript", workspace: { page: "chat", sessionId: current.id, projectId: null } as const };
+      expect(await executeVoiceTool("get_workspace_context", {}, deps)).toContain("Current chat");
+      expect(await executeVoiceTool("read_chat", {}, deps)).toContain("An earlier answer");
+      expect(await executeVoiceTool("read_chat", { sessionId: foreign.id }, deps)).toBe("That chat is unavailable.");
+      await executeVoiceTool("control_chat", { action: "send", message: "Check this" }, deps);
+      expect(toolExecutor).toHaveBeenLastCalledWith("chat.control", { action: "send", message: "Check this", sessionId: current.id },
+        expect.objectContaining({ sessionId: "voice-transcript", userId: user.id }));
+      await executeVoiceTool("control_chat", { action: "status", sessionId: other.id }, deps);
+      await executeVoiceTool("control_chat", { action: "status", sessionId: foreign.id }, deps);
+      expect(toolExecutor).toHaveBeenCalledTimes(2);
+      expect(toolExecutor).toHaveBeenLastCalledWith("chat.control", { action: "status", sessionId: other.id }, expect.anything());
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("ranks persisted replies per account and honors an explicit provider override", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const users = new UserService(db);
+      const user = users.createUser("voice-user", "password");
+      const otherUser = users.createUser("other-user", "password");
+      const sessionService = new SessionService(db);
+      const userChat = sessionService.create({ userId: user.id });
+      const otherChat = sessionService.create({ userId: otherUser.id });
+      const threadService = new ThreadService(db);
+      const providerRegistry = new ProviderRegistry();
+      providerRegistry.register(new MockVoiceThreadProvider());
+      providerRegistry.register(new MockVoiceThreadProvider("claude-account", user.id));
+      providerRegistry.register(new MockVoiceThreadProvider("private-account", otherUser.id));
+      const createdAt = new Date().toISOString();
+      for (const [chat, userId, handoffProvider] of [
+        [userChat, user.id, "claude-account"], [userChat, user.id, "claude-account"], [userChat, user.id, "codex"],
+        [otherChat, otherUser.id, "claude-account"], [otherChat, otherUser.id, "private-account"],
+      ] as const) {
+        sessionService.appendTranscriptMessage({ sessionId: chat.id, userId, role: "assistant", content: "Answer", createdAt, handoffProvider });
+      }
+      const recordHandoff = vi.fn();
+      const deps = { config: loadConfig(), userId: user.id, sessionService, threadService, providerRegistry, recordHandoff };
+      expect(JSON.parse(await executeVoiceTool("list_voice_providers", {}, deps))).toEqual([
+        expect.objectContaining({ id: "claude-account", recentReplies: 2 }), expect.objectContaining({ id: "codex", recentReplies: 1 }),
+      ]);
+      const question = "Check the gateway node";
+      await executeVoiceTool("ask_agent_about_request", { question }, deps);
+      expect(recordHandoff).toHaveBeenLastCalledWith(expect.stringContaining("claude-account"), "claude-account");
+      await executeVoiceTool("ask_agent_about_request", { question, provider: "codex" }, deps);
+      expect(recordHandoff).toHaveBeenLastCalledWith(expect.stringContaining("codex"), "codex");
+      expect(await executeVoiceTool("ask_agent_about_request", { question, provider: "private-account" }, deps)).toContain("unavailable");
     } finally {
       sqlite.close();
     }
@@ -320,7 +395,7 @@ describe("ask_agent_about_request background delegation", () => {
       expect(completedTask.cancelled).toBeFalsy();
       expect(recordHandoff.mock.calls).toEqual([
         [expect.stringMatching(/GPT Live handed this request to codex.*gateway node/s)],
-        [expect.stringMatching(/codex.*replied.*That is the deployed gateway node/s)],
+        [expect.stringMatching(/codex.*replied.*That is the deployed gateway node/s), "codex"],
       ]);
 
       // The manager task is updated to completed.

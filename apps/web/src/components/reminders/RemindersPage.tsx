@@ -16,6 +16,7 @@ import { TooltipHint } from '@/components/ui/tooltip'
 
 import { useAuth } from '@/hooks/useAuth'
 import { BiometricData } from './BiometricData'
+import { MeetingNotes } from './MeetingNotes'
 
 type ReminderStatusFilter = 'active' | 'archived' | 'all'
 
@@ -48,8 +49,26 @@ function formatDate(value: string | null | undefined): string {
   }).format(date)
 }
 
+function getMeetingLocation() {
+  const params = new URLSearchParams(window.location.search)
+  const meeting = params.get('meeting')
+  return { meeting, open: Boolean(meeting) || params.get('section') === 'meetings' }
+}
+
 export function MemoryPage() {
   const { user } = useAuth()
+  const [meetingLocation, setMeetingLocation] = useState(getMeetingLocation)
+  const [tab, setTab] = useState(() => meetingLocation.open ? 'meetings' : 'memories')
+  const [meetingRefresh, setMeetingRefresh] = useState(0)
+  useEffect(() => {
+    function syncMeetingLocation() {
+      const location = getMeetingLocation()
+      setMeetingLocation(location)
+      setTab(current => location.open ? 'meetings' : current === 'meetings' ? 'memories' : current)
+    }
+    window.addEventListener('popstate', syncMeetingLocation)
+    return () => window.removeEventListener('popstate', syncMeetingLocation)
+  }, [])
   const [snapshot, setSnapshot] = useState<ReminderSnapshot | null>(null)
   const [statusFilter, setStatusFilter] = useState<ReminderStatusFilter>('active')
   const [projectFilter, setProjectFilter] = useState('all')
@@ -83,8 +102,8 @@ export function MemoryPage() {
   }, [statusFilter])
 
   useEffect(() => {
-    void loadSnapshot()
-  }, [loadSnapshot])
+    if (tab !== 'meetings') void loadSnapshot()
+  }, [loadSnapshot, tab])
 
   const projects = snapshot?.projects ?? []
   const reminders = useMemo(() => {
@@ -215,7 +234,7 @@ export function MemoryPage() {
   }
 
   return (
-    <Tabs defaultValue="memories" className="min-w-0">
+    <Tabs value={tab} onValueChange={setTab} className="min-w-0">
       <header className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <div className="mx-auto w-full max-w-5xl space-y-3 px-4 py-3 sm:px-6">
           <div className="flex items-center justify-between gap-4">
@@ -223,10 +242,11 @@ export function MemoryPage() {
               <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Brain className="h-6 w-6" /></span>
               <h1 className="page-title">Memory</h1>
             </div>
-            <TooltipHint content="Refresh"><Button variant="outline" size="icon" onClick={() => void loadSnapshot()} disabled={isLoading} aria-label="Refresh"><RefreshCw className={cn('h-4 w-4', isLoading && 'animate-spin')} /></Button></TooltipHint>
+            <TooltipHint content="Refresh"><Button variant="outline" size="icon" onClick={() => tab === 'meetings' ? setMeetingRefresh(value => value + 1) : void loadSnapshot()} disabled={tab !== 'meetings' && isLoading} aria-label="Refresh"><RefreshCw className={cn('h-4 w-4', tab !== 'meetings' && isLoading && 'animate-spin')} /></Button></TooltipHint>
           </div>
           <TabsList aria-label="Memory sections" className="flex h-auto w-full justify-start overflow-x-auto [&>*]:shrink-0">
             <TabsTrigger value="memories">Memories</TabsTrigger>
+            {user && <TabsTrigger value="meetings">Meetings</TabsTrigger>}
             <TabsTrigger value="projects">Projects & chats</TabsTrigger>
             <TabsTrigger value="threads">Threads</TabsTrigger>
             <TabsTrigger value="secrets">Secrets</TabsTrigger>
@@ -235,7 +255,8 @@ export function MemoryPage() {
         </div>
       </header>
       <div className="mx-auto w-full max-w-5xl px-4 pb-6 sm:px-6 sm:pb-8">
-        {error && <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" /><span className="flex-1">{error}</span><Button variant="ghost" size="sm" onClick={() => setError(null)}>Dismiss</Button></div>}
+        {tab !== 'meetings' && error && <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" /><span className="flex-1">{error}</span><Button variant="ghost" size="sm" onClick={() => setError(null)}>Dismiss</Button></div>}
+        {user && <TabsContent value="meetings" className="mt-4"><MeetingNotes key={user.id} linkedId={meetingLocation.meeting} refresh={meetingRefresh} /></TabsContent>}
         {user && <TabsContent value="biometric" className="mt-6"><BiometricData key={user.id} userId={user.id} /></TabsContent>}
         <TabsContent value="memories" className="mt-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3">

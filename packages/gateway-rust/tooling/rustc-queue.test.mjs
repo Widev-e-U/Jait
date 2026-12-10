@@ -132,7 +132,7 @@ test('linked worktrees and the copies nested in them share the main checkout slo
   copyFileSync(queue, join(frozen, tooling, 'rustc-queue.sh'));
   for (const [label, checkout] of [['main', main], ['worktree', worktree], ['frozen', frozen]]) {
     release(context, label);
-    const result = spawnSync('/bin/sh', [join(checkout, tooling, 'rustc-queue.sh'), context.compiler, ...gateway], {
+    const result = spawnSync(join(checkout, tooling, 'rustc-queue.sh'), [context.compiler, ...gateway], {
       cwd: checkout, env: { ...env, MARKERS: context.root, LABEL: label }, encoding: 'utf8',
     });
     assert.equal(result.status, 0, result.stderr);
@@ -197,6 +197,18 @@ test('the installer configures Cargo once and its shim survives a missing checko
   assert.equal(install().status, 0);
   assert.equal(readFileSync(config, 'utf8'), `[net]\noffline = true\n\n[build]\nrustc-wrapper = "${shim}"\njobs = 2\n`);
   assert.ok(statSync(shim).mode & 0o100);
+
+  // Cargo sets this hyphenated key for integration tests that use env! to locate the binary.
+  const binaryVariable = 'CARGO_BIN_EXE_jait-gateway';
+  const binaryPath = join(context.root, 'target/debug/jait-gateway');
+  for (const wrapper of [queue, shim]) {
+    const result = spawnSync(wrapper, [process.execPath, '-e', `process.stdout.write(process.env[${JSON.stringify(binaryVariable)}] ?? '')`, '--', ...gateway], {
+      env: { ...env, JAIT_RUSTC_QUEUE_LOCK: context.lock, [binaryVariable]: binaryPath }, encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), binaryPath, wrapper);
+  }
+  assert.equal(readFileSync(`${context.lock}.log`, 'utf8').trim().split('\n').length, 2);
 
   writeFileSync(config, 'build.rustc-wrapper = "sccache"\n');
   const refused = install();

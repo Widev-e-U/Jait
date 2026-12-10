@@ -2,7 +2,7 @@ import { and, eq, sql, asc, gt, or, isNull } from "drizzle-orm";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type { JaitBackend, RuntimeMode } from "@jait/shared/types";
 import type { JaitDB } from "../db/connection.js";
-import { accountInvitations, messages, sessions, userSettings, users } from "../db/schema.js";
+import { authOidcIdentities, authPasskeys, accountInvitations, messages, sessions, userSettings, users } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 
 export type ThemeMode = "light" | "dark" | "system";
@@ -104,6 +104,48 @@ function verifyPasswordHash(password: string, encoded: string): boolean {
 
 export class UserService {
   constructor(private readonly db: JaitDB) {}
+
+  listPasskeys(userId: string) {
+    return this.db.select().from(authPasskeys).where(eq(authPasskeys.userId, userId)).all();
+  }
+
+  findPasskey(id: string) {
+    return this.db.select().from(authPasskeys).where(eq(authPasskeys.id, id)).get();
+  }
+
+  addPasskey(passkey: typeof authPasskeys.$inferInsert): boolean {
+    return this.db.insert(authPasskeys).values(passkey).onConflictDoNothing().run().changes === 1;
+  }
+
+  updatePasskeyCounter(id: string, previous: number, counter: number): boolean {
+    return this.db.update(authPasskeys).set({ counter })
+      .where(and(eq(authPasskeys.id, id), eq(authPasskeys.counter, previous))).run().changes === 1;
+  }
+
+  removePasskey(userId: string, id: string): boolean {
+    return this.db.delete(authPasskeys).where(and(eq(authPasskeys.userId, userId), eq(authPasskeys.id, id))).run().changes === 1;
+  }
+
+  findOidcUser(issuer: string, subject: string) {
+    const link = this.db.select().from(authOidcIdentities)
+      .where(and(eq(authOidcIdentities.issuer, issuer), eq(authOidcIdentities.subject, subject))).get();
+    return link ? this.findById(link.userId) : null;
+  }
+
+  hasOidcLink(userId: string, issuer: string): boolean {
+    return Boolean(this.db.select().from(authOidcIdentities)
+      .where(and(eq(authOidcIdentities.issuer, issuer), eq(authOidcIdentities.userId, userId))).get());
+  }
+
+  linkOidcUser(userId: string, issuer: string, subject: string): boolean {
+    return this.db.insert(authOidcIdentities).values({ userId, issuer, subject })
+      .onConflictDoNothing().run().changes === 1;
+  }
+
+  unlinkOidcUser(userId: string, issuer: string): void {
+    this.db.delete(authOidcIdentities)
+      .where(and(eq(authOidcIdentities.issuer, issuer), eq(authOidcIdentities.userId, userId))).run();
+  }
 
   isOwner(userId: string): boolean {
     return this.db.select({ id: users.id }).from(users).orderBy(asc(users.createdAt), asc(users.id)).get()?.id === userId;

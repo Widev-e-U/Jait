@@ -652,8 +652,8 @@ pub fn decode_zip(bytes: &[u8], cancel: &ProcessCancellation) -> SkillResult<Vec
         let mut entry = archive
             .by_index(index)
             .map_err(|_| "Unsupported or malformed ZIP entry")?;
-        let raw = entry.name();
-        crate::providers::acp_binary_launcher::validate_archive_entries(raw)
+        let raw = entry.name().map_err(|_| "Unsafe ClawHub archive path")?;
+        crate::providers::acp_binary_launcher::validate_archive_entries(raw.as_ref())
             .map_err(|_| "Unsafe ClawHub archive path")?;
         if raw.len() > 4096 || raw.contains(['\\', ':', '\0']) || raw.chars().any(char::is_control)
         {

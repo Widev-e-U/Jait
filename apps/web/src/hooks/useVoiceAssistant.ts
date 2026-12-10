@@ -1,6 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import type { VoiceAssistantState, VoiceClientMessage, VoiceServerMessage } from '@jait/shared'
-import { VOICE_ASSISTANT_INITIAL_STATE } from '@jait/shared'
+import { JAIT_PAGE_IDS, VOICE_ASSISTANT_INITIAL_STATE, type VoiceAssistantState, type VoiceClientMessage, type VoiceServerMessage, type VoiceWorkspaceContext, type JaitPageId } from '@jait/shared'
 import { getApiUrl } from '@/lib/gateway-url'
 import { measureVoiceLevel } from '@/lib/voice-levels'
 import { hasAndroidPermissions, requestAndroidMicrophone } from '@/lib/android-permissions'
@@ -101,6 +100,8 @@ function getWorkletUrl(): string {
 
 export interface UseVoiceAssistantOptions {
   authToken: string | null
+  workspace?: VoiceWorkspaceContext
+  onNavigate?: (page: JaitPageId) => void
   onStatusChange?: (status: VoiceAssistantState['status']) => void
   onError?: (error: string) => void
   onConnected?: () => void
@@ -157,6 +158,22 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   onConnectedRef.current = onConnected
   const onDisconnectedRef = useRef(onDisconnected)
   onDisconnectedRef.current = onDisconnected
+
+  const workspaceRef = useRef(options.workspace)
+  workspaceRef.current = options.workspace
+  const onNavigateRef = useRef(options.onNavigate)
+  onNavigateRef.current = options.onNavigate
+  const workspacePage = options.workspace?.page
+  const workspaceProjectId = options.workspace?.projectId
+  const workspaceSessionId = options.workspace?.sessionId
+
+  useEffect(() => {
+    const ws = wsRef.current
+    const context = workspaceRef.current
+    if (context && ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'workspace.context', context } satisfies VoiceClientMessage))
+    }
+  }, [workspacePage, workspaceProjectId, workspaceSessionId])
 
   const updateStatus = useCallback((status: VoiceAssistantState['status']) => {
     setState(prev => ({ ...prev, status }))
@@ -314,7 +331,14 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
         }
 
         switch (msg.type) {
+          case 'workspace.navigate':
+            if (JAIT_PAGE_IDS.includes(msg.page)) onNavigateRef.current?.(msg.page)
+            break
+
           case 'session.started':
+            if (workspaceRef.current) {
+              ws.send(JSON.stringify({ type: 'workspace.context', context: workspaceRef.current } satisfies VoiceClientMessage))
+            }
             updateStatus('connected')
             if (!openingSent) {
               openingSent = true

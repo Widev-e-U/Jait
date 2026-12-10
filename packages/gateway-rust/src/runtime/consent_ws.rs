@@ -31,7 +31,8 @@ pub fn spawn(consent: ConsentManager, hub: Arc<WsHub>) -> Result<(), &'static st
                         &request.session_id,
                         "consent.required",
                         json!(request),
-                    );
+                    )
+                    .await;
                 }
             }
         }
@@ -54,7 +55,8 @@ pub fn spawn(consent: ConsentManager, hub: Arc<WsHub>) -> Result<(), &'static st
                             &request.session_id,
                             "consent.required",
                             json!(request.as_ref()),
-                        );
+                        )
+                        .await;
                     }
                     Ok(ConsentQueueEvent::Resolved {
                         session_id,
@@ -64,7 +66,8 @@ pub fn spawn(consent: ConsentManager, hub: Arc<WsHub>) -> Result<(), &'static st
                             &session_id,
                             "consent.resolved",
                             json!(decision.as_ref()),
-                        );
+                        )
+                        .await;
                     }
                     Ok(ConsentQueueEvent::FinalizationComplete) => {}
                     Ok(ConsentQueueEvent::SnapshotRequired) | Err(RecvError::Lagged(_)) => {
@@ -152,6 +155,125 @@ mod tests {
             .unwrap()
             .unwrap();
         serde_json::from_slice(&frame.payload).unwrap()
+    }
+
+    #[tokio::test]
+    async fn workflow_consent_events_and_reconnect_are_scoped_to_the_run_owner() {
+        use crate::{db::worker::DatabaseWorker, ws_user_authority::WsUserAuthority};
+        use std::num::NonZeroU16;
+
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            r#"CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT);
+             INSERT INTO sessions VALUES ('origin', 'owner'), ('private', 'other');
+             CREATE TABLE agent_threads (id TEXT PRIMARY KEY, user_id TEXT);
+             CREATE TABLE orchestration_runs (id TEXT PRIMARY KEY, user_id TEXT, definition TEXT);
+             INSERT INTO orchestration_runs VALUES
+                 ('run', 'owner', '{"originSessionId":"origin"}'),
+                 ('other-origin', 'owner', '{"originSessionId":"private"}');"#,
+        )
+        .unwrap();
+        let authority = Arc::new(WsUserAuthority::new(
+            DatabaseWorker::new(db, NonZeroU16::new(1).unwrap()).unwrap(),
+            Duration::from_secs(1),
+        ));
+        let identity = |user: &str| WsIdentity {
+            user_id: user.into(),
+            session_id: None,
+            expires_at: u64::MAX,
+        };
+        let consent = ConsentManager::default();
+        let hub = Arc::new(WsHub::new(WsHubConfig {
+            token_verifier: Arc::new(
+                StaticTokenVerifier::new()
+                    .with_token("owner-token", identity("owner"))
+                    .with_token("other-token", identity("other")),
+            ),
+            authorizer: Some(Arc::new(SessionAuthority)),
+            session_authority: Some(authority),
+            pending_consents: Some(consent.clone()),
+            ..Default::default()
+        }));
+        async fn connect(hub: &Arc<WsHub>, token: &str) -> DuplexStream {
+            let (server, mut client) = tokio::io::duplex(1 << 16);
+            let (hub, token) = (hub.clone(), token.to_owned());
+            tokio::spawn(async move { hub.serve_upgraded(server, Some(token)).await });
+            assert_eq!(next(&mut client).await["type"], "session.created");
+            client
+        }
+        async fn snapshot(client: &mut DuplexStream) -> serde_json::Value {
+            write_client_frame(
+                client,
+                OpCode::Text,
+                br#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-consents"}}"#,
+                [1, 2, 3, 4],
+            )
+            .await
+            .unwrap();
+            let frame = next(client).await;
+            assert_eq!(frame["type"], "consent.pending-snapshot", "{frame}");
+            frame["payload"]["requests"].clone()
+        }
+
+        let mut owner = connect(&hub, "owner-token").await;
+        let mut other = connect(&hub, "other-token").await;
+        spawn(consent.clone(), hub.clone()).unwrap();
+        let pending = consent
+            .request_consent(RequestConsent {
+                session_id: "workflow:run".into(),
+                ..request("workflow")
+            })
+            .unwrap();
+        let required = next(&mut owner).await;
+        assert_eq!(required["type"], "consent.required");
+        assert_eq!(required["sessionId"], "workflow:run");
+        assert_eq!(required["payload"]["id"], pending.id);
+        assert_eq!(required["payload"]["originSessionId"], "origin");
+        let attention = |_: &str| {
+            json!({
+                "type": "attention.raised", "sessionId": "workflow:run", "payload": {"kind": "consent"},
+            })
+        };
+        assert_eq!(hub.broadcast_attention(None, "workflow:run", &attention), 0);
+        assert_eq!(
+            hub.broadcast_attention(Some("owner"), "workflow:run", &attention),
+            1
+        );
+        assert_eq!(next(&mut owner).await["type"], "attention.raised");
+        assert_eq!(snapshot(&mut other).await, json!([]));
+        drop(owner);
+        let mut owner = connect(&hub, "owner-token").await;
+        assert_eq!(snapshot(&mut owner).await, json!([required["payload"]]));
+        write_client_frame(
+            &mut owner,
+            OpCode::Text,
+            br#"{"type":"subscribe","sessionId":"workflow:run"}"#,
+            [1, 2, 3, 4],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            next(&mut owner).await["payload"]["code"],
+            "SESSION_FORBIDDEN"
+        );
+
+        assert!(consent.approve(&pending.id, None, None).unwrap());
+        let resolved = next(&mut owner).await;
+        assert_eq!(resolved["type"], "consent.resolved");
+        assert_eq!(resolved["payload"]["requestId"], pending.id);
+        assert_eq!(snapshot(&mut other).await, json!([]));
+        assert_eq!(snapshot(&mut owner).await, json!([]));
+
+        consent
+            .request_consent(RequestConsent {
+                session_id: "workflow:other-origin".into(),
+                ..request("foreign origin")
+            })
+            .unwrap();
+        let required = next(&mut owner).await;
+        assert_eq!(required["type"], "consent.required");
+        assert!(required["payload"].get("originSessionId").is_none());
+        hub.stop();
     }
 
     #[tokio::test]

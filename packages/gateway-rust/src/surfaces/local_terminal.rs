@@ -672,7 +672,8 @@ const DEFAULT_MEMORY_MAX: &str = "2G";
 const DEFAULT_SWAP_MAX: &str = "1G";
 
 /// Terminal ids reach a systemd unit name, so anything outside the unit-name
-/// alphabet is folded to `-`.
+/// alphabet is folded to `-`. Each launch gets its own scope because a
+/// previous instance with the same id may still be running or collecting.
 fn isolation_unit_name(id: &str) -> String {
     let sanitized: String = id
         .chars()
@@ -686,6 +687,8 @@ fn isolation_unit_name(id: &str) -> String {
         .collect();
     let mut name = String::from("jait-terminal-");
     name.extend(sanitized.chars().take(180));
+    name.push('-');
+    name.push_str(&uuid::Uuid::new_v4().simple().to_string());
     name.push_str(".scope");
     name
 }
@@ -1138,7 +1141,12 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(outcome.exit_code, Some(0));
+        assert_eq!(
+            outcome.exit_code,
+            Some(0),
+            "output: {:?}",
+            outcome.raw_output
+        );
         current_surface.stop(None).await.unwrap();
         drop(original);
     }
@@ -1269,14 +1277,28 @@ mod tests {
 
     #[test]
     fn isolation_unit_name_is_sanitized_and_bounded() {
-        assert_eq!(isolation_unit_name("a/b c"), "jait-terminal-a-b-c.scope");
-        assert_eq!(
-            isolation_unit_name("a_b.c-d"),
-            "jait-terminal-a_b.c-d.scope"
-        );
+        for (id, prefix) in [
+            ("a/b c", "jait-terminal-a-b-c-"),
+            ("a_b.c-d", "jait-terminal-a_b.c-d-"),
+        ] {
+            let name = isolation_unit_name(id);
+            let instance = name
+                .strip_prefix(prefix)
+                .unwrap()
+                .strip_suffix(".scope")
+                .unwrap();
+            assert_eq!(instance.len(), 32);
+            assert!(uuid::Uuid::parse_str(instance).is_ok());
+        }
+        let first = isolation_unit_name("a/b c");
+        assert_ne!(first, isolation_unit_name("a/b c"));
+        assert_ne!(first, isolation_unit_name("a-b-c"));
         let long = "x".repeat(500);
         let name = isolation_unit_name(&long);
-        assert_eq!(name.len(), "jait-terminal-".len() + 180 + ".scope".len());
+        assert_eq!(
+            name.len(),
+            "jait-terminal-".len() + 180 + 1 + 32 + ".scope".len()
+        );
         assert!(name.ends_with(".scope"));
     }
 
@@ -1313,7 +1335,6 @@ mod tests {
             "--scope",
             "--quiet",
             "--collect",
-            "--unit=jait-terminal-term-one.scope",
             "--property=OOMPolicy=kill",
             "--property=MemoryHigh=1536M",
             "--property=MemoryMax=2G",
@@ -1325,6 +1346,11 @@ mod tests {
                 spec.args
             );
         }
+        assert!(spec.args.iter().any(|arg| {
+            arg.strip_prefix("--unit=jait-terminal-term-one-")
+                .and_then(|instance| instance.strip_suffix(".scope"))
+                .is_some_and(|instance| uuid::Uuid::parse_str(instance).is_ok())
+        }));
         let separator = spec
             .args
             .iter()

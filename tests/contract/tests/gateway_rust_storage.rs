@@ -35,7 +35,6 @@ fn query(db: &rusqlite::Connection, sql: &str) -> Value {
     let mut statement = db.prepare(sql).unwrap();
     let names: Vec<String> = statement
         .column_names()
-        .iter()
         .map(|n| n.to_string())
         .collect();
     let rows = statement

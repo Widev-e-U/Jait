@@ -1,3 +1,4 @@
+import { AlternateSignIn } from './alternate-sign-in'
 import { DesktopGatewaySetup } from '@/components/onboarding/DesktopGatewaySetup'
 import type { FormEvent } from 'react'
 import { Server, XCircle, Eye, EyeOff, Loader2 as SpinnerIcon } from 'lucide-react'
@@ -35,6 +36,7 @@ export interface AuthFormProps {
   authSubmitting: boolean
   authError: string | null
   handleLogin: (event: FormEvent) => void
+  loginWithPasskey: () => Promise<unknown>
   handleRegister: (event: FormEvent) => void
 
   loginUsername: string
@@ -174,7 +176,7 @@ export function AuthForm(props: AuthFormProps) {
   ) : serverHasUsers === false ? (
     <p>Create your account to get started.</p>
   ) : (
-    <p>Sign in with a username and password.</p>
+    <p>Sign in to Jait.</p>
   )
 
   return (
@@ -241,6 +243,9 @@ export function AuthForm(props: AuthFormProps) {
               {authSubmitting ? 'Signing in…' : 'Login'}
             </Button>
           </form>
+          {!isStandaloneApp && serverHasUsers !== false && (
+            <AlternateSignIn loginWithPasskey={props.loginWithPasskey} disabled={authSubmitting} />
+          )}
         </TabsContent>
         <TabsContent value="register" className="pt-4">
           <form className="space-y-4" onSubmit={handleRegister}>

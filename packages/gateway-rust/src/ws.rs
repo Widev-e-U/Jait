@@ -845,6 +845,11 @@ enum DeliveryScope {
         session_ids: Vec<String>,
         generation: u64,
     },
+    ConsentSessions {
+        user_id: String,
+        session_ids: Vec<String>,
+        generation: u64,
+    },
     Session {
         user_id: String,
         session_id: String,
@@ -1130,6 +1135,14 @@ pub struct NodeRegistrationAuthority {
     pub(crate) credential: Option<String>,
 }
 
+pub(crate) type ProviderDispatchCheck = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+
+#[derive(Default)]
+pub struct RemoteProviderEventResult {
+    pub(crate) thread_events: Vec<(&'static str, Value)>,
+    pub(crate) stop_failed_worker: Option<ProviderDispatchCheck>,
+}
+
 /// Node registration and capability grants over the socket. Run methods that consult the database
 /// off the runtime.
 pub trait WsNodeControl: Send + Sync {
@@ -1171,6 +1184,16 @@ pub trait WsNodeControl: Send + Sync {
         _capability: NodeCapability,
     ) -> BoxFuture<'_, Result<String, FilesystemRequestError>> {
         Box::pin(async { Err(FilesystemRequestError::Unavailable) })
+    }
+    fn persist_remote_provider_events(
+        &self,
+        _client_id: String,
+        _credential: String,
+        _identity: node_credentials::NodeIdentity,
+        _session_id: String,
+        _event: Value,
+    ) -> BoxFuture<'_, RemoteProviderEventResult> {
+        Box::pin(async { RemoteProviderEventResult::default() })
     }
     /// Registry-only lookup that can run under the hub mutex.
     fn is_registered_socket(&self, node_id: &str, client_id: &str) -> bool;
@@ -2046,9 +2069,9 @@ impl WsHub {
         })
     }
 
-    /// Send a consent event to every authenticated owner of its session,
-    /// including clients viewing a different session. Delivery rechecks authority.
-    pub(crate) fn broadcast_consent_to_owners(
+    /// Send a session event to every authenticated owner of the session, wherever their
+    /// client is subscribed. Delivery rechecks authority.
+    pub(crate) fn broadcast_to_session_owners(
         &self,
         session_id: &str,
         kind: &str,
@@ -2066,15 +2089,37 @@ impl WsHub {
         })
     }
 
-    /// Send a session event to every authenticated owner of the session, wherever their
-    /// client is subscribed. Delivery rechecks authority.
-    pub(crate) fn broadcast_to_session_owners(
+    /// Virtual sessions are admitted only for consent delivery. The scope checks
+    /// the workflow owner again when the frame leaves the outbound queue.
+    pub(crate) async fn broadcast_consent_to_owners(
         &self,
         session_id: &str,
         kind: &str,
-        payload: Value,
+        mut payload: Value,
     ) -> usize {
-        self.broadcast_consent_to_owners(session_id, kind, payload)
+        if !session_id.starts_with("workflow:") {
+            return self.broadcast_to_session_owners(session_id, kind, payload);
+        }
+        let Some(authority) = &self.config.session_authority else {
+            return 0;
+        };
+        let Some(owner) = authority.workflow_consent_owner(session_id).await else {
+            return 0;
+        };
+        if kind == "consent.required"
+            && let Some(origin) = owner.origin_session_id
+        {
+            payload["originSessionId"] = json!(origin);
+        }
+        self.fan_out_scoped(envelope(kind, Some(session_id), payload), |client| {
+            (client.user_id.as_deref() == Some(&owner.user_id) && client.node.is_none()).then(
+                || DeliveryScope::ConsentSessions {
+                    user_id: owner.user_id.clone(),
+                    session_ids: vec![session_id.to_owned()],
+                    generation: client.generation,
+                },
+            )
+        })
     }
 
     /// A surface lifecycle event (`surface.updated` / `surface.disconnected`) for the same
@@ -2144,6 +2189,27 @@ impl WsHub {
                             requires_auth: true,
                         },
                         build(client.surface),
+                    )
+                })
+            });
+        }
+        if session_id.starts_with("workflow:") {
+            let Some(user_id) = user_id else {
+                return 0;
+            };
+            return self.fan_out_each(|client| {
+                if client.node.is_some() || client.user_id.as_deref() != Some(user_id) {
+                    return None;
+                }
+                let event = build(client.surface);
+                (event["payload"]["kind"] == "consent").then(|| {
+                    (
+                        DeliveryScope::ConsentSessions {
+                            user_id: user_id.to_owned(),
+                            session_ids: vec![session_id.to_owned()],
+                            generation: client.generation,
+                        },
+                        event,
                     )
                 })
             });
@@ -2507,7 +2573,12 @@ impl WsHub {
                     && client.generation == *generation
                     && client.user_id.as_ref() == Some(user_id)
             }
-            DeliveryScope::ProjectActivity {
+            DeliveryScope::ConsentSessions {
+                user_id,
+                generation,
+                ..
+            }
+            | DeliveryScope::ProjectActivity {
                 user_id,
                 generation,
                 ..
@@ -2558,6 +2629,26 @@ impl WsHub {
     // one still delivers to every client whose scope matches. Treating "no authorizer" as
     // "deny" made every scoped fan-out deliver to zero clients.
     fn authorized(&self, scope: &DeliveryScope) -> bool {
+        if let DeliveryScope::ConsentSessions {
+            user_id,
+            session_ids,
+            ..
+        } = scope
+        {
+            return session_ids.iter().all(|session| {
+                if session.starts_with("workflow:") {
+                    return self.config.session_authority.is_some();
+                }
+                self.config.authorizer.as_ref().map_or_else(
+                    || self.config.session_authority.is_some(),
+                    |authorizer| {
+                        authorizer
+                            .can_access_session(user_id, session)
+                            .unwrap_or(false)
+                    },
+                )
+            });
+        }
         let Some(authorizer) = self.config.authorizer.as_ref() else {
             // Session binding retains the reference's optional callback behavior;
             // resource and terminal access require an explicit authority.
@@ -2575,6 +2666,7 @@ impl WsHub {
             | DeliveryScope::RemoteOp { .. }
             | DeliveryScope::Unscoped { .. } => true,
             DeliveryScope::ProjectActivity { .. } => self.config.session_authority.is_some(),
+            DeliveryScope::ConsentSessions { .. } => unreachable!("consent scope handled above"),
             DeliveryScope::OwnerSessions {
                 user_id,
                 session_ids,
@@ -2688,10 +2780,7 @@ impl WsHub {
                     .is_some();
             }
             DeliveryScope::RemoteOp { request_id, .. } => {
-                return self
-                    .check_remote_op_socket(client_id, *request_id)
-                    .await
-                    .is_some();
+                return self.may_deliver_remote_op(client_id, *request_id).await;
             }
             _ => {}
         }
@@ -2717,6 +2806,22 @@ impl WsHub {
                 } => {
                     for session_id in session_ids {
                         if !authority.session_owned(user_id, session_id).await {
+                            return false;
+                        }
+                    }
+                }
+                DeliveryScope::ConsentSessions {
+                    user_id,
+                    session_ids,
+                    ..
+                } => {
+                    for session_id in session_ids {
+                        let permitted = if session_id.starts_with("workflow:") {
+                            authority.workflow_consent_owned(user_id, session_id).await
+                        } else {
+                            authority.session_owned(user_id, session_id).await
+                        };
+                        if !permitted {
                             return false;
                         }
                     }
@@ -4222,7 +4327,7 @@ async fn handle_message(
             }
         } else if current && kind == Some("provider.event") {
             if let Some(payload) = parsed.get("payload") {
-                hub.receive_remote_provider_event(client_id, payload);
+                hub.receive_remote_provider_event(client_id, payload).await;
             }
         } else {
             let _ = hub.send_to_client(
@@ -4381,7 +4486,7 @@ async fn handle_message(
                     let identity = {
                         let inner = hub.inner.lock().expect("hub state");
                         inner.clients.get(client_id).and_then(|client| {
-                            if WsHub::credential_current(client) {
+                            if WsHub::credential_current(client) && client.node.is_none() {
                                 client.user_id.clone().map(|user| (user, client.generation))
                             } else {
                                 None
@@ -4394,6 +4499,16 @@ async fn handle_message(
                     let identities = consent.pending_snapshot().map_err(|_| ())?;
                     let mut requests = Vec::new();
                     let mut session_ids = Vec::new();
+                    #[derive(serde::Serialize)]
+                    struct PendingConsent {
+                        #[serde(flatten)]
+                        request: crate::security::consent_manager::ConsentRequest,
+                        #[serde(
+                            rename = "originSessionId",
+                            skip_serializing_if = "Option::is_none"
+                        )]
+                        origin_session_id: Option<String>,
+                    }
                     struct Budget(usize);
                     impl std::io::Write for Budget {
                         fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
@@ -4410,26 +4525,42 @@ async fn handle_message(
                     let mut budget = Budget(1024 * 1024);
                     let mut checked = std::collections::HashMap::new();
                     for identity in identities {
-                        let scope = DeliveryScope::OwnerSessions {
-                            user_id: user.clone(),
-                            session_ids: vec![identity.session_id.clone()],
-                            generation,
-                        };
-                        let permitted = if let Some(permitted) = checked.get(&identity.session_id) {
-                            *permitted
+                        let (permitted, origin) = if let Some(result) =
+                            checked.get(&identity.session_id)
+                        {
+                            result
                         } else {
-                            let mut permitted = (hub.config.authorizer.is_some()
-                                || hub.config.session_authority.is_some())
-                                && hub.authorized(&scope);
-                            if permitted && let Some(authority) = &hub.config.session_authority {
-                                permitted =
-                                    authority.session_owned(&user, &identity.session_id).await;
-                            }
-                            checked.insert(identity.session_id.clone(), permitted);
-                            if permitted {
+                            let result = if identity.session_id.starts_with("workflow:") {
+                                let owner = match &hub.config.session_authority {
+                                    Some(authority) => {
+                                        authority.workflow_consent_owner(&identity.session_id).await
+                                    }
+                                    None => None,
+                                };
+                                match owner {
+                                    Some(owner) if owner.user_id == user => {
+                                        (true, owner.origin_session_id)
+                                    }
+                                    _ => (false, None),
+                                }
+                            } else {
+                                let scope = DeliveryScope::ConsentSessions {
+                                    user_id: user.clone(),
+                                    session_ids: vec![identity.session_id.clone()],
+                                    generation,
+                                };
+                                let mut permitted = hub.authorized(&scope);
+                                if permitted && let Some(authority) = &hub.config.session_authority
+                                {
+                                    permitted =
+                                        authority.session_owned(&user, &identity.session_id).await;
+                                }
+                                (permitted, None)
+                            };
+                            if result.0 {
                                 session_ids.push(identity.session_id.clone());
                             }
-                            permitted
+                            checked.entry(identity.session_id.clone()).or_insert(result)
                         };
                         if !permitted {
                             continue;
@@ -4441,6 +4572,10 @@ async fn handle_message(
                             {
                                 continue;
                             }
+                            let request = PendingConsent {
+                                request,
+                                origin_session_id: origin.clone(),
+                            };
                             serde_json::to_writer(&mut budget, &request).map_err(|_| ())?;
                             requests.push(request);
                         }
@@ -4457,7 +4592,7 @@ async fn handle_message(
                                 Some(""),
                                 json!({"requests": requests}),
                             ),
-                            scope: DeliveryScope::OwnerSessions {
+                            scope: DeliveryScope::ConsentSessions {
                                 user_id: user,
                                 session_ids,
                                 generation,

@@ -32,7 +32,6 @@ fn rows(db: &rusqlite::Connection, table: &str) -> rusqlite::Result<Value> {
     let mut query = db.prepare(&format!("SELECT * FROM {table}"))?;
     let names = query
         .column_names()
-        .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
     Ok(json!(

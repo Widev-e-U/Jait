@@ -62,7 +62,7 @@ class Context {
   close = vi.fn().mockResolvedValue(undefined)
 }
 
-function setup(getUserMedia: () => Promise<unknown>) {
+function setup(getUserMedia: () => Promise<unknown>, options?: Partial<Parameters<typeof useVoiceAssistant>[0]>) {
   vi.stubGlobal('window', { location: { protocol: 'http:', hostname: 'localhost', port: '8000', host: 'localhost:8000' } })
   vi.stubGlobal('WebSocket', Socket)
   vi.stubGlobal('AudioContext', Context)
@@ -71,12 +71,30 @@ function setup(getUserMedia: () => Promise<unknown>) {
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
   // React hooks are mocked in this test harness.
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  return useVoiceAssistant({ authToken: 'token' })
+  return useVoiceAssistant({ authToken: 'token', ...options })
 }
 
 afterEach(() => { hooks.effects = []; workletConnect.mockReset(); Socket.latest = undefined as unknown as Socket; vi.unstubAllGlobals() })
 
 describe('voice session handoff', () => {
+  it('sends workspace context before the opening command and accepts only known pages', async () => {
+    const workspace = { page: 'chat', projectId: 'project', sessionId: 'chat' } as const
+    const onNavigate = vi.fn()
+    const voice = setup(async () => ({ getTracks: () => [], getAudioTracks: () => [] }), { workspace, onNavigate })
+    const connecting = voice.connect('Ask this chat')
+    await vi.waitFor(() => expect(Socket.latest).toBeDefined())
+    Socket.latest.open()
+    Socket.latest.message({ type: 'session.started' })
+    await connecting
+    expect(Socket.latest.send.mock.calls.map(([message]) => JSON.parse(message))).toEqual([
+      { type: 'workspace.context', context: workspace },
+      { type: 'initial_text', text: 'Ask this chat' },
+    ])
+    Socket.latest.message({ type: 'workspace.navigate', page: 'https://example.test' })
+    Socket.latest.message({ type: 'workspace.navigate', page: 'settings' })
+    expect(onNavigate.mock.calls).toEqual([['settings']])
+  })
+
   it.each([
     ['', [{ type: 'wake_idle' }]],
     [undefined, []],

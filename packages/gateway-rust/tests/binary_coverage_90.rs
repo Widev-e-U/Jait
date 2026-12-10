@@ -202,6 +202,21 @@ async fn job_single_run_and_session_change_routes_work_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(foreign.status(), 404);
+    assert_eq!(
+        foreign.json::<Value>().await.unwrap(),
+        json!({"detail": "Job run not found"})
+    );
+    let missing_job = http
+        .get(format!("{}/api/jobs/nonexistent/runs/{run_id}", gw.base))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_job.status(), 404);
+    assert_eq!(
+        missing_job.json::<Value>().await.unwrap(),
+        json!({"detail": "Job run not found"})
+    );
 
     let single_run: Value = http
         .get(format!("{}/api/jobs/{job_id}/runs/{run_id}", gw.base))
@@ -224,6 +239,10 @@ async fn job_single_run_and_session_change_routes_work_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(missing_run.status(), 404);
+    assert_eq!(
+        missing_run.json::<Value>().await.unwrap(),
+        json!({"detail": "Job run not found"})
+    );
 
     // 2. GET /api/sessions/:sessionId/changes/:changeId
     let session: Value = http
@@ -635,6 +654,17 @@ async fn plan_run_views_include_live_approvals_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(reassigned["run"]["pendingApprovals"], json!([]));
+    for token in [&owner_token, &other_token] {
+        assert_eq!(
+            http.get(format!("{}/api/consent/{approval_id}", gw.base))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+    }
     assert_eq!(
         db.execute(
             "UPDATE sessions SET user_id = ?1 WHERE id = ?2",

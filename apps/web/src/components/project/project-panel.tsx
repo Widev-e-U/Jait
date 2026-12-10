@@ -5981,6 +5981,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       {showTreeProp && !tabMaximized && !panel.collapsed && (
       <div
         data-browser-sidebar
+        data-desktop-side-panel
         className={cn(
           'border-r bg-background transition-colors flex flex-col overflow-hidden',
           showEditorProp ? 'shrink-0' : 'flex-1 min-w-0',

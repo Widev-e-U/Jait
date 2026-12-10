@@ -24,6 +24,11 @@ export const AUTH_COOKIE_NAME = "jait_token";
  */
 const PUBLIC_API_PATHS = new Set([
   "/api/auth/login",
+  "/api/auth/methods",
+  "/api/auth/passkeys/login/options",
+  "/api/auth/passkeys/login/verify",
+  "/api/auth/oidc/start",
+  "/api/auth/oidc/callback",
   "/api/auth/register",
   "/api/auth/refresh",
   "/api/mobile/discovery",

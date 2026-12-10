@@ -25,10 +25,10 @@ fi
 mkdir -p "$bin" "${config%/*}"
 tmp=$(mktemp "$shim.XXXXXX")
 cat >"$tmp" <<EOF
-#!/bin/sh
+#!/bin/bash
 # Written by install-rustc-queue.sh. Runs rustc directly if the queue is gone.
 queue='$queue'
-[ -f "\$queue" ] && exec /bin/sh "\$queue" "\$@"
+[ -f "\$queue" ] && exec /bin/bash "\$queue" "\$@"
 exec "\$@"
 EOF
 chmod 755 "$tmp"

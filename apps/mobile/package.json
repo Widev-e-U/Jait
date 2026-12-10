@@ -2,7 +2,7 @@
   "name": "@jait/mobile",
   "version": "0.1.37",
   "private": true,
-  "main": "App.tsx",
+  "main": "index.ts",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -20,30 +20,30 @@
     "ios": "expo run:ios"
   },
   "dependencies": {
-    "@capacitor/app": "^6.0.3",
-    "@capacitor/core": "^6.2.3",
-    "@capacitor/filesystem": "^6.0.4",
-    "@capacitor/keyboard": "^6.0.4",
-    "@capacitor/screen-reader": "^6.0.4",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/keyboard": "^8.0.6",
+    "@capacitor/screen-reader": "^8.0.1",
     "@jait/api-client": "workspace:*",
     "@jait/shared": "workspace:*",
     "@jait/ui-shared": "workspace:*",
-    "@react-native/assets-registry": "0.74.87",
-    "expo": "^51.0.39",
-    "expo-asset": "~10.0.10",
-    "expo-constants": "~16.0.2",
-    "expo-file-system": "~17.0.1",
-    "expo-font": "~12.0.10",
-    "expo-keep-awake": "~13.0.2",
-    "expo-modules-core": "~1.12.26",
-    "react": "19.2.8",
-    "react-native": "0.74.5"
+    "@react-native/assets-registry": "0.88.2",
+    "expo": "~58.1.2",
+    "expo-asset": "~58.0.21",
+    "expo-constants": "~58.0.16",
+    "expo-file-system": "~58.0.17",
+    "expo-font": "~58.0.12",
+    "expo-keep-awake": "~58.0.4",
+    "expo-modules-core": "~58.2.1",
+    "react": "19.3.0",
+    "react-native": "0.88.2"
   },
   "devDependencies": {
-    "@types/react": "^18.3.32",
+    "@types/react": "^19.3.0",
     "typescript": "^5.9.3",
-    "@capacitor/cli": "^6.2.3",
-    "@capacitor/android": "^6.2.3",
-    "@capacitor/ios": "^6.2.3"
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/ios": "^8.6.3"
   }
 }

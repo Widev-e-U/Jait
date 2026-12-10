@@ -30,6 +30,36 @@ pub(crate) fn visible(db: &Connection, user: &str) -> rusqlite::Result<Vec<Value
     Ok(deliveries)
 }
 
+/// Store an unread delivery once, including when a prior delivery was already read.
+/// The gateway database worker serializes ledger writes with reads and acknowledgements.
+pub(crate) fn publish(
+    db: &Connection,
+    user: &str,
+    id: &str,
+    notification: &Value,
+) -> rusqlite::Result<bool> {
+    let store = SessionStateService::new(db);
+    let scope = format!("notifications:{user}");
+    let mut deliveries = list(&store, &scope)?;
+    if deliveries
+        .iter()
+        .any(|entry| entry["id"].as_str() == Some(id))
+    {
+        return Ok(false);
+    }
+    deliveries.insert(
+        0,
+        json!({
+            "id": id,
+            "createdAt": chrono::Utc::now().timestamp_millis(),
+            "notification": notification,
+        }),
+    );
+    deliveries.truncate(MAX_ENTRIES);
+    save(&store, &scope, deliveries)?;
+    Ok(true)
+}
+
 /// Track a delivery owned by another producer. A read receipt suppresses re-raising.
 pub(crate) fn track(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bool> {
     let store = SessionStateService::new(db);

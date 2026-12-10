@@ -17,7 +17,6 @@ fn query(db: &Connection, sql: &str) -> Result<Value> {
     let mut statement = db.prepare(sql)?;
     let names: Vec<String> = statement
         .column_names()
-        .iter()
         .map(|s| s.to_string())
         .collect();
     let rows = statement

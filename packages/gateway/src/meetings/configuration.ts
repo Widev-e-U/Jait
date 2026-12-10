@@ -8,7 +8,7 @@ const text = z.string().trim().max(500);
 export const voiceLabel = z.string().trim().max(80).regex(/^[^:[\]\p{Cc}\p{Zl}\p{Zp}]*$/u);
 export const obsidianTokenSchema = z.string().trim().max(2000).regex(/^[\x21-\x7e]*$/);
 export const meetingSettingsSchema = z.object({
-  parakeetUrl: text, nemotronUrl: text, nemotronModel: text, obsidianUrl: text, obsidianVault: text,
+  parakeetUrl: text, nemotronUrl: text, nemotronModel: text, obsidianUrl: text.optional(), obsidianVault: text.optional(),
   dictationVoiceLabel: voiceLabel.optional(),
   obsidianToken: obsidianTokenSchema.optional(),
 });
@@ -18,7 +18,7 @@ const secretKey = "configuration";
 
 export function readMeetingConfiguration(secrets: UserSecretService, userId: string): MeetingConfiguration {
   const value = secrets.getValue(userId, secretType, secretKey);
-  return value ? JSON.parse(value) as MeetingConfiguration : { ...emptyMeetingSettings, obsidianToken: "" };
+  return { ...emptyMeetingSettings, obsidianToken: "", ...(value ? JSON.parse(value) as Partial<MeetingConfiguration> : {}) };
 }
 
 export function saveMeetingConfiguration(secrets: UserSecretService, userId: string, configuration: MeetingConfiguration): void {
@@ -27,7 +27,7 @@ export function saveMeetingConfiguration(secrets: UserSecretService, userId: str
 
 export function meetingSetup({ obsidianToken, voiceProfile, learnMeetingVoices, ...settings }: MeetingConfiguration): MeetingSetup {
   const hasObsidianToken = !!obsidianToken;
-  return { ...settings, hasObsidianToken, configured: hasObsidianToken && Object.values(settings).every(Boolean),
+  return { ...settings, hasObsidianToken, configured: !!(settings.parakeetUrl && settings.nemotronUrl && settings.nemotronModel),
     learnMeetingVoices: !!learnMeetingVoices, dictationVoiceLabel: voiceProfile?.label ?? "", voiceProfileSamples: voiceProfile?.samples ?? 0 };
 }
 

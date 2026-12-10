@@ -11,7 +11,7 @@
 use super::auth;
 use super::chat::{ChatRoutes, owned_session};
 use super::sessions::Query;
-use crate::runtime::chat_events::{Frame, Message, provider_tool_frame};
+use crate::runtime::chat_events::{Frame, Message, client_tool_frame};
 use axum::{
     body::Body,
     extract::{Path, Request, State},
@@ -105,7 +105,7 @@ fn replay(
             complete = false;
             break;
         }
-        let mut event = provider_tool_frame(&event).unwrap_or(event);
+        let mut event = client_tool_frame(&event).unwrap_or(event);
         // The UI avoids repeating turn-end effects for historical frames.
         if let Some(object) = event.as_object_mut() {
             object.insert("replay".into(), Value::Bool(true));

@@ -10,7 +10,7 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::openai_stream::EventSink,
     runtime::{
-        chat_events::{EventBus, provider_tool_frame},
+        chat_events::{EventBus, client_tool_frame},
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::SqliteTurnStore,
         chat_turn::{TurnConfig, TurnError, TurnProvider, TurnTools},
@@ -20,9 +20,11 @@ use crate::{
         http_auth::AuthUser,
     },
     services::{
-        projects::local_execution_allowed,
+        json_state::SessionStateService,
+        projects::{local_execution_allowed, normalize_root},
+        repositories::RepositoryService,
         sessions::{SessionFilter, SessionRecord, SessionService},
-        thread_recovery,
+        team_handoff_authority, thread_recovery,
         users::UserService,
     },
 };
@@ -58,6 +60,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub struct PreparedChat {
     pub config: TurnConfig,
+    pub notification_model: Option<crate::services::jait_llm::ResolvedJaitLlmConfig>,
     pub provider: Arc<dyn TurnProvider>,
     pub tools: Arc<dyn TurnTools>,
 }
@@ -142,7 +145,7 @@ impl ChatLimits {
 struct ActiveTurn {
     owner: String,
     thread: bool,
-    streaming: bool,
+    stream_turn_id: Option<String>,
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
@@ -217,8 +220,11 @@ pub struct ChatRoutes {
     pub(crate) auth: AuthState,
     factory: Arc<dyn ChatFactory>,
     manager: SessionTurnManager,
+    #[cfg(target_os = "linux")]
+    pub(crate) loop_guards: Option<crate::runtime::chat_loop_guard::LoopGuardStore>,
     project_root: PathBuf,
     pub(crate) limits: ChatLimits,
+    pub(crate) turn_skills: Option<crate::runtime::skills_mount::TurnSkills>,
     active: Arc<ActiveState>,
     pub(crate) events: Arc<EventBus>,
     /// Per-user WS fan-out for `chat.updated`; absent when no hub is mounted.
@@ -230,6 +236,7 @@ pub struct ChatRoutes {
     pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
     /// Publishes the completion notification of a chat turn that finished normally.
     pub(crate) completion: Option<crate::runtime::chat_completion::CompletionSink>,
+    pub(crate) thread_completion: Option<crate::runtime::chat_completion::UserNotificationSink>,
     pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
     pub(crate) consent_claim: Option<super::consent::ConsentClaim>,
     pub(crate) ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
@@ -288,8 +295,11 @@ impl ChatRoutes {
             auth,
             factory,
             manager,
+            #[cfg(target_os = "linux")]
+            loop_guards: None,
             project_root,
             limits: ChatLimits::default(),
+            turn_skills: None,
             active: Arc::new(ActiveState::default()),
             events: EventBus::new(),
             user_events: None,
@@ -297,6 +307,7 @@ impl ChatRoutes {
             session_events: None,
             project_activity: None,
             completion: None,
+            thread_completion: None,
             consent: None,
             consent_claim: None,
             ws_hub: None,
@@ -551,7 +562,7 @@ impl ChatRoutes {
             ActiveTurn {
                 owner: owner.into(),
                 thread,
-                streaming: false,
+                stream_turn_id: None,
                 cancellation: cancellation.clone(),
                 done: done.clone(),
             },
@@ -610,10 +621,10 @@ struct TurnLease {
     done: watch::Sender<bool>,
 }
 impl TurnLease {
-    fn start_streaming(&self, admission: Admission) {
+    fn start_streaming(&self, admission: Admission, turn_id: &str) {
         let mut turns = self.routes.active.turns.lock().unwrap();
         let turn = turns.get_mut(&self.session).expect("admitted chat lease");
-        turn.streaming = true;
+        turn.stream_turn_id = Some(turn_id.to_owned());
         self.publish_streaming(&turn.owner, true);
         if admission == Admission::Drained
             && let Some(events) = &self.routes.session_events
@@ -644,7 +655,7 @@ impl Drop for TurnLease {
         let waiters = {
             let mut turns = self.routes.active.turns.lock().unwrap();
             if let Some(turn) = turns.remove(&self.session)
-                && turn.streaming
+                && turn.stream_turn_id.is_some()
             {
                 self.publish_streaming(&turn.owner, false);
                 if let Some(events) = &self.routes.session_events {
@@ -1050,6 +1061,7 @@ async fn start_turn(
     if !project_root.is_absolute() {
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
+    let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
     let cancellation = lease.cancellation.clone();
     let prepared = tokio::select! {biased;
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
@@ -1131,17 +1143,16 @@ async fn start_turn(
     }
     // Keep the previous failure visible if preparation or capacity checks fail.
     state.events.clear_failure(&input.session_id);
-    lease.start_streaming(admission);
+    lease.start_streaming(
+        admission,
+        store.turn_id().expect("admitted durable chat turn"),
+    );
     let (sender, receiver) = mpsc::channel(state.limits.channel_capacity);
     // The terminal frame has its own bounded slot, so a full token channel
     // cannot discard completion/error after cancellation.
     let (terminal_sender, terminal_receiver) = oneshot::channel();
     let serial = Arc::new(tokio::sync::Mutex::new(()));
-    let flags = StreamFlags {
-        closed: Arc::new(AtomicBool::new(false)),
-        delivery_failed: Arc::new(AtomicBool::new(false)),
-        stream_failed: Arc::new(AtomicBool::new(false)),
-    };
+    let flags = StreamFlags::default();
     let sink = event_sink(
         sender.clone(),
         cancellation.clone(),
@@ -1160,6 +1171,30 @@ async fn start_turn(
     let session_id = input.session_id;
     tokio::spawn(async move {
         let _lease = lease;
+        let task = input.content.clone();
+        let mut admitted = admitted;
+        if let Some(skills) = &drain.turn_skills
+            && let Some(loaded) = tokio::time::timeout_at(
+                admitted.deadline(),
+                skills.load(
+                    &drain.auth,
+                    &context.user_id,
+                    &session_id,
+                    &task,
+                    &cancellation,
+                ),
+            )
+            .await
+            .ok()
+            .flatten()
+        {
+            admitted.add_system_context(
+                loaded.block,
+                loaded.card,
+                &task,
+                prepared.config.max_history_bytes,
+            );
+        }
         let result = manager
             .run_prepared(
                 SessionTurn {
@@ -1176,15 +1211,20 @@ async fn start_turn(
             .await;
         let _serial = serial.lock().await;
         flags.closed.store(true, Ordering::Release);
+        let has_timed_out_tools = flags.has_timed_out_tools.load(Ordering::Acquire);
         let event = if flags.stream_failed.load(Ordering::Acquire) {
             json!({"type":"error","message":"Chat stream could not be persisted"})
         } else {
             match &result {
                 Ok(outcome) => {
-                    json!({"type":"done","session_id":session_id,"prompt_count":null,"remaining_prompts":null,"rounds":outcome.rounds})
+                    json!({"type":"done","session_id":session_id,"prompt_count":null,"remaining_prompts":null,"rounds":outcome.rounds,"has_timed_out_tools":has_timed_out_tools})
                 }
                 Err(SessionTurnError::Turn(TurnError::Cancelled)) => {
                     json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null})
+                }
+                Err(SessionTurnError::Turn(TurnError::RoundLimit)) => {
+                    // The client uses this terminal frame to offer Continue.
+                    json!({"type":"done","session_id":session_id,"hit_max_rounds":true,"prompt_count":null,"remaining_prompts":null,"has_timed_out_tools":has_timed_out_tools})
                 }
                 Err(error) => json!({"type":"error","message":public_error(error)}),
             }
@@ -1214,7 +1254,10 @@ async fn start_turn(
             completion(crate::runtime::chat_completion::CompletedChatTurn {
                 owner: owner.clone(),
                 session: session_id.clone(),
+                task,
                 content,
+                model: prepared.notification_model,
+                loop_at_start,
             })
             .await;
         }
@@ -1790,6 +1833,7 @@ struct ThreadStatusUpdate {
     status: Value,
     message: Option<Value>,
     terminal_activity: Option<Value>,
+    notification: Option<Value>,
 }
 
 enum ThreadStatusGuard {
@@ -1855,6 +1899,11 @@ async fn write_thread_status(
         {
             return Ok(None);
         }
+        let notify = super::threads::can_notify_thread_finish(&transaction, &id, &owner, status)
+            .unwrap_or_else(|error| {
+                eprintln!("Could not determine whether to notify the owner of thread completion: {error}");
+                false
+            });
         let predicate = if matches!(guard, ThreadStatusGuard::Finish) {
             " AND status IS NOT 'interrupted'"
         } else {
@@ -1905,9 +1954,18 @@ async fn write_thread_status(
             crate::services::thread_activity::append_activity(&transaction, &id, kind, summary, None)
         })
         .transpose()?;
-        let status = thread_status_event(&transaction, &id, status, error.as_deref())?;
+        let status_event = thread_status_event(&transaction, &id, status, error.as_deref())?;
+        let notification = if notify {
+            super::threads::record_thread_finish(&transaction, &id, &owner, &status_event["thread"], status)
+                .unwrap_or_else(|error| {
+                    eprintln!("Could not store the owner's thread completion notification: {error}");
+                    None
+                })
+        } else {
+            None
+        };
         transaction.commit()?;
-        Ok::<_, DbError>(Some(ThreadStatusUpdate { status, message: activity, terminal_activity }))
+        Ok::<_, DbError>(Some(ThreadStatusUpdate { status: status_event, message: activity, terminal_activity, notification }))
     })
     .await
     .map_err(|_| ())
@@ -2086,6 +2144,334 @@ fn thread_message_activity(body: &Value, message: &str) -> (&'static str, String
     ("message", shown.to_owned(), payload)
 }
 
+// A repository assignment is a routing hint. A provider operation still needs a
+// current paired-node credential and the owner's agent grant at dispatch.
+fn thread_repository_device(
+    db: &rusqlite::Connection,
+    owner: &str,
+    working_directory: &str,
+) -> rusqlite::Result<Option<String>> {
+    let directory = normalize_root(working_directory);
+    let directory = std::path::Path::new(&directory);
+    Ok(RepositoryService::new(db)
+        .list(Some(owner))?
+        .into_iter()
+        .filter_map(|repo| {
+            let root = normalize_root(&repo.local_path);
+            let root = if root.is_empty() && repo.local_path.starts_with('/') {
+                "/"
+            } else {
+                &root
+            };
+            (!root.is_empty() && directory.starts_with(root))
+                .then_some((root.len(), repo.device_id))
+        })
+        .max_by_key(|(length, _)| *length)
+        .and_then(|(_, device)| device)
+        .filter(|device| !device.is_empty() && device != "gateway"))
+}
+
+struct RemoteThreadBinding {
+    owner: String,
+    thread_id: String,
+    chat_session: Option<String>,
+    node: String,
+    provider_session: String,
+}
+
+impl RemoteThreadBinding {
+    fn current_status(&self, db: &rusqlite::Connection) -> rusqlite::Result<Option<String>> {
+        use rusqlite::OptionalExtension;
+        db.query_row(
+            "SELECT status FROM agent_threads AS thread
+             WHERE id = ?1 AND user_id = ?2 AND session_id IS ?3
+               AND execution_node_id = ?4 AND provider_session_id = ?5
+               AND NOT EXISTS (SELECT 1 FROM agent_threads AS other
+                 WHERE other.user_id = thread.user_id AND other.id <> thread.id
+                   AND other.execution_node_id = thread.execution_node_id
+                   AND other.provider_session_id = thread.provider_session_id)",
+            rusqlite::params![
+                self.thread_id,
+                self.owner,
+                self.chat_session,
+                self.node,
+                self.provider_session
+            ],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map(Option::flatten)
+    }
+
+    fn turn_is_current(
+        &self,
+        db: &rusqlite::Connection,
+        started_at: &str,
+        activity_id: &str,
+    ) -> rusqlite::Result<bool> {
+        if self.current_status(db)?.as_deref() != Some("running") {
+            return Ok(false);
+        }
+        db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM agent_threads AS thread
+                 JOIN agent_thread_activities AS admitted ON admitted.thread_id = thread.id
+               WHERE thread.id = ?1 AND thread.updated_at = ?2 AND admitted.id = ?3
+                 AND NOT EXISTS (SELECT 1 FROM agent_thread_activities AS newer
+                   WHERE newer.thread_id = thread.id AND newer.kind = 'message'
+                     AND newer.rowid > admitted.rowid
+                     AND json_extract(CASE WHEN json_valid(newer.payload) THEN newer.payload END, '$.role') = 'user'))",
+            rusqlite::params![self.thread_id, started_at, activity_id],
+            |row| row.get(0),
+        )
+    }
+}
+
+async fn complete_acknowledged_remote_turn(
+    state: &ChatRoutes,
+    binding: Arc<RemoteThreadBinding>,
+    started_at: String,
+    activity_id: String,
+) -> Result<(), DbError> {
+    use crate::services::{
+        node_credentials::NodeCredentialsService,
+        node_permissions::{NodeCapability, NodePermissionsService},
+        paired_assistant::PairedAssistant,
+        thread_provider_events::ThreadProviderEvents,
+    };
+    let lookup = binding.clone();
+    let completion = state
+        .auth
+        .with_database(move |db| {
+            let tx =
+                rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+            // A provider event can settle this turn before the response reaches the HTTP handler.
+            if !lookup.turn_is_current(&tx, &started_at, &activity_id)?
+                || NodeCredentialsService::new(Some(&tx))
+                    .owner(&lookup.node)?
+                    .as_deref()
+                    != Some(lookup.owner.as_str())
+                || !NodePermissionsService::new(Some(&tx))
+                    .is_granted(&lookup.node, NodeCapability::Agent)
+            {
+                return Ok::<_, DbError>(None);
+            }
+            let mut events = Vec::new();
+            PairedAssistant::load(&tx, &lookup.thread_id)?.finish(
+                &lookup.provider_session,
+                None,
+                &mut events,
+            )?;
+            let event = json!({"type":"turn.completed","sessionId":lookup.provider_session});
+            let activity = ThreadProviderEvents::default().log_provider_event(
+                &tx,
+                &lookup.thread_id,
+                &event,
+            )?;
+            let now = crate::security::protocols::now_iso8601();
+            thread_recovery::mark_completed(&tx, &lookup.thread_id, &now)?;
+            if let Some(activity) = activity {
+                events.push((
+                    "thread.activity",
+                    json!({
+                        "threadId": lookup.thread_id, "event": event, "activity": activity,
+                    }),
+                ));
+            }
+            events.push((
+                "thread.status",
+                thread_status_event(&tx, &lookup.thread_id, "completed", None)?,
+            ));
+            tx.commit()?;
+            Ok(Some(events))
+        })
+        .await?;
+    if let (Some(publish), Some(events)) = (&state.user_events, completion) {
+        for (kind, body) in events {
+            publish(&binding.owner, kind, body);
+        }
+    }
+    Ok(())
+}
+
+async fn send_bound_remote_thread(
+    state: ChatRoutes,
+    hub: Arc<crate::ws::WsHub>,
+    binding: RemoteThreadBinding,
+    params: Value,
+    (kind, summary, payload): (&'static str, String, Value),
+) -> Response {
+    use crate::{
+        services::{
+            agent_control,
+            node_credentials::NodeCredentialsService,
+            node_permissions::{NodeCapability, NodePermissionsService},
+            thread_activity,
+        },
+        ws::FilesystemRequestError,
+    };
+    if !hub.has_connected_paired_node(&binding.node) {
+        return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+    }
+    let binding = Arc::new(binding);
+    let lookup = binding.clone();
+    let admission = state.auth.with_database(move |db| {
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+        let control = agent_control::AgentControlService::new(&tx, &String::new).get_state(&lookup.owner)?;
+        if control.halted {
+            return Ok::<_, DbError>(Err(response(409, json!(agent_control::agent_halted_body(&control, Some("send-message"))))));
+        }
+        match lookup.current_status(&tx)?.as_deref() {
+            Some("running") => return Ok(Err(response(409, json!({"error":"A turn is already in progress"})))),
+            None => return Ok(Err(response(409, json!({"error":"Thread session changed before sending"})))),
+            _ => {}
+        }
+        if team_handoff_authority::for_thread(&tx, &lookup.owner, &lookup.thread_id)?.is_some() {
+            return Ok(Err(response(403, json!({"error":"The active thread cannot enforce this team handoff's permissions."}))));
+        }
+        if NodeCredentialsService::new(Some(&tx)).owner(&lookup.node)?.as_deref() != Some(lookup.owner.as_str()) {
+            return Ok(Err(response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}))));
+        }
+        if !NodePermissionsService::new(Some(&tx)).is_granted(&lookup.node, NodeCapability::Agent) {
+            return Ok(Err(response(403, json!({"error":"PERMISSION_DENIED"}))));
+        }
+        let summary: String = summary.chars().take(500).collect();
+        let activity = thread_activity::append_committed_activity(&tx, &lookup.thread_id, kind, &summary, &payload)?;
+        let started_at = crate::security::protocols::now_iso8601();
+        thread_recovery::clear_recovery(&tx, &lookup.thread_id)?;
+        thread_recovery::mark_running(&tx, &lookup.thread_id, &lookup.provider_session, &started_at)?;
+        let status = thread_status_event(&tx, &lookup.thread_id, "running", None)?;
+        tx.commit()?;
+        Ok(Ok((started_at, activity, status)))
+    }).await;
+    let (started_at, activity, status) = match admission {
+        Ok(Ok(admission)) => admission,
+        Ok(Err(response)) => return response,
+        Err(_) => return auth::internal_error(),
+    };
+    let activity_id = activity["id"].as_str().unwrap_or_default().to_owned();
+    if let Some(events) = &state.user_events {
+        events(
+            &binding.owner,
+            "thread.activity",
+            json!({"threadId":binding.thread_id,"activity":activity}),
+        );
+        events(&binding.owner, "thread.status", status);
+    }
+    let dispatch_check = {
+        let (auth, binding, started_at, activity_id) = (
+            state.auth.clone(),
+            binding.clone(),
+            started_at.clone(),
+            activity_id.clone(),
+        );
+        Arc::new(move || -> BoxFuture<'static, bool> {
+            let (auth, binding, started_at, activity_id) = (
+                auth.clone(),
+                binding.clone(),
+                started_at.clone(),
+                activity_id.clone(),
+            );
+            Box::pin(async move {
+                auth.with_database(move |db| {
+                    let tx = rusqlite::Transaction::new_unchecked(
+                        db,
+                        rusqlite::TransactionBehavior::Deferred,
+                    )?;
+                    Ok::<_, DbError>(
+                        binding.turn_is_current(&tx, &started_at, &activity_id)?
+                            && !agent_control::AgentControlService::new(&tx, &String::new)
+                                .is_halted(&binding.owner)?
+                            && team_handoff_authority::for_thread(
+                                &tx,
+                                &binding.owner,
+                                &binding.thread_id,
+                            )?
+                            .is_none(),
+                    )
+                })
+                .await
+                .unwrap_or(false)
+            })
+        })
+    };
+    let failure = match hub
+        .request_bound_provider_turn(
+            &binding.owner,
+            &binding.node,
+            &binding.provider_session,
+            params,
+            dispatch_check,
+        )
+        .await
+    {
+        Ok(result) => {
+            if result["completed"] == true
+                && complete_acknowledged_remote_turn(
+                    &state,
+                    binding.clone(),
+                    started_at,
+                    activity_id,
+                )
+                .await
+                .is_err()
+            {
+                return auth::internal_error();
+            }
+            return response(
+                200,
+                json!({"ok":true,"remote":true,"nodeId":binding.node,"sessionId":binding.provider_session,"result":result}),
+            );
+        }
+        Err(error) => error,
+    };
+    let (code, error, provider_refused) = match failure {
+        FilesystemRequestError::Remote(error) => (502, error, true),
+        FilesystemRequestError::Permission => (403, "PERMISSION_DENIED".to_owned(), false),
+        _ => (503, "REMOTE_NODE_UNAVAILABLE".to_owned(), false),
+    };
+    let lookup = binding.clone();
+    let reason = error.clone();
+    let status = state.auth.with_database(move |db| {
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+        if !lookup.turn_is_current(&tx, &started_at, &activity_id)? {
+            return Ok::<_, DbError>(None);
+        }
+        let mut events = Vec::new();
+        if provider_refused
+            && NodeCredentialsService::new(Some(&tx)).owner(&lookup.node)?.as_deref() == Some(lookup.owner.as_str())
+            && NodePermissionsService::new(Some(&tx)).is_granted(&lookup.node, NodeCapability::Agent)
+        {
+            crate::services::paired_assistant::PairedAssistant::load(&tx, &lookup.thread_id)?
+                .finish(&lookup.provider_session, None, &mut events)?;
+        }
+        let now = crate::security::protocols::now_iso8601();
+        let status = if provider_refused {
+            thread_recovery::mark_error(&tx, &lookup.thread_id, &reason, &now)?;
+            lookup.current_status(&tx)?.unwrap_or_else(|| "error".to_owned())
+        } else {
+            // A transport failure can leave the worker alive. Keep its saved handle for stop.
+            tx.execute("UPDATE agent_threads SET status = 'error', error = ?2, updated_at = ?3 WHERE id = ?1",
+                rusqlite::params![lookup.thread_id, reason, now])?;
+            "error".to_owned()
+        };
+        events.push(("thread.status", thread_status_event(&tx, &lookup.thread_id, &status, Some(&reason))?));
+        tx.commit()?;
+        Ok(Some(events))
+    }).await;
+    match status {
+        Ok(Some(events)) => {
+            if let Some(publish) = &state.user_events {
+                for (kind, body) in events {
+                    publish(&binding.owner, kind, body);
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(_) => return auth::internal_error(),
+    }
+    response(code, json!({"error":error}))
+}
+
 /// Admits one turn on the owned thread's session through the same provider, tool and consent
 /// path as `/api/chat`. The result acknowledges admission. Progress and the outcome reach
 /// clients through the thread status, its activities and the session event stream.
@@ -2110,11 +2496,12 @@ async fn admit_thread_turn(
         .auth
         .with_database(move |db| {
             use rusqlite::OptionalExtension;
-            Ok::<_, DbError>(
-                db.query_row(
-                    "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, execution_node_id \
+            let row = db
+                .query_row(
+                    "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, \
+                     execution_node_id, provider_session_id, working_directory \
                      FROM agent_threads WHERE id = ?1 AND user_id = ?2",
-                    rusqlite::params![lookup, owner],
+                    rusqlite::params![&lookup, &owner],
                     |row| {
                         Ok((
                             row.get::<_, Option<String>>(0)?,
@@ -2129,18 +2516,53 @@ async fn admit_thread_turn(
                                 response_style: None,
                             },
                             row.get::<_, Option<String>>(6)?,
+                            row.get::<_, Option<String>>(7)?,
+                            row.get::<_, Option<String>>(8)?,
                         ))
                     },
                 )
-                .optional()?,
-            )
+                .optional()?;
+            let Some((session, status, pr, selection, node, provider_session, directory)) = row
+            else {
+                return Ok::<_, DbError>(None);
+            };
+            let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
+            let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {
+                (Some(_), Some(directory)) => thread_repository_device(db, &owner, directory)?,
+                _ => None,
+            };
+            let binding = (session, status, pr, selection, node, provider_session);
+            Ok(Some((binding, handoff, repository_device)))
         })
         .await;
-    let (session_id, status, pr_state, selection, execution_node) = match row {
+    let (
+        (session_id, status, pr_state, selection, execution_node, provider_session_id),
+        handoff,
+        repository_device,
+    ) = match row {
         Ok(Some(row)) => row,
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(_) => return auth::internal_error(),
     };
+    let remote_node = execution_node
+        .as_deref()
+        .filter(|node| !node.is_empty() && *node != "gateway");
+    if let Some(handoff) = handoff {
+        let external = selection.provider.is_some() || remote_node.is_some();
+        let error = match action {
+            ThreadAction::Start | ThreadAction::Resume if external && handoff.has_tool_limits => {
+                "The provider cannot enforce this team handoff's tool limits."
+            }
+            ThreadAction::Start | ThreadAction::Resume
+                if external && handoff.requires_supervision =>
+            {
+                "The provider does not support the runtime mode required by this team handoff."
+            }
+            _ => "The active thread cannot enforce this team handoff's permissions.",
+        };
+        // Both provider paths still need the source handoff's isolated consent scope.
+        return response(403, json!({"error": error}));
+    }
     let status = status.unwrap_or_default();
     if action == ThreadAction::Resume {
         if !matches!(status.as_str(), "error" | "interrupted")
@@ -2164,42 +2586,64 @@ async fn admit_thread_turn(
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
     }
-    if let Some(node) = execution_node.as_deref().filter(|node| *node != "gateway") {
-        if let (Some(hub), Some(session_id)) = (
-            state
-                .ws_hub
-                .as_ref()
-                .and_then(|slot| slot.lock().ok().and_then(|g| g.clone())),
-            session_id.as_deref().filter(|s| valid_session(s)),
-        ) {
-            return match hub
-                .request_provider_op(
-                    &user.id,
-                    node,
-                    "send-turn",
-                    json!({
-                        "threadId": id,
-                        "sessionId": session_id,
-                        "message": message,
-                    }),
-                )
-                .await
-            {
-                Ok(result) => response(
-                    200,
-                    json!({
-                        "ok": true,
-                        "remote": true,
-                        "nodeId": node,
-                        "sessionId": session_id,
-                        "result": result,
-                    }),
+    let needs_remote_start =
+        remote_node.is_some() && matches!(action, ThreadAction::Start | ThreadAction::Resume);
+    if needs_remote_start || (remote_node.is_none() && repository_device.is_some()) {
+        // Startup needs a freshly authorized provider session and scoped MCP binding.
+        // An existing provider handle or a gateway chat ID cannot stand in for it.
+        return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+    }
+    if let Some(node) = remote_node {
+        if action == ThreadAction::Steer {
+            // Paired steering needs a live resume handler that queues between turns.
+            return response(
+                409,
+                json!({"error":"CONFLICT","details":"No running thread session to steer"}),
+            );
+        }
+        let Some(remote_session) = provider_session_id.as_deref().filter(|s| valid_session(s))
+        else {
+            return match action {
+                ThreadAction::Send if status != "completed" => response(
+                    409,
+                    json!({"error":"Thread has no active session — use /start instead"}),
                 ),
-                Err(crate::ws::FilesystemRequestError::Permission) => {
-                    response(403, json!({"error": "PERMISSION_DENIED"}))
-                }
-                Err(_) => response(503, json!({"error": "REMOTE_NODE_UNAVAILABLE"})),
+                // The reference restarts completed threads via /start. This
+                // gateway cannot open a new paired provider session yet.
+                _ => response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"})),
             };
+        };
+        if let Some(hub) = state
+            .ws_hub
+            .as_ref()
+            .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+        {
+            let mut params = json!({
+                "threadId": id,
+                "sessionId": remote_session,
+                "providerThreadId": remote_session,
+                "message": message,
+            });
+            if let Some(attachments) = body["attachments"].as_array() {
+                let images: Vec<&str> = attachments.iter().filter_map(Value::as_str).collect();
+                if !images.is_empty() {
+                    params["attachments"] = json!(images);
+                }
+            }
+            let binding = RemoteThreadBinding {
+                owner: user.id,
+                thread_id: id,
+                chat_session: session_id.clone(),
+                node: node.to_owned(),
+                provider_session: remote_session.to_owned(),
+            };
+            let activity = thread_message_activity(&body, &message);
+            // The caller can disconnect while the paired provider is still processing the turn.
+            return tokio::spawn(send_bound_remote_thread(
+                state, hub, binding, params, activity,
+            ))
+            .await
+            .unwrap_or_else(|_| auth::internal_error());
         }
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
@@ -2356,11 +2800,7 @@ async fn admit_thread_turn(
     let (sender, mut receiver) = mpsc::channel(state.limits.channel_capacity);
     tokio::spawn(async move { while receiver.recv().await.is_some() {} });
     let serial = Arc::new(tokio::sync::Mutex::new(()));
-    let flags = StreamFlags {
-        closed: Arc::new(AtomicBool::new(false)),
-        delivery_failed: Arc::new(AtomicBool::new(false)),
-        stream_failed: Arc::new(AtomicBool::new(false)),
-    };
+    let flags = StreamFlags::default();
     let sink = event_sink(
         sender.clone(),
         cancellation.clone(),
@@ -2376,6 +2816,7 @@ async fn admit_thread_turn(
     let manager = state.manager.clone();
     let auth_state = state.auth.clone();
     let thread_events = state.thread_events.clone();
+    let thread_completion = state.thread_completion.clone();
     let user_events = state.user_events.clone();
     let thread_id = id.clone();
     tokio::spawn(async move {
@@ -2472,6 +2913,9 @@ async fn admit_thread_turn(
             if let Some(events) = thread_events {
                 events("thread.status", update.status);
             }
+            if let (Some(deliver), Some(notification)) = (thread_completion, update.notification) {
+                deliver(&context.user_id, notification);
+            }
         }
         drop(sender);
     });
@@ -2509,6 +2953,7 @@ struct StreamFlags {
     closed: Arc<AtomicBool>,
     delivery_failed: Arc<AtomicBool>,
     stream_failed: Arc<AtomicBool>,
+    has_timed_out_tools: Arc<AtomicBool>,
 }
 
 fn event_sink(
@@ -2545,7 +2990,7 @@ fn event_sink(
                 if event["type"] == "tool.approval-response" {
                     return store.record_thread_approval_response(event).await;
                 }
-                let client_frame = provider_tool_frame(&event);
+                let client_frame = client_tool_frame(&event);
                 let data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
                 if data.len() > limits.event_bytes
                     || bytes
@@ -2579,10 +3024,19 @@ fn event_sink(
                         _ => None,
                     }
                 });
+                // Match the reference's local tool-result check, ignoring tool output and prose.
+                let timed_out = event["type"] == "tool_result"
+                    && event["ok"] == false
+                    && event["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("timed out"));
                 if store.append_stream_event(event).await.is_err() {
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();
                     return Err("Chat stream could not be persisted".into());
+                }
+                if timed_out {
+                    flags.has_timed_out_tools.store(true, Ordering::Release);
                 }
                 if let (Some((ws_sink, owner, session)), Some((kind, payload))) =
                     (&ws_session_events, ws_mirror)
@@ -3100,7 +3554,7 @@ impl ChatRoutes {
         sessions.retain(|session| {
             turns
                 .get(session)
-                .is_some_and(|turn| turn.streaming && turn.owner == owner)
+                .is_some_and(|turn| turn.stream_turn_id.is_some() && turn.owner == owner)
         });
         enqueue(sessions);
     }
@@ -3238,7 +3692,12 @@ async fn session_loop_control(
                     &session,
                     &action,
                     Some(&owner),
-                )
+                )?;
+                SessionService::new(db)
+                    .get(&session, Some(&owner))
+                    .map_err(|error| error.to_string())?
+                    .map(|session| crate::services::chat_loops::owner_loop_view(&session))
+                    .ok_or_else(|| "Active chat not found".to_owned())
             })))
         })
         .await;
@@ -3252,8 +3711,7 @@ async fn session_loop_control(
         Err(_) => auth::internal_error(),
     }
 }
-/// Branch a session. Live streaming snapshots and the `chat.created` user
-/// broadcast are not wired here; the branch is the durable persisted state.
+/// Branch a session, freezing any response progress persisted by its live turn.
 async fn session_fork(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
@@ -3266,30 +3724,104 @@ async fn session_fork(
     if !valid_session(&session) {
         return response(400, json!({"error":"INVALID_SESSION"}));
     }
+    let mut kinds = url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
+        .filter_map(|(key, value)| (key == "kind").then_some(value));
+    let manual = match (kinds.next().as_deref(), kinds.next()) {
+        (None, _) => Some(false),
+        (Some("manual"), None) => Some(true),
+        _ => None,
+    };
     let owner = user.id.clone();
     let activity = state.project_activity.clone();
+    let active = state.active.clone();
+    let consent = state.consent.clone();
     let forked = state
         .auth
         .with_database(move |db| {
-            let branch = SessionService::new(db).fork(&session, &owner, None)?;
-            if let Some(project) = branch.as_ref().and_then(|b| b.project_id.as_deref()) {
-                let _ = crate::services::projects::ProjectService::new(db)
-                    .touch_and_publish(project, activity.as_ref());
+            let sessions = SessionService::new(db);
+            let Some(manual) = manual else {
+                return Ok(if sessions.get(&session, Some(&owner))?.is_some() {
+                    Err("Unknown fork kind")
+                } else {
+                    Ok(None)
+                });
+            };
+            // This database worker also writes the model checkpoints and stream frames.
+            // Capture and copy together, with no turn writes interleaving between them.
+            let turn_id = active
+                .turns
+                .lock()
+                .unwrap()
+                .get(&session)
+                .filter(|turn| turn.owner == owner)
+                .and_then(|turn| turn.stream_turn_id.clone());
+            let live = if let Some(turn_id) = turn_id {
+                crate::runtime::chat_projection::live_fork_snapshot(
+                    db,
+                    &session,
+                    &owner,
+                    &turn_id,
+                    consent.as_ref(),
+                )?
+            } else {
+                None
+            };
+            let branch = sessions.fork_with_kind(&session, &owner, manual, live.as_ref())?;
+            if let Some(branch) = &branch {
+                let initialize = || -> Result<(), auth::Error> {
+                    let settings = SessionStateService::new(db);
+                    let keys = [
+                        "chat.provider",
+                        "chat.cliModels",
+                        "chat.reasoningEffort",
+                        "chat.providerRuntimeMode",
+                    ]
+                    .map(str::to_owned);
+                    settings.set(&branch.id, &settings.get(&session, Some(&keys))?)?;
+                    super::sessions::new_audit(db, &branch.created_at, &branch.id, "fork")?;
+                    if let Some(project) = &branch.project_id {
+                        crate::services::projects::ProjectService::new(db)
+                            .touch_and_publish(project, activity.as_ref())?;
+                    }
+                    Ok(())
+                };
+                if let Err(error) = initialize() {
+                    eprintln!(
+                        "Failed to initialize fork settings or audit for {}: {error}",
+                        branch.id
+                    );
+                }
             }
-            Ok(branch)
+            Ok(Ok(branch))
         })
         .await;
     match forked {
-        Ok(Some(branch)) => response(201, serde_json::to_value(branch).unwrap_or(Value::Null)),
-        Ok(None) => response(
+        Ok(Ok(Some(branch))) => {
+            if let Some(hub) = state
+                .ws_hub
+                .as_ref()
+                .and_then(|slot| slot.lock().ok().and_then(|slot| slot.clone()))
+            {
+                hub.broadcast_user_event(
+                    &user.id,
+                    json!({
+                        "type":"chat.created",
+                        "sessionId":"",
+                        "timestamp":branch.created_at,
+                        "payload":{"projectId":branch.project_id,"session":branch},
+                    }),
+                );
+            }
+            response(201, json!(branch))
+        }
+        Ok(Ok(None)) => response(
             404,
             json!({"error":"NOT_FOUND","details":"Session not found"}),
         ),
+        Ok(Err(details)) => response(400, json!({"error":"VALIDATION_ERROR","details":details})),
         Err(_) => auth::internal_error(),
     }
 }
-/// Plan mode is not implemented natively, so no session can hold a pending plan.
-/// After the ownership check this answers exactly as Node does without one.
 async fn session_loop_checks(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
@@ -3306,78 +3838,127 @@ async fn session_loop_checks(
         Ok(value) => value,
         Err(error) => return *error,
     };
+    let owner = user.id;
+    let lookup = state
+        .auth
+        .with_database({
+            let session = session.clone();
+            let owner = owner.clone();
+            move |db| Ok(SessionService::new(db).get(&session, Some(&owner))?)
+        })
+        .await;
+    let mut existing = match lookup {
+        Ok(Some(existing)) => existing,
+        Ok(None) => return response(404, json!({"error":"NOT_FOUND"})),
+        Err(_) => return auth::internal_error(),
+    };
     let Some(checks) = value["checks"].as_array() else {
         return response(400, json!({"error":"VALIDATION_ERROR"}));
     };
-    if checks.len() > 20
-        || checks.iter().any(|c| {
-            !c.is_object()
-                || c["command"]
-                    .as_str()
-                    .is_none_or(|cmd| cmd.trim().is_empty())
-        })
-    {
+    if checks.len() > 20 || checks.iter().any(|c| !c["command"].is_string()) {
         return response(400, json!({"error":"VALIDATION_ERROR"}));
     }
-    let sanitized: Vec<Value> = checks
-        .iter()
-        .map(|c| {
-            let mut obj = serde_json::Map::new();
-            obj.insert("command".into(), c["command"].clone());
-            if let Some(crit) = c["criterion"].as_i64() {
-                obj.insert("criterion".into(), json!(crit));
-            }
-            if c["hidden"].as_bool() == Some(true) {
-                obj.insert("hidden".into(), json!(true));
-            }
-            if let Some(t) = c["timeoutSeconds"].as_i64() {
-                obj.insert("timeoutSeconds".into(), json!(t));
-            }
-            Value::Object(obj)
-        })
-        .collect();
-    let owner = user.id.clone();
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let metadata = match crate::services::chat_loops::configure_user_checks(&existing, checks, &now)
+    {
+        Ok(metadata) => metadata,
+        Err(details) => return loop_checks_conflict(&details),
+    };
+    let metadata = match crate::services::chat_loops::guard_workspace(&metadata) {
+        Ok(Some(root)) => match capture_check_guard(&state, &owner, &session, root, metadata).await
+        {
+            Ok(metadata) => metadata,
+            Err(details) => return loop_checks_conflict(&details),
+        },
+        Ok(None) => metadata,
+        Err(details) => return loop_checks_conflict(&details),
+    };
+    let user_events = state.user_events.clone();
     let updated = state
         .auth
         .with_database(move |db| {
-            let svc = SessionService::new(db);
-            let Some(existing) = svc.get(&session, Some(&owner))? else {
-                return Ok(None);
-            };
-            let mut metadata: Value = existing
-                .metadata
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or_else(|| json!({}));
-            let Some(loop_obj) = metadata.get_mut("loop").and_then(Value::as_object_mut) else {
-                return Ok(Some(Err("No saved goal loop for this session")));
-            };
-            loop_obj.insert("checks".into(), Value::Array(sanitized));
-            let rev = loop_obj
-                .get("revision")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                + 1;
-            loop_obj.insert("revision".into(), json!(rev));
-            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            loop_obj.insert("updatedAt".into(), json!(&now));
-            let serialized = serde_json::to_string(&metadata)?;
-            db.execute(
-                "UPDATE sessions SET metadata = ?1 WHERE id = ?2 AND user_id = ?3",
-                rusqlite::params![&serialized, &session, &owner],
+            let changed = db.execute(
+                "UPDATE sessions SET metadata = ?1 WHERE id = ?2 AND user_id = ?3 \
+             AND status = 'active' AND metadata IS ?4 AND project_id IS ?5 AND project_path IS ?6",
+                rusqlite::params![
+                    &metadata,
+                    &session,
+                    &owner,
+                    &existing.metadata,
+                    &existing.project_id,
+                    &existing.project_path
+                ],
             )?;
-            let refreshed = svc.get(&session, Some(&owner))?.unwrap();
-            Ok(Some(Ok(crate::services::chat_loops::owner_loop_view(
-                &refreshed,
-            ))))
+            if changed != 1 {
+                return Ok(loop_checks_conflict(
+                    "Loop changed before it could be saved",
+                ));
+            }
+            existing.metadata = Some(metadata);
+            if let Some(sink) = user_events {
+                sink(&owner, "chat.updated", json!({"session": &existing}));
+            }
+            Ok(response(
+                200,
+                json!({"loop": crate::services::chat_loops::owner_loop_view(&existing)}),
+            ))
         })
         .await;
-    match updated {
-        Ok(None) => response(404, json!({"error":"NOT_FOUND"})),
-        Ok(Some(Err(msg))) => response(409, json!({"error":"LOOP_CONFLICT","details":msg})),
-        Ok(Some(Ok(view))) => response(200, json!({"loop": view})),
-        Err(_) => auth::internal_error(),
+    updated.unwrap_or_else(|_| auth::internal_error())
+}
+
+fn loop_checks_conflict(details: &str) -> Response {
+    response(409, json!({"error":"LOOP_CONFLICT","details":details}))
+}
+
+#[cfg(target_os = "linux")]
+async fn capture_check_guard(
+    state: &ChatRoutes,
+    owner: &str,
+    session: &str,
+    root: String,
+    metadata: String,
+) -> Result<String, String> {
+    let unavailable = "Checks need a gateway-local project directory";
+    let store = state.loop_guards.clone().ok_or(unavailable)?;
+    let authority = crate::runtime::preview_authority::LocalPreviewScope::new(
+        state.auth.clone(),
+        store.filesystem(),
+    );
+    let requested = PathBuf::from(root);
+    let workspace = authority
+        .pin(owner.to_owned(), session.to_owned(), requested.clone())
+        .await
+        .map_err(|_| unavailable)?;
+    // Let bounded capture finish if the request disconnects. The dropped request
+    // cannot commit a snapshot reference or close the shared Git process pool.
+    let session_id = session.to_owned();
+    let capture_root = workspace.path.clone();
+    let directory = workspace.directory.clone();
+    let guard =
+        tokio::spawn(async move { store.capture(capture_root, directory, session_id).await })
+            .await
+            .map_err(|_| "Could not save the protected-file snapshot")?
+            .map_err(|error| error.to_string())?;
+    let current = authority
+        .pin(owner.to_owned(), session.to_owned(), requested)
+        .await
+        .map_err(|_| unavailable)?;
+    if !workspace.matches(&current).map_err(|_| unavailable)? {
+        return Err(unavailable.into());
     }
+    crate::services::chat_loops::attach_guard(&metadata, &guard)
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn capture_check_guard(
+    _: &ChatRoutes,
+    _: &str,
+    _: &str,
+    _: String,
+    _: String,
+) -> Result<String, String> {
+    Err("Checks need a gateway-local project directory".into())
 }
 
 async fn session_plan(

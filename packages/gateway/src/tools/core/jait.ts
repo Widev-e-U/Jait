@@ -11,6 +11,7 @@
 import type { ToolDefinition, ToolResult, ToolContext } from "../contracts.js";
 import { memoryLine, summarizeWithPreview } from "../list-preview.js";
 import { memorySourceForTool } from "../memory-tools.js";
+import { cronJobResult } from "../cron-tools.js";
 import type { SchedulerService } from "../../scheduler/service.js";
 import type { MemoryService, MemoryScope } from "../../memory/contracts.js";
 import type { ReminderService } from "../../services/reminders.js";
@@ -394,7 +395,7 @@ export function createJaitTool(deps: JaitToolDeps): ToolDefinition<JaitInput> {
               sessionId: context.sessionId,
               projectRoot: process.cwd(),
             });
-            return { ok: true, message: "Cron job created", data: job };
+            return { ok: true, ...cronJobResult(deps.scheduler, job, "Cron job created") };
           }
 
           case "cron.list": {
@@ -431,11 +432,9 @@ export function createJaitTool(deps: JaitToolDeps): ToolDefinition<JaitInput> {
               },
               context.userId,
             );
-            return {
-              ok: !!updated,
-              message: updated ? "Cron job updated" : "Cron job not found",
-              data: updated ?? { id: input.jobId },
-            };
+            return updated
+              ? { ok: true, ...cronJobResult(deps.scheduler, updated, "Cron job updated") }
+              : { ok: false, message: "Cron job not found", data: { id: input.jobId } };
           }
 
           case "cron.remove": {

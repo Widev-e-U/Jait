@@ -40,6 +40,11 @@ fn public_allowlist_and_bearer_parsing_match_reference_exactly() {
         "/api/auth/login",
         "/api/auth/register",
         "/api/auth/refresh",
+        "/api/auth/methods",
+        "/api/auth/passkeys/login/options",
+        "/api/auth/passkeys/login/verify",
+        "/api/auth/oidc/start",
+        "/api/auth/oidc/callback",
         "/api/mobile/discovery",
         "/api/email/oauth/callback",
         "/api/calendar/oauth/callback",
@@ -57,14 +62,16 @@ fn public_allowlist_and_bearer_parsing_match_reference_exactly() {
             ]
         })
         .collect();
-    let expected = observe(json!(
-        paths
-            .iter()
-            .map(|path| json!({"op":"auth.public","path":path}))
-            .collect::<Vec<_>>()
-    ));
-    for (i, path) in paths.iter().enumerate() {
-        assert_eq!(json!(auth::is_public_api_path(path)), expected[i], "{path}");
+    for chunk in paths.chunks(60) {
+        let expected = observe(json!(
+            chunk
+                .iter()
+                .map(|path| json!({"op":"auth.public","path":path}))
+                .collect::<Vec<_>>()
+        ));
+        for (i, path) in chunk.iter().enumerate() {
+            assert_eq!(json!(auth::is_public_api_path(path)), expected[i], "{path}");
+        }
     }
     let headers = json!([
         null,

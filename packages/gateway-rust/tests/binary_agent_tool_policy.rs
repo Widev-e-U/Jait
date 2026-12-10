@@ -87,6 +87,7 @@ async fn reenabled_tool_is_advertised_and_executed_in_new_chat() {
 }
 
 async fn exercise_agent_policy(check_direct: bool, reenable: bool) {
+    use axum::response::IntoResponse;
     use std::sync::{Arc, Mutex};
     let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
     let model = axum::Router::new().route(
@@ -96,6 +97,12 @@ async fn exercise_agent_policy(check_direct: bool, reenable: bool) {
             move |axum::Json(body): axum::Json<Value>| {
                 let seen = seen.clone();
                 async move {
+                    // Completion notifications use a separate, non-streaming model request.
+                    if body["stream"] == false {
+                        return axum::Json(serde_json::json!({
+                            "choices": [{"message": {"content": "Completed the fixture task"}, "finish_reason": "stop"}],
+                        })).into_response();
+                    }
                     let tool_result = body["messages"].as_array().unwrap().iter()
                         .rev().find(|m| m["role"] == "tool")
                         .map(|m| m["content"].to_string());
@@ -104,7 +111,7 @@ async fn exercise_agent_policy(check_direct: bool, reenable: bool) {
                         None => json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"file_read","arguments":"{\"path\":\"notes.txt\"}"}}]},"finish_reason":"tool_calls"}]}),
                         Some(result) => json!({"choices":[{"delta":{"content":result},"finish_reason":"stop"}]}),
                     };
-                    ([("content-type", "text/event-stream")], format!("data: {event}\n\ndata: [DONE]\n\n"))
+                    ([("content-type", "text/event-stream")], format!("data: {event}\n\ndata: [DONE]\n\n")).into_response()
                 }
             }
         }),

@@ -160,6 +160,85 @@ available; Messenger push dispatch and broader delivery integration remain
 separate. No provider catalogue, shared runtime wiring, dependencies or coverage
 manifests change, and this slice does not establish replacement readiness.
 
+## Paired provider session binding — 2026-12-09
+
+A paired thread's chat ID cannot authorize a provider operation. The composed
+`binary_ws_remote_ops` test sends a turn for a paired thread with a valid chat
+ID and no provider session and checks for HTTP 409 without a WebSocket provider
+operation. This matches the TypeScript `/api/threads/:id/send` guard for an
+idle thread in `packages/gateway/src/routes/threads.ts`. A completed thread in
+that state needs a fresh provider session. Rust returns the same HTTP 503 as
+its paired start route until scoped paired startup is available.
+
+TypeScript `/api/threads/:id/steer` also requires a live intervention resume
+handler. A handler queues steering until the current provider turn completes.
+Rust returns the reference HTTP 409 conflict for paired threads while that
+handler is missing. The composed test keeps a paired turn in flight and checks
+that steering emits no second provider operation and leaves the activity log
+untouched. Live paired steering remains a parity gap.
+
+## Paired provider errors — 2026-12-09
+
+A paired provider error records the activity and thread status together. An
+execution block retains the provider handle. Other failures clear it and
+request a best-effort stop, matching the [TypeScript thread handler](../packages/gateway/src/routes/threads.ts).
+Cleanup is sent only while the original socket and credential are current and
+the thread still reflects that failure. A handle rebound to a thread is excluded
+from cleanup. The [composed WebSocket test](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+covers blocked, failed, stale, interrupted, and duplicate provider events.
+
+## Paired follow-up turn admission — 2026-12-09
+
+`POST /api/threads/:id/send` commits the displayed user message and the
+running state together before dispatching to an explicitly bound paired
+provider. It publishes the activity before the status, as the [TypeScript
+route](../packages/gateway/src/routes/threads.ts) does. Dispatch checks the
+saved thread binding, the owner’s halt state, and the paired socket and agent
+permission. A late provider refusal cannot overwrite an interrupted or
+replaced turn. Explicit provider failures clear the handle, except when the
+provider reports an execution block. An ambiguous transport failure keeps the
+handle so the owner can still request a stop when the node reconnects. The
+[composed WebSocket test](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+also exercises the existing legacy chat-ID route and paired response fields.
+
+## Paired provider completion — 2026-12-09
+
+A paired provider's turn completion records the thread as completed and keeps
+its provider session available for follow-up. A subsequent worker exit clears
+the session handle. Both transitions persist their activity and status in the
+same transaction, after checking the active node credential, grant, socket,
+and unique owner/thread binding. The status event reaches the thread owner.
+As in the [TypeScript remote provider](../packages/gateway/src/providers/remote-cli-provider.ts),
+a `send-turn` response carrying `completed: true` also completes the turn.
+Rust applies that fallback only while the admitted turn and its provider binding
+are still current. The composed test verifies completion without a provider event
+and verifies that a late response leaves a replacement binding in place.
+The [TypeScript thread handler](../packages/gateway/src/routes/threads.ts)
+defines the two completion transitions, and the [composed WebSocket test](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+covers session retention, worker exit, duplicate completion, and stale events.
+
+## Paired thread interruption — 2026-12-09
+
+`POST /api/threads/:id/interrupt` uses the saved provider session and the owner's
+paired node agent grant. The gateway records interruption before asking the
+node to stop its provider session and retains the handle, as in the
+[TypeScript route](../packages/gateway/src/routes/threads.ts) and its
+[remote adapter](../packages/gateway/src/providers/remote-cli-provider.ts).
+A failed stop restores the running state only while the same binding is still
+current. A successful response for a superseded binding returns a conflict to
+avoid updating the replacement session or cancelling its deliveries. The
+[composed WebSocket test](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+checks the owner boundary, grant revocation, provider failure, the replacement
+race, and the status event after confirmed interruption.
+
+## Remote provider startup options — 2026-12-09
+
+The paired WebSocket relay and the Rust remote CLI adapter share the 90-second
+`start-session` deadline. The desktop bridge carries the configured
+`reasoningEffort` into the native runner. The desktop dispatcher test captures
+both `thread/start` and `turn/start` on a fake Codex app-server and verifies the
+MCP configuration and turn effort.
+
 ## Provider usage summary metadata — 2026-12-08
 
 `GET /api/provider-usage/summary` preserves the most recent refresh timestamp
@@ -2528,6 +2607,14 @@ activation remains separate. The full source-bound gate controls the checkpoint.
 
 ## Owner-wide emergency stop continuation — 2026-10-20
 
+The composed Rust gateway now includes running and blocked paired provider
+workers in the owner's emergency halt. It persists the halt before dispatch,
+checks the saved thread binding and live paired-agent grant before delivery,
+and records a successful stop only against the original binding. A failed or
+unreachable worker is reported in `stopError` while other workers can stop.
+The composed WebSocket test checks foreign-owner isolation, a refused stop,
+a disconnected node and preservation of a replacement binding.
+
 Native agent control now persists owner-wide halt/resume state and executes teardown
 with the original callback, error and timestamp semantics. Cancellation during
 teardown leaves the halt durable. Six native tests include file-backed restart;
@@ -2736,6 +2823,90 @@ cross-user broadcasts need a separately authorized sharing mechanism. The
 composed-binary plan test checks the owner receives the event and another user
 does not. Plan task generation still requires a production generator binding;
 this event wiring does not establish generation or overall plan parity.
+
+## Thread stop event audience during migration
+
+The TypeScript stop route broadcasts `thread.status` with the full thread row and
+an empty session ID, which lets authenticated clients receive it across accounts.
+The composed Rust stop route delivers that payload to the thread owner. The
+[web listener](../apps/web/src/hooks/useAutomation.ts) inserts a received row
+into the local thread list, and the thread GET route already requires ownership.
+The [paired-node regression](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+checks delivery to the owner and isolation from a second account. It also checks
+that a stop acknowledgement for an old provider session cannot clear a replacement
+binding. This covers stops for persisted remote sessions with an execution node.
+
+After restart, both gateways use the saved recovery session when the active
+provider handle has been cleared. The Rust stop route uses the original node
+and checks the node credential and agent grant before dispatch. If the node
+is offline or reports that it no longer tracks the stale session, the route
+can clear recovery. The same composed test restarts the binary and checks the
+offline path, grant denial, and a recovery record replaced during the request.
+The [desktop provider dispatcher](../apps/desktop/crates/jait-desktop-glue/src/lib.rs)
+accepts the `stop-session` operation sent by both gateways. Its runner test
+checks the acknowledgement for a tracked session and a repeat request after
+the handle has been removed. The legacy `stop` alias retains its response shape.
+
+For running threads with a persisted remote provider session, the composed
+Rust gateway decodes remote message and tool frames with the remote CLI adapter's
+normalizer and stores the mapped activity. The write requires the registered
+socket, current credential, agent grant and a unique binding on the same owner,
+node and provider session. Rust sends committed activities to that owner with
+the reference envelope’s empty `sessionId`. The web automation hook indexes
+activity by `payload.threadId` and does not depend on cross-owner delivery.
+The TypeScript `provider.event` handler forwards events by provider session ID to
+`RemoteCliProvider`, and the handler in `routes/threads.ts` calls
+`logProviderEvent`. Both handlers save and broadcast a dedicated todo activity
+after the tool result when a successful result contains valid todo items. The
+composed Rust relay test covers this order, the persisted normalized list, and
+failed and malformed results. It also checks a desktop notification, the same
+provider session ID under different owners and nodes, a replaced session, and
+grant revocation.
+
+The paired Rust stream follows the checkpoint sequence in
+[the TypeScript thread event handler](../packages/gateway/src/routes/threads.ts).
+It saves a partial assistant row with the first token and updates it at most
+once per second while tokens arrive. A matching full message finalizes that row
+in place. A subsequent mapped event or completed operation acknowledgement
+flushes buffered text before publishing the next activity or status. A
+whitespace-only checkpoint is deleted. The composed relay test checks the
+first durable row, in-place finalization, acknowledgement flush, and whitespace
+cleanup. The worker's private buffer is bound to the current thread run and
+uses the existing activity payload byte budget. The durable checkpoint stays
+available after worker loss. A replacement binding cannot adopt the old buffer.
+
+## Remote thread startup routing
+
+TypeScript's `routes/threads.ts` selects the registered project device for an
+external provider even when the working directory also exists on the gateway.
+Rust now checks the owner's repository registrations before admitting a local
+turn. It uses the most specific matching root, with path-component boundaries
+and Windows drive normalization. This avoids assigning a node based on a
+repository name appearing in an unrelated path.
+
+Rust returns `503 REMOTE_NODE_UNAVAILABLE` for starts and resumes on a stored
+remote node and for unbound external threads assigned to a remote repository.
+A real startup must establish a new provider binding and an authorized MCP
+scope. The composed `binary_ws_remote_ops` tests cover the routing guard and
+exercise sends to already bound remote threads through the paired socket.
+
+## Stored team handoff authority on thread routes
+
+The Rust thread settings and turn routes read the persisted grants for deliveries
+owned by the authenticated user's room. They retain supervision across grants and
+treat an empty tool allowlist as a restriction. Running legacy model deliveries
+without a grant imply supervision. Completed legacy deliveries apply only when an
+explicit grant was stored. This follows the status and owner rules in
+`packages/gateway/src/services/team-handoff-authority.ts`, with an additional
+room match on the stored message.
+
+Rust rejects turns with a stored handoff grant until the local or paired provider
+path can apply the source session's consent scope and enforce the tool allowlist.
+The reference applies those permissions in `packages/gateway/src/index.ts` and
+checks provider mode or active-session compatibility in `routes/threads.ts`.
+The Rust composed thread-route test exercises the owner boundary, the legacy
+status rule, and external turn refusal for an empty allowlist. Scoped built-in
+execution and provider supervision remain open replacement requirements.
 
 ## Paired-node credential limitation
 

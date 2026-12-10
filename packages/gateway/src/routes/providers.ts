@@ -24,6 +24,7 @@ import type { AppConfig } from "../config.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ProviderAuthStatus, ProviderId, ProviderUpdateInfo } from "../providers/contracts.js";
 import { listJaitModels } from "../services/jait-models.js";
+import type { SessionService } from "../services/sessions.js";
 import type { UserService } from "../services/users.js";
 import type { ProviderAccountService } from "../services/provider-accounts.js";
 import type { ProviderUsageService, ProviderUsageSnapshot } from "../services/provider-usage.js";
@@ -90,6 +91,7 @@ export interface ProviderRouteDeps {
   providerRegistry: ProviderRegistry;
   providerAccountService?: ProviderAccountService;
   providerUsageService?: ProviderUsageService;
+  sessionService?: SessionService;
   userService?: UserService;
   ws?: WsControlPlane;
   sqlite?: SqliteDatabase;
@@ -616,8 +618,11 @@ export function registerProviderRoutes(
       nodeName: node.nodeName,
     })));
 
+    const recentUsage = new Map(deps.sessionService?.recentProviderUsage(authUser.id).map(row => [row.providerId, row.replies]));
     return {
-      providers: [...gatewayProviders, ...nodeProviders],
+      providers: [...gatewayProviders, ...nodeProviders].map(provider => ({
+        ...provider, recentReplies: recentUsage.get(provider.id) ?? 0,
+      })),
       remoteProviders,
     };
   });

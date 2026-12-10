@@ -15,9 +15,10 @@ use crate::{
     },
     security::{
         consent_manager::{ConsentManager, ConsentStatus},
-        control_access::{ControlAccess, SqliteConsentOwnership, claim_owned_consent},
+        control_access::{
+            SqliteConsentOwnership, claim_owned_consent, owns_sqlite_consent_session,
+        },
     },
-    services::sessions::SessionService,
 };
 use serde_json::{Value, json};
 use std::{
@@ -68,15 +69,7 @@ impl Owners {
         self.runtime
             .block_on(async move {
                 worker
-                    .run(move |db| {
-                        let sessions = SessionService::new(db);
-                        Ok(ControlAccess {
-                            sessions: Some(&sessions),
-                            ..Default::default()
-                        }
-                        .session(&session, Some(&user))
-                        .unwrap_or(false))
-                    })
+                    .run(move |db| Ok(owns_sqlite_consent_session(db, &session, &user, true)?))
                     .await
             })
             .unwrap_or(false)
@@ -113,7 +106,10 @@ impl Queue {
                 worker
                     .run(move |db| {
                         Ok(claim_owned_consent(
-                            &SqliteConsentOwnership { db },
+                            &SqliteConsentOwnership {
+                                db,
+                                allow_workflows: true,
+                            },
                             &manager,
                             &user,
                             &id,

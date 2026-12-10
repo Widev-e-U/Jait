@@ -26,6 +26,8 @@ import {
 } from './messenger-matrix-runtime.js';
 import {
   messengerCommandSchema,
+  formatMessengerMentions,
+  type MessengerMentionPart,
   isStatusRoom,
   messengerAttachmentNotificationText,
   messengerNotificationPreview,
@@ -589,6 +591,7 @@ class Connection {
         .map((r) => this.roomSummary(r))
         .sort((a, b) => b.timestamp - a.timestamp),
       selectedRoomId: roomId,
+      ...(roomId && this.rooms.get(roomId)?.summary.service === 'Teams' ? { mentionMembers: this.mentionMembers(roomId) } : {}),
       messages: roomId ? this.messages(roomId).map(message => {
         const cachedPresence = !message.own && message.senderId ? this.presence.get(message.senderId)?.presence : undefined;
         const presence = cachedPresence === 'offline' && this.rooms.get(roomId)?.summary.service !== 'Matrix' ? undefined : cachedPresence;
@@ -600,6 +603,28 @@ class Connection {
       assistantAccess: this.assistantAccess,
       typing: roomId ? this.typingNames(roomId) : [],
     };
+  }
+  private mentionMembers(roomId: string) {
+    const room = this.rooms.get(roomId);
+    if (room?.summary.membership !== 'join') return [];
+    const bridgeBots = new Set(room.states.filter(state => ['m.bridge', 'uk.half-shot.bridge'].includes(state.type)).map(state => state.content?.bridgebot));
+    return room.states.flatMap(({ type, state_key: userId, content }) =>
+      type === 'm.room.member' && userId?.startsWith('@') && userId.includes(':') && content?.membership === 'join' && userId !== this.session?.userId && !bridgeBots.has(userId)
+        ? [{ userId, name: String(content.displayname || userId).slice(0, 512) }]
+        : [],
+    );
+  }
+  teamsGroupAvatarMembers(roomId: string) {
+    const room = this.rooms.get(roomId);
+    if (!room || room.peer || room.summary.service !== 'Teams') return [];
+    const bridgeBots = new Set(room.states.filter(state => ['m.bridge', 'uk.half-shot.bridge'].includes(state.type)).map(state => state.content?.bridgebot));
+    return room.states.flatMap(({ type, state_key: userId, content }) => {
+      if (type !== 'm.room.member' || content?.membership !== 'join' || !userId?.startsWith('@') ||
+          userId === this.session?.userId || bridgeBots.has(userId) || /^@[a-z0-9_-]*bot:/i.test(userId)) return [];
+      const avatar = typeof content.avatar_url === 'string' && content.avatar_url.startsWith('mxc://')
+        ? content.avatar_url : undefined;
+      return [{ userId, avatar }];
+    }).sort((a, b) => Number(!!b.avatar) - Number(!!a.avatar) || a.userId.localeCompare(b.userId)).slice(0, 4);
   }
   private typingNames(roomId: string): string[] {
     const room = this.rooms.get(roomId);
@@ -763,6 +788,8 @@ class Connection {
           body: failed
             ? 'Unable to decrypt this message. Restore encrypted history keys for the gateway device.'
             : String(c.body ?? ''),
+          ...(!failed && c.format === 'org.matrix.custom.html' && typeof c.formatted_body === 'string'
+            ? { formattedBody: c.formatted_body } : {}),
           timestamp:
             Number.isFinite(e.origin_server_ts) &&
             Math.abs(e.origin_server_ts!) <= 8.64e15
@@ -1310,13 +1337,21 @@ class Connection {
     )
       throw new Error('Join the conversation first.');
     if (body.action === 'send') {
-      if (!body.replyToEventId) return { eventId: await client.sendText(id, body.text) };
-      if (!room!.events.some(e => e.event_id === body.replyToEventId)) throw new Error('Message is unavailable.');
+      const parts: MessengerMentionPart[] | undefined = body.mentionParts;
+      if (!body.replyToEventId && !parts) return { eventId: await client.sendText(id, body.text) };
+      if (body.replyToEventId && !room!.events.some(e => e.event_id === body.replyToEventId)) throw new Error('Message is unavailable.');
+      if (parts) {
+        const members = new Set(this.mentionMembers(id).map(member => member.userId));
+        if (parts.map(part => part.text).join('') !== body.text || parts.some(part => part.userId && !members.has(part.userId))) {
+          throw new Error('A mentioned participant is unavailable.');
+        }
+      }
       return {
         eventId: await client.sendMessage(id, {
           msgtype: 'm.text',
           body: body.text,
-          'm.relates_to': { 'm.in_reply_to': { event_id: body.replyToEventId } },
+          ...(parts ? formatMessengerMentions(parts) : {}),
+          ...(body.replyToEventId ? { 'm.relates_to': { 'm.in_reply_to': { event_id: body.replyToEventId } } } : {}),
         }),
       };
     }
@@ -1873,15 +1908,29 @@ export class MessengerService {
     // Android waits five seconds for this endpoint. Keep Matrix requests within that window.
     const deadline = Date.now() + 4000;
     const attempted = new Set<string>();
-    const tryAvatar = async (url: unknown) => {
+    const tryAvatar = async (url: unknown, timeout = 2500) => {
       if (typeof url !== 'string' || !url.startsWith('mxc://') || attempted.has(url)) return;
       const remaining = deadline - Date.now();
       if (remaining <= 0) return;
       attempted.add(url);
-      return this.renderNotificationAvatar(c, url, remaining).catch(() => undefined);
+      return this.renderNotificationAvatar(c, url, Math.min(remaining, timeout)).catch(() => undefined);
     };
     const avatar = await tryAvatar(kind === 'room' ? room.avatarUrl : message.senderAvatarUrl);
     if (avatar) return avatar;
+    if (kind === 'room') {
+      const photos = await Promise.all(c.teamsGroupAvatarMembers(roomId).map(async (member) => {
+        const cached = await tryAvatar(member.avatar, 1400);
+        if (cached) return cached;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return;
+        const profile = await c.connected().doRequest('GET', `/_matrix/client/v3/profile/${enc(member.userId)}/avatar_url`, null, null, Math.min(remaining, 1000))
+          .catch(() => undefined);
+        return tryAvatar(profile?.avatar_url);
+      }));
+      const available = photos.filter((photo): photo is Buffer => !!photo);
+      if (available.length === 1) return available[0]!;
+      if (available.length > 1) return this.composeNotificationAvatars(available);
+    }
     if (kind === 'sender' && message.senderId) {
       const sender = enc(message.senderId);
       // A bridge can update the profile before its room membership reaches our sync cache.
@@ -1898,6 +1947,19 @@ export class MessengerService {
       }
     }
     throw new Error('Avatar unavailable.');
+  }
+  private async composeNotificationAvatars(photos: Buffer[]): Promise<Buffer> {
+    const sharp = (await import('sharp')).default;
+    const tiles = await Promise.all(photos.map(async (photo, index) => {
+      const fullHeight = photos.length === 2 || (photos.length === 3 && index === 0);
+      return {
+        input: await sharp(photo).resize(96, fullHeight ? 192 : 96, { fit: 'cover' }).toBuffer(),
+        top: fullHeight ? 0 : (photos.length === 3 ? index - 1 : Math.floor(index / 2)) * 96,
+        left: (photos.length === 3 ? Number(index > 0) : index % 2) * 96,
+      };
+    }));
+    return sharp({ create: { width: 192, height: 192, channels: 3, background: '#000' } })
+      .composite(tiles).jpeg({ quality: 75 }).toBuffer();
   }
   private async renderNotificationAvatar(c: Connection, avatar: string, timeout: number): Promise<Buffer> {
     const input = await this.readMedia(c, avatar, undefined, timeout);

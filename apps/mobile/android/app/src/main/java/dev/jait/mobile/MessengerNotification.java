@@ -59,23 +59,19 @@ final class MessengerNotification {
 
     void append(String id, String groupSender, String groupSenderId, long timestamp) {
         Bundle event = new Bundle();
-        if (groupSender != null && !groupSender.isEmpty()) {
+        boolean group = groupSender != null && !groupSender.isEmpty();
+        if (group) {
             event.putString("sender", groupSender);
             if (groupSenderId != null && !groupSenderId.isEmpty()) event.putString("senderId", groupSenderId);
-            state.putBoolean("group", true);
         }
+        // A notification can arrive before the bridge has identified the direct peer.
+        state.putBoolean("group", group);
         event.putLong("time", timestamp > 0 ? timestamp : System.currentTimeMillis());
         events.putBundle(id, event);
     }
 
     void remove(String id) {
         events.remove(id);
-    }
-
-    boolean setRoomAvatar(Bitmap bitmap, boolean latest) {
-        if (!state.getBoolean("group") || (!latest && state.containsKey("roomAvatar"))) return false;
-        state.putParcelable("roomAvatar", prepareAvatar(bitmap));
-        return true;
     }
 
     void setAvatar(String eventId, Bitmap bitmap) {
@@ -111,17 +107,18 @@ final class MessengerNotification {
                boolean updateShortcut) {
         String title = state.getString("title", "Messenger");
         boolean group = state.getBoolean("group");
-        Bitmap avatar = state.getParcelable(group ? "roomAvatar" : "avatar");
-        IconCompat conversationIcon = IconCompat.createWithBitmap(
-            avatar == null ? NotificationAvatar.fallback(title) : avatar);
-        Person peer = new Person.Builder().setName(title).setIcon(conversationIcon).build();
+        Bitmap peerAvatar = state.getParcelable("avatar");
+        IconCompat peerIcon = IconCompat.createWithBitmap(
+            peerAvatar == null ? NotificationAvatar.fallback(title) : peerAvatar);
+        Person peer = new Person.Builder().setName(title).setIcon(peerIcon).build();
         NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(
             new Person.Builder().setName("You").build());
         if (group) style.setConversationTitle(title);
         style.setGroupConversation(group);
         String latestId = ids.get(ids.size() - 1);
         Person latestSender = peer;
-        Map<String, IconCompat> senderIcons = new HashMap<>();
+        Bitmap latestSenderAvatar = null;
+        Map<String, Bitmap> senderAvatars = new HashMap<>();
         if (group) {
             // Android uses the first Person in each consecutive run of messages from a sender.
             for (String id : ids) {
@@ -129,7 +126,7 @@ final class MessengerNotification {
                 if (event == null) continue;
                 String senderId = event.getString("senderId");
                 Bitmap photo = event.getParcelable("avatar");
-                if (senderId != null && photo != null) senderIcons.put(senderId, IconCompat.createWithBitmap(photo));
+                if (senderId != null && photo != null) senderAvatars.put(senderId, photo);
             }
         }
         for (int i = 0; i < ids.size(); i++) {
@@ -138,16 +135,17 @@ final class MessengerNotification {
             String sender = event == null ? null : event.getString("sender");
             Person person = peer;
             String text = lines.get(i);
+            if (sender != null) {
+                String prefix = sender + ": ";
+                if (text.startsWith(prefix)) text = text.substring(prefix.length());
+            }
             if (group && sender != null) {
                 String senderId = event.getString("senderId");
                 Person.Builder personBuilder = new Person.Builder().setName(sender).setKey(senderId);
-                Bitmap senderAvatar = event.getParcelable("avatar");
-                IconCompat senderIcon = senderId == null ? null : senderIcons.get(senderId);
-                if (senderIcon != null) personBuilder.setIcon(senderIcon);
-                else if (senderAvatar != null) personBuilder.setIcon(IconCompat.createWithBitmap(senderAvatar));
+                Bitmap senderAvatar = senderId == null ? event.getParcelable("avatar") : senderAvatars.get(senderId);
+                if (senderAvatar != null) personBuilder.setIcon(IconCompat.createWithBitmap(senderAvatar));
+                if (id.equals(latestId)) latestSenderAvatar = senderAvatar;
                 person = personBuilder.build();
-                String prefix = sender + ": ";
-                if (text.startsWith(prefix)) text = text.substring(prefix.length());
             }
             if (id.equals(latestId)) latestSender = person;
             long timestamp = event == null ? 0 : event.getLong("time");
@@ -158,7 +156,7 @@ final class MessengerNotification {
             }
             if (image == null || (!text.isEmpty() && !"Photo".equals(text))) style.addMessage(text, timestamp, person);
         }
-        builder.setStyle(style).setLargeIcon(group ? avatar : null)
+        builder.setStyle(style).setLargeIcon(latestSenderAvatar)
             .setGroup(null).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             String cardId = state.getString("cardId");
@@ -167,8 +165,12 @@ final class MessengerNotification {
             if (updateShortcut || !state.getBoolean("shortcutPublished")) {
                 Intent intent = NotificationNavigation.intent(context, cardId, state.getString("link"), scope)
                     .setAction(Intent.ACTION_VIEW);
+                IconCompat senderIcon = latestSender.getIcon();
+                if (senderIcon == null) {
+                    senderIcon = IconCompat.createWithBitmap(NotificationAvatar.fallback(latestSender.getName().toString()));
+                }
                 ShortcutInfoCompat shortcut = new ShortcutInfoCompat.Builder(context, shortcutId)
-                    .setShortLabel(title).setIcon(conversationIcon).setLongLived(true)
+                    .setShortLabel(title).setIcon(senderIcon).setLongLived(true)
                     .setPerson(latestSender).setIntent(intent).build();
                 try {
                     state.putBoolean("shortcutPublished", ShortcutManagerCompat.pushDynamicShortcut(context, shortcut));

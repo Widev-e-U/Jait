@@ -55,6 +55,8 @@ async fn start_seeded(
             project_root: dir.clone(),
             jwt_secret: "mount-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
+            auth_oidc: None,
             web_root,
             health: None,
         },
@@ -280,6 +282,8 @@ async fn scheduler_recovery_failure_rolls_back_and_releases_database_ownership()
         project_root: dir.clone(),
         jwt_secret: "mount-secret".into(),
         cors_origin: String::new(),
+        auth_origin: None,
+        auth_oidc: None,
         web_root: None,
         health: None,
     };
@@ -589,6 +593,8 @@ async fn non_loopback_bind_requires_the_explicit_flag() {
                 project_root: dir.clone(),
                 jwt_secret: "mount-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
+                auth_oidc: None,
                 web_root: None,
                 health: None,
             },
@@ -603,7 +609,7 @@ async fn non_loopback_bind_requires_the_explicit_flag() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn code_graph_and_update_are_served_and_authenticated() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
@@ -640,10 +646,12 @@ async fn code_graph_and_update_are_served_and_authenticated() {
     let apply = client
         .post(format!("{base}/api/update/apply"))
         .bearer_auth(&token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body("{")
         .send()
         .await
         .unwrap();
-    assert_ne!(apply.status(), 404);
+    assert_eq!(apply.status(), 400);
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)
         .await
@@ -908,7 +916,7 @@ async fn fake_openai() -> (
     String,
     std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
 ) {
-    use axum::{Router, http::HeaderMap, routing::post};
+    use axum::{Router, http::HeaderMap, response::IntoResponse, routing::post};
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = seen.clone();
     let app = Router::new().route(
@@ -921,13 +929,19 @@ async fn fake_openai() -> (
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or_default()
                     .to_owned();
+                // Completion notifications use a separate, non-streaming model request.
+                if body.0["stream"] == false {
+                    return axum::Json(serde_json::json!({
+                        "choices": [{"message": {"content": "Completed the fixture task"}, "finish_reason": "stop"}],
+                    })).into_response();
+                }
                 log.lock().unwrap().push((auth, body.0));
                 let sse = concat!(
                     "data: {\"choices\":[{\"delta\":{\"content\":\"hello from \"}}]}\n\n",
                     "data: {\"choices\":[{\"delta\":{\"content\":\"the fake model\"},\"finish_reason\":\"stop\"}]}\n\n",
                     "data: [DONE]\n\n"
                 );
-                ([("content-type", "text/event-stream")], sse)
+                ([("content-type", "text/event-stream")], sse).into_response()
             }
         }),
     );
@@ -937,7 +951,7 @@ async fn fake_openai() -> (
     (base, seen)
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn chat_turn_runs_on_the_users_saved_openai_compatible_settings() {
     let (model_base, seen) = fake_openai().await;
     let (base, stop, task, dir) = start().await;
@@ -1001,8 +1015,8 @@ async fn chat_turn_runs_on_the_users_saved_openai_compatible_settings() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Fake model: the first request asks for `file.read`, later requests answer with whatever the
-/// tool message carried, so the test proves the tool result reached the model.
+/// Fake model: the first streaming request asks for `file.read`; later streaming requests
+/// echo the tool result. The request log records the streaming turn.
 async fn fake_tool_model() -> (
     String,
     std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
@@ -1017,7 +1031,7 @@ async fn fake_model_calling(
     String,
     std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
 ) {
-    use axum::{Router, routing::post};
+    use axum::{Json, Router, response::IntoResponse, routing::post};
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = seen.clone();
     let app = Router::new().route(
@@ -1026,6 +1040,16 @@ async fn fake_model_calling(
             let log = log.clone();
             let arguments = arguments.clone();
             async move {
+                if body.0["model"] == "loop-monitor" {
+                    log.lock().unwrap().push(body.0);
+                    return Json(serde_json::json!({"choices":[{"message":{"content":{
+                        "answers":{"progress":{"type":"choice","choice":"progress","confidence":0.95}}
+                    }}}]})).into_response();
+                }
+                if body.0["stream"] == false {
+                    return Json(serde_json::json!({"choices":[{"message":{"content":"Tool completed"}}]}))
+                        .into_response();
+                }
                 let tool_text = body.0["messages"]
                     .as_array()
                     .and_then(|m| m.iter().rev().find(|m| m["role"] == "tool"))
@@ -1041,7 +1065,7 @@ async fn fake_model_calling(
                         serde_json::json!({"choices":[{"delta":{"content":format!("tool said: {t}")},"finish_reason":"stop"}]})
                     ),
                 };
-                ([("content-type", "text/event-stream")], sse)
+                ([("content-type", "text/event-stream")], sse).into_response()
             }
         }),
     );
@@ -1049,6 +1073,155 @@ async fn fake_model_calling(
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (base, seen)
+}
+
+#[tokio::test]
+async fn settings_chat_dispatches_saved_loop_check_to_the_owners_monitor() {
+    settings_chat_saved_loop_checkpoint("continue", 1).await;
+}
+
+#[tokio::test]
+async fn settings_chat_rejects_waiting_without_a_pending_question() {
+    settings_chat_saved_loop_checkpoint("waiting", 1).await;
+}
+
+#[tokio::test]
+async fn settings_chat_rejects_finishing_the_last_milestone_on_continue() {
+    settings_chat_saved_loop_checkpoint("continue", 2).await;
+}
+
+async fn settings_chat_saved_loop_checkpoint(outcome: &str, completed_milestones: usize) {
+    use serde_json::{Value, json};
+
+    let (model_base, seen) = fake_model_calling(
+        "loop_check",
+        json!({
+            "revision": 1,
+            "outcome": outcome,
+            "completedMilestones": completed_milestones,
+            "summary": "Verified progress",
+            "nextMessage": "Finish the current task",
+        }),
+    )
+    .await;
+    let (base, stop, task, dir) = start().await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let token = token(&client, &base).await;
+    client
+        .patch(format!("{base}/api/auth/settings"))
+        .bearer_auth(&token)
+        .json(&json!({
+            "api_keys": {
+                "OPENAI_BASE_URL": model_base, "OPENAI_API_KEY": "model-fixture-key",
+                "SYSTEM_ONE_BASE_URL": model_base, "SYSTEM_ONE_MODEL": "loop-monitor"
+            },
+            "selected_model": "chat-model",
+            "disabled_tools": ["loop.status"]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let session: Value = client
+        .post(format!("{base}/api/sessions"))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap();
+    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let metadata = json!({"loop": {
+        "id": "saved-goal", "goal": "Verify work", "criteria": ["Pass the check"],
+        "milestones": ["Implement", "Verify"], "completedMilestones": 0,
+        "status": "running", "iteration": 1, "revision": 1, "checkedIteration": 0,
+        "summary": "", "nextMessage": "", "evidence": [], "updatedAt": "2026-01-01T00:00:00.000Z",
+        "checks": [{"id":"hidden", "command":"printf private-check-marker", "hidden":true,"source":"user"}]
+    }});
+    assert_eq!(
+        db.execute(
+            "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+            rusqlite::params![metadata.to_string(), session_id],
+        )
+        .unwrap(),
+        1
+    );
+    let body = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&token)
+        .json(&json!({"sessionId": session_id, "content": "Check the saved loop"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!body.contains("private-check-marker"));
+    let calls = seen.lock().unwrap().clone();
+    let tools = calls[0]["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "loop_check")
+    );
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "loop_status")
+    );
+    let check = tools
+        .iter()
+        .find(|tool| tool["function"]["name"] == "loop_check")
+        .unwrap();
+    assert_eq!(
+        check["function"]["parameters"]["properties"]["completedMilestones"]["type"],
+        "integer"
+    );
+    assert!(!json!(calls).to_string().contains("private-check-marker"));
+    let saved: String = db
+        .query_row(
+            "SELECT metadata FROM sessions WHERE id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    let denial = match (outcome, completed_milestones) {
+        ("waiting", _) => Some("Waiting requires a pending user.ask"),
+        ("continue", 2) => Some("Finishing the last milestone requires outcome=complete"),
+        _ => None,
+    };
+    if let Some(denial) = denial {
+        assert!(body.contains(denial), "{body}");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(saved["loop"], metadata["loop"]);
+    } else {
+        assert!(body.contains("Loop checked"), "{body}");
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1]["model"], "loop-monitor");
+        assert_eq!(saved["loop"]["summary"], "Verified progress");
+        assert_eq!(saved["loop"]["completedMilestones"], completed_milestones);
+        assert_eq!(saved["loop"]["milestones"], metadata["loop"]["milestones"]);
+        assert_eq!(saved["loop"]["monitor"]["progress"], "progress");
+    }
+    assert_eq!(saved["loop"]["checks"], metadata["loop"]["checks"]);
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
@@ -1112,7 +1285,7 @@ async fn disabled_tool_is_not_advertised_or_executed_by_settings_chat() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn chat_turn_reads_a_project_file_through_the_consent_executor() {
     let (model_base, seen) = fake_tool_model().await;
     let (base, stop, task, dir) = start_seeded(false, |d| {
@@ -2076,8 +2249,19 @@ async fn maintenance_runs_are_served_and_execution_needs_consent() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[tokio::test]
+// Provider discovery reads channel config through the production runtime.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn jobs_are_created_listed_and_removed() {
+    let catalogue = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(|| async {
+            axum::Json(serde_json::json!({"data": [{"id": "fixture-job-model"}]}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let catalogue_base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, catalogue).await.unwrap() });
+
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -2086,6 +2270,19 @@ async fn jobs_are_created_listed_and_removed() {
     let anon = client.get(format!("{base}/api/jobs")).send().await.unwrap();
     assert_eq!(anon.status(), 401);
     let token = token(&client, &base).await;
+    let saved = client
+        .patch(format!("{base}/api/auth/settings"))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({"api_keys": {
+            "OPENAI_API_KEY": "fixture-key",
+            "OPENAI_BASE_URL": format!("{catalogue_base}/v1"),
+            "OLLAMA_URL": catalogue_base,
+            "OMNIROUTE_BASE_URL": catalogue_base,
+        }}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
     let created = client
         .post(format!("{base}/api/jobs"))
         .bearer_auth(&token)
@@ -2113,6 +2310,11 @@ async fn jobs_are_created_listed_and_removed() {
         .await
         .unwrap();
     assert_eq!(providers.status(), 200);
+    let providers: serde_json::Value = providers.json().await.unwrap();
+    assert_eq!(
+        providers["providers"]["jait"]["models"],
+        serde_json::json!(["fixture-job-model"]),
+    );
     let deleted = client
         .delete(format!("{base}/api/jobs/{id}"))
         .bearer_auth(&token)
@@ -4111,7 +4313,7 @@ async fn git_generation_uses_saved_model_through_composed_application() {
     let _ = task.await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
@@ -4277,12 +4479,14 @@ async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
     )
     .await;
     assert_eq!(s, 400);
-    let (s, _) = call(
+    let (s, b) = call(
         "/api/git/run-stacked-action",
         serde_json::json!({"cwd": root, "action": "commit_push_pr"}),
     )
     .await;
-    assert_eq!(s, 501);
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["commit"]["status"], "created", "{b}");
+    assert_eq!(b["push"]["status"], "skipped_no_remote", "{b}");
 
     // network, worktree and a repository that is not the caller's project are all refused
     assert!(
@@ -4307,15 +4511,55 @@ async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
         "{b}"
     );
     std::fs::write(root.join("c.txt"), "three\n").unwrap();
-    let (s, b) = call(
+    let head = || {
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        output.stdout
+    };
+    let previous_head = head();
+    let push = tokio::spawn(call(
         "/api/git/run-stacked-action",
         serde_json::json!({"cwd": root, "action": "commit_push", "commitMessage": "feat: add c"}),
-    )
-    .await;
-    assert!(
-        s >= 400,
-        "push must be refused by the git authority: {s} {b}"
-    );
+    ));
+    let request = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let pending: serde_json::Value = client
+                .get(format!("{base}/api/consent/pending"))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(request) = pending["requests"].as_array().unwrap().first() {
+                break request.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .expect("stacked push must request fetch consent before attempting a commit");
+    assert_eq!(request["toolName"], "git.fetch", "{request}");
+    let id = request["id"].as_str().unwrap();
+    client
+        .post(format!("{base}/api/consent/{id}/reject"))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let (s, b) = push.await.unwrap();
+    assert_eq!(s, 403, "{b}");
+    assert_eq!(head(), previous_head);
     let (s, _) = call("/api/git/status", serde_json::json!({"cwd": dir})).await;
     assert_eq!(s, 403, "a directory that is not a project root");
     let (s, _) = call(

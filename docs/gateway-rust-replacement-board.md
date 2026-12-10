@@ -52,6 +52,218 @@ reconstructed contract tests, and cutover readiness independently.
 Use the [local Rust verification workflow](map/release-deployment-rust.md#local-rust-verification)
 for preflight, queued builds, and frozen validation.
 
+### Test-only source candidates
+
+The inventory on `a12aafa0` includes three unmapped test helpers. Their callers
+establish these dispositions. Keep the entries in the governed denominator
+while reviewing the inventory rules. These dispositions award no native credit.
+
+- `routes/plan-runs-crash.fixture.ts` serves only the abrupt-process regression.
+  The test starts the child, waits for an active worker and sends `SIGKILL`.
+  Rust verifies abrupt interruption using a running provider request in the
+  composed gateway and then restarts against the same database (`732f5ead`).
+  [Reference fixture](../packages/gateway/src/routes/plan-runs-crash.fixture.ts) ·
+  [Reference caller](../packages/gateway/src/routes/plan-runs-restart.test.ts#L59) ·
+  [Rust recovery test](../packages/gateway-rust/tests/binary_plans_routes.rs).
+- `surfaces/browser-bench/fixture-site.ts` supplies a test storefront to the
+  browser benchmark and speed integration test. The storefront is outside the
+  supported gateway runtime. Browser interaction and performance remain separate
+  verification items.
+  [Fixture](../packages/gateway/src/surfaces/browser-bench/fixture-site.ts) ·
+  [Benchmark caller](../packages/gateway/src/surfaces/browser-bench/browser-flow.bench.test.ts#L5) ·
+  [Speed test caller](../packages/gateway/src/surfaces/browser-speed.integration.test.ts#L4).
+- `surfaces/browser-bench/flow.ts` orchestrates the synthetic shopping journey
+  and computes timing summaries for those two tests. The journey and timing
+  helpers are test infrastructure. The browser tools they exercise still require
+  their own contract and performance evidence.
+  [Harness](../packages/gateway/src/surfaces/browser-bench/flow.ts) ·
+  [Benchmark caller](../packages/gateway/src/surfaces/browser-bench/browser-flow.bench.test.ts#L6) ·
+  [Speed test caller](../packages/gateway/src/surfaces/browser-speed.integration.test.ts#L5).
+
+### HTTP and WebSocket reconciliation
+
+On 2026-12-09, the API inventory freshness check passed on an archived
+`fd0f282f` checkout (`01a259eb-9d3f-731f-a543-622ba8afac20`). The working-tree
+check stopped at eleven unreviewed route candidates in
+`routes/auth-methods.ts::registerAuthMethodRoutes`
+(`01a259ea-121f-7e16-a6eb-ad1741bcefc5`). Review their mounts and client callers
+when reconciling that source. The working-tree governed preflight still found
+430 reference paths against 405 ledger entries and changed reference sources
+(`01a259ec-08f6-7a13-a599-d7a2a259fbdf`).
+The live rerun `01a25a2e-4ab9-7d4e-97e9-2484aeea71f7` reproduced both
+failures. The eleven candidates in the working-tree sign-in change are
+client-facing routes. `GET /api/auth/methods` provides capabilities to the
+login and settings screens. A configured browser origin enables account-method
+listing and the five passkey routes for enrollment, deletion and login.
+A configured OIDC provider enables the four routes for starting login, linking,
+unlinking and receiving the provider callback. The Rust auth router has no
+corresponding mounts. The reference suite covers origin and password checks,
+challenge consumption, account linking and login, callback verification and
+provider endpoint restrictions. The subsequent main integration `d9f645eb`
+committed the reference. The refreshed API inventory lists these eleven routes
+and `GET /api/sessions/agent-chats` as missing in Rust. The latter is an
+owner-scoped list consumed by the web app to populate agent chat previews.
+The inventory freshness check and all 12 route scanner tests passed
+(`01a25a46-8761-7a1d-89e1-734692e73232`). The inventory suite's HTTP completeness
+assertion still fails for the 12 missing routes
+(`01a25a45-3766-78cb-82c4-01e06bfcf362`).
+[Agent chat route](../packages/gateway/src/routes/sessions.ts#L152) ·
+[Web consumer](../apps/web/src/App.tsx#L850).
+
+The Rust agent-chat listing now uses the same profile join, owner and active
+status filters, and newest visible message preview as the reference. The
+standalone test passed on the frozen `b74ae20e` snapshot with the three route,
+service, and fixture files matching the committed change
+(`01a25a49-64e3-7ac8-8106-59fb567a365a`). Inventory freshness and all 12 route
+scanner tests passed after mapping the fixture
+(`01a25a58-f5ec-7466-884f-f9a655e36ee8`). The inventory now lists 11 missing
+HTTP parity gaps, all for sign-in methods. Nine routes are absent. The two
+mounted GET routes return no-store responses. Account methods lists stored
+passkey summaries for the signed-in user and reports no configured OIDC link.
+Discovery reports both methods as unavailable until their sign-in flows are
+usable. Both rows are marked incomplete in the inventory. All four standalone
+auth tests passed against the matching Rust diff
+(`01a25a6a-87b4-7f2f-a78b-9023fd3f5a3a`). The inventory freshness check
+and all 12 route scanner tests passed (`01a25a6c-4152-7822-b315-f131277ebe7f`).
+The completeness assertion still reports all eleven sign-in gaps
+(`01a25a6b-3494-7662-b93c-3f64722ffb10`). The remaining WebSocket row is
+`session.closed`, which appears only in the shared event type declaration. The
+reference has no sender and the reviewed clients have no handler. It stays
+visible as a candidate with that disposition. Inventory freshness and all 21
+WebSocket scanner tests passed (`01a25a5c-06c8-72aa-820c-d6cfe5e9e8b9`).
+[Composed session fixture](../packages/gateway-rust/tests/binary_session_routes.rs) ·
+[Shared event declaration](../packages/shared/src/types/message.ts#L111) ·
+[Generated WebSocket inventory](../packages/gateway-rust/docs/api-inventory.md#ws-message-candidates-heuristic).
+[TypeScript route registration](../packages/gateway/src/routes/auth-methods.ts) ·
+[Reference tests](../packages/gateway/src/routes/auth-methods.test.ts) ·
+[Web login consumer](../apps/web/src/components/auth/alternate-sign-in.tsx) ·
+[Web settings consumer](../apps/web/src/components/settings/SignInMethods.tsx) ·
+[Rust auth router](../packages/gateway-rust/src/routes/auth.rs).
+
+Rust also mounts passkey removal when the browser origin is configured. It
+requires that exact origin and the current password, then deletes only the
+signed-in user's credential if the verified password hash is still current.
+All four composed Rust auth tests passed against the matching diff on `7022ff1d`
+(`01a25a76-09c3-74ad-95c6-f1883377f928`). All 11 TypeScript sign-in tests
+passed, including the matching removal contract
+(`01a25a76-f0e4-79fa-acb0-574dcf51308a`). The inventory maps the DELETE route
+to the composed test. Eight sign-in routes are absent and both GET routes remain
+incomplete until enrollment, login, and OIDC behavior are available.
+
+The four Rust passkey registration and login routes passed the composed
+binary auth suite, including single-use challenges, required user verification,
+authenticator extensions, persistence and concurrent counter updates. The
+five auth tests passed in the test phase of
+`01a25a95-56e6-78a8-ba63-812999d94f0f` before Clippy reported a separate
+chat-trace lint. Chromium exercised enrollment, login and deletion in the
+shipped web UI. The differential also authenticated with a TypeScript-enrolled
+credential after restarting into Rust, then with a Rust-enrolled credential
+when restarting into TypeScript on the same origin and database
+(`01a25a99-d94d-785a-a167-d003955b7701`).
+
+Both gateways request attestation `none`, and the web settings client passes
+the options directly to the browser. The Rust verifier supports `none`,
+`packed` and `fido-u2f`. It rejects the additional `android-safetynet`,
+`android-key`, `tpm` and `apple` formats handled by the TypeScript dependency.
+This keeps verification closed for unsolicited attestation formats outside the
+supported browser flow. The four passkey routes are mapped to the composed
+test. Four OIDC routes and the OIDC-dependent behavior in both mounted GETs
+remain open.
+[TypeScript registration options](../packages/gateway/src/routes/auth-methods.ts#L144) ·
+[Rust registration options](../packages/gateway-rust/src/routes/auth/passkeys.rs#L253) ·
+[Web registration consumer](../apps/web/src/components/settings/SignInMethods.tsx#L82) ·
+[Chromium contract](../tests/e2e/sign-in-methods.spec.ts#L8) ·
+[Composed auth contract](../packages/gateway-rust/tests/binary_auth.rs).
+
+Rust now mounts all four configured OIDC routes. The two discovery routes
+report the configured provider appearance and the current issuer's account
+link. The composed auth suite passed all seven tests with the request guards
+in TypeScript order, and both signed-provider fixtures passed
+(`01a25abc-f45e-79c8-87ae-29388726d6e1`). The reference sign-in suite passed all eleven tests
+(`01a25abe-f022-7ec5-8a30-7fea3273fab4`). The two-gateway differential matched
+discovery, callback redirects and headers, gateway and route origin rejection,
+and authentication error precedence. Each gateway saw the other's unlink after
+restarting against the same migration 91 database. The test kept a separate
+issuer's link intact (`01a25ac0-7eda-7629-870a-97aba4a80300`). Positive signed
+callbacks use an in-process provider fixture. The binary differential exercises
+the HTTP boundary and persisted state. Inventory freshness and all 74 inventory
+tests passed (`01a25ac1-0371-757a-9be1-b1859c1f0ff9`). The generated inventory
+maps all 497 HTTP routes and all 36 background services to binary tests. The
+WebSocket inventory retains `session.closed` as the declaration-only candidate
+reviewed above. A follow-up differential found six origin, authentication and
+cache-header mismatches across passkey and account-method routes. Commit
+`4dee2dd6` applies the gateway guards before sign-in handler validation. All six
+responses matched in the rerun, alongside the seven standalone auth tests and
+the OIDC cross-gateway restart check (`01a25ac9-87af-746d-aa10-0b2fb551f1e0`).
+
+Both gateways reject redirects and require configured HTTPS provider hosts.
+Rust also rejects nonpublic DNS answers, pins each connection to the checked
+addresses, skips environment proxies and caps provider responses at 1 MiB.
+These restrictions apply only to server-to-provider traffic. The web client
+continues to consume the same authorization URL and callback status. Rust also
+checks that the reauthenticated password hash is still current at the link or
+unlink write. A password change while the provider page is open requires the
+user to restart the linking flow. The issuer, ownership, stale-password and
+idempotency SQL checks passed (`01a25ab4-d77a-7e79-8ec2-dfa71cd1f578`).
+[TypeScript OIDC provider and routes](../packages/gateway/src/routes/auth-methods.ts) ·
+[Rust provider transport](../packages/gateway-rust/src/routes/auth/oidc/provider.rs) ·
+[Rust identity storage](../packages/gateway-rust/src/services/users.rs) ·
+[Web settings client](../apps/web/src/components/settings/SignInMethods.tsx).
+
+The sign-in SQL schema is already in the embedded Rust plan as migration 91.
+Regenerating against the live reference changed only the source digest. The
+freshness check passed for all 91 definitions
+(`01a25a5c-22f8-7dd8-bd26-bcc468e62153`). The passkey and OIDC flows described
+above use that schema. Passkey verification consumes its
+challenge even on failure, stores the credential public key as base64url and
+compares the previous signature counter before updating it. OIDC links use the
+issuer and subject pair, with at most one identity per issuer and Jait account.
+The reference checks state, nonce and ID token signatures, restricts discovery
+and provider endpoints to configured HTTPS hosts, and rejects redirects on
+server-side requests. Login, registration and refresh use the same session
+issuer, with a Secure cookie when `JAIT_AUTH_ORIGIN` is HTTPS. Rust applies
+that policy to the existing session routes in `449e31e2`. All three composed
+auth tests passed against the matching diff
+(`01a25a5e-bb89-764d-92e6-7c3f5c30dac5`). The four focused TypeScript auth
+suites passed all 23 tests on `449e31e2` (`01a25a6b-4f61-7fc6-b21b-f7be79219c92`).
+[Migration 91](../packages/gateway/src/db/migrations.ts#L1896) ·
+[Reference account-method storage](../packages/gateway/src/services/users.ts#L108) ·
+[Reference session issuer](../packages/gateway/src/routes/auth.ts#L59).
+
+On `452302fc`, the 20 focused TypeScript sign-in and session tests passed.
+The governed preflight in the same execution reported 61 issues
+(`01a25a49-b69a-773a-bf54-83c63adb986b`). A path comparison found 396 distinct
+ledger references, a declared denominator of 405 and 430 governed reference
+paths. The difference is 34 inventory paths without a ledger reference,
+primarily plan orchestration sources, with no ledger-only paths
+(`01a25a4b-5169-7731-a65e-48639263b9a6`). The source inventory still needs a
+separate review for the newly committed sign-in sources.
+
+The source inventory includes these test support files. Keep them available as
+reference evidence and exclude their processes and fixture interfaces from the
+production replacement scope.
+
+| Inventory candidate | Supported behavior to verify |
+| --- | --- |
+| [`routes/plan-runs-crash.fixture.ts`](../packages/gateway/src/routes/plan-runs-crash.fixture.ts) | The [restart test](../packages/gateway/src/routes/plan-runs-restart.test.ts) launches this child so it can kill a running plan worker. Verify persisted plan state and recovery through the real routes after a Rust gateway restart. |
+| [`surfaces/browser-bench/fixture-site.ts`](../packages/gateway/src/surfaces/browser-bench/fixture-site.ts) and [`surfaces/browser-bench/flow.ts`](../packages/gateway/src/surfaces/browser-bench/flow.ts) | The [browser benchmark](../packages/gateway/src/surfaces/browser-speed.integration.test.ts) uses a synthetic site and compares calls through Jait with raw Playwright. Verify the browser tool contracts and measure their performance on the composed Rust gateway. |
+
+The browser speed suite measures heavy snapshot and overlay handling, field and
+click latency, redirect settling, popup adoption, modal detection, and small
+page responsiveness in the in-process and Node bridge runtimes. The browser-control contract
+suite uses synthetic page adapters to assert visible-tab selection, cursor
+movement, guarded field operations, and cancellation in the TypeScript helpers.
+Use those scenarios as the reference for a native composed comparison. The
+adapter tests supply no Chromium timing or native execution evidence.
+[Speed scenarios](../packages/gateway/src/surfaces/browser-speed.integration.test.ts) ·
+[TypeScript driver](../tests/contract/drivers/browsercontrol.ts) ·
+[Reference assertions](../tests/contract/tests/gateway_browser_control.rs).
+
+On `732f5ead`, source comparison found 393 committed ledger references and 37
+unmapped inventory paths. The working ledger had 396 references and 34 unmapped
+paths. Both use a declared denominator of 405 against 430 inventory paths
+(`01a25dcd-eff3-77b1-a7ef-43b1d2b965b3`).
+
 Preserve observable contracts with differential tests. For intentional changes
 to ordering, overload, disconnect, retries, or recovery, record the compatibility
 decision and client evidence. Apply the [session ownership design](gateway-rust-architecture.md#session-ownership-and-concurrency)
@@ -68,6 +280,136 @@ or `tests/contract/source-reviews.json` is staged, the pre-commit hook runs
 only pay for the staged diff check. `SKIP_COVERAGE_GATE=1 git commit ...` is the
 reviewed exception. The [contract workflow](../.github/workflows/contract.yml)
 runs the same gate on push.
+
+## Chat goal loop execution
+
+The composed session fixture verifies that `PUT /api/sessions/:sessionId/loop/checks`
+returns 404 for a different user before validating the list, 400 for a malformed
+list from the owner, and 409 for an owned goal without a saved project directory.
+The rejected updates preserve the goal metadata. The route saves changes only
+when the session is still active and its metadata matches the value read by the
+handler. Commit `3c0e1fb2` passed the composed Rust regression and focused strict
+Clippy (`01a25e4f-7f51-7167-8ee0-26e77f7ba04d`). The matching TypeScript route
+regression passed (`01a25e50-4b04-7295-95d0-4ffec3f2e0ed`). Commit `d569e13f`
+normalizes user checks, retains agent checks, clears prior results and retry
+state, preserves unrelated metadata, and publishes the owner update. The frozen
+tree `49ae13e5` passed the composed regression, formatting, inventory freshness,
+and focused strict Clippy (`01a25e70-90b6-7463-9202-5ab0cef84e59`). All 32 matching
+TypeScript loop tests passed (`01a25e71-5704-7bdb-9604-27cc798d0506`). The three
+changed files were integrated byte-for-byte atop the advancing `main`
+(`01a25e77-53af-7fed-b5e9-9c794d54ce78`). Protected-file enforcement still needs
+composed evidence.
+[TypeScript route fixture](../packages/gateway/src/routes/chat-loops.test.ts#L382) ·
+[TypeScript check configuration](../packages/gateway/src/services/chat-loops.ts#L155) ·
+[Rust route](../packages/gateway-rust/src/routes/chat.rs#L3791) ·
+[Rust route fixture](../packages/gateway-rust/tests/binary_session_routes.rs#L2570).
+
+Commit `4f032c98` captures the protected-file baseline when the owner saves
+checks. Stored hashes stay in gateway-private files written by atomic rename.
+The session publishes only the digest, count, timestamp and optional Git base
+commit after its metadata compare-and-set. Rust pins the workspace and its
+local `.git` directory with retained descriptors, disables Git network
+protocols and lazy fetching, and bounds Git output to 16 MiB. Gitfiles and
+`.git` symlinks use the scoped filesystem fallback. Denied paths and outside
+symlinks are excluded. The TypeScript Git selection and fallback digest are
+recorded in `01a25e84-6bbd-771e-bb18-50debf224ed3` and
+`01a25e7f-7884-74cc-bcf0-ebd5f8711fed`.
+The composed capture regression, formatting, inventory freshness and strict
+Clippy passed on the commit's tree `c22131f6`
+(`01a25e8f-5565-7c72-9c37-4b7b1bd9bc40`). The 32 matching TypeScript tests
+passed (`01a25e8f-9b1f-7116-90ab-640d205451f9`). Exact blob integration
+preserved the staged patch and working files
+(`01a25e96-e440-7e32-9cda-02c92e5e8579`).
+[Reference capture](../packages/gateway/src/services/loop-checks.ts) ·
+[Rust capture](../packages/gateway-rust/src/runtime/chat_loop_guard.rs).
+
+Commit `80cabaa1` preserves verification metadata across owner pause, resume
+and progress checkpoints. Controls return the owner view, including milestones
+and saved checks. Clearing the final check retains the selected workspace and
+baseline. A non-owner still receives 404, and model-facing results omit hidden
+check commands. On tree `12e3410f`, all 14 composed session-route tests passed,
+along with formatting, API inventory freshness, strict Clippy for the library
+and session test target, and the final frozen source hash check
+(`01a25eb6-0a61-7dd9-8d3e-91322539b21f`). Integrating the three verified blobs
+preserved the unrelated staged patch and working files
+(`01a25eba-49dd-760a-a44c-68ae4d599c10`).
+
+The Rust loop service and tool module have differential evidence at the
+component boundary. The composed Rust chat registry has no caller for the
+loop tool module. The HTTP pause/resume path wires owner broadcasts and leaves
+the wake callback unset. TypeScript resumes eligible loops on gateway startup,
+when blocking waits clear and after each continuation settles. Configured
+verification checks run through the terminal executor using the chat’s runtime
+and node scope. The Rust service currently rejects evaluation of goals with
+configured checks. The replacement needs composed evidence for owner-scoped
+continuation, tracked waits, protected-file enforcement, hidden result
+redaction, cancellation and revision changes during verification.
+[Native component review](../tests/contract/reviews/native-chat-loops.md) ·
+[Rust pause and resume](../packages/gateway-rust/src/routes/chat.rs#L3618) ·
+[Reference wake and shutdown hooks](../packages/gateway/src/routes/chat.ts#L3072) ·
+[Reference terminal checks](../packages/gateway/src/services/loop-checks.ts).
+
+## Chat creation runtime posture
+
+Both gateways accept `supervised` and `full-access` on personal and project
+session creation. They save the choice under `chat.providerRuntimeMode` in the
+session creation transaction and ignore unrecognized values. The web client
+reads that state when opening a session and sends the selected posture with the
+chat request. [TypeScript personal route](../packages/gateway/src/routes/sessions.ts#L64),
+[TypeScript project route](../packages/gateway/src/routes/projects.ts#L554),
+[TypeScript session service](../packages/gateway/src/services/sessions.ts#L66),
+[Rust session service](../packages/gateway-rust/src/services/sessions.rs#L184),
+[web selection](../apps/web/src/App.tsx#L699),
+[web send](../apps/web/src/hooks/useChat.ts#L1971).
+
+The native chat send contract remains guarded. An explicit `full-access` send
+returns HTTP 400 `RUNTIME_MODE_UNSUPPORTED` before provider preparation. The web
+client can open the created session and retain the selection after reloading;
+the send response is where the client receives the native refusal. The composed
+regression exercises both creation routes, state reads, explicit send refusal,
+and rollback when the state write fails.
+[Rust send contract](../packages/gateway-rust/src/routes/chat_tests.rs#L430),
+[web creation flow](../apps/web/src/hooks/useProjects.ts#L659),
+[composed test](../packages/gateway-rust/tests/binary_project_membership.rs).
+
+## Session deletion events
+
+`DELETE /api/sessions/:id` emits the owner-scoped `chat.deleted` event consumed
+by the web sidebar. The shared `WsEventType` union also declares `session.closed`.
+The live TypeScript gateway does not emit that event, and the client scan finds
+only its declaration. The inventory retains it as a declaration-only candidate
+outside the supported gateway behavior. Rust follows the live deletion contract.
+[TypeScript route](../packages/gateway/src/routes/sessions.ts#L344),
+[web consumer](../apps/web/src/hooks/useProjects.ts#L1487),
+[shared declaration](../packages/shared/src/types/message.ts#L111),
+[session HTTP differential](../tests/contract/tests/gateway_rust_session_http.rs).
+
+## GPT Live transcript persistence
+
+The authenticated Realtime relay stores accepted opening text and finalized,
+nonempty turns in a personal `GPT Live` chat. It uses audio-commit timestamps
+for late user transcriptions, normalizes user speech, deduplicates final frames
+by role, item and content index, and preserves the live transcript frames when
+assistant output is interrupted. The owner receives `chat.created` or
+`chat.updated` with `transcriptUpdated: true` after a successful write so the web
+client can refresh the session. The message page includes the recorded author
+for user messages, matching TypeScript's message projection.
+[TypeScript message projection](../packages/gateway/src/routes/chat.ts#L2255),
+[TypeScript relay](../packages/gateway/src/voice-assistant/service.ts#L134),
+[Rust relay](../packages/gateway-rust/src/voice_assistant/mod.rs),
+[web refresh](../apps/web/src/App.tsx#L2194),
+[composed test](../packages/gateway-rust/tests/binary_voice_assistant_ws.rs).
+
+Rust creates the chat and its first message in one transaction. If the owner
+moves the chat into a project while the socket is live, Rust skips subsequent
+transcript writes while the chat is in the project. TypeScript's append checks
+active ownership, which can still hold after a move. Project sharing can grant
+members access to session messages, so the native relay keeps automatic writes
+scoped to the personal chat. Transcript entries for task handoffs remain tied
+to the outstanding native voice tool catalog work.
+[TypeScript append](../packages/gateway/src/services/sessions.ts#L257),
+[Rust append](../packages/gateway-rust/src/services/sessions.rs#L298),
+[project sharing regression](../packages/gateway-rust/tests/binary_project_membership.rs#L527).
 
 ## Owner chat dictation
 
@@ -158,6 +500,141 @@ throughout the serial run.
 [TypeScript dictation handler](../packages/gateway/src/routes/voice.ts) ·
 [Rust route group](../packages/gateway-rust/src/routes/meeting_recordings.rs) ·
 [Meeting client](../packages/api-client/src/meeting-recordings.ts).
+
+The native route inventory maps all 18 meeting routes, including the
+[participant voice routes](../packages/gateway-rust/src/routes/meeting_recordings/participant_voices.rs).
+The [TypeScript job lifecycle](../packages/gateway/src/meetings/jobs.ts) maps to
+[Rust job storage](../packages/gateway-rust/src/services/meeting_jobs.rs) and the
+[supervised worker](../packages/gateway-rust/src/services/meeting_worker.rs).
+The [TypeScript endpoint adapter](../packages/gateway/src/meetings/endpoints.ts)
+maps to the [Rust meeting service](../packages/gateway-rust/src/services/meeting_recordings.rs).
+These three TypeScript inputs still need governed ledger entries.
+
+Each processing run uses one settings snapshot from admission through the
+vault write. Saving a reviewed transcript, retrying a failed job, and restart
+recovery read current settings. Speaker collection checks the current owner,
+opt-in, endpoint, and enrollment before storing any candidate. The composed
+[meeting job test](../packages/gateway-rust/tests/binary_plans_routes.rs)
+changes the vault endpoint and token during summarization, then verifies where
+the active run, retry, and restart send the note. Rust also rejects corrupt
+stored chunk offsets before calling the speech adapter. The test injects the
+corruption into storage after a valid owner upload to exercise recovery while
+preserving the public upload contract. The three composed meeting tests passed
+in `01a259bc-f754-794f-8e4a-ac9735a0fb26`.
+
+## Plan run admission and verification
+
+The [TypeScript create route](../packages/gateway/src/routes/plan-runs.ts)
+accepts a worker count from 1 through 8, including values Fastify coerces from
+scalar JSON or single-item arrays, and defaults to two workers when the field
+is absent. The focused TypeScript probe exercised the HTTP validation envelope,
+owner denial, and a persisted run in `01a259ca-ca19-745c-87ef-beac94568c76`.
+The 11 TypeScript plan route and restart tests passed in
+`01a259c8-cf74-7d8a-99a1-24b9f04eb1e5`. All 11 Rust composed plan and meeting
+cases passed in `01a259c8-af0f-7724-944a-98f994e3a49f` before the combined
+command timed out waiting for the Rust build queue for its next check.
+Formatting and strict Clippy passed for the same Rust patch in
+`01a259d7-29b2-7995-9d41-44c96912f70d`.
+
+The [TypeScript DAG validator](../packages/gateway/src/services/orchestration/dag.ts)
+requires at least one verification gate per task and reads the check from the
+nested `check` object. The [TypeScript command verifier](../packages/gateway/src/services/orchestration/command-verifier.ts)
+uses the consent-aware terminal executor in an owned gateway-local repository or
+an isolated task workspace. The [Rust plan parser](../packages/gateway-rust/src/services/plan_runs.rs)
+accepts missing gates and previously accepted only a legacy flat command shape. The guarded
+[worker increment](../packages/gateway-rust/src/services/plan_worker.rs) routes
+these commands through the shared consent executor and rechecks the admitted
+attempt and its owned repository after approval. The composed regression passed
+on archived `199d9721` with the guarded worker patch applied and its source
+hashes recorded (`01a25a10-2133-70f9-bee0-8e8a41abbd98`). The six committed
+files in `28d3b981` match that snapshot byte for byte. The regression verifies
+that the command waits for approval, another user receives a denial, and the approved
+command writes in the registered repository. `01931863` adds the TypeScript
+nested command shape and the `gateId`, `required`, `passed` and `detail`
+fields to its recorded outcome. Stored flat command gates retain their default
+timeout and result shape. The composed binary test in
+`01a25a2d-650a-7086-9f9a-aa84b7e387d7` passed on archived `6dccf2bc` with the
+three files from `01931863` copied and compared. The legacy command still
+waits for owner approval and writes inside the registered repository. A rejected
+optional nested command records a failed gate, writes no file and leaves the
+task passed. The full composed plan and meeting suite passed all 11 cases
+serially on that snapshot (`01a25a35-cc31-7d91-ab15-ac538eb59ff4`). Two cases
+timed out at account registration in the parallel run
+(`01a25a30-4724-7b1c-a033-45208e60e5f6`).
+
+The [reference verifier dispatcher](../packages/gateway/src/services/orchestration/command-verifier.ts)
+routes command, file and review checks separately. The
+[file verifier](../packages/gateway/src/services/orchestration/artifact-verifier.ts)
+checks the owned repository or task workspace. It checks metadata for artifact
+gates and reads up to 4 MiB for content and JSON gates. The
+[JSON schema subset](../packages/gateway/src/services/orchestration/json-schema-lite.ts)
+bounds schema depth and validation errors. The
+[review verifier](../packages/gateway/src/services/orchestration/review-verifier.ts)
+uses the consent-aware in-process worker with read-only tools. Rust `bcff61bc`
+checks artifact existence in the admitted attempt's owned, gateway-local
+repository. The composed regression confirms that an approved command's output
+satisfies the gate, that traversal is rejected at plan admission, and that a
+symlink outside the repository fails the check. Formatting and the regression
+passed on archived `9429159b` with the three artifact files
+(`01a25a3f-a01c-706d-a318-0c05e4d70afc`). The staged and working files matched
+that snapshot before commit (`01a25a41-e87d-7803-88d5-077ee8220117`). Content,
+JSON and review checks, isolated workspaces, ACP and saved-agent execution
+remain open. The
+[reference ACP worker](../packages/gateway/src/services/orchestration/acp-worker.ts)
+requires an owner-scoped provider in supervised mode and an isolated write
+worktree, with per-call consent.
+
+The [TypeScript consent access check](../packages/gateway/src/security/control-access.ts)
+resolves workflow session ownership from the run for consent decisions. This
+keeps the normal session authority for chats, terminals and WebSockets.
+[Rust's HTTP consent listing](../packages/gateway-rust/src/runtime/consent_mount.rs)
+and [SQLite decision lease](../packages/gateway-rust/src/security/control_access.rs)
+resolve the workflow owner for consent reads and decisions, including mobile
+decisions. Stored chat sessions retain their session ownership checks. The
+reference checks owner-only read and approval in the
+[workflow consent route suite](../packages/gateway/src/routes/consent-workflow.test.ts).
+The archived runs `01a259ef-d4b6-749b-a292-b65e9d801d0a` and
+`01a259f6-3a22-7fb2-b824-c92dff29a74a` passed on the unpatched `fd0f282f` base.
+Comparisons of each patched path against the base identified that the archived
+source copies omitted both patches (`01a25a0f-1be5-76b7-ba0a-8883b3979909`).
+The working-tree consent run stopped at `rusqlite` 0.43 migration compile errors
+(`01a259e9-c7b0-737e-81cf-e6f87d2e2033`). Verification of the workflow changes
+requires a build from a snapshot containing the actual changes.
+The [reference event and attention callbacks](../packages/gateway/src/index.ts#L686)
+attach the originating chat to required approvals and link workflow attention to
+that chat. The [web approval reducer](../apps/web/src/lib/pending-approvals.ts)
+uses `originSessionId` on required events and removes a resolved approval by
+`requestId`. It currently uses `sessionId` for reconnect snapshots. The Rust
+socket patch carries the workflow session on consent events, checks workflow
+ownership for live and reconnect delivery, and includes the origin only when
+the workflow owner also owns that chat. The reference resolved broadcast uses
+an empty session envelope. The Rust patch scopes resolution to the owner.
+The HTTP origin-listing regression passed on archived `51640ab1` with the
+exact two files committed in `0a298fc1` (`01a25a12-cabc-70e0-bc81-27497721eef3`).
+It checks that the owner sees the pending request in the origin, that another
+chat does not see it, and that another user cannot read or approve it. The
+three focused owner-scope regressions passed on archived `6dccf2bc` with the
+six Rust source files subsequently committed in `caf0f9f9`
+(`01a25a2f-297c-7e96-b1d9-15866330d338`). They cover HTTP listing and decisions,
+WebSocket delivery and reconnect snapshots for the workflow owner, and attention
+links and individual approval actions in the originating chat. A hash comparison
+against the staged files confirmed that the commit contains the tested workflow
+changes (`01a25a36-57d8-7fc0-8800-03fa590f26a7`).
+
+All 14 reference plan route, restart and workflow consent tests passed with the
+API inventory freshness check in `01a259d9-d6b6-7702-93d5-1de8d79e76a3`.
+All 19 TypeScript command and artifact verifier cases passed on archived
+`fd0f282f` in `01a259f7-2796-7f47-a845-285b161199b0`. The first archive run
+needed the installed workspace dependency links to load the command suite.
+
+Commit `732f5ead` extends the composed plan regression to kill the gateway
+while a provider request is in flight. It verifies the interrupted run and
+attempt, foreign-owner denial, refusal to resume without an explicit decision,
+and successful retry under a distinct attempt ID. Formatting and the focused
+composed test passed on frozen `f91b0c39` with the exact test patch
+(`01a25db8-fab9-79a4-92af-279ee92bae49`). The independent commit candidate
+matched all 827 recorded inputs (`01a25dca-0712-75be-8c59-d621532dfe8e`).
+[Composed plan test](../packages/gateway-rust/tests/binary_plans_routes.rs).
 
 ## Preview subscription replay
 
@@ -730,6 +1207,818 @@ and 41 invalid test parity claims. It reported 2,533 pending requirements.
 Two referenced historical reports are missing. The source and test results are
 recorded by execution `01a255e7-9e8b-7859-9cfd-2007d71bde4c`. The preserved
 failure audit is `.jait/artifacts/gateway-rust-readiness/coverage-audit-1eef42cc.json`.
+
+The December 9 rerun after the contract lockfile refresh failed on 174 changed
+source or test files, 35 unmapped gateway files, and missing historical reports
+that invalidate 134 source and 41 declaration claims
+(`01a25ac9-b42d-7ce3-9963-f0f26bc2fbe0`). An isolated recapture at `4dee2dd6`
+identified 23 new runtime files and 12 new test files. Against that frozen
+reference, the working native ledger lacks 57 source mappings and has 153
+changed source digests (`01a25ad8-c971-70b7-9146-3ffb41e2e73d`). The per-path
+triage is `.jait/artifacts/gateway-rust-readiness/coverage-recapture-4dee2dd6.json`.
+Fresh TypeScript-backend evidence can be supplied through the documented
+`--evidence-dir` option after the changed inventory rows are reviewed.
+
+The December 9 source review found these candidate mappings for files missing
+from the native component ledger. The focused TypeScript suites passed all 25
+tests in the working tree at `ecc8a4a3` (`01a25ae3-3c05-73b2-9f5b-17fca491117d`).
+The Rust test column identifies existing fixture entry points. Current composed
+results and review of residual cases are required before awarding component
+credit.
+
+| Reference source | Rust behavior | Composed evidence to review |
+| --- | --- | --- |
+| [`routes/auth-methods.ts`](../packages/gateway/src/routes/auth-methods.ts) | [Auth router](../packages/gateway-rust/src/routes/auth.rs), [passkeys](../packages/gateway-rust/src/routes/auth/passkeys.rs), and [OIDC](../packages/gateway-rust/src/routes/auth/oidc.rs) | [Auth binary tests](../packages/gateway-rust/tests/binary_auth.rs) and the sign-in cross-restart checks above. |
+| [`services/chat-usage-history.ts`](../packages/gateway/src/services/chat-usage-history.ts) | [Usage history](../packages/gateway-rust/src/services/chat_usage_history.rs) and the [owner-scoped route](../packages/gateway-rust/src/routes/chat_usage.rs) | `chat_usage_reports_owner_history_from_retained_context_flow` in [chat session binary tests](../packages/gateway-rust/tests/binary_chat_session_routes.rs). |
+| [`meetings/configuration.ts`](../packages/gateway/src/meetings/configuration.ts) | [Encrypted settings, setup projection, and voice label](../packages/gateway-rust/src/services/meeting_recordings.rs) | `meeting_settings_and_live_preview_through_the_binary` and `meeting_dictation_label_persists_through_the_binary` in [plans binary tests](../packages/gateway-rust/tests/binary_plans_routes.rs). Review the settings tool caller separately. |
+| [`meetings/participant-voices.ts`](../packages/gateway/src/meetings/participant-voices.ts) | [Participant store](../packages/gateway-rust/src/services/meeting_recordings/participant_voices.rs) and [collection and review routes](../packages/gateway-rust/src/routes/meeting_recordings/participant_voices.rs) | `voice_routes_through_the_binary` in [voice binary tests](../packages/gateway-rust/tests/binary_voice_routes.rs). |
+| [`meetings/voice-profile.ts`](../packages/gateway/src/meetings/voice-profile.ts) | [Enrollment and matching](../packages/gateway-rust/src/services/meeting_recordings/voice_profile.rs) | Review the dictation and preview assertions in the [voice](../packages/gateway-rust/tests/binary_voice_routes.rs) and [plans](../packages/gateway-rust/tests/binary_plans_routes.rs) binary tests. |
+
+The live HTTP inventory scanner stopped on three meeting-note routes added in
+concurrent reference changes (`01a25ae4-be07-7d25-b27c-d97772cbbe95`). They are
+`GET /api/meeting-recordings/notes`, `GET /api/meeting-recordings/notes/:id`, and
+`PUT /api/meeting-recordings/notes/:id`. The API client calls all three. Review
+the inventory and binary evidence after the in-progress meeting implementation
+settles. [Reference routes](../packages/gateway/src/routes/meeting-recordings.ts) ·
+[API client](../packages/api-client/src/meeting-recordings.ts).
+
+The Rust chat usage binary test passed for the source mapped above
+(`01a25af2-3376-78d9-bc21-e1f2b2574fa8`). It exercises authentication, owner
+isolation, month and year buckets, retained aggregate and legacy round metrics,
+configured-rate totals, and the private no-store response. The run started at
+`c7fea357` with concurrent meeting changes in the working tree.
+
+The WebSocket inventory now reads the eight inbound voice types from the Rust
+voice client dispatcher. The [relay](../packages/gateway-rust/src/voice_assistant/relay.rs)
+passes decoded client events to that dispatcher. Inventory freshness and all 75
+scanner tests passed on frozen `c7fea357` plus the scanner changes
+(`01a25af4-5187-7067-9cb4-878a1ff16653`, integrated as `fa4fb275`). The single
+row without a directional Rust source reference remains `session.closed`, with
+its declaration-only disposition. The live check still stops on the new meeting
+note routes (`01a25af6-ed73-7e6d-839c-10b666b0da01`).
+
+All four standalone voice WebSocket tests passed on `fa4fb275`
+(`01a25af6-3078-719e-a1a3-562a4794fd85`). They cover relay with the owner's
+settings, stop, wake-idle, and ordered transcript persistence. The composed
+meeting settings, dictation label, job review/retry/restart, and voice route
+cases passed at `4038257f` with the in-progress meeting implementation
+(`01a25af8-9d27-7560-99a3-41ac9c3568b0`). The recorded Rust input hashes for both
+runs matched the working files (`01a25b06-4e62-7d9c-8aa0-8e154d08c9bb`). The
+eight TypeScript meeting-route cases passed against the working-tree reference
+(`01a25b07-d415-799f-98a2-99cfda384afb`).
+
+The three meeting-note routes are mounted under the existing owner guard on
+both gateways. The scanner review covers three additional Fastify route sites
+and the three matching API client calls. With the Rust notes router registered
+as mounted in the scanner, the disposable source snapshot passed inventory
+freshness and all 19 route and client scanner tests
+(`01a25b0c-1d96-7762-bc6d-9e11958d2740`). All three rows are `native-untested`
+pending explicit binary evidence and integration of the concurrent source.
+[Reference routes](../packages/gateway/src/routes/meeting-recordings.ts) ·
+[Rust notes routes](../packages/gateway-rust/src/routes/meeting_recordings/notes.rs) ·
+[API client](../packages/api-client/src/meeting-recordings.ts).
+
+The meeting-note source comparison found three differences. The reference
+sends `Cache-Control: no-store` on note lookup 404s, accepts JSON numeric
+representations of an integral revision such as `1.0`, and orders equal list
+paths by descending ID. The candidate changes and regression assertions are in
+`.jait/artifacts/meeting-note-http-parity.patch`. The candidate scanner changes
+are in `.jait/artifacts/meeting-note-inventory-review.patch`. The HTTP patch
+passed scoped formatting, and both patches apply to the inspected working
+inputs (`01a25b0c-7cfc-73c8-add7-def6b9f859db`). The amended composed fixture
+passed on an isolated copy of the pending Rust routes and meeting services
+(`01a25b5e-92fe-74ea-854f-b60dd20913cc`). All nine selected TypeScript meeting
+and Messenger route tests passed (`01a25b60-38dc-74f9-8ee0-091724e0ec33`).
+The overlay with the pending client and gateway sources recorded all three
+note routes against the passing fixture. Inventory freshness and all 57
+selected inventory tests passed there (`01a25b63-30c0-7146-b504-24a27cc50d16`).
+The mapping is saved in
+`.jait/artifacts/meeting-note-http-parity-RCSyO0/meeting-note-evidence.patch`
+for integration with the pending sources.
+
+The standalone binary regression passed against the working-tree Meeting Notes
+routes, schema and worker. It checked the owner guard, descending IDs for equal
+paths, `no-store` on missing notes, fractional revision rejection, integral JSON
+revision acceptance and stale-edit conflicts. Formatting and strict all-targets
+Clippy passed on the same hashed inputs (`01a25c12-3945-7595-b1fd-6a528da0f3a9`,
+`.jait/artifacts/meeting-note-contract-VJXcce/inputs.sha256`). The schema, worker
+and composed fixture depend on the pending Meeting Notes integration.
+
+The live native preflight still fails on a denominator of 405 against 430
+reference paths and on stale source reviews
+(`01a25b5b-8ba4-70b4-be92-3da490b817cc`). The governed coverage command also
+failed because its evidence directory contains no reports matching the current
+gateway and contract sources (`01a25b5d-fe88-7eb0-ba4f-c61a4336b3df`).
+
+The meeting settings HTTP mapping also has a tool-path dependency. TypeScript
+registers `settings.get` and `settings.update` when account settings are
+available. The reference MCP tests passed all five cases, including account
+ownership, approval, and private entry of the meeting credential
+(`01a25af6-6f70-7e88-9bd7-331b1999ed3e`). The Rust meeting settings HTTP
+handlers cover only part of this behavior. The Rust registry still needs
+both settings tools wired through the authenticated account and consent paths.
+[TypeScript registration](../packages/gateway/src/tools/index.ts) ·
+[Tool implementation](../packages/gateway/src/tools/settings-tools.ts) ·
+[Reference MCP tests](../packages/gateway/src/routes/mcp-settings.test.ts).
+
+### Voice workspace WebSocket frames
+
+Commit `576a1eb5` adds `workspace.context` and `workspace.navigate` to the
+standalone voice socket. The composed test sends a workspace context from the
+browser, checks the tool result against the authenticated owner's project and
+active chat, and checks that navigation returns to the calling browser. It also
+covers an invalid page and inaccessible identifiers. All five composed voice
+WebSocket tests passed (`01a25b4f-ca18-70c8-8054-118d57701eae`). Formatting and
+strict Clippy for all targets passed with the same five changed Rust files
+(`01a25b5a-054a-7b5f-beb7-77dbd6b9cd07`).
+
+The inventory snapshot with the in-progress TypeScript service, shared frame
+types, and browser handler mapped both frames to the composed fixture. Inventory
+freshness and 38 inventory tests passed in that snapshot
+(`01a25b5b-1d42-7dc7-b737-cfffad414062`). The evidence mapping is saved in
+`.jait/artifacts/voice-workspace-binary-aEQvr6/workspace-evidence.patch` for
+integration with the reference changes. `session.closed` remains a
+shared declaration with no reference sender or client handler. The live native
+preflight found 430 reference inventory paths against 405 ledger entries and
+stale source hashes (`01a25b5b-8ba4-70b4-be92-3da490b817cc`).
+[Workspace handlers](../packages/gateway-rust/src/runtime/voice_assistant_ws/workspace.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_voice_assistant_ws.rs).
+
+### Voice wake review
+
+The standalone application mounts the Rust wake review handler with authenticated
+account settings and the System One adapter. The reference route distinguishes
+malformed JSON, oversized bodies, and unsupported media types. These assertions
+passed in the ten-case reference run (`01a25b17-0e26-7f2c-b030-8588f655a81c`).
+The Rust parser update and its focused checks are pending. The existing binary
+fixture covers unauthenticated and inactive wake requests.
+[Application wiring](../packages/gateway-rust/src/runtime/application.rs#L1304) ·
+[TypeScript route tests](../packages/gateway/src/routes/voice-wake.test.ts) ·
+[Binary fixture](../packages/gateway-rust/tests/binary_voice_routes.rs).
+
+The Rust Unicode lookahead keeps some additional transcripts out of model
+review. An exhaustive comparison with the TypeScript case-insensitive Unicode
+property check found 1,509 additional rejected code points and zero additional
+accepted code points on Node 22.22.1 and Rust 1.98.0
+(`01a25b17-57c8-701c-8e93-1472d6a7ac92`). The reference test confirms that
+`Hey Jay` followed by `U+093F` reaches model review. The web client activates
+only after a successful affirmative response. The extra rejection therefore
+leaves the client idle without sending the transcript to the provider.
+[TypeScript classifier test](../packages/gateway/src/voice/wake-candidate.test.ts) ·
+[Rust classifier](../packages/gateway-rust/src/voice/wake_candidate.rs) ·
+[Web client](../apps/web/src/hooks/useWakeWord.ts#L128).
+
+### Messenger notification image access
+
+Commit `0cd3f890` restricts notification image lookup to a known event in
+the authenticated owner's visible, joined room. The composed binary test
+covered a second gateway account and the hide, unhide, leave, and join
+transitions. The binary test and strict all-target Clippy passed in
+`01a25b76-4eef-723c-a9fe-9efe36756211`. Six focused TypeScript notification
+route and service tests passed in `01a25b78-b8c3-7085-8bf0-99cfb573891c`.
+Encrypted previews are covered by the separate composed run below.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger sender notification avatar fallback
+
+Commit `2d62327c` refreshes a missing or stale sender notification avatar from
+Matrix membership and profile data. The authenticated owner's visible joined
+room and event determine the sender. The lookup shares a four-second deadline
+across Matrix requests and checks the session generation and room visibility
+again before returning. The composed test verified the membership-to-profile
+fallback, duplicate media suppression, and rejection of an unknown event or
+another owner's request before the lookup. The composed test and strict
+all-target Clippy passed (`01a25b7b-0798-74e1-8a26-3fc8fc9c08f3`). Formatting
+passed and the recorded hashes matched the committed files
+(`01a25b81-bf34-768a-9cf9-91281fa9147a`). Room avatar composition is
+covered by the separate Teams run below.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger notification artwork rendering
+
+Commit `de889958` renders notification artwork as JPEG with bounding boxes of
+192 pixels for avatars and 384 pixels for previews. The renderer honors EXIF
+orientation, avoids enlargement and enforces the input pixel and output byte
+limits. The composed test verified JPEG dimensions, media authorization,
+malformed data rejection and the no-store response. The composed test,
+formatting and strict all-target Clippy passed with matched source hashes
+(`01a25b84-e0b5-7354-aa41-5bb7a5298ba5`, verified again before committing in
+`01a25b92-bd55-7922-8e2d-593e4a80cc7f`).
+
+The local comparison with the TypeScript renderer matched dimensions for
+EXIF-rotated JPEG, PNG, GIF, WebP and LZW RGB TIFF and matched rejection of
+malformed and oversized inputs. It reproduced a gap for JPEG-compressed
+YCbCr TIFF (`01a25b8a-ba1b-7a9e-a4c0-d3098a19d527`, independently reproduced in
+`01a25b89-aa31-7720-8ca7-dfba1f40d9ff`). SVG and HEIF decoding also remain
+open for avatars. The Teams avatar collage is tracked separately from this
+renderer.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger encrypted attachments and preview eligibility
+
+Commit `60f8f709` resolves Matrix v2 encrypted attachment references through the
+existing authenticated media download. It verifies the SHA-256 digest before
+AES-256-CTR decryption. Notification previews require an `m.image` event with
+PNG, JPEG, WebP or GIF MIME metadata. The composed test verified encrypted
+media downloads and previews, plain media, corrupted ciphertext rejection and
+an ineligible TIFF preview. Formatting and strict all-target Clippy passed in
+the same run (`01a25b97-ffd5-7751-985d-56894b587497`). The tested file hashes
+matched at commit (`01a25b9c-94f9-7e29-876c-81acdd02643b`).
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger Teams room avatars
+
+Commit `f220ccf8` derives Teams room avatars from Matrix room, bridge and
+membership state. It honors explicit room artwork and authoritative `m.direct`
+updates, resolves eligible member media concurrently within the existing
+notification deadline, and suppresses duplicate images. The composed test verified
+ICU tile ordering, fallback, owner isolation, direct and group transitions,
+and room departure. The same run passed strict all-target Clippy and formatting
+(`01a25ba1-3b92-7c17-8072-291b61941d4c`). All recorded source hashes matched
+at commit (`01a25ba8-41aa-7236-b736-af5f88b5eead`). An isolated serialization
+check verified direct-room and membership state and the explicit avatar cleared
+state (`01a25ba3-043b-7671-9758-d8d54379a5dd`).
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust room state](../packages/gateway-rust/src/routes/messenger/room_state.rs) ·
+[Rust collage](../packages/gateway-rust/src/routes/messenger/collage.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger event redactions
+
+Commit `cb22f1ff` removes Matrix events redacted in place or by an explicit
+redaction. The Rust session persists the affected event IDs per room so a
+replayed sync or delayed send acknowledgement cannot restore the original.
+Both notification artwork routes use the room-scoped visibility check before
+fetching media and recheck it before returning the image. The TypeScript
+service applies the same redaction visibility rule when projecting messages.
+
+The composed Messenger regression exercised late and inline redactions,
+room isolation, stale replay, notification image and avatar responses, and a
+send acknowledged after the redaction. Formatting and strict all-target
+Clippy passed in the same run (`01a25bb9-69ed-7b49-af22-9c3c70c88a9d`). The
+recorded hashes matched at commit (`01a25bbe-5c6a-7b8d-8078-502abb586778`). The
+isolated persistence check covered legacy session loading, idempotent merge,
+save and reload, and replay (`01a25bab-72e7-7ddd-bd91-4aee24fb7f06`).
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger Matrix replacements
+
+Commit `c3044539` sends Matrix replacement events for the caller's own text
+and notices. The selected edit has the same sender as its original and uses
+the newest replacement timestamp. Redacting the newest replacement falls
+back to the next surviving edit. The original retains its ID and timestamp.
+
+The composed Messenger regression, formatting, and strict all-target Clippy
+passed (`01a25bbe-9fab-71e5-8aac-e0bac316d6db`). The recorded hashes matched at
+commit (`01a25bc8-06f4-7121-bc0e-1b44ac3fe85a`). The isolated projection check
+covered same-sender validation, ordering, and redaction fallback
+(`01a25bbd-8d45-7fd7-a500-bdc99c656967`). Legacy persisted events without a
+Matrix message type still require verified type data before an outgoing edit.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger direct rooms
+
+The web store sends `action: open` with a Matrix user ID. The TypeScript
+service reuses a joined room when exactly two Matrix users are joined and
+one is the requested user. Otherwise it creates a direct room using the
+`trusted_private_chat` preset and Megolm initial state. The Rust route uses
+owner-scoped joined membership for the same decision and waits for sync to
+populate the new room.
+
+TypeScript supplies `GatewayMatrixClient` with a crypto store.
+`matrix-bot-sdk@0.8.0` encrypts the event in `MatrixClient.sendEvent` when
+`isRoomEncrypted` is true. The native send and edit paths require sync to
+establish that a joined room is unencrypted and reject unknown or encrypted
+rooms. Native Megolm sending remains an open parity requirement.
+
+The composed Messenger regression covers room reuse, the upstream create
+request, owner isolation, sync-driven discovery and rejection without an
+upstream plaintext send both before and after the encrypted room arrives
+(`01a25c2b-835a-7c54-83f7-039406030343`).
+[Web store](../apps/web/src/lib/messenger/gateway-store.ts#L500) ·
+[TypeScript crypto store](../packages/gateway/src/services/messenger-service.ts#L883) ·
+[TypeScript open command](../packages/gateway/src/services/messenger-service.ts#L1410) ·
+[SDK lock entry](../bun.lock#L2537) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger room visibility
+
+Hide and unhide write `net.jait.hidden` room account data as the connected Matrix
+user. The native route applies the flag after the homeserver acknowledges the
+write and merges subsequent room account-data updates. Sync batches that omit
+this account-data event preserve the saved flag.
+
+The composed Messenger regression covers owner scoping, hide and unhide,
+upstream rejection, remote synchronization, and notification-image visibility
+(`01a25c33-7a13-7f2d-b310-005181e0ca3d`).
+[TypeScript sync](../packages/gateway/src/services/messenger-service.ts#L1146) ·
+[TypeScript command](../packages/gateway/src/services/messenger-service.ts#L1484) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger read markers and unread counts
+
+The standalone Matrix route advances `m.fully_read` and `m.read` through the
+homeserver and writes the manual `m.marked_unread` flag separately. Room
+snapshots project unread counts from the timeline baseline, the connected
+user's receipts, and their own messages. The composed Messenger regression
+covers owner scoping, history baseline initialization, ignored receipts from
+other users, remote manual flags, encrypted relations and redactions, and
+recovery when the marker succeeds before the account-data write is rejected.
+The composed regression, formatting, and strict Clippy passed in
+`01a25c3d-e46b-78fc-8f31-8828b4f41cc2`. The Rust input hashes matched before the
+scoped commit.
+[TypeScript unread projection](../packages/gateway/src/services/messenger-service.ts#L413) ·
+[TypeScript read command](../packages/gateway/src/services/messenger-service.ts#L1433) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger Matrix membership commands
+
+Join, leave, and remove now send the corresponding Matrix requests using the
+connected owner's session. Join becomes visible when sync reports membership.
+Successful leave invalidates an in-flight sync response that predates the
+homeserver acknowledgement. If remove leaves the room but forget fails, the
+retained room is left and a retry issues only forget.
+
+The composed Messenger regression covers the Matrix request order, rejection,
+delayed sync, room and notification visibility, and owner isolation. The
+regression, formatting, and strict all-target Clippy passed on the same
+hashed Rust inputs (`01a25c4e-58fa-7e61-af81-22286909805b`).
+[TypeScript commands](../packages/gateway/src/services/messenger-service.ts#L1385) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger invitation lifecycle
+
+The standalone Matrix route reads stripped invite state and reports `invite`
+membership to the connected owner's client. An accepted invite becomes `join`
+when confirmed by Matrix sync. Decline uses the Matrix leave operation. The
+composed regression checks the pending invitation snapshot, the transition
+through sync, decline, and rejection of attachment uploads while invited.
+Formatting, strict all-target Clippy and the composed regression passed with
+matching source hashes in `01a25c6d-ec24-7eeb-8ca1-672b8e742548`.
+[TypeScript sync handling](../packages/gateway/src/services/messenger-service.ts#L1021) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Live Meeting Notes and Workspace contracts
+
+The refreshed standalone fixture verifies the owner-scoped Meeting Notes list,
+read and revision-checked update routes. It also checks recovery from a failed
+notes write. The voice socket fixture verifies that workspace context and
+navigation stay with the calling browser. Both passed against matching Rust
+inputs from the working tree at `20eebeb8` in
+`01a25c7b-4de9-7ff3-93d1-aebe33123a23`. The TypeScript meeting-recording suite
+passed eight tests in `01a25c77-02ce-771d-a138-6c67747b8804`. The updated live
+API inventory and 131 tooling tests passed in
+`01a25c7b-e38c-7fba-9d67-fee50759626b`. The live inventory includes new reference
+sources and client call sites from the working tree.
+[Meeting Notes fixture](../packages/gateway-rust/tests/binary_plans_routes.rs) ·
+[Workspace fixture](../packages/gateway-rust/tests/binary_voice_assistant_ws.rs) ·
+[TypeScript routes](../packages/gateway/src/routes/meeting-recordings.ts).
+
+### Messenger Teams invitation queue
+
+The standalone Matrix route queues incoming Teams bridge invites addressed to
+the connected user from `@teamsbot` on that user's Matrix domain. Joins are
+serialized for each owner. Matrix rate-limit responses delay the head of the
+queue, and successful manual membership changes retire the corresponding work.
+Matrix sync confirms the resulting membership.
+
+The composed Messenger regression covers same-domain eligibility, invite target
+validation, and retry order. It passed with formatting, strict all-target Clippy,
+and matching Rust input hashes in `01a25c73-25d2-799e-8cfa-cc162fc20632`.
+[TypeScript Teams invite handling](../packages/gateway/src/services/messenger-service.ts#L1233) ·
+[Rust queue](../packages/gateway-rust/src/routes/messenger/teams_invites.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger attachment sending in plaintext rooms
+
+The standalone Matrix route uploads the attachment using the connected owner's
+session and sends the matching `m.image` or `m.file` event in rooms confirmed
+as unencrypted. Snapshots and authenticated search return the attachment
+metadata used by the web client. The composed regression checks filename
+encoding, upload order and failure, owner isolation, rejection before uploading
+to an encrypted room, and subsequent media retrieval.
+
+TypeScript encrypts the media and room event for encrypted rooms. The Rust
+route rejects that send until the active transport can encrypt both, so a
+client cannot retry an encrypted-room attachment by sending its bytes in
+plaintext through this command. Encrypted attachment sending remains open.
+
+The composed regression, formatting, strict all-target Clippy and Rust input
+hash check passed in `01a25c69-f82a-7c32-bc85-f4f3b953b735`. The focused
+TypeScript Messenger and WebSocket suites passed all 98 tests under Vitest
+in `01a25c64-3aa8-7a6c-f181f49c55e8`.
+[TypeScript attachment command](../packages/gateway/src/services/messenger-service.ts#L1498) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger room previews
+
+The standalone Matrix snapshot follows timeline order when selecting the latest
+visible event. Pending invitations use `Invitation` and empty joined rooms use
+`No messages yet`. An attachment summary follows the latest visible event and
+uses a whitespace-normalized filename and the existing image size limit.
+
+The composed Messenger regression covers both empty-room previews, the latest
+attachment with out-of-order timestamps, and omission when a text message
+follows an attachment. The regression, formatting, strict all-target Clippy,
+and Rust input hash checks passed in `01a25c84-9879-700e-8387-5cc0b7356b98`.
+[TypeScript summary](../packages/gateway/src/services/messenger-service.ts#L1206) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger sender profiles
+
+The standalone Matrix gateway includes member display names and avatar MXC URLs
+in selected-room messages and authenticated search results. Room summaries
+include the latest sender's profile from the same cached room member state.
+The composed fixture checks all three responses, including Matrix ID fallback
+for a sender without a cached member profile.
+
+The composed Messenger regression, formatting, strict all-target Clippy and
+Rust input hashes passed in `01a25c8a-333d-7980-9946-2d3b381ba07d`. All 52
+live TypeScript Messenger service, bridge, notification image and assistant tool
+tests passed in `01a25c8c-abfc-7ccc-8746-ab7d151e7c9c`.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger formatted bodies
+
+Selected-room messages and authenticated search return `formattedBody` for
+readable Matrix HTML messages. A same-sender edit supplies the visible text and
+HTML together. The composed fixture checks search and snapshot equality, edit
+precedence, and omission for an unrecognized format.
+
+The composed Messenger regression, formatting, and strict all-target Clippy
+passed in `01a25cb1-9c72-7e6a-ab7e-636eb7105de9`. The Rust input hashes matched
+in `01a25cbb-8968-76ee-af33-25dcb3b74832`.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger thread roots
+
+Matrix thread replies retain `threadRootId` in the selected-room snapshot and
+in authenticated search. A same-sender edit updates message content while the
+original controls its thread root. A missing parent does not hide a reply.
+Reactions, receipts, and unrelated relations do not become timeline messages.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed in
+`01a25ccc-7382-7214-8116-4ee13514aaa3` with matching input hashes.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L750) ·
+[Rust projection](../packages/gateway-rust/src/services/messenger_service.rs) ·
+[Differential fixture](../tests/contract/tests/gateway_rust_messenger_presence.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger reply previews
+
+Snapshot and authenticated search return `replyTo` using the active Matrix
+parent event. The composed fixture covers an edited parent, an encrypted
+parent, a hidden reaction, and a missing parent. Matrix thread fallback is
+suppressed only for literal `true` with a nonempty thread root.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed against matching input hashes in
+`01a25cd7-6d50-74db-bd07-96d8bd936b74`. The run used the working-tree source
+with the reply patch applied. The parent revision was `0479e453`.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L750) ·
+[Rust projection](../packages/gateway-rust/src/services/messenger_service.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger Matrix relation visibility
+
+The standalone Matrix timeline hides plaintext and encrypted events with a
+non-thread relation kind. An active encrypted event hidden from the timeline
+can still supply a reply preview. The composed fixture verifies both timeline
+exclusion and search exclusion. Cached events written by earlier Rust builds
+lack the relation kind. Their previous visibility persists until Matrix returns
+the event again, so restart parity for those caches remains open.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed against matching input hashes in
+`01a25cde-e510-710b-ac7b-53675526ce71`. The run used the working-tree source
+with the timeline patch applied on `6da318ba` and included unstaged Teams
+changes in the host-port service. The standalone route and composed fixture
+match the tested inputs.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L750) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger UTF-16 reply preview boundary
+
+The standalone Matrix snapshot and search response preserve all 300 UTF-16
+code units of a reply preview, including an escaped lone high surrogate when
+truncation splits a supplementary character. This matches the TypeScript
+serializer's `slice(0, 300)`. The composed fixture checks the raw JSON boundary
+for both responses because conversion to Rust strings loses lone surrogates.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed in
+`01a25ce9-119e-72b3-85fe-d1f2344a8d2c`. The execution used the working tree
+based on `694b121b`. Hashed inputs include the standalone route and composed
+fixture from this increment, plus unstaged Rust and TypeScript Messenger
+service changes. Other unstaged inputs included Teams host-port changes, so
+this execution records focused working-tree evidence.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger Matrix sync readiness
+
+A restored direct Matrix session reports reconnecting until this gateway process
+successfully syncs. A failed sync adds an interruption error while the saved room
+snapshot remains readable. A later successful sync restores readiness. The
+composed Messenger fixture covers interruption, recovery, and restart with a
+persisted Matrix session.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed in
+`01a25cf3-a70e-76f7-a613-04fa4ce52f2a`. Recorded hashes match the tested working
+tree based on `4abed15b`. The run included unrelated unstaged inputs, including
+Rust and TypeScript Messenger service changes, Teams host-port changes, and
+meeting changes. This execution records focused working-tree evidence.
+[TypeScript readiness](../packages/gateway/src/services/messenger-service.ts) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger replies to Matrix edit events
+
+A reply targeting an edit event uses that event's ID, sender, and original
+fallback body. The edit stays hidden in the timeline and search. Older cached
+edits can supply the replacement body until sync returns the original fallback.
+The composed Messenger regression asserts both the preview and edit exclusion.
+
+The composed regression, all 12 reference differential tests, and strict
+all-target Clippy passed in `01a25cfb-45ae-727a-8e35-d9e053883f83`. The combined
+run exited 1 after the checks, and HEAD advanced from `a54b5d22` to `910aae2c`
+during verification. The ancestry and all 57 recorded input hashes checked
+out at the new HEAD in `01a25d15-b6b3-7124-91b7-aa3c5617e219`. The run used
+working-tree inputs that included unrelated unstaged service changes. This
+records focused working-tree evidence.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger Matrix typing indicators
+
+The standalone Matrix sync loop projects remote typing names in both the room
+summary and selected room. It filters the signed-in user and malformed IDs,
+limits the display to five names, holds short WhatsApp pulses, and clears
+indicators on expiry or sync interruption. Typing stays in memory and change
+notifications are scoped to the Matrix session owner.
+
+The two reference tests passed in `01a25d03-6e43-73bc-8593-dc4e11487ae1`.
+The two Rust unit tests passed in `01a25d16-7004-760e-a1a9-1219f934a8fb` before
+that run's composed check hit an older executable. The rebuilt composed
+Messenger test and strict all-target Clippy passed in
+`01a25d1d-9052-73d0-a8c0-75d12907b3b4`. The bundle exited 1 because five
+other Rust inputs changed. All four files in this typing patch match the
+recorded input hashes at `dc26606b`. This records focused working-tree
+evidence. The governed coverage gate needs a frozen source revision.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger Matrix bridge labels
+
+Commit `7c086f46` projects the service and network labels from Matrix bridge
+state into standalone Messenger snapshots. The reference label selection uses
+bridge state ordering and known protocol names, including case-insensitive
+WhatsApp IDs. The network label uses bridge metadata. The composed test checks
+both fields, and the unit test checks state precedence and UTF-16 truncation.
+
+Formatting, the composed Messenger regression, the bridge label unit test and
+strict all-target Clippy passed on the frozen candidate
+(`01a25d2f-2e2b-7a95-84a7-f1cbe4190740`). The four committed blobs matched the
+candidate hashes (`01a25d41-4017-7bff-9d6b-da64f165fac2`).
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust bridge state](../packages/gateway-rust/src/routes/messenger/room_state.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger presence from Matrix sync
+
+Commit `f7c05d7c` consumes Matrix sync presence into the owning session and
+projects it for room peers and selected-room senders. The composed fixture
+checks that synthetic offline presence in a bridged room appears as unknown
+for the peer and is omitted for message senders, while Matrix senders retain
+offline presence. A unit regression checks that sync refreshes the reply
+fallback of an older cached edit.
+
+Formatting, the composed Messenger regression against a private hashed
+executable, the cached-edit unit regression, and strict all-target Clippy
+passed in `01a25d5c-a6fb-79df-8fc8-98516c904a07`. All 773 recorded inputs
+matched the committed tree (`01a25d75-512b-7ec2-b1a6-f05f2db70907`). The
+live governed preflight still reports TypeScript reference drift
+(`01a25d5e-a54d-78da-832c-65c6df283436`).
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust sync and projection](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger room metadata across Matrix syncs
+
+Commit `0a0e3932` retains name, avatar, aliases and room classification across
+incremental syncs and clears metadata when state events supersede it. The
+composed Messenger fixture covers room projection and updates in the same
+HTTP and WebSocket flow. The unit regression covers retained and superseded
+room state.
+
+The composed regression, unit regression and strict all-target Clippy passed
+in `01a25da9-1144-7464-8c7e-a8b3511d4701`. The staged candidate matched all 827
+recorded inputs in `01a25db4-8bfa-72d5-87a5-984bf0238068`.
+[Room state](../packages/gateway-rust/src/routes/messenger/room_state.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger assistant reads
+
+Commit `96e199be` wires the owner-scoped Matrix read handler into project
+chat, MCP, direct tool execution, and scheduled execution. The composed
+Messenger fixture exercises tool policy, opt-in and owner isolation. Six
+composed cases, the removed scheduler owner regression, and strict all-target
+Clippy passed on the frozen candidate (`01a25db6-c6d1-7489-b058-f01626ea1d1c`).
+All 828 recorded inputs matched the commit candidate
+(`01a25dca-0712-75be-8c59-d621532dfe8e`). A separate full library run exposed a
+room-name query failure. Full assistant verification is pending that correction.
+[Assistant handler](../packages/gateway-rust/src/routes/messenger/assistant.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger search and snapshot contracts
+
+The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,
+roomName, message }` envelope, accepts one trimmed query, skips unreadable
+encrypted events, sorts matches newest first, and returns at most 50 hits.
+The 46 TypeScript Messenger service tests passed with the reference fixture in
+`5862908c` (`01a25bcf-4412-7ff1-9786-93b42b8fcb31`). The composed Rust test,
+formatting, and strict all-target Clippy passed
+(`01a25bd2-82e4-721e-92e3-78517ba17775`), and the Rust input hashes matched
+at commit (`01a25bd5-8581-7edc-96a4-516d8bf18fdb`). This test covers a loaded
+Matrix session, including duplicate query validation, Unicode matching, and
+the result limit.
+
+The TypeScript inbox HTTP route searches the owner's gateway-owned Matrix
+connection. The production web provider constructs `GatewayMessengerStore`.
+The older `bindMessengerAssistant` helper has only test callers. Its search
+response contains `data.messages`. The former Rust HTTP fallback read
+`data.results` and could return flat records. Commit `2cccfb72` keeps HTTP
+inbox search on the Matrix connection and tests an empty result even when a
+browser is registered. Both composed tests, formatting and strict Clippy
+passed (`01a25bed-6469-7f0a-84b9-4ccb0877fd30`). The tested hashes matched
+at commit (`01a25bf6-707e-7da5-81e3-51ba628f27a1`). The updated manifest records
+three browser RPC frames as awaiting composed evidence. API inventory freshness
+and all 75 scanner tests passed on the archived commit candidate
+(`01a25bf5-80da-7013-abab-17c6fd1547f8`). [HTTP route](../packages/gateway/src/routes/messenger.ts#L239) ·
+[Web provider](../apps/web/src/components/messenger/messenger-provider.tsx) ·
+[Browser assistant transport](../apps/web/src/lib/messenger/assistant-transport.ts) ·
+[Reference WebSocket test](../packages/gateway/src/ws.test.ts#L183).
+The live TypeScript service and WebSocket suites passed all 98 tests
+(`01a25bd9-71aa-7648-9269-3f109d8b8e62`). The Rust application constructs the
+browser bridge and a separate HTTP service. The host-port Messenger service
+already contains room projection and pagination logic, but the live HTTP
+service imports only its URI and homeserver helpers. Reuse shared logic as the
+service is wired and verify gateway-owned assistant dispatch in the binary.
+[Application composition](../packages/gateway-rust/src/runtime/application.rs#L2018) ·
+[Host-port service](../packages/gateway-rust/src/services/messenger_service.rs).
+
+Commit `45fd4146` verifies the browser bridge directly over real WebSockets.
+The regression covers owner registration, rejection of a different user's
+reply, delivery of the owner's reply and access revocation. The focused run
+passed (`01a25bdf-8297-7ed7-bb4b-437c281f84d7`) and the tested hashes matched
+at commit (`01a25bed-186b-7549-a99e-8992056c31a7`). This test starts the Rust
+WebSocket hub directly. The production TypeScript route installs the gateway
+Matrix handler on the same bridge as the registered assistant tools. The
+bridge gives that handler priority over browser RPC. The production web
+provider uses the HTTP store and has no caller for the legacy browser binding.
+The Rust application now installs the gateway handler on the same bridge
+used by the assistant tool registry. The web provider constructs the HTTP
+store, and the legacy browser binding has only test callers. Keep
+`messenger.register`, `messenger.request` and `messenger.result` as legacy
+candidates with hub-level evidence.
+
+The Rust hub regression and the composed HTTP inbox-search regression both
+passed on `23398715` (`01a25e38-7029-70da-97c6-32a81851e23e`). The hub fixture
+checks positive browser RPC and revocation when the gateway handler is absent.
+The composed fixture registers a browser socket and checks that HTTP search
+finishes through the gateway without sending `messenger.request`. The
+TypeScript hub regression covers the same owner, forged reply and revocation
+cases (`01a25e1f-5aec-7365-99b0-6c4a92714206`). Composed assistant-tool dispatch
+through an authenticated Matrix connection still needs a positive fixture.
+[Reference dispatch priority](../packages/gateway/src/services/messenger-bridge.ts) ·
+[Rust application wiring](../packages/gateway-rust/src/runtime/application.rs#L1035) ·
+[Rust tool registry](../packages/gateway-rust/src/runtime/chat_tools.rs#L540) ·
+[Rust hub fixture](../packages/gateway-rust/tests/binary_ws_messages.rs#L1271) ·
+[Composed HTTP fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs#L3118).
+
+The web Messenger store consumes `snapshot.session`, `snapshot.status`, the
+selected room's top-level `snapshot.messages`, and room membership and numeric
+unread counts. Commit `45acd57c` aligns the envelope and selected timeline.
+The focused composed test, formatting, and strict Clippy passed
+(`01a25bd6-b186-70c3-a8e8-4b846f8cddb9`). The source and fixture hashes
+matched at commit (`01a25bdc-780b-7d99-9d13-636608a5c241`). Remaining
+snapshot behavior includes bridge source and membership metadata, read receipts
+and unread counts, timeline pagination, and reconnect and error transitions.
+The current native `earlier` action returns success for a known room without
+fetching Matrix history. The reference keeps a `prev_batch` cursor and derives
+`hasEarlier` and `historyLimited` from the cursor and timeline size.
+[Shared snapshot contract](../packages/shared/src/messenger.ts#L207) ·
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts#L581) ·
+[Web store](../apps/web/src/lib/messenger/gateway-store.ts#L237) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs).
+
+The composed command handler also creates a synthetic room ID for `open` and
+handles join, leave, read, unread, hide, unhide, and removal as local state
+changes. The reference sends the corresponding Matrix requests. In particular,
+`open` reuses a joined direct conversation or requests an encrypted Matrix
+room, and `read` advances the loaded event receipt and updates account data.
+The host-port connection already models these commands. The production
+router and assistant dispatch need to share the same owner connection and
+serialization boundary so room changes, assistant access, and sync observe
+one state. [Reference connection command](../packages/gateway/src/services/messenger-service.ts#L1321) ·
+[Composed command](../packages/gateway-rust/src/routes/messenger.rs#L2386) ·
+[Host-port command](../packages/gateway-rust/src/services/messenger_service.rs#L1515).
+
+### Messenger Matrix history pagination
+
+The composed gateway now resumes backward Matrix pagination from the room's
+`prev_batch` cursor, merges older messages in chronological order, and stops
+at a repeated or exhausted cursor. The composed regression checks a page with
+only state events, overlapping messages, the final cursor, and rejection
+before Matrix access for a different Jait user. The regression, formatting and
+strict all-target Clippy passed with matching inputs for `03917c40`
+(`01a25bf6-9f5c-7cbb-8685-f6e3590c4bd6`).
+[Rust command](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Meeting Notes inventory drift
+
+The working-tree scanner expects 17 meeting registrations and finds 20. The
+three additional routes list, read, and update meeting notes. The route and
+client scanners identified those three HTTP methods and counted 20 dynamic
+client sites (`01a25bda-00a2-7b30-a547-13473e7276cd`). The working-tree web
+component calls all three methods, and the Rust meeting router merges the
+corresponding note router. Refresh the reviewed counts and mounted-source
+mapping with the meeting source integration and verify the owner and revision
+contracts in the binary. The scanner evidence establishes route presence.
+[TypeScript registrations](../packages/gateway/src/routes/meeting-recordings.ts#L141) ·
+[API client](../packages/api-client/src/meeting-recordings.ts#L31) ·
+[Rust mount](../packages/gateway-rust/src/routes/meeting_recordings.rs#L67).
+
+The inventory generator and freshness check passed on a copy of the live
+scanner inputs with the meeting registration counts, note mount and browser
+notification-avatar request reviewed (`01a25bf4-6073-74b0-b3d5-c0297db54f5e`).
+The browser request uses the configured gateway URL with the literal
+`POST /api/messenger/notification-avatar` path. Its matching TypeScript and
+Rust handlers are already present. The generated copy maps all three note
+routes to `routes/meeting_recordings/notes.rs` and leaves them untested until
+composed route evidence is available. The same copy identified two new
+WebSocket rows with Rust source references and no composed test mapping:
+`workspace.context` inbound and `workspace.navigate` outbound.
+[Web notification request](../apps/web/src/lib/messenger/notification-avatar.ts#L35).
+
+The existing Meeting Notes composed test passed for list, read, and edits with
+a stale revision. The same run passed the voice workspace regression, which
+sends `workspace.context`, checks owner-scoped context, and observes
+`workspace.navigate` on the requesting browser
+(`01a25bf8-5c79-71c0-9e0c-f8d5e4cd92c8`). Its source hashes matched before the
+subsequent Meeting Notes contract edits.
+[Meeting fixture](../packages/gateway-rust/tests/binary_plans_routes.rs) ·
+[Voice workspace fixture](../packages/gateway-rust/tests/binary_voice_assistant_ws.rs#L850).
+
+### Test fixtures surfaced by the native source inventory
+
+The inventory drift review found three files whose only TypeScript consumers
+are tests (`01a25b7b-3c8b-721f-9d4d-beb871e24366`). Their disposition applies to
+replacement behavior. The governed inventory still needs to record the rows.
+
+| Reference source | Disposition |
+| --- | --- |
+| `routes/plan-runs-crash.fixture.ts` | The [restart test](../packages/gateway/src/routes/plan-runs-restart.test.ts#L59) launches this helper to seed and interrupt a run. Keep restart recovery in scope and classify the helper as a test fixture. |
+| `surfaces/browser-bench/fixture-site.ts` | The [browser speed integration test](../packages/gateway/src/surfaces/browser-speed.integration.test.ts#L4) starts this local test site. Classify it as a benchmark fixture. |
+| `surfaces/browser-bench/flow.ts` | The [browser speed integration test](../packages/gateway/src/surfaces/browser-speed.integration.test.ts#L5) imports the driver and timing utilities. Classify them as benchmark infrastructure. |
+
+### Client routes without a matching TypeScript registration
+
+The four client-only rows in the mounted API inventory have composed Rust test
+mappings. They remain visible as client contracts without a same-path TypeScript
+registration on `b2c394ad`. [Generated inventory](../packages/gateway-rust/docs/api-inventory.md).
+
+| Client path | Reference disposition |
+| --- | --- |
+| `POST /api/chat/cancel` | The CLI posts the session ID in the body. TypeScript registers cancellation at `POST /api/sessions/:sessionId/cancel`. Retain the Rust alias for the CLI and compare cancellation semantics at the shared session route. [CLI](../packages/cli/src/lib/chat-gateway.ts#L84) · [TypeScript route](../packages/gateway/src/routes/chat.ts#L6300). |
+| `POST /api/jait-todos/:id/work` | The Todo UI enables work actions when the repository list response advertises `workActionsAvailable`. TypeScript returns `todos` alone. Retain the Rust work action under the advertised capability. [Todo client](../apps/web/src/components/todo/TodoPage.tsx#L981) · [TypeScript list](../packages/gateway/src/routes/repo-proposals.ts#L157) · [Rust list](../packages/gateway-rust/src/routes/repo_proposals.rs#L217). |
+| `POST /api/jait-todos/:id/start` | The same capability controls the start action. The client sends the current revision, and the composed Rust fixture covers the work and start routes together. [Start client](../apps/web/src/lib/agents-api.ts#L1108) · [Rust fixture](../packages/gateway-rust/tests/binary_repo_proposals_routes.rs). |
+| `GET /api/projects/:id/skill-proposals` | Skill Settings calls project proposal routes directly. The mounted TypeScript inventory has no project proposal route. Retain the Rust owner-scoped client contract and its separate composed evidence. [Web consumer](../apps/web/src/components/settings/SkillProposalReview.tsx#L71) · [Rust fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs). |
 
 ### Pre-stream history validation
 

@@ -1,3 +1,4 @@
+export const MEETING_NOTE_BODY_LIMIT = 24 * 1024 * 1024;
 export const MEETING_UPLOAD_CHUNK = 512 * 1024;
 export const MEETING_MAX_BYTES = 96 * 1024 * 1024;
 export const MEETING_MAX_SECONDS = 7200;
@@ -9,8 +10,9 @@ export interface MeetingSettings {
   parakeetUrl: string;
   nemotronUrl: string;
   nemotronModel: string;
-  obsidianUrl: string;
-  obsidianVault: string;
+  /** Legacy settings accepted for older clients. */
+  obsidianUrl?: string;
+  obsidianVault?: string;
   /** A nonempty label opts in to learning from future chat dictations. */
   dictationVoiceLabel?: string;
 }
@@ -35,6 +37,17 @@ export interface MeetingJob {
   error?: string;
 }
 
+export interface MeetingNoteEntry {
+  id: string;
+  path: string;
+  startedAt: string;
+}
+
+export interface MeetingNote extends MeetingNoteEntry {
+  markdown: string;
+  revision: number;
+}
+
 export interface MeetingSpeechSegment {
   start: number;
   speaker?: string;
@@ -42,7 +55,7 @@ export interface MeetingSpeechSegment {
 }
 
 export interface MeetingTranscriptReview {
-  /** Save to Obsidian after transcription without waiting for manual review. */
+  /** Save to Memory after transcription without waiting for manual review. */
   autoSave?: boolean;
   /** True when the live draft covers the recording and can be reviewed directly. */
   complete: boolean;

@@ -1,5 +1,6 @@
 import { MeetingRecordingSurface, MeetingRecordingWindow } from '@/components/meetings/MeetingRecordingWindow'
 import { createRoot } from 'react-dom/client'
+import { useEffect, useState } from 'react'
 import { AppHeader } from '@/components/app-shell/app-header'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import { MeetingRecordingSettings } from '@/components/meetings/MeetingRecordingSettings'
@@ -13,7 +14,13 @@ import '@/index.css'
 const noop = () => {}
 function Harness() {
   const mobile = window.innerWidth < 768
-  const view = new URLSearchParams(location.search).has('memory') ? 'memory' : 'settings'
+  const resolveView = () => location.pathname === '/memory' || new URLSearchParams(location.search).has('memory') ? 'memory' as const : 'settings' as const
+  const [view, setView] = useState(resolveView)
+  useEffect(() => {
+    const update = () => setView(resolveView())
+    window.addEventListener('popstate', update)
+    return () => window.removeEventListener('popstate', update)
+  }, [])
   const meeting = useMeetingRecording('meeting-fixture', mobile ? 'capacitor' : 'desktop')
   return <MeetingRecordingContext.Provider value={meeting}><TooltipProvider><MeetingVoiceProfilesProvider userId="meeting-fixture">
       <MeetingRecordingSurface />

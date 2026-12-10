@@ -358,16 +358,33 @@ impl SchedulerRepository<'_> {
             params![updated.name,updated.cron,updated.tool_name,i64::from(updated.enabled),json_text(&updated.input),revoke,self.now()?,id])?;
         self.get(id, user)
     }
+    fn map_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+        Ok(json!({
+            "id": row.get::<_, String>("id")?,
+            "jobId": row.get::<_, String>("job_id")?,
+            "status": row.get::<_, String>("status")?,
+            "triggeredBy": row.get::<_, String>("triggered_by")?,
+            "output": row.get::<_, Option<String>>("output")?,
+            "error": row.get::<_, Option<String>>("error")?,
+            "planId": row.get::<_, Option<String>>("plan_id")?,
+            "startedAt": row.get::<_, String>("started_at")?,
+            "completedAt": row.get::<_, Option<String>>("completed_at")?
+        }))
+    }
+    pub fn get_run(&self, job_id: &str, run_id: &str, user: &str) -> Result<Option<Value>> {
+        Ok(self.db.query_row(
+            "SELECT run.* FROM scheduled_job_runs AS run JOIN scheduled_jobs AS job ON job.id = run.job_id
+             WHERE run.job_id = ?1 AND run.id = ?2 AND (job.user_id IS NULL OR job.user_id = ?3)",
+            params![job_id, run_id, user],
+            Self::map_run,
+        ).optional()?)
+    }
     pub fn list_runs(&self, job_id: &str) -> Result<Vec<Value>> {
         let mut q = self
             .db
             .prepare("SELECT * FROM scheduled_job_runs WHERE job_id=? ORDER BY started_at DESC")?;
-        Ok(q.query_map([job_id],|r|Ok(json!({
-            "id":r.get::<_,String>("id")?,"jobId":r.get::<_,String>("job_id")?,"status":r.get::<_,String>("status")?,
-            "triggeredBy":r.get::<_,String>("triggered_by")?,"output":r.get::<_,Option<String>>("output")?,
-            "error":r.get::<_,Option<String>>("error")?,"planId":r.get::<_,Option<String>>("plan_id")?,
-            "startedAt":r.get::<_,String>("started_at")?,"completedAt":r.get::<_,Option<String>>("completed_at")?
-        })))?.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(q.query_map([job_id], Self::map_run)?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
     }
     fn forget(&self, id: &str) -> Result<()> {
         self.db

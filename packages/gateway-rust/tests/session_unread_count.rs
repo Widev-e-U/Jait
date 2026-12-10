@@ -18,6 +18,8 @@ async fn unread_count_is_owner_scoped_and_clears_when_viewed() {
             project_root: dir.clone(),
             jwt_secret: "unread-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
+            auth_oidc: None,
             web_root: None,
             health: None,
         },

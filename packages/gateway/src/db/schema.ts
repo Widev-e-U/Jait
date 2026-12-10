@@ -76,6 +76,24 @@ export const users = sqliteTable(
   ],
 );
 
+export const authPasskeys = sqliteTable("auth_passkeys", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  publicKey: text("public_key").notNull(),
+  counter: integer("counter").notNull(),
+  label: text("label").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => [index("idx_auth_passkeys_user").on(table.userId)]);
+
+export const authOidcIdentities = sqliteTable("auth_oidc_identities", {
+  issuer: text("issuer").notNull(),
+  subject: text("subject").notNull(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+}, (table) => [
+  primaryKey({ columns: [table.issuer, table.subject] }),
+  uniqueIndex("idx_auth_oidc_issuer_user").on(table.issuer, table.userId),
+]);
+
 // ─── User Settings ───────────────────────────────────────────────────
 export const userSettings = sqliteTable("user_settings", {
   userId: text("user_id").primaryKey(),

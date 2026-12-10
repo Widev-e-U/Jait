@@ -31,6 +31,20 @@ describe('AssistantMarkdown', () => {
     expect(html).not.toContain('language-openui')
   })
 
+  it('renders OpenUI in the message flow unless the Panel asks for a card', () => {
+    const block = (variant: string) => `Intro\n\n\`\`\`openui\nroot = Panel("Summary", [metric]${variant})\nmetric = Metric("Done", "3")\n\`\`\``
+    const flow = renderToStaticMarkup(<AssistantMarkdown content={block('')} />)
+    const card = renderToStaticMarkup(<AssistantMarkdown content={block(', "card"')} />)
+    expect(flow).toContain('data-openui-variant="flow"')
+    expect(flow).not.toContain('bg-card')
+    expect(card).toContain('data-openui-variant="card"')
+    expect(card).toContain('bg-card')
+    for (const html of [flow, card]) {
+      expect(html.indexOf('Intro')).toBeLessThan(html.indexOf('Summary'))
+      expect(html).toContain('Done')
+    }
+  })
+
   it('renders an unfinished OpenUI fence as it streams', () => {
     const html = renderToStaticMarkup(<AssistantMarkdown isStreaming content={'```openui\nroot = Panel("Live", [metric])\nmetric = Metric("Count", "2", "items")'} />)
     expect(html).toContain('Live')

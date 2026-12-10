@@ -632,3 +632,363 @@ async fn voice_assistant_wake_idle_prompts_once_when_silent() {
         json!({"type": "input_audio_buffer.commit"})
     );
 }
+
+#[tokio::test]
+async fn voice_assistant_persists_ordered_transcripts_for_the_owner() {
+    let (realtime_url, _, mut upstreams) = mock_realtime().await;
+    let gateway = Gateway::start(&realtime_url);
+    let http = reqwest::Client::new();
+    let owner = register(&http, &gateway.base, "owner", None).await;
+    let invite: Value = http
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other = register(
+        &http,
+        &gateway.base,
+        "other",
+        Some(invite["invitation"].clone()),
+    )
+    .await;
+    http.patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"owner-key"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let ws_base = gateway.base.replace("http://", "ws://");
+    let mut owner_events = tokio_tungstenite::connect_async(format!("{ws_base}/ws?token={owner}"))
+        .await
+        .unwrap()
+        .0;
+    let mut other_events = tokio_tungstenite::connect_async(format!("{ws_base}/ws?token={other}"))
+        .await
+        .unwrap()
+        .0;
+    for events in [&mut owner_events, &mut other_events] {
+        let welcome = next_json(events).await;
+        assert_eq!(welcome["type"], "session.created");
+        assert_eq!(welcome["payload"]["authenticated"], true);
+    }
+
+    let (mut client, mut upstream, _) = open_session(&gateway.base, &owner, &mut upstreams).await;
+    send(
+        &mut client,
+        json!({"type":"initial_text", "text":"  Hallo  "}),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut upstream).await["item"]["content"][0]["text"],
+        "Hallo"
+    );
+    assert_eq!(next_json(&mut upstream).await["type"], "response.create");
+    assert_eq!(next_json(&mut client).await["status"], "thinking");
+    let created = next_json(&mut owner_events).await;
+    assert_eq!(created["type"], "chat.created");
+    assert_eq!(created["payload"]["transcriptUpdated"], true);
+    let session = &created["payload"]["session"];
+    assert_eq!(session["name"], "GPT Live");
+    assert_eq!(session["projectId"], Value::Null);
+    assert_eq!(session["sharedWithProject"], false);
+    assert_eq!(
+        serde_json::from_str::<Value>(session["metadata"].as_str().unwrap()).unwrap(),
+        json!({"source":"gpt-live"})
+    );
+    let id = session["id"].as_str().unwrap();
+    assert_eq!(created["sessionId"], id);
+
+    send(
+        &mut upstream,
+        json!({"type":"input_audio_buffer.committed", "item_id":"speech"}),
+    )
+    .await;
+    for kind in [
+        "response.output_audio_transcript.done",
+        "response.audio_transcript.done",
+    ] {
+        send(
+            &mut upstream,
+            json!({"type":kind, "item_id":"answer", "transcript":"Hi!"}),
+        )
+        .await;
+        assert_eq!(
+            next_json(&mut client).await,
+            json!({"type":"transcript", "role":"assistant", "text":"Hi!", "final":true})
+        );
+    }
+    let answer = next_json(&mut owner_events).await;
+    assert_eq!(answer["type"], "chat.updated");
+    assert_eq!(answer["sessionId"], id);
+    assert_eq!(answer["payload"]["transcriptUpdated"], true);
+    send(&mut upstream, json!({"type":"conversation.item.input_audio_transcription.completed", "item_id":"speech", "transcript":"hey jade"})).await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type":"transcript", "role":"user", "text":"hey Jait", "final":true})
+    );
+    let speech = next_json(&mut owner_events).await;
+    assert_eq!(speech["type"], "chat.updated");
+    assert_eq!(speech["sessionId"], id);
+    assert!(speech["timestamp"].as_str().unwrap() > answer["timestamp"].as_str().unwrap());
+
+    send(
+        &mut upstream,
+        json!({"type":"input_audio_buffer.speech_started"}),
+    )
+    .await;
+    assert_eq!(next_json(&mut client).await["type"], "audio.interrupt");
+    assert_eq!(next_json(&mut client).await["status"], "listening");
+    send(&mut upstream, json!({"type":"response.output_audio_transcript.done", "item_id":"interrupted", "transcript":"Interrupted"})).await;
+    assert_eq!(next_json(&mut client).await["text"], "Interrupted");
+
+    let messages_url = format!("{}/api/sessions/{id}/messages", gateway.base);
+    let persisted: Value = http
+        .get(&messages_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let messages = persisted["messages"].as_array().unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .map(|message| (
+                message["role"].as_str().unwrap(),
+                message["content"].as_str().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("user", "Hallo"),
+            ("user", "hey Jait"),
+            ("assistant", "Hi!")
+        ]
+    );
+    assert_eq!(messages[0]["authorUserId"], session["userId"]);
+    assert_eq!(messages[1]["authorUserId"], session["userId"]);
+    assert_eq!(messages[2]["authorUserId"], Value::Null);
+    assert_eq!(
+        http.get(&messages_url)
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let project: Value = http
+        .post(format!("{}/api/projects", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"title":"Project"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let moved: Value = http
+        .post(format!("{}/api/sessions/{id}/move", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"projectId":project["id"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(moved["moved"], true);
+    send(&mut upstream, json!({"type":"conversation.item.input_audio_transcription.completed", "item_id":"after-move", "transcript":"Still live"})).await;
+    assert_eq!(next_json(&mut client).await["text"], "Still live");
+    let moved_messages: Value = http
+        .get(&messages_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(moved_messages["messages"].as_array().unwrap().len(), 3);
+    for events in [&mut owner_events, &mut other_events] {
+        let unexpected = tokio::time::timeout(Duration::from_millis(350), async {
+            loop {
+                let event = next_json(events).await;
+                if event["payload"]["transcriptUpdated"] == true {
+                    return event;
+                }
+            }
+        })
+        .await;
+        assert!(
+            unexpected.is_err(),
+            "unexpected transcript event: {unexpected:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn voice_assistant_scopes_workspace_context_and_navigation_to_the_calling_browser() {
+    let (realtime_url, _, mut upstreams) = mock_realtime().await;
+    let gateway = Gateway::start(&realtime_url);
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let owner = register(&http, &gateway.base, "owner", None).await;
+    let post = |path: &str, token: &str, body: Value| {
+        http.post(format!("{}{path}", gateway.base))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+    };
+    let invite: Value = post("/api/auth/invitations", &owner, json!({}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other = register(
+        &http,
+        &gateway.base,
+        "other",
+        Some(invite["invitation"].clone()),
+    )
+    .await;
+    http.patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"owner-key"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let project: Value = post(
+        "/api/projects",
+        &owner,
+        json!({"title":"Owner project","rootPath":gateway.directory,"nodeId":"gateway"}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let session: Value = post(
+        "/api/sessions",
+        &owner,
+        json!({"name":"Owner chat","projectId":project["id"],"projectPath":gateway.directory}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let other_project: Value = post(
+        "/api/projects",
+        &other,
+        json!({"title":"Private project","rootPath":gateway.directory,"nodeId":"gateway"}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let other_session: Value = post("/api/sessions", &other, json!({"name":"Private chat","projectId":other_project["id"],"projectPath":gateway.directory}))
+        .await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    http.patch(format!(
+        "{}/api/sessions/{}/state",
+        gateway.base,
+        session["id"].as_str().unwrap()
+    ))
+    .bearer_auth(&owner)
+    .json(&json!({"chat.provider":"codex","chat.cliModels":{"codex":"test-model"}}))
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+
+    let (mut client, mut upstream, update) =
+        open_session(&gateway.base, &owner, &mut upstreams).await;
+    let tools = update["session"]["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["name"] == "get_workspace_context")
+    );
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["name"] == "navigate_workspace")
+    );
+    let current_workspace =
+        json!({"page":"chat","projectId":project["id"],"sessionId":session["id"]});
+    let owned_context = json!({"page":"chat","title":"Chat",
+        "project":{"id":project["id"],"title":"Owner project"},
+        "chat":{"id":session["id"],"title":"Owner chat","providerId":"codex","model":"test-model"}})
+    .to_string();
+    let cannot_navigate = "This page cannot be opened in the calling client.";
+    for (index, (context, name, arguments, navigation, result)) in [
+        (None, "get_workspace_context", json!({}), None, "This client did not share its current Jait page.".to_owned()),
+        (None, "navigate_workspace", json!({"page":"settings"}), None, cannot_navigate.to_owned()),
+        (Some(current_workspace.clone()), "get_workspace_context", json!({}), None, owned_context.clone()),
+        (Some(json!({"page":"https://example.test","projectId":null,"sessionId":null})), "get_workspace_context", json!({}), None, owned_context),
+        (Some(json!({"page":"chat","projectId":other_project["id"],"sessionId":other_session["id"]})), "get_workspace_context", json!({}), None, json!({"page":"chat","title":"Chat","project":null,"chat":null}).to_string()),
+        (Some(json!({"page":"agents","projectId":null,"sessionId":session["id"]})), "get_workspace_context", json!({}), None, json!({"page":"agents","title":"Agents","project":null,"chat":null}).to_string()),
+        (None, "navigate_workspace", json!({"page":"https://example.test"}), None, cannot_navigate.to_owned()),
+        (None, "navigate_workspace", json!({"page":"settings"}), Some("settings"), "Requested navigation to Settings.".to_owned()),
+    ].into_iter().enumerate() {
+        if let Some(context) = context {
+            send(&mut client, json!({"type":"workspace.context","context":context})).await;
+            // Fence the browser input before using it from the independent provider socket.
+            send(&mut client, json!({"type":"audio","data":"AAA="})).await;
+            assert_eq!(next_json(&mut upstream).await, json!({"type":"input_audio_buffer.append","audio":"AAA="}));
+        }
+        let call_id = format!("workspace-{index}");
+        send(&mut upstream, json!({"type":"response.function_call_arguments.done","call_id":call_id,"name":name,"arguments":arguments.to_string()})).await;
+        assert_eq!(next_json(&mut client).await, json!({"type":"tool_call","name":name,"status":"running"}));
+        assert_eq!(next_json(&mut client).await, json!({"type":"status","status":"thinking"}));
+        if let Some(page) = navigation {
+            assert_eq!(next_json(&mut client).await, json!({"type":"workspace.navigate","page":page}));
+        }
+        let completion = next_json(&mut client).await;
+        assert_eq!(completion["type"], "tool_call");
+        assert_eq!(completion["name"], name);
+        assert_eq!(completion["status"], "completed");
+        let actual_result = completion["result"].as_str().unwrap();
+        if result.starts_with('{') {
+            assert_eq!(serde_json::from_str::<Value>(actual_result).unwrap(), serde_json::from_str::<Value>(&result).unwrap());
+        } else {
+            assert_eq!(actual_result, result);
+        }
+        assert_eq!(next_json(&mut upstream).await, json!({"type":"conversation.item.create","item":{"type":"function_call_output","call_id":call_id,"output":actual_result}}));
+        assert_eq!(next_json(&mut upstream).await, json!({"type":"response.create"}));
+        send(&mut upstream, json!({"type":"response.done"})).await;
+        assert_eq!(next_json(&mut client).await, json!({"type":"status","status":"listening"}));
+    }
+}

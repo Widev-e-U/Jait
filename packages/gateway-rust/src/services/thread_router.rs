@@ -146,17 +146,21 @@ pub fn turn_skill_shortlist(message: &str, skills: &[RoutingSkill]) -> Vec<Strin
 
 /// Skills to load for a chat turn. `system_one_ranked` is `None` when System One is not
 /// configured (strict keyword score), otherwise the shortlist after System One relevance
-/// filtering in rank order. Explicit `/skill-id` invocations always come first.
+/// filtering in rank order. Explicit `/skill-id` invocations are retained in both modes.
+/// The result follows the installed skill order.
 pub fn select_turn_skills(
     message: &str,
     skills: &[RoutingSkill],
     system_one_ranked: Option<&[String]>,
 ) -> Vec<String> {
-    let Some(ranked) = system_one_ranked else {
-        return match_skills_with_min(message, skills, MIN_TURN_SKILL_SCORE);
+    let chosen = match system_one_ranked {
+        Some(ranked) => {
+            let mut explicit = match_explicit_skill_invocations(message, skills);
+            explicit.extend(ranked.iter().take(TURN_SKILL_MAX).cloned());
+            explicit
+        }
+        None => match_skills_with_min(message, skills, MIN_TURN_SKILL_SCORE),
     };
-    let mut chosen = match_explicit_skill_invocations(message, skills);
-    chosen.extend(ranked.iter().take(TURN_SKILL_MAX).cloned());
     skills
         .iter()
         .filter(|skill| chosen.contains(&skill.id))

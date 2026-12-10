@@ -821,3 +821,121 @@ async fn project_membership_is_owner_managed_and_revocable() {
         404
     );
 }
+
+#[tokio::test]
+async fn session_creation_persists_runtime_preference_atomically() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let owner: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner = owner["access_token"].as_str().unwrap();
+    let project: Value = client
+        .post(url("/api/projects"))
+        .bearer_auth(owner)
+        .json(&json!({"title":"Runtime preferences"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let project_id = project["id"].as_str().unwrap();
+    let paths = [
+        "/api/sessions".to_owned(),
+        format!("/api/projects/{project_id}/sessions"),
+    ];
+    for path in &paths {
+        for (request, expected) in [
+            (json!({"runtimeMode":"supervised"}), json!("supervised")),
+            (json!({"runtimeMode":"full-access"}), json!("full-access")),
+            (json!({"runtimeMode":"unknown"}), Value::Null),
+            (json!({"runtimeMode":{"name":"supervised"}}), Value::Null),
+            (json!({}), Value::Null),
+        ] {
+            let response = client
+                .post(url(path))
+                .bearer_auth(owner)
+                .json(&request)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 201, "{path}: {request}");
+            let session: Value = response.json().await.unwrap();
+            let id = session["id"].as_str().unwrap();
+            let state: Value = client
+                .get(url(&format!("/api/sessions/{id}/state")))
+                .bearer_auth(owner)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if expected.is_null() {
+                assert!(state.get("chat.providerRuntimeMode").is_none(), "{state}");
+            } else {
+                assert_eq!(state["chat.providerRuntimeMode"], expected, "{path}");
+            }
+            if expected == "full-access" {
+                let send = client
+                    .post(url("/api/chat"))
+                    .bearer_auth(owner)
+                    .json(
+                        &json!({"sessionId":id,"content":"should not run","runtimeMode":expected}),
+                    )
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(send.status(), 400, "{path}");
+                let error: Value = send.json().await.unwrap();
+                assert_eq!(
+                    error,
+                    json!({"error":"RUNTIME_MODE_UNSUPPORTED","runtimeMode":"full-access"})
+                );
+            }
+        }
+    }
+
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_runtime_preference BEFORE INSERT ON session_state
+         WHEN NEW.key = 'chat.providerRuntimeMode'
+         BEGIN SELECT RAISE(ABORT, 'fixture state write failed'); END;",
+    )
+    .unwrap();
+    for path in &paths {
+        let response = client
+            .post(url(path))
+            .bearer_auth(owner)
+            .json(&json!({"runtimeMode":"supervised","name":"rollback runtime preference"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 500, "{path}");
+    }
+    let count: u32 = db
+        .query_row(
+            "SELECT COUNT(*) FROM sessions WHERE name = 'rollback runtime preference'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}

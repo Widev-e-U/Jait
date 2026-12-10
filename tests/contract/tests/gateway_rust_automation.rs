@@ -33,7 +33,6 @@ fn rows(db: &rusqlite::Connection, table: &str) -> Value {
         .unwrap();
     let names = query
         .column_names()
-        .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
     json!(

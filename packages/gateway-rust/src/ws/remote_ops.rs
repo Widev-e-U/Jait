@@ -1,10 +1,12 @@
 //! Paired-node remote operation relay (`terminal.op-*`, `tool.op-*`, `provider.op-*`)
 //! and owner-scoped streaming/event forwarding (`terminal.output`, `terminal.exit`,
 //! `tool.op-output`, `tool.background-complete`, `provider.event`).
-use super::{DeliveryScope, FilesystemRequestError, PairedNodeSocket, WsHub, envelope};
+use super::{
+    DeliveryScope, FilesystemRequestError, PairedNodeSocket, ProviderDispatchCheck, WsHub, envelope,
+};
 use crate::services::node_permissions::NodeCapability;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -59,6 +61,7 @@ pub(super) struct PendingRemoteOp {
     pub(super) reply: oneshot::Sender<Result<Value, FilesystemRequestError>>,
     pub(super) kind: RemoteOpKind,
     pub(super) session_id: String,
+    dispatch_check: Option<ProviderDispatchCheck>,
 }
 
 struct RemoteOpGuard<'a> {
@@ -92,6 +95,24 @@ pub(crate) fn capability_for_tool(tool: &str) -> NodeCapability {
 }
 
 impl WsHub {
+    /// Presence alone never authorizes a request. Dispatch checks ownership and the agent grant.
+    pub(crate) fn has_connected_paired_node(&self, node: &str) -> bool {
+        let inner = self.inner.lock().expect("hub state");
+        !inner.stopped
+            && inner.clients.iter().any(|(client_id, client)| {
+                Self::credential_current(client)
+                    && client
+                        .node
+                        .as_ref()
+                        .is_some_and(|(_, identity)| identity.node_id == node)
+                    && self
+                        .config
+                        .nodes
+                        .as_ref()
+                        .is_some_and(|nodes| nodes.is_registered_socket(node, client_id))
+            })
+    }
+
     async fn capability_target(
         &self,
         user: &str,
@@ -175,6 +196,7 @@ impl WsHub {
             session_id,
             payload,
             timeout,
+            None,
         )
         .await
     }
@@ -206,6 +228,48 @@ impl WsHub {
         .await
     }
 
+    pub(crate) async fn request_bound_provider_turn(
+        &self,
+        user: &str,
+        node: &str,
+        session_id: &str,
+        mut params: Value,
+        dispatch_check: ProviderDispatchCheck,
+    ) -> Result<Value, FilesystemRequestError> {
+        params["op"] = json!("send-turn");
+        self.request_paired_remote_op_with_timeout(
+            user,
+            node,
+            RemoteOpKind::Provider,
+            NodeCapability::Agent,
+            session_id,
+            params,
+            crate::providers::remote_cli::SEND_TURN_TIMEOUT,
+            Some(dispatch_check),
+        )
+        .await
+    }
+
+    pub(crate) async fn request_bound_provider_stop(
+        &self,
+        user: &str,
+        node: &str,
+        session_id: &str,
+        dispatch_check: ProviderDispatchCheck,
+    ) -> Result<Value, FilesystemRequestError> {
+        self.request_paired_remote_op_with_timeout(
+            user,
+            node,
+            RemoteOpKind::Provider,
+            NodeCapability::Agent,
+            session_id,
+            json!({"op": "stop-session", "sessionId": session_id}),
+            crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
+            Some(dispatch_check),
+        )
+        .await
+    }
+
     async fn request_paired_remote_op(
         &self,
         user: &str,
@@ -215,13 +279,23 @@ impl WsHub {
         session_id: &str,
         payload: Value,
     ) -> Result<Value, FilesystemRequestError> {
-        let timeout = if kind == RemoteOpKind::Provider && payload["op"] == "update" {
-            Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
-        } else {
-            REMOTE_OP_TIMEOUT
+        let timeout = match (kind, payload["op"].as_str()) {
+            (RemoteOpKind::Provider, Some("update")) => {
+                Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
+            }
+            (RemoteOpKind::Provider, Some("start-session")) => {
+                crate::providers::remote_cli::START_SESSION_TIMEOUT
+            }
+            (RemoteOpKind::Provider, Some("stop-session")) => {
+                crate::providers::remote_cli::STOP_SESSION_TIMEOUT
+            }
+            (RemoteOpKind::Provider, Some("send-turn")) => {
+                crate::providers::remote_cli::SEND_TURN_TIMEOUT
+            }
+            _ => REMOTE_OP_TIMEOUT,
         };
         self.request_paired_remote_op_with_timeout(
-            user, node, kind, capability, session_id, payload, timeout,
+            user, node, kind, capability, session_id, payload, timeout, None,
         )
         .await
     }
@@ -236,6 +310,7 @@ impl WsHub {
         session_id: &str,
         mut payload: Value,
         timeout: Duration,
+        dispatch_check: Option<ProviderDispatchCheck>,
     ) -> Result<Value, FilesystemRequestError> {
         let request_id = Uuid::new_v4();
         payload["requestId"] = json!(request_id.to_string());
@@ -289,6 +364,7 @@ impl WsHub {
                         reply,
                         kind,
                         session_id: session_id.to_owned(),
+                        dispatch_check,
                     },
                 );
                 RemoteOpGuard {
@@ -302,6 +378,25 @@ impl WsHub {
         })
         .await
         .map_err(|_| kind.timeout())?
+    }
+
+    pub(super) async fn may_deliver_remote_op(&self, client_id: &str, request_id: Uuid) -> bool {
+        let check = {
+            let inner = self.inner.lock().expect("hub state");
+            let Some(pending) = inner.remote_ops.get(&request_id) else {
+                return false;
+            };
+            pending.dispatch_check.clone()
+        };
+        if let Some(check) = check
+            && !check().await
+        {
+            self.finish_remote_op(request_id, Err(FilesystemRequestError::Unavailable));
+            return false;
+        }
+        self.check_remote_op_socket(client_id, request_id)
+            .await
+            .is_some()
     }
 
     pub(super) async fn check_remote_op_socket(
@@ -505,22 +600,83 @@ impl WsHub {
         );
     }
 
-    pub(super) fn receive_remote_provider_event(&self, client_id: &str, payload: &Value) {
+    pub(super) async fn receive_remote_provider_event(
+        self: &Arc<Self>,
+        client_id: &str,
+        payload: &Value,
+    ) {
         let Some(session_id) = payload["sessionId"].as_str().filter(|id| !id.is_empty()) else {
             return;
         };
         let Some(event) = payload.get("event").filter(|v| !v.is_null()) else {
             return;
         };
-        self.relay_paired_node_event_to_owner(
-            client_id,
-            "session.event",
-            Some(session_id),
-            json!({
-                "sessionId": session_id,
-                "event": event,
-            }),
-        );
+        let Some(nodes) = &self.config.nodes else {
+            return;
+        };
+        let Some((credential, identity)) = self
+            .inner
+            .lock()
+            .expect("hub state")
+            .clients
+            .get(client_id)
+            .and_then(|client| client.node.clone())
+        else {
+            return;
+        };
+        if !matches!(
+            self.capability_target(&identity.user_id, &identity.node_id, NodeCapability::Agent)
+                .await,
+            Ok(target) if target == client_id
+        ) || self.current_node(client_id).await != Some(true)
+        {
+            return;
+        }
+        let persisted = nodes
+            .persist_remote_provider_events(
+                client_id.to_owned(),
+                credential,
+                identity.clone(),
+                session_id.to_owned(),
+                event.clone(),
+            )
+            .await;
+        for (kind, payload) in persisted.thread_events {
+            self.broadcast_user_event(&identity.user_id, envelope(kind, Some(""), payload));
+        }
+        if nodes.is_registered_socket(&identity.node_id, client_id) {
+            self.relay_paired_node_event_to_owner(
+                client_id,
+                "session.event",
+                Some(session_id),
+                json!({
+                    "sessionId": session_id,
+                    "event": event,
+                }),
+            );
+        }
+        if let Some(check) = persisted.stop_failed_worker {
+            let hub = self.clone();
+            let session_id = session_id.to_owned();
+            // The socket must finish processing this event before it can read the stop response.
+            tokio::spawn(async move {
+                let result = hub
+                    .request_paired_remote_op_with_timeout(
+                        &identity.user_id,
+                        &identity.node_id,
+                        RemoteOpKind::Provider,
+                        NodeCapability::Agent,
+                        &session_id,
+                        json!({"op": "stop-session", "sessionId": session_id}),
+                        crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
+                        Some(check),
+                    )
+                    .await;
+                if result.is_err() {
+                    eprintln!("Could not clean up failed paired provider session");
+                }
+            });
+        }
     }
 
     /// Send a typed UI command to authenticated browser clients belonging to `user_id`.

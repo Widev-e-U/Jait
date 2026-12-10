@@ -12,6 +12,7 @@
     "moduleResolution": "Bundler"
   },
   "include": [
+    "index.ts",
     "App.tsx",
     "src"
   ]

@@ -7,7 +7,7 @@ use super::{
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) enum IntegrationRepository {
     Local(std::path::PathBuf),
@@ -130,9 +130,29 @@ pub(super) struct TaskClaims {
 #[serde(rename_all = "camelCase")]
 pub(super) struct VerificationGate {
     pub label: String,
-    pub command: String,
-    #[serde(default = "default_gate_timeout")]
-    pub timeout_seconds: u64,
+    #[serde(flatten)]
+    pub check: VerificationCheck,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default = "required_gate")]
+    pub required: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub(super) enum VerificationCheck {
+    Command {
+        command: String,
+        #[serde(default = "default_gate_timeout")]
+        timeout_seconds: u64,
+    },
+    Artifact {
+        artifact_path: String,
+    },
+}
+
+fn required_gate() -> bool {
+    true
 }
 
 fn default_gate_timeout() -> u64 {
@@ -212,6 +232,7 @@ pub(super) struct TextAttempt {
     pub id: String,
     pub task: TextTask,
     pub number: u32,
+    pub repo_id: Option<String>,
     pub repo_path: Option<std::path::PathBuf>,
 }
 
@@ -304,9 +325,16 @@ fn parse_verification(
     let Some(items) = value.as_array() else {
         return Err(invalid("verification must be an array".into()));
     };
-    if items.len() > 16 {
+    let uses_nested_checks = items.iter().any(|item| item.get("check").is_some());
+    if uses_nested_checks && items.len() > 20 {
+        return Err(invalid(
+            "verification must be an array of at most 20 gates".into(),
+        ));
+    }
+    if !uses_nested_checks && items.len() > 16 {
         return Err(invalid("verification may contain at most 16 gates".into()));
     }
+    let mut ids = HashSet::new();
     let mut gates = Vec::with_capacity(items.len());
     for (idx, item) in items.iter().enumerate() {
         let Some(obj) = item.as_object() else {
@@ -315,6 +343,18 @@ fn parse_verification(
                 idx + 1
             )));
         };
+        if let Some(check) = obj.get("check") {
+            let gate = parse_nested_gate(obj, check).map_err(invalid)?;
+            if let Some(id) = &gate.id
+                && !ids.insert(id.clone())
+            {
+                return Err(invalid(format!(
+                    "gate id \"{id}\" is invalid or duplicated"
+                )));
+            }
+            gates.push(gate);
+            continue;
+        }
         let command = obj
             .get("command")
             .and_then(Value::as_str)
@@ -343,11 +383,119 @@ fn parse_verification(
         };
         gates.push(VerificationGate {
             label,
-            command: command.to_owned(),
-            timeout_seconds,
+            check: VerificationCheck::Command {
+                command: command.to_owned(),
+                timeout_seconds,
+            },
+            id: None,
+            required: true,
         });
     }
     Ok(gates)
+}
+
+fn parse_nested_gate(
+    gate: &serde_json::Map<String, Value>,
+    check: &Value,
+) -> Result<VerificationGate, String> {
+    let id = gate.get("id").and_then(Value::as_str).unwrap_or_default();
+    if !valid_task_id(id) {
+        return Err(format!("gate id {id:?} is invalid or duplicated"));
+    }
+    let label = gate
+        .get("label")
+        .and_then(Value::as_str)
+        .map(crate::text::js_trim)
+        .unwrap_or_default();
+    if label.is_empty() || label.encode_utf16().count() > 200 {
+        return Err(format!("gate {id:?} needs a label of 1-200 characters"));
+    }
+    let required = match gate.get("required") {
+        None => true,
+        Some(required) => required
+            .as_bool()
+            .ok_or_else(|| format!("gate {id:?} required must be a boolean"))?,
+    };
+    let check = check
+        .as_object()
+        .ok_or_else(|| format!("gate {id:?}: check must be an object"))?;
+    let check = match check.get("kind").and_then(Value::as_str) {
+        Some("command") => parse_command_check(check, id)?,
+        Some("artifact") => VerificationCheck::Artifact {
+            artifact_path: check
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(normalize_gate_path)
+                .ok_or_else(|| {
+                    format!("gate {id:?}: artifact path must be a project-relative file")
+                })?,
+        },
+        _ => {
+            return Err(format!(
+                "gate {id:?}: only command and artifact checks are supported"
+            ));
+        }
+    };
+    Ok(VerificationGate {
+        label: label.to_owned(),
+        check,
+        id: Some(id.to_owned()),
+        required,
+    })
+}
+
+pub(super) fn normalize_gate_path(raw: &str) -> Option<String> {
+    let path = crate::text::js_trim(raw);
+    if path.encode_utf16().count() > 240
+        || path.starts_with('/')
+        || path.contains(['\\', ':'])
+        || path.bytes().any(|byte| byte < 32)
+        || path.split('/').any(|segment| segment == "..")
+    {
+        return None;
+    }
+    let normalized = path
+        .split('/')
+        .filter(|segment| !matches!(*segment, "" | "."))
+        .collect::<Vec<_>>()
+        .join("/");
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+fn parse_command_check(
+    check: &serde_json::Map<String, Value>,
+    id: &str,
+) -> Result<VerificationCheck, String> {
+    let command = check
+        .get("command")
+        .and_then(Value::as_str)
+        .map(crate::text::js_trim)
+        .unwrap_or_default();
+    if command.is_empty() || command.encode_utf16().count() > 2000 || command.contains('\0') {
+        return Err(format!("gate {id:?}: command must be 1-2000 characters"));
+    }
+    let timeout_seconds = match check.get("timeoutSeconds") {
+        None => 600,
+        Some(value) => value
+            .as_f64()
+            .filter(|number| number.fract() == 0.0 && (1.0..=3600.0).contains(number))
+            .map(|number| number as u64)
+            .ok_or_else(|| {
+                format!("gate {id:?} timeoutSeconds must be an integer from 1 to 3600")
+            })?,
+    };
+    Ok(VerificationCheck::Command {
+        command: command.to_owned(),
+        timeout_seconds,
+    })
+}
+
+fn valid_task_id(id: &str) -> bool {
+    id.len() <= 64
+        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
 }
 
 fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
@@ -361,12 +509,7 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
         ));
     };
     let id = task.get("id").and_then(Value::as_str).unwrap_or_default();
-    if id.len() > 64
-        || !id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
-    {
+    if !valid_task_id(id) {
         return Err(invalid(
             "invalid_task_id",
             None,
@@ -549,11 +692,7 @@ fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
         }
         parsed.push((task, priority));
     }
-    // Validate dependency references and compute topological order via Kahn's algorithm.
-    let mut in_degree: HashMap<String, usize> = HashMap::new();
-    let mut dependents: HashMap<String, Vec<String>> = HashMap::new();
     for (task, _) in &parsed {
-        in_degree.insert(task.id.clone(), task.depends_on.len());
         for dep in &task.depends_on {
             if !seen.contains(dep) {
                 return Err(CreateRun::Invalid(vec![issue(
@@ -562,39 +701,67 @@ fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
                     format!("task \"{}\" depends on unknown task \"{}\"", task.id, dep),
                 )]));
             }
-            dependents
-                .entry(dep.clone())
-                .or_default()
-                .push(task.id.clone());
         }
     }
-    let mut queue: std::collections::VecDeque<String> = parsed
-        .iter()
-        .filter(|(task, _)| task.depends_on.is_empty())
-        .map(|(task, _)| task.id.clone())
-        .collect();
+
+    // At every step, take the earliest-defined task whose dependencies are satisfied.
     let mut order = Vec::with_capacity(parsed.len());
-    while let Some(id) = queue.pop_front() {
-        order.push(id.clone());
-        if let Some(children) = dependents.get(&id) {
-            for child in children {
-                if let Some(deg) = in_degree.get_mut(child) {
-                    *deg = deg.saturating_sub(1);
-                    if *deg == 0 {
-                        queue.push_back(child.clone());
-                    }
-                }
-            }
-        }
+    let mut done = HashSet::new();
+    while let Some((task, _)) = parsed.iter().find(|(task, _)| {
+        !done.contains(&task.id) && task.depends_on.iter().all(|dep| done.contains(dep))
+    }) {
+        done.insert(&task.id);
+        order.push(task.id.clone());
     }
     if order.len() != parsed.len() {
+        let cycle = find_dependency_cycle(&parsed, &done);
         return Err(CreateRun::Invalid(vec![issue(
-            "dependency_cycle",
-            None,
-            "plan task dependencies contain a cycle",
+            "cycle",
+            cycle.first().copied(),
+            format!("dependency cycle: {}", cycle.join(" -> ")),
         )]));
     }
     Ok((order, parsed))
+}
+
+fn find_dependency_cycle<'a>(
+    tasks: &'a [(TextTask, i64)],
+    done: &HashSet<&'a String>,
+) -> Vec<&'a str> {
+    fn visit<'a>(
+        id: &'a str,
+        dependencies: &HashMap<&str, &'a [String]>,
+        visited: &mut HashSet<&'a str>,
+        stack: &mut Vec<&'a str>,
+    ) -> Option<Vec<&'a str>> {
+        if let Some(start) = stack.iter().position(|&task| task == id) {
+            let mut cycle = stack[start..].to_vec();
+            cycle.push(id);
+            return Some(cycle);
+        }
+        if !visited.insert(id) {
+            return None;
+        }
+        stack.push(id);
+        for dependency in dependencies[id] {
+            if let Some(cycle) = visit(dependency, dependencies, visited, stack) {
+                return Some(cycle);
+            }
+        }
+        stack.pop();
+        None
+    }
+
+    let dependencies = tasks
+        .iter()
+        .map(|(task, _)| (task.id.as_str(), task.depends_on.as_slice()))
+        .collect();
+    let mut visited = done.iter().map(|id| id.as_str()).collect();
+    let mut stack = Vec::new();
+    tasks
+        .iter()
+        .find_map(|(task, _)| visit(&task.id, &dependencies, &mut visited, &mut stack))
+        .unwrap_or_default()
 }
 
 fn claims_conflict(a: &TaskClaims, b: &TaskClaims) -> bool {
@@ -635,33 +802,31 @@ fn propagate_blocked(
     Ok(())
 }
 
-fn recompute_run_status(
-    tx: &Transaction<'_>,
-    run: &str,
-    now: &str,
-) -> rusqlite::Result<(&'static str, bool)> {
+fn recompute_run_status(tx: &Transaction<'_>, run: &str, now: &str) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare("SELECT state FROM orchestration_task_runs WHERE run_id = ?1")?;
     let states: Vec<String> = stmt
         .query_map([run], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let any_active = states.iter().any(|s| s == "running" || s == "ready");
-    let any_interrupted = states.iter().any(|s| s == "interrupted");
-    let all_passed = !states.is_empty() && states.iter().all(|s| s == "passed");
-    let (run_state, paused, finished) = if any_active {
-        ("running", false, None)
-    } else if any_interrupted {
-        ("interrupted", true, None)
-    } else if all_passed {
-        ("passed", false, Some(now))
+    let has_state = |state: &str| states.iter().any(|value| value == state);
+    let (run_state, finished) = if has_state("running") || has_state("verifying") {
+        ("running", None)
+    } else if has_state("interrupted") {
+        ("interrupted", None)
+    } else if has_state("ready") || has_state("pending") {
+        ("running", None)
+    } else if !states.is_empty() && states.iter().all(|state| state == "passed") {
+        ("passed", Some(now))
+    } else if has_state("failed") || has_state("blocked") {
+        ("failed", Some(now))
     } else {
-        ("failed", false, Some(now))
+        ("cancelled", None)
     };
     tx.execute(
-        "UPDATE orchestration_runs SET status = ?2, paused = ?3, error = NULL, updated_at = ?4, finished_at = ?5
+        "UPDATE orchestration_runs SET status = ?2, error = NULL, updated_at = ?3, finished_at = ?4
          WHERE id = ?1 AND status IN ('running', 'interrupted')",
-        params![run, run_state, paused, now, finished],
+        params![run, run_state, now, finished],
     )?;
-    Ok((run_state, paused))
+    Ok(())
 }
 
 pub enum AttemptHistory {
@@ -706,7 +871,7 @@ impl PlanRunStore<'_> {
         &self,
         owner: &str,
         plan: &str,
-        max_workers: u8,
+        max_workers: Option<u8>,
     ) -> rusqlite::Result<CreateRun> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let now = now();
@@ -742,6 +907,13 @@ impl PlanRunStore<'_> {
         let (order, parsed_tasks) = match parse_plan_tasks(&plan.tasks) {
             Ok(parsed) => parsed,
             Err(result) => return Ok(result),
+        };
+        let Some(max_workers) = max_workers else {
+            return Ok(CreateRun::Invalid(vec![issue(
+                "invalid_workers",
+                None,
+                "maxWorkers must be an integer from 1 to 8",
+            )]));
         };
         if text_queue_full(&tx, owner)? {
             return Ok(CreateRun::Full);
@@ -873,7 +1045,8 @@ impl PlanRunStore<'_> {
         }
         let will_run = inspections.values().any(|(retry, _)| *retry)
             || rows.values().any(|(state, _)| state == "ready");
-        if paused && will_run && text_queue_full(&tx, owner)? {
+        // Interrupted runs are outside the dispatch queue even without an explicit pause.
+        if (paused || status == "interrupted") && will_run && text_queue_full(&tx, owner)? {
             return Ok(ResumeRun::Full);
         }
         for (task_id, (retry, note)) in &inspections {
@@ -893,6 +1066,10 @@ impl PlanRunStore<'_> {
         }
         if paused || !inspections.is_empty() {
             recompute_run_status(&tx, run, &now)?;
+            tx.execute(
+                "UPDATE orchestration_runs SET paused = 0 WHERE id = ?1",
+                [run],
+            )?;
         }
         let view = PlanRunStore(&tx)
             .get(owner, run)?
@@ -901,34 +1078,45 @@ impl PlanRunStore<'_> {
         Ok(ResumeRun::Resumed(view))
     }
 
-    pub(super) fn claim_text_attempt(&self) -> rusqlite::Result<Option<TextAttempt>> {
+    pub(super) fn claim_text_attempt(
+        &self,
+        active_owners: &str,
+        owner_provider_workers: i64,
+    ) -> rusqlite::Result<Option<TextAttempt>> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let mut stmt = tx.prepare(
-            "SELECT r.id, r.user_id, r.repo_id, r.max_workers, r.definition, t.attempt_count, t.task_id
-             FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
-             WHERE r.status = 'running' AND r.paused = 0 AND t.state = 'ready'
-               AND json_valid(r.definition) AND json_extract(r.definition, '$.rustQueue') = ?1
-               AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
-             ORDER BY t.updated_at, r.id, t.task_id LIMIT 64",
+            "WITH ready AS (
+                 SELECT r.id, r.user_id, r.repo_id, r.max_workers, r.definition,
+                        t.attempt_count, t.task_id,
+                        min(t.updated_at) OVER (PARTITION BY r.id) AS ready_since
+                 FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
+                 WHERE r.status = 'running' AND r.paused = 0 AND t.state = 'ready'
+                   AND json_valid(r.definition) AND json_extract(r.definition, '$.rustQueue') = ?1
+                   AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
+                   AND r.user_id NOT IN (
+                       SELECT value FROM json_each(?2) GROUP BY value HAVING count(*) >= ?3
+                   )
+             )
+             SELECT ready.id, ready.user_id, ready.repo_id, ready.max_workers,
+                    ready.definition, ready.attempt_count, ready.task_id
+             FROM ready
+             JOIN json_each(ready.definition, '$.tasks') task
+               ON json_extract(task.value, '$.id') = ready.task_id
+             JOIN json_each(ready.definition, '$.order') position ON position.value = ready.task_id
+             ORDER BY ready.ready_since, ready.id,
+                      coalesce(json_extract(task.value, '$.priority'), 0) DESC, position.key",
         )?;
-        type TaskCandidate = (String, String, Option<String>, i64, String, u32, String);
-        let candidates: Vec<TaskCandidate> = stmt
-            .query_map([TEXT_QUEUE], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        drop(stmt);
-
+        let mut candidates =
+            stmt.query(params![TEXT_QUEUE, active_owners, owner_provider_workers])?;
         let mut selected = None;
-        for (run, owner, repo_id, max_workers, def_raw, previous, task_id) in candidates {
+        while let Some(row) = candidates.next()? {
+            let run: String = row.get(0)?;
+            let owner: String = row.get(1)?;
+            let repo_id: Option<String> = row.get(2)?;
+            let max_workers: i64 = row.get(3)?;
+            let def_raw: String = row.get(4)?;
+            let previous: u32 = row.get(5)?;
+            let task_id: String = row.get(6)?;
             let definition: Value = serde_json::from_str(&def_raw)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             let tasks: Vec<TextTask> = serde_json::from_value(definition["tasks"].clone())
@@ -961,18 +1149,12 @@ impl PlanRunStore<'_> {
             selected = Some((run, owner, repo_id, previous, task));
             break;
         }
+        drop(candidates);
+        drop(stmt);
         let Some((run, owner, repo_id, previous, task)) = selected else {
             return Ok(None);
         };
-        let repo_path = match repo_id {
-            Some(id) => RepositoryService::new(&tx)
-                .get(&id)?
-                .filter(|repo| {
-                    repo.user_id.as_deref() == Some(owner.as_str()) && repo.device_id.is_none()
-                })
-                .map(|repo| std::path::PathBuf::from(repo.local_path)),
-            None => None,
-        };
+        let repo_path = PlanRunStore(&tx).owned_local_root(&owner, repo_id.as_deref())?;
         let id = crate::db::identifiers::uuidv7().to_string();
         let number = previous + 1;
         let now = now();
@@ -997,8 +1179,43 @@ impl PlanRunStore<'_> {
             id,
             task,
             number,
+            repo_id,
             repo_path,
         }))
+    }
+
+    fn owned_local_root(
+        &self,
+        owner: &str,
+        repo_id: Option<&str>,
+    ) -> rusqlite::Result<Option<std::path::PathBuf>> {
+        let Some(id) = repo_id else {
+            return Ok(None);
+        };
+        Ok(RepositoryService::new(self.0)
+            .get(id)?
+            .filter(|repo| repo.user_id.as_deref() == Some(owner) && repo.device_id.is_none())
+            .map(|repo| std::path::PathBuf::from(repo.local_path))
+            .filter(|root| root.is_absolute()))
+    }
+
+    pub(super) fn text_attempt_verification_root(
+        &self,
+        attempt: &TextAttempt,
+    ) -> rusqlite::Result<Option<std::path::PathBuf>> {
+        if !self.text_attempt_admitted(attempt)? {
+            return Ok(None);
+        }
+        let repo_id: Option<String> = self.0.query_row(
+            "SELECT repo_id FROM orchestration_runs WHERE id = ?1 AND user_id = ?2",
+            params![attempt.run, attempt.owner],
+            |row| row.get(0),
+        )?;
+        if repo_id != attempt.repo_id {
+            return Ok(None);
+        }
+        let root = self.owned_local_root(&attempt.owner, repo_id.as_deref())?;
+        Ok(root.filter(|root| attempt.repo_path.as_ref() == Some(root)))
     }
 
     pub(super) fn text_attempt_admitted(&self, attempt: &TextAttempt) -> rusqlite::Result<bool> {

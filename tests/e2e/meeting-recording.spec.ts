@@ -1,14 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
 import path from 'node:path'
 
-const setup = { configured: true, hasObsidianToken: true, parakeetUrl: 'http://127.0.0.1:18170', nemotronUrl: 'http://127.0.0.1:18172/v1',
-  nemotronModel: 'nemotron', obsidianUrl: 'http://127.0.0.1:18171', obsidianVault: 'vault' }
+const setup = { configured: true, hasObsidianToken: false, parakeetUrl: 'http://127.0.0.1:18170', nemotronUrl: 'http://127.0.0.1:18172/v1',
+  nemotronModel: 'nemotron' }
 
 test('floating desktop recorder keeps the main app usable and saves live edits', async ({ page, context }) => {
   await page.setViewportSize({ width: 1120, height: 740 })
+  await page.addInitScript(() => localStorage.setItem('jait-auth-token', 'fixture-token'))
   let floating: Page | undefined
   let visible = false
-  let openedNote = ''
   await page.exposeFunction('meetingWindowFixture', async (action: 'prepare' | 'show' | 'hide' | 'message', message?: unknown) => {
     if (action === 'prepare') {
       if (!floating) {
@@ -35,12 +35,10 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
   })
   const captureReady = Promise.withResolvers<void>()
   await page.exposeFunction('waitForMeetingCaptureFixture', () => captureReady.promise)
-  await page.exposeFunction('openMeetingNoteFixture', (url: string) => { openedNote = url })
   await page.addInitScript(() => {
     const fixture = window as any
     window.jaitDesktop = {
       platform: 'desktop', nativePlatform: 'win32', meetingWindow: fixture.meetingWindowFixture,
-      openMeetingNote: fixture.openMeetingNoteFixture,
     } as Window['jaitDesktop']
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
       await fixture.waitForMeetingCaptureFixture()
@@ -55,22 +53,51 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
   })
   let configured = false
   let stage = 'uploading'
+  let finishSummary = false
   let uploaded = 0
   let transcript = ''
   let receivedFullClip = false
+  const entry = { id: 'meeting-fixture', path: 'Meetings/2026/11/2026-11-28 Meeting.md', startedAt: '2026-11-28T09:00:00.000Z' }
+  let revision = 1
+  let markdown = `# Release planning
+
+## Summary
+
+The team agreed to ship the release on Thursday after the design review.
+
+## Action items
+
+- Maya will update the release notes.
+- Jakob will confirm the launch checklist.
+
+## Transcript
+
+    [00:00:00] Maya: I’ll update the release notes.
+`
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'meeting-fixture', username: 'Jakob' } }))
   const job = () => ({ id: 'meeting-fixture', stage, uploadedBytes: uploaded, startedAt: '2026-11-28T09:00:00.000Z',
-    ...(stage === 'complete' ? { notePath: 'Meetings/2026-11-28 Meeting.md', noteUrl: 'obsidian://open?vault=vault&file=Meetings%2F2026-11-28%20Meeting.md' } : {}) })
+    ...(stage === 'reviewing' ? { transcript } : {}),
+    ...(stage === 'complete' ? { notePath: entry.path, noteUrl: `/memory?meeting=${entry.id}` } : {}) })
   await page.route('**/api/meeting-recordings/**', async (route) => {
     const pathname = new URL(route.request().url()).pathname
     const method = route.request().method()
     if (pathname.endsWith('/settings')) {
       if (method === 'PUT') {
-        expect(route.request().postDataJSON()).toMatchObject({ obsidianVault: 'vault ' })
+        expect(route.request().postDataJSON()).toEqual({ parakeetUrl: setup.parakeetUrl, nemotronUrl: setup.nemotronUrl, nemotronModel: 'nemotron-fixture' })
         configured = true
       }
       return route.fulfill({ json: { ...setup, configured } })
     }
-    if (pathname.endsWith('/test')) return route.fulfill({ json: ['Parakeet', 'Nemotron', 'Obsidian'].map(service => ({ service, ok: true })) })
+    if (pathname.endsWith('/notes')) return route.fulfill({ json: [entry, { id: 'prior', path: 'Meetings/2026/10/2026-10-19 Meeting.md', startedAt: '2026-10-19T13:00:00.000Z' }] })
+    if (pathname.endsWith(`/notes/${entry.id}`)) {
+      if (method === 'PUT') {
+        expect(route.request().postDataJSON().revision).toBe(revision)
+        markdown = route.request().postDataJSON().markdown
+        return route.fulfill({ json: { revision: ++revision } })
+      }
+      return route.fulfill({ json: { ...entry, markdown, revision } })
+    }
+    if (pathname.endsWith('/test')) return route.fulfill({ json: ['Parakeet', 'Nemotron'].map(service => ({ service, ok: true })) })
     if (pathname.endsWith('/preview')) {
       const { audio, mimeType, identifySpeaker } = route.request().postDataJSON()
       expect(mimeType).toBe('audio/wav')
@@ -94,12 +121,17 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
     }
     if (pathname.endsWith('/submit')) {
       const review = route.request().postDataJSON()
-      expect(review).toMatchObject({ complete: true, autoSave: true })
+      expect(review).toMatchObject({ complete: true, autoSave: false })
       transcript = review.transcript
-      stage = 'complete'
+      stage = 'reviewing'
       return route.fulfill({ json: job() })
     }
-    expect(pathname).not.toMatch(/\/save$/)
+    if (pathname.endsWith('/save')) {
+      transcript = route.request().postDataJSON().transcript
+      stage = 'summarizing'
+      return route.fulfill({ json: job() })
+    }
+    if (stage === 'summarizing' && finishSummary && method === 'GET') stage = 'complete'
     return route.fulfill({ json: !uploaded && method === 'GET' ? null : job() })
   })
   await page.goto('/src/e2e-fixtures/index.html')
@@ -107,11 +139,11 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
   const button = page.getByRole('button', { name: 'Record meeting', exact: true })
   await expect(page.getByLabel('Parakeet URL')).toBeVisible()
   await expect(button).toHaveCount(0)
-  await page.getByLabel('Obsidian vault name').fill('vault ')
+  await page.getByLabel('Nemotron model').fill('nemotron-fixture')
   await page.getByRole('button', { name: 'Save meeting settings' }).click()
   await expect(button).toBeVisible()
   await page.getByRole('button', { name: 'Test connections' }).click()
-  await expect(page.getByText('Obsidian · Connected')).toBeVisible()
+  await expect(page.getByText('Nemotron · Connected')).toBeVisible()
   await button.click()
   await expect.poll(() => visible).toBe(true)
   const dialog = floating!.getByRole('main', { name: 'Meeting recorder window' })
@@ -134,7 +166,7 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
   await expect(page.getByLabel('Parakeet URL')).toBeEnabled()
   const header = dialog.locator('header')
   const hide = header.getByRole('button', { name: 'Hide recorder' })
-  await expect(header.getByLabel('Elapsed time')).toHaveText(/\d{2}:\d{2}:\d{2}/)
+  await expect(header.getByLabel('Recording duration')).toHaveText(/\d{2}:\d{2}:\d{2}/)
   await expect(hide).toBeVisible()
   await expect(dialog.getByRole('heading', { name: 'Meeting recorder' })).toHaveCount(0)
   await expect(dialog.locator('footer').getByRole('button', { name: /Hide/ })).toHaveCount(0)
@@ -163,10 +195,35 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
   await expect(dialog.getByLabel('Speaker at 00:00:00').nth(1)).toHaveValue('Maya')
   await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-floating-desktop.png'), animations: 'disabled' })
   await dialog.getByRole('button', { name: 'Stop recording' }).click()
-  await expect(dialog.getByText('Saved to Obsidian')).toBeVisible({ timeout: 15_000 })
-  expect(transcript).toMatch(/Jakob: .*Thursday.*Maya: I’ll update the release notes/s)
-  await dialog.getByRole('button', { name: 'Open in Obsidian' }).click()
-  await expect.poll(() => openedNote).toMatch(/^obsidian:\/\/open/)
+  const review = dialog.getByRole('textbox', { name: 'Transcript', exact: true })
+  await expect(review).toHaveValue(/Jakob: .*Thursday.*Maya: I’ll update the release notes/s)
+  const editedTranscript = (await review.inputValue()).replace('Thursday', 'Friday after design review')
+  await review.fill(editedTranscript)
+  await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-review.png'), animations: 'disabled' })
+  await dialog.getByRole('button', { name: 'Summarize and save' }).click()
+  await expect(dialog.getByText('Summarizing with Nemotron')).toBeVisible()
+  await expect(header.getByLabel('Summarizing with Nemotron elapsed time')).toHaveText(/00:00:0[1-9]/)
+  await expect(dialog.getByLabel('Submitted transcript')).toHaveText(editedTranscript)
+  const duration = await header.getByLabel('Recording duration').innerText()
+  await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-summary-timer.png'), animations: 'disabled' })
+  expect(transcript).toBe(editedTranscript)
+  finishSummary = true
+  await expect(dialog.getByText('Saved to Memory')).toBeVisible({ timeout: 15_000 })
+  await expect(header.getByLabel('Recording duration')).toHaveText(duration)
+  await dialog.getByRole('button', { name: 'Open in Memory' }).click()
+  await expect(page).toHaveURL(/\/memory\?meeting=meeting-fixture$/)
+  await expect(page.getByRole('tab', { name: 'Meetings', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('heading', { name: 'Release planning' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Meeting folders' }).getByText('November')).toBeVisible()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/memory-meetings.png'), animations: 'disabled' })
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Meeting Markdown' }).fill('# Updated release planning')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Updated release planning' })).toBeVisible()
+  expect(markdown).toBe('# Updated release planning')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('heading', { name: 'Updated release planning' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
 test('Android foreground recorder shows speech and preserves edits on a narrow screen', async ({ page }) => {
@@ -197,6 +254,7 @@ test('Android foreground recorder shows speech and preserves edits on a narrow s
   })
   let draft = ''
   let uploadedBytes = 0
+  let stage = 'uploading'
   await page.route('**/api/meeting-recordings/**', route => {
     const url = new URL(route.request().url()).pathname
     const method = route.request().method()
@@ -210,11 +268,17 @@ test('Android foreground recorder shows speech and preserves edits on a narrow s
     if (url.endsWith('/audio')) uploadedBytes += Buffer.from(route.request().postDataJSON().audio, 'base64').length
     if (url.endsWith('/submit')) {
       const review = route.request().postDataJSON()
-      expect(review).toMatchObject({ complete: true, autoSave: true })
+      expect(review).toMatchObject({ complete: true, autoSave: false })
       draft = review.transcript
+      stage = 'reviewing'
     }
-    return route.fulfill({ json: method === 'GET' ? null : { id: 'android-fixture', startedAt: '2026-11-28T09:00:00.000Z', uploadedBytes,
-      ...(draft ? { stage: 'complete', notePath: 'Meetings/2026-11-28 Meeting.md' } : { stage: 'uploading' }) } })
+    if (url.endsWith('/save')) {
+      draft = route.request().postDataJSON().transcript
+      stage = 'complete'
+    }
+    return route.fulfill({ json: method === 'GET' && !uploadedBytes ? null : { id: 'android-fixture', startedAt: '2026-11-28T09:00:00.000Z', uploadedBytes, stage,
+      ...(stage === 'reviewing' ? { transcript: draft } : {}),
+      ...(stage === 'complete' ? { notePath: 'Meetings/2026/11/2026-11-28 Meeting.md', noteUrl: '/memory?meeting=android-fixture' } : {}) } })
   })
   await page.goto('/src/e2e-fixtures/index.html')
   await page.evaluate(() => import('/src/e2e-fixtures/meeting-recording.tsx'))
@@ -223,7 +287,7 @@ test('Android foreground recorder shows speech and preserves edits on a narrow s
   const header = dialog.locator('header')
   const hide = header.getByRole('button', { name: 'Hide recorder' })
   await expect(header.getByRole('heading', { name: 'Meeting recorder' })).toHaveClass(/sr-only/)
-  await expect(header.getByLabel('Elapsed time')).toHaveText(/\d{2}:\d{2}:\d{2}/)
+  await expect(header.getByLabel('Recording duration')).toHaveText(/\d{2}:\d{2}:\d{2}/)
   await expect(hide).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0)
   await expect(dialog.getByLabel('Transcribing now').locator('p')).toHaveText('I can confirm')
@@ -235,8 +299,12 @@ test('Android foreground recorder shows speech and preserves edits on a narrow s
   await page.getByRole('button', { name: 'View meeting recording' }).click()
   await expect(dialog.getByLabel('Speaker at 00:00:02')).toHaveValue('Maya')
   await dialog.getByRole('button', { name: 'Stop recording' }).click()
-  await expect(dialog.getByText('Saved to Obsidian')).toBeVisible()
-  expect(draft).toBe('[00:00:02] Maya: I can confirm the timeline with design.')
+  const review = dialog.getByRole('textbox', { name: 'Transcript', exact: true })
+  await expect(review).toHaveValue('[00:00:02] Maya: I can confirm the timeline with design.')
+  await review.fill('[00:00:02] Maya: Design will confirm the timeline on Friday.')
+  await dialog.getByRole('button', { name: 'Summarize and save' }).click()
+  await expect(dialog.getByText('Saved to Memory')).toBeVisible()
+  expect(draft).toBe('[00:00:02] Maya: Design will confirm the timeline on Friday.')
 })
 
 
