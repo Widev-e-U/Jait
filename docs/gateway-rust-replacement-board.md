@@ -244,19 +244,26 @@ runs the same gate on push.
 
 ## Chat goal loop execution
 
-The inventory maps `PUT /api/sessions/:sessionId/loop/checks` to the composed
-session fixture. That fixture stores a check on a saved goal without a project
-root and asserts that the response contains a loop. The TypeScript route
-requires an owned session and returns a conflict if the goal has no project
-directory. When a project is present, the reference validates and labels user
-checks, preserves existing agent checks, clears prior results and snapshots
-protected files. Rust currently stores the submitted list on the owner’s
-session. This fixture establishes route reachability and persistence, with
-configuration behavior still open.
+The composed session fixture verifies that `PUT /api/sessions/:sessionId/loop/checks`
+returns 404 for a different user before validating the list, 400 for a malformed
+list from the owner, and 409 for an owned goal without a saved project directory.
+The rejected updates preserve the goal metadata. The route saves changes only
+when the session is still active and its metadata matches the value read by the
+handler. Commit `3c0e1fb2` passed the composed Rust regression and focused strict
+Clippy (`01a25e4f-7f51-7167-8ee0-26e77f7ba04d`). The matching TypeScript route
+regression passed (`01a25e50-4b04-7295-95d0-4ffec3f2e0ed`). Commit `d569e13f`
+normalizes user checks, retains agent checks, clears prior results and retry
+state, preserves unrelated metadata, and publishes the owner update. The frozen
+tree `49ae13e5` passed the composed regression, formatting, inventory freshness,
+and focused strict Clippy (`01a25e70-90b6-7463-9202-5ab0cef84e59`). All 32 matching
+TypeScript loop tests passed (`01a25e71-5704-7bdb-9604-27cc798d0506`). The three
+changed files were integrated byte-for-byte atop the advancing `main`
+(`01a25e77-53af-7fed-b5e9-9c794d54ce78`). Protected-file enforcement still needs
+composed evidence.
 [TypeScript route fixture](../packages/gateway/src/routes/chat-loops.test.ts#L382) ·
 [TypeScript check configuration](../packages/gateway/src/services/chat-loops.ts#L155) ·
-[Rust route](../packages/gateway-rust/src/routes/chat.rs#L3793) ·
-[Rust route fixture](../packages/gateway-rust/tests/binary_session_routes.rs#L2646).
+[Rust route](../packages/gateway-rust/src/routes/chat.rs#L3791) ·
+[Rust route fixture](../packages/gateway-rust/tests/binary_session_routes.rs#L2570).
 
 The Rust loop service and tool module have differential evidence at the
 component boundary. The composed Rust chat registry has no caller for the
