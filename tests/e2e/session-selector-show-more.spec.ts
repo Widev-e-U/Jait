@@ -538,7 +538,7 @@ test('forks appear below their parent in project and personal chats', async ({ p
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/session-sidebar-subchats.png') })
   await openProject(page).click()
   await chatRow('manual-fork').click()
-  await expect(chatRow('manual-fork')).toHaveClass(/bg-secondary/)
+  await expect(chatRow('manual-fork')).toHaveAttribute('aria-current', 'page')
 })
 
 
@@ -580,7 +580,7 @@ test('preserves nested subchat collapse state when navigating and reloading', as
   await expect(grandchild).toHaveCount(0)
   await collapse(projectParent).click()
   await expect(watcher).toHaveCount(0)
-  await expect(projectParent).not.toHaveClass(/bg-secondary/)
+  await expect(projectParent).not.toHaveAttribute('aria-current', 'page')
   await page.reload()
   await loadSidebar(page)
   await openProject(page).click()

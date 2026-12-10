@@ -176,6 +176,7 @@ export function SessionRow({
       }${branchDepth > 0 ? ' relative' : ''}`}
       onClick={onRowClick}
       onContextMenu={onRowContextMenu}
+      aria-current={isActive ? 'page' : undefined}
       data-dnd-key={dndKey}
       {...dragProps}
       style={branchDepth ? { ...dragProps?.style, marginInlineStart: `${Math.min(branchDepth, 4) * 1.25}rem` } : dragProps?.style}
