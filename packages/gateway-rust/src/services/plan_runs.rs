@@ -714,13 +714,54 @@ fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
         order.push(task.id.clone());
     }
     if order.len() != parsed.len() {
+        let cycle = find_dependency_cycle(&parsed, &done);
         return Err(CreateRun::Invalid(vec![issue(
-            "dependency_cycle",
-            None,
-            "plan task dependencies contain a cycle",
+            "cycle",
+            cycle.first().copied(),
+            format!("dependency cycle: {}", cycle.join(" -> ")),
         )]));
     }
     Ok((order, parsed))
+}
+
+fn find_dependency_cycle<'a>(
+    tasks: &'a [(TextTask, i64)],
+    done: &HashSet<&'a String>,
+) -> Vec<&'a str> {
+    fn visit<'a>(
+        id: &'a str,
+        dependencies: &HashMap<&str, &'a [String]>,
+        visited: &mut HashSet<&'a str>,
+        stack: &mut Vec<&'a str>,
+    ) -> Option<Vec<&'a str>> {
+        if let Some(start) = stack.iter().position(|&task| task == id) {
+            let mut cycle = stack[start..].to_vec();
+            cycle.push(id);
+            return Some(cycle);
+        }
+        if !visited.insert(id) {
+            return None;
+        }
+        stack.push(id);
+        for dependency in dependencies[id] {
+            if let Some(cycle) = visit(dependency, dependencies, visited, stack) {
+                return Some(cycle);
+            }
+        }
+        stack.pop();
+        None
+    }
+
+    let dependencies = tasks
+        .iter()
+        .map(|(task, _)| (task.id.as_str(), task.depends_on.as_slice()))
+        .collect();
+    let mut visited = done.iter().map(|id| id.as_str()).collect();
+    let mut stack = Vec::new();
+    tasks
+        .iter()
+        .find_map(|(task, _)| visit(&task.id, &dependencies, &mut visited, &mut stack))
+        .unwrap_or_default()
 }
 
 fn claims_conflict(a: &TaskClaims, b: &TaskClaims) -> bool {

@@ -520,15 +520,17 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
         .unwrap();
     let repo_id = repo["repo"]["id"].as_str().unwrap().to_owned();
 
-    // 1. Cycle detection -> 400 dependency_cycle
+    // 1. Report the cycle without the task that leads into it.
+    let gate = json!([{ "id": "exists", "label": "Artifact exists", "check": { "kind": "artifact", "path": "out.txt" } }]);
     let cyclic: Value = client
         .post(format!("{}/api/repos/{repo_id}/plans", gateway.base))
         .bearer_auth(&owner)
         .json(&json!({
             "title": "Cyclic Plan",
             "tasks": [
-                { "id": "a", "title": "Task A", "status": "approved", "dependsOn": ["b"] },
-                { "id": "b", "title": "Task B", "status": "approved", "dependsOn": ["a"] }
+                { "id": "lead", "title": "Lead-in", "status": "approved", "dependsOn": ["b"], "verification": gate },
+                { "id": "a", "title": "Task A", "status": "approved", "dependsOn": ["b"], "verification": gate },
+                { "id": "b", "title": "Task B", "status": "approved", "dependsOn": ["a"], "verification": gate }
             ]
         }))
         .send()
@@ -549,8 +551,11 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
         .unwrap();
     assert_eq!(cyclic_run.status(), 400);
     assert_eq!(
-        cyclic_run.json::<Value>().await.unwrap()["issues"][0]["code"],
-        "dependency_cycle"
+        cyclic_run.json::<Value>().await.unwrap(),
+        json!({
+            "error": "dependency cycle: b -> a -> b",
+            "issues": [{ "code": "cycle", "taskId": "b", "message": "dependency cycle: b -> a -> b" }]
+        })
     );
 
     // 2. Multi-task DAG plan with resource claims & a real verification command gate
