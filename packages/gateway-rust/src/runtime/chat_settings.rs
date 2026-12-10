@@ -20,7 +20,7 @@ use crate::{
     routes::auth::AuthState,
     routes::chat::{ChatFactory, PrepareError, PreparedChat, TurnSelection},
     security::{
-        consent_executor::{ToolExecutionContext, ToolResult},
+        consent_executor::{ConsentAwareExecutor, ToolExecutionContext, ToolResult},
         consent_manager::ConsentManager,
         http_auth::AuthUser,
     },
@@ -75,7 +75,7 @@ pub struct SettingsChatFactory {
 }
 
 struct SavedLoopTools {
-    project: Arc<dyn TurnTools>,
+    project: Arc<ConsentAwareExecutor>,
     loops: Arc<MonitoredLoopTools>,
     api_keys: HashMap<String, String>,
     questions: Option<crate::services::input_requests::UserQuestionService>,
@@ -100,7 +100,7 @@ impl TurnTools for SavedLoopTools {
         context: &'a ToolExecutionContext,
     ) -> BoxFuture<'a, Result<ToolResult, String>> {
         if !matches!(name, "loop.status" | "loop.check") {
-            return self.project.execute(name, input, context);
+            return TurnTools::execute(self.project.as_ref(), name, input, context);
         }
         Box::pin(async move {
             if name == "loop.check"
@@ -510,8 +510,7 @@ impl ChatFactory for SettingsChatFactory {
                 self.auth.clone(),
                 self.project_root.clone(),
             );
-            let mut turn_tools: Arc<dyn TurnTools> = executor;
-            if let Some(loops) = &self.loops
+            let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops
                 && read_chat_loop(session.metadata.as_deref()).is_some()
             {
                 tools.extend(
@@ -529,13 +528,15 @@ impl ChatFactory for SettingsChatFactory {
                             .then(|| super::chat_tools::turn_tool(definition, name))
                         }),
                 );
-                turn_tools = Arc::new(SavedLoopTools {
-                    project: turn_tools,
+                Arc::new(SavedLoopTools {
+                    project: executor,
                     loops: loops.clone(),
                     api_keys,
                     questions: self.questions.clone(),
-                });
-            }
+                })
+            } else {
+                executor
+            };
             Ok(PreparedChat {
                 config: TurnConfig {
                     model: resolved.openai_model.clone(),
