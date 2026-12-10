@@ -461,47 +461,52 @@ esac
         .unwrap();
     drop(db);
     let marker = gateway.directory.join("forge-calls.txt");
-    for (action, status) in [("reject", 502), ("approve", 200)] {
-        let request = list();
-        let pending = tokio::spawn(async move { request.send().await.unwrap() });
-        let consent_id = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let queue = client
-                    .get(format!("{}/api/consent/pending", gateway.base))
+    let decide =
+        |request: reqwest::RequestBuilder, tool_name: &'static str, action: &'static str| {
+            let client = &client;
+            let base = &gateway.base;
+            let marker = &marker;
+            async move {
+                let calls_before = std::fs::read(marker).ok();
+                let pending = tokio::spawn(async move { request.send().await.unwrap() });
+                let consent_id = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let queue = client
+                            .get(format!("{base}/api/consent/pending"))
+                            .bearer_auth(token)
+                            .send()
+                            .await
+                            .unwrap()
+                            .error_for_status()
+                            .unwrap()
+                            .json::<Value>()
+                            .await
+                            .unwrap();
+                        if let Some(entry) = queue["requests"].as_array().unwrap().first() {
+                            assert_eq!(entry["toolName"], tool_name);
+                            break entry["id"].as_str().unwrap().to_owned();
+                        }
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                    }
+                })
+                .await
+                .expect("pull request operation must wait for consent");
+                assert_eq!(std::fs::read(marker).ok(), calls_before);
+                client
+                    .post(format!("{base}/api/consent/{consent_id}/{action}"))
                     .bearer_auth(token)
+                    .json(&json!({}))
                     .send()
                     .await
                     .unwrap()
                     .error_for_status()
-                    .unwrap()
-                    .json::<Value>()
-                    .await
                     .unwrap();
-                if let Some(entry) = queue["requests"].as_array().unwrap().first() {
-                    // Pull-request reads use their own per-repository consent
-                    // scope (`git_network::PR_READ_OPERATION`).
-                    assert_eq!(entry["toolName"], "git.forge-pr-read");
-                    break entry["id"].as_str().unwrap().to_owned();
-                }
-                tokio::time::sleep(Duration::from_millis(30)).await;
+                pending.await.unwrap()
             }
-        })
-        .await
-        .expect("pull request read must wait for consent");
+        };
+    for (action, status) in [("reject", 502), ("approve", 200)] {
         assert!(!marker.exists());
-        client
-            .post(format!(
-                "{}/api/consent/{consent_id}/{action}",
-                gateway.base
-            ))
-            .bearer_auth(token)
-            .json(&json!({}))
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap();
-        let response = pending.await.unwrap();
+        let response = decide(list(), "git.forge-pr-read", action).await;
         assert_eq!(response.status(), status);
         if status == 200 {
             assert_eq!(
@@ -534,14 +539,19 @@ esac
         .await
         .unwrap();
     assert_eq!(diff, json!({"patch":"stub patch", "truncated":false}));
-    let refused = client
+    let comment = client
         .post(format!("{endpoint}/7/comments"))
         .bearer_auth(token)
-        .json(&json!({"body":"do not send"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(refused.status(), 503);
+        .json(&json!({"body":"do not send"}));
+    let refused = decide(comment, "git.forge-pr-comment", "reject").await;
+    assert_eq!(refused.status(), 502);
+    assert!(
+        refused
+            .text()
+            .await
+            .unwrap()
+            .contains("network access was not approved")
+    );
     assert_eq!(
         std::fs::read_to_string(marker).unwrap(),
         "list\nview\ndiff\n"

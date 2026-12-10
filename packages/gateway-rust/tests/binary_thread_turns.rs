@@ -901,10 +901,14 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
         .await
         .unwrap();
     let deliveries = snapshot["payload"]["deliveries"].as_array().unwrap();
-    assert_eq!(deliveries.len(), 1);
-    assert_eq!(deliveries[0]["id"], key);
-    assert!(deliveries[0]["createdAt"].is_number());
-    assert_eq!(deliveries[0].as_object().unwrap().len(), 2);
+    // The thread can complete before reconnect and publish its own notification.
+    let mut receipts = deliveries.iter().filter(|entry| entry["id"] == key);
+    let receipt = receipts
+        .next()
+        .expect("missing consent receipt on reconnect");
+    assert!(receipts.next().is_none(), "duplicate consent receipt");
+    assert!(receipt["createdAt"].is_number());
+    assert_eq!(receipt.as_object().unwrap().len(), 2);
     wait_for_status(&client, base, &owner, &thread, "completed").await;
 
     let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;

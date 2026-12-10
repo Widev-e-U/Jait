@@ -113,17 +113,7 @@ pub(crate) fn owns_workflow_consent_session(
     session: &str,
     user: &str,
 ) -> rusqlite::Result<bool> {
-    let Some(run) = session
-        .strip_prefix("workflow:")
-        .filter(|run| !run.is_empty())
-    else {
-        return Ok(false);
-    };
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM orchestration_runs WHERE id=?1 AND user_id=?2)",
-        rusqlite::params![run, user],
-        |row| row.get(0),
-    )
+    Ok(workflow_consent_owner(db, session)?.is_some_and(|owner| owner.user_id == user))
 }
 
 pub(crate) struct WorkflowConsentOwner {
@@ -132,6 +122,7 @@ pub(crate) struct WorkflowConsentOwner {
 }
 
 /// Resolve the workflow owner and a chat link the same owner can access.
+/// A stored session or thread for another owner makes the identity ambiguous.
 pub(crate) fn workflow_consent_owner(
     db: &rusqlite::Connection,
     session: &str,
@@ -148,8 +139,10 @@ pub(crate) fn workflow_consent_owner(
         "SELECT r.user_id, s.id FROM orchestration_runs r
          LEFT JOIN sessions s ON s.user_id = r.user_id AND s.id =
              CASE WHEN json_valid(r.definition) THEN json_extract(r.definition, '$.originSessionId') END
-         WHERE r.id = ?1 AND r.user_id IS NOT NULL AND r.user_id <> ''",
-        [run],
+         WHERE r.id = ?1 AND r.user_id IS NOT NULL AND r.user_id <> ''
+         AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ?2 AND user_id IS NOT r.user_id)
+         AND NOT EXISTS (SELECT 1 FROM agent_threads WHERE id = ?2 AND user_id IS NOT r.user_id)",
+        rusqlite::params![run, session],
         |row| Ok(WorkflowConsentOwner { user_id: row.get(0)?, origin_session_id: row.get(1)? }),
     )
     .optional()
@@ -179,13 +172,15 @@ impl ConsentOwnershipLease for SqliteConsentOwnership<'_> {
         let tx =
             rusqlite::Transaction::new_unchecked(self.db, rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| e.to_string())?;
-        let owned: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2) OR EXISTS(SELECT 1 FROM agent_threads WHERE id=?1 AND user_id=?2)",
-            rusqlite::params![session, user], |row| row.get(0),
-        ).map_err(|e| e.to_string())?;
-        let owned = owned
-            || (self.allow_workflows
-                && owns_workflow_consent_session(&tx, session, user).map_err(|e| e.to_string())?);
+        let owned = if session.starts_with("workflow:") {
+            self.allow_workflows
+                && owns_workflow_consent_session(&tx, session, user).map_err(|e| e.to_string())?
+        } else {
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2) OR EXISTS(SELECT 1 FROM agent_threads WHERE id=?1 AND user_id=?2)",
+                rusqlite::params![session, user], |row| row.get(0),
+            ).map_err(|e| e.to_string())?
+        };
         if owned { Ok(Some(tx)) } else { Ok(None) }
     }
 }

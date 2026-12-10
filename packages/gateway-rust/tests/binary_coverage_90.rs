@@ -654,6 +654,17 @@ async fn plan_run_views_include_live_approvals_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(reassigned["run"]["pendingApprovals"], json!([]));
+    for token in [&owner_token, &other_token] {
+        assert_eq!(
+            http.get(format!("{}/api/consent/{approval_id}", gw.base))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+    }
     assert_eq!(
         db.execute(
             "UPDATE sessions SET user_id = ?1 WHERE id = ?2",

@@ -36,6 +36,9 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
         if super::git_network::owns_consent_session(session, user) {
             return Ok(true);
         }
+        if session.starts_with("workflow:") {
+            return Ok(false);
+        }
         let (session, user) = (session.to_owned(), user.to_owned());
         let worker = worker.clone();
         runtime
@@ -79,7 +82,13 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
                     let workflows = query
                         .query_map(rusqlite::params![user, origin], |row| row.get(0))?
                         .collect::<rusqlite::Result<Vec<String>>>()?;
-                    Ok(workflows)
+                    let mut visible = Vec::new();
+                    for session in workflows {
+                        if owns_workflow_consent_session(db, &session, &user)? {
+                            visible.push(session);
+                        }
+                    }
+                    Ok(visible)
                 }))
                 .map_err(|error| error.to_string())
         })
