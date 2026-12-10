@@ -68,6 +68,15 @@ const PRESENTATION: Record<AgentLiveState, AgentLiveStatePresentation> = {
     alarming: false,
     needsOperator: false,
   },
+  halted: {
+    state: 'halted',
+    label: 'Work paused',
+    description: 'Open Agent controls and choose Resume agents to start queued work.',
+    tone: 'attention',
+    terminal: false,
+    alarming: false,
+    needsOperator: true,
+  },
   running: {
     state: 'running',
     label: 'Working',
@@ -234,12 +243,13 @@ export function deliveryStatusPresentation(
  * Contract §5 — agent-level precedence over an agent's executions. The values are
  * frozen; the ordering is this ticket's UI judgement (and is pinned by tests).
  * `waiting` (blocked on the operator) and `running` (productive) are the headline;
- * `blocked` needs attention; `queued` is scheduled; the remaining three are terminal.
+ * Halted work needs the owner to resume it. Queued work can start when a slot opens.
  */
 export const AGENT_LIVE_STATE_PRECEDENCE = [
   'waiting',
   'running',
   'blocked',
+  'halted',
   'queued',
   'failed',
   'interrupted',

@@ -23,9 +23,12 @@ import {
   type AgentLoopEvent,
   type AgentMessage,
   type ExecutedToolCall,
+  type LlmContextFlowRound,
   type OpenAIToolCall,
+  type ToolExecutor,
 } from "./agent-loop.js";
 import { ToolRegistry } from "./registry.js";
+import { clearSessionTodos, createTodoTool } from "./core/todo.js";
 import { computeContextUsage } from "./token-estimator.js";
 import { fetchOpenAIModels } from "../providers/model-fetchers.js";
 import { getReminderInstructions } from "./prompts/index.js";
@@ -278,12 +281,12 @@ describe("parseOllamaStream", () => {
     await expect(parseOllamaStream(reader)).rejects.toThrow("model runner disconnected");
   });
 
-  it("rejects a stream that closes before Ollama's terminal done chunk", async () => {
+  it("identifies a stream that closes before Ollama's terminal done chunk", async () => {
     const reader = streamReader([
       JSON.stringify({ message: { role: "assistant", content: "partial" } }) + "\n",
     ]);
 
-    await expect(parseOllamaStream(reader)).rejects.toThrow(/before.*done/i);
+    expect(await parseOllamaStream(reader)).toMatchObject({ end: "eof", finishReason: null });
   });
 
   it("propagates reader failures instead of returning a partial response", async () => {
@@ -1591,6 +1594,144 @@ describe("runAgentLoop parallel batch containment", () => {
     expect(byId["call-a"]).toMatchObject({ ok: true });
     expect(byId["call-b"]!.ok).toBe(false);
     expect(byId["call-b"]!.message).toContain("provider exploded");
+  });
+});
+
+describe("runAgentLoop provider completion", () => {
+  function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+
+  const sessionId = "session-provider-completion";
+  const todoTool = createTodoTool();
+  afterEach(() => clearSessionTodos(sessionId));
+
+  function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      abort: new AbortController(),
+      maxRounds: 8,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+
+  it("continues after a clean stop that only promises the next tool step", async () => {
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse([{ content: "Building now. I will edit the file next." }], "stop"),
+      sse([{ tool_calls: [toolCall("write-call", "file_write")] }], "tool_calls"),
+      sse([{ content: "Updated example.txt." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    expect(result.executedToolCalls.map(call => call.tool)).toEqual(["file.read", "file.write"]);
+    expect(result.content).toBe("Updated example.txt.");
+    expect(run.execute).toHaveBeenCalledTimes(2);
+    expect(run.events).toContainEqual({ type: "content_rollback", contentLength: 0, segments: 1 });
+    expect(run.rounds[1]).toMatchObject({ streamEnd: { kind: "finish", finishReason: "stop" } });
+  });
+
+  it.each([false, true])("reports an unterminated response as incomplete (with tool delta: %s)", async (withToolDelta) => {
+    const deltas: object[] = [{ content: "Building now. I will edit the file next." }];
+    if (withToolDelta) deltas.push({ tool_calls: [toolCall("write-call", "file_write")] });
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse(deltas),
+      sse([{ content: "Updated example.txt." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    expect(run.events).toContainEqual({
+      type: "error", message: expect.stringMatching(/stream closed.*turn is incomplete/i),
+    });
+    expect(run.rounds[1]).toMatchObject({ streamEnd: { kind: "eof", finishReason: null } });
+    expect(result.executedToolCalls.map(call => call.tool)).toEqual(["file.read"]);
+    expect(run.execute).toHaveBeenCalledTimes(1);
+    expect(run.history.at(-1)?.content).not.toContain("Building now");
+  });
+
+  it("accepts a substantive [DONE]-terminated answer", async () => {
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse([{ content: "The file already has the requested content." }], "[DONE]"),
+    ]);
+
+    expect((await run.result).content).toBe("The file already has the requested content.");
+    expect(run.rounds[1]).toMatchObject({ streamEnd: { kind: "done", finishReason: null } });
+    expect(run.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])("allows an open plan to stop only for a stated dependency (blocked: %s)", async (blocked) => {
+    const planCall = (id: string, status: "in-progress" | "completed") => ({
+      ...toolCall(id, "todo"),
+      function: {
+        name: "todo",
+        arguments: JSON.stringify({ todoList: [{ id: 1, title: "Update the sample file", status }] }),
+      },
+    });
+    const finalText = blocked ? "I need you to unlock the project." : "Updated the sample file.";
+    const run = runCompletionTest([
+      sse([{ tool_calls: [planCall("plan", "in-progress")] }], "tool_calls"),
+      ...(blocked ? [] : [
+        sse([{ content: "The file is ready for editing." }], "stop"),
+        sse([{ tool_calls: [toolCall("write-call", "file_write"), planCall("done", "completed")] }], "tool_calls"),
+      ]),
+      sse([{ content: finalText }], "stop"),
+    ], async (tool, args, sid) => tool === "todo"
+      ? todoTool.execute(args as Parameters<typeof todoTool.execute>[0], { sessionId: sid, actionId: "test", requestedBy: "agent" })
+      : { ok: true, message: "Updated" });
+
+    expect((await run.result).content).toBe(finalText);
+    expect(run.fetch).toHaveBeenCalledTimes(blocked ? 2 : 4);
+  });
+
+  it("bounds recovery when the model repeatedly stops with a progress update", async () => {
+    const progress = () => sse([{ content: "I’ll now edit the file." }], "stop");
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      progress(), progress(), progress(),
+    ]);
+    await run.result;
+
+    expect(run.fetch).toHaveBeenCalledTimes(4);
+    expect(run.execute).toHaveBeenCalledOnce();
+    expect(run.events).toContainEqual({
+      type: "error", message: expect.stringMatching(/stopped before.*turn is incomplete/i),
+    });
   });
 });
 

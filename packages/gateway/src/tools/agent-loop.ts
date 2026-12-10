@@ -107,6 +107,8 @@ export interface LlmContextFlowRound {
   messages: ReturnType<typeof serializeMessages>;
   tools?: OpenAIToolSchema[];
   tool_choice?: "auto";
+  /** How the provider stream ended, independent of whether the task finished. */
+  streamEnd?: ProviderStreamEnd;
   /** Metrics captured after the round completes. */
   metrics?: RoundMetrics;
 }
@@ -1406,7 +1408,7 @@ export async function parseOllamaStream(
 
     if (chunk.done) {
       sawDone = true;
-      finishReason = chunk.done_reason ?? "stop";
+      finishReason = typeof chunk.done_reason === "string" ? chunk.done_reason.slice(0, 128) : "stop";
       const pe = chunk.prompt_eval_count;
       const ec = chunk.eval_count;
       if (typeof pe === "number" && typeof ec === "number") {
@@ -1446,15 +1448,14 @@ export async function parseOllamaStream(
   if (repetition) {
     finishReason = "repetition";
     await reader.cancel().catch(() => {});
-  } else if (!sawDone && !interrupted) {
-    throw new Error("Ollama stream ended before its terminal done chunk");
   }
 
   // Ollama reports done_reason "stop" even when emitting tool calls; normalize
   // to the OpenAI convention the loop expects.
   if (toolCalls.length > 0 && finishReason === "stop") finishReason = "tool_calls";
 
-  return { contentText, thinkingText, toolCalls, finishReason, usage, interrupted, repetition };
+  const end = interrupted ? "cancelled" : repetition ? "repetition" : sawDone ? "done" : "eof";
+  return { contentText, thinkingText, toolCalls, finishReason, end, usage, interrupted, repetition };
 }
 
 // ── Build OpenAI tool schemas ────────────────────────────────────────
@@ -1656,11 +1657,17 @@ function createThinkingExtractor() {
 
 // ── OpenAI SSE stream parser ─────────────────────────────────────────
 
+interface ProviderStreamEnd {
+  kind: "finish" | "done" | "eof" | "cancelled" | "repetition" | "error";
+  finishReason: string | null;
+}
+
 interface ParsedStream {
   contentText: string;
   thinkingText: string;
   toolCalls: OpenAIToolCall[];
   finishReason: string | null;
+  end: ProviderStreamEnd["kind"];
   interrupted?: boolean;
   /** Token usage reported by the provider (from the final chunk). */
   usage?: {
@@ -1687,6 +1694,7 @@ export async function parseOpenAIStream(
   let contentText = "";
   let thinkingText = "";
   let finishReason: string | null = null;
+  let sawDone = false;
   let usage: ParsedStream["usage"] | undefined;
   let interrupted = false;
   let repetition: ParsedStream["repetition"];
@@ -1713,7 +1721,10 @@ export async function parseOpenAIStream(
     const trimmed = line.trim();
     if (!trimmed || !trimmed.startsWith("data:")) return;
     const payload = trimmed.slice(5).trimStart();
-    if (payload === "[DONE]") return;
+    if (payload === "[DONE]") {
+      sawDone = true;
+      return;
+    }
 
     try {
       const chunk = JSON.parse(payload);
@@ -1832,8 +1843,8 @@ export async function parseOpenAIStream(
         }
       }
 
-      if (choice.finish_reason) {
-        finishReason = choice.finish_reason;
+      if (typeof choice.finish_reason === "string" && choice.finish_reason) {
+        finishReason = choice.finish_reason.slice(0, 128);
       }
 
     } catch (error) {
@@ -1896,7 +1907,8 @@ export async function parseOpenAIStream(
       id: tc.id || provisionalCallIds.get(slotIndex) || `pending-${slotIndex}`,
     }));
 
-  return { contentText, thinkingText, toolCalls, finishReason, usage, interrupted, repetition };
+  const end = interrupted ? "cancelled" : repetition ? "repetition" : finishReason ? "finish" : sawDone ? "done" : "eof";
+  return { contentText, thinkingText, toolCalls, finishReason, end, usage, interrupted, repetition };
 }
 
 // ── Execute a single tool call with validation + retry ───────────────
@@ -2327,6 +2339,12 @@ const MAX_REPLAYED_THINKING_ROUNDS = 3;
  * approach instead of the turn being killed on the first violation.
  */
 const MAX_REPLAY_STEERINGS = 1;
+const MAX_COMPLETION_NUDGES = 2;
+
+// Only short, immediate commitments to act count as progress-only replies.
+// A plan tracked by the current turn can independently justify a nudge.
+const PROMISED_TOOL_STEP = /(?:^|[.!]\s+|\n)(?:(?:now|next),?\s+)?I(?:['’]ll| will|(?:['’]m| am) going to)\s+(?:(?:now|next)\s+)?(?:add|apply|build|check|deploy|edit|fix|implement|inspect|patch|push|read|remove|run|start|test|update|verify|write)\b[^!?\n]*[.!]?$/i;
+const WAITING_OR_BLOCKED = /\?\s*$|(?:^|[.!]\s+|\n)(?:blocked\b|waiting for\b|I need you to\b|I can(?:not|['’]t) (?:continue|proceed)\b|I(?:['’]m| am) (?:blocked|waiting)\b)|\b(?:still running|running in the background)\b/i;
 
 /**
  * Consecutive rounds that only investigate — read-only tools, no plan step
@@ -3381,6 +3399,7 @@ export async function runAgentLoop(
   // ── Loop health tracking ──
   /** Times we've re-prompted for plain-text tool calls in this loop run. */
   let plainTextRetries = 0;
+  let completionNudges = 0;
   /** Consecutive terminal provider responses with no visible text or tool call. */
   let emptyResponseRetries = 0;
   /** Thinking from the last answer-less round, to detect a replayed reasoning loop. */
@@ -3867,6 +3886,7 @@ export async function runAgentLoop(
       toolCalls = parsed.toolCalls;
       finishReason = parsed.finishReason;
       repetitionStop = parsed.repetition;
+      currentRound.streamEnd = { kind: parsed.end, finishReason };
 
       // Attach metrics to the round now that streaming is complete
       const durationMs = Date.now() - llmStartTime;
@@ -3911,6 +3931,7 @@ export async function runAgentLoop(
 
       currentRound.metrics = metrics;
     } catch (fetchErr) {
+      currentRound.streamEnd = { kind: abort.signal.aborted ? "cancelled" : "error", finishReason };
       clearEmptyResponseRecoveryPrompts();
       if (abort.signal.aborted) {
         log.info(`Agent loop cancelled during LLM streaming (round ${round})`);
@@ -3949,6 +3970,16 @@ export async function runAgentLoop(
         return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
       }
       throw fetchErr;
+    }
+
+    if (currentRound.streamEnd?.kind === "eof" && !abort.signal.aborted) {
+      // The response may contain partial text or even parseable tool arguments.
+      // Only a terminated response can commit a new message or execute a tool.
+      const message = "The model stream closed before sending a completion signal. This turn is incomplete.";
+      log.warn(message + " Session " + sessionId + ", round " + (round + 1));
+      onEvent?.({ type: "content_rollback", contentLength: fullContent.length, segments: segments.length });
+      onEvent?.({ type: "error", message });
+      return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
     }
 
     fullContent += contentText;
@@ -5198,6 +5229,43 @@ export async function runAgentLoop(
         log.info(`Steering injected for session ${sessionId}: ${msg.slice(0, 100)}${pending.hidden ? " (hidden)" : ""}`);
       }
       continue;
+    }
+
+    // A provider stop finishes sampling, not necessarily the requested work.
+    // Restrict continuation to executable turns and evidence from this turn.
+    const cleanStop = finishReason === "stop" || (finishReason === null && currentRound.streamEnd?.kind === "done");
+    const finalText = contentText.trim();
+    if (cleanStop && (mode === "agent" || mode === "swarm") && roundToolSchemas.length && !answerOnlyRound
+      && !WAITING_OR_BLOCKED.test(finalText)) {
+      const planUpdated = executedToolCalls.some(call => call.ok && call.tool === "todo");
+      const openTodos = planUpdated ? getSessionTodos(sessionId).filter(todo => todo.status !== "completed") : [];
+      const promisedStep = !planUpdated && finalText.length <= 320 && PROMISED_TOOL_STEP.test(finalText)
+        && executedToolCalls.some(call => call.ok);
+      if (openTodos.length > 0 || promisedStep) {
+        // Keep previous verified work and tool results. The final progress
+        // text never enters history or survives the streaming retry.
+        discardLatestContentText(contentText);
+        discardLatestThinkingText(thinkingText);
+        onEvent?.({ type: "content_rollback", contentLength: fullContent.length, segments: segments.length });
+        if (completionNudges >= MAX_COMPLETION_NUDGES || round + 1 >= roundLimit) {
+          const message = "The model stopped before finishing the remaining work. This turn is incomplete.";
+          onEvent?.({ type: "error", message });
+          return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
+        }
+        completionNudges++;
+        onEvent?.({ type: "steering", message: "The model stopped with work remaining. Continuing from the last tool result." });
+        const recoveryPrompt: AgentMessage = {
+          role: "system",
+          content:
+            "Your previous response stopped with work remaining. Take the next authorized step with a tool call. " +
+            "Reuse completed tool results. If the task is already complete, reconcile the todo list and answer; " +
+            "if waiting for a real dependency or user decision, explain exactly what you are waiting for." +
+            (openTodos.length ? "\n\n" + renderPlanSnapshot(getSessionTodos(sessionId)) : "\n\nPrevious progress update: " + JSON.stringify(finalText)),
+        };
+        history.push(recoveryPrompt);
+        emptyResponseRecoveryPrompts.add(recoveryPrompt);
+        continue;
+      }
     }
 
     // ── Normal text response — done ──

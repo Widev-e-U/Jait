@@ -61,9 +61,10 @@ export function subscribeGatewayRefresh(
   return () => { stopped = true; unsubscribe() }
 }
 
-export const THREAD_RUNTIME_EVENTS = ['thread.status', 'thread.updated', 'thread.activity', 'consent.required', 'consent.resolved'] as const
+export const THREAD_RUNTIME_EVENTS = ['thread.status', 'thread.updated', 'thread.activity', 'consent.required', 'consent.resolved', 'agent.halted'] as const
 
 export function affectsThreadRuntime({ type, payload, sessionId }: GatewayEvent, threadId: string) {
+  if (type === 'agent.halted') return true
   if (type.startsWith('consent.')) return sessionId === threadId
   const change = payload as { threadId?: string; activity?: { kind?: string; payload?: { role?: string } } } | undefined
   if (change?.threadId !== threadId) return false

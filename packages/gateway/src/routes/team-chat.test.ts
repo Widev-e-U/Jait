@@ -87,6 +87,35 @@ describe("team room routes and work chat integration", () => {
   afterEach(async () => { await app.close(); opened.sqlite.close(); });
   const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
 
+  it("shows a halted delivery until Resume agents starts its provider turn", async () => {
+    expect((await app.inject({ method: "POST", url: "/api/agent-control/halt", headers })).statusCode).toBe(200);
+    const queued = await app.inject({
+      method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
+      payload: { content: "Check the task", clientKey: "halted-delivery", recipientIds: ["Developer"] },
+    });
+    expect(queued.statusCode).toBe(201);
+    const [delivery] = (await snapshot()).deliveries;
+    expect(delivery.status).toBe("queued");
+    expect(provider.startSession).not.toHaveBeenCalled();
+    const runtimeUrl = "/api/threads/" + delivery.sessionId + "/runtime";
+    const runtime = async () => (await app.inject({ method: "GET", url: runtimeUrl, headers })).json();
+    expect(await runtime()).toMatchObject({ running: false, state: "halted" });
+    const profiles = async () => (await app.inject({ method: "GET", url: "/api/persona-agents", headers })).json().agents;
+    expect(await profiles()).toContainEqual(expect.objectContaining({ id: "Developer", activeTasks: 0, liveState: "halted" }));
+
+    const threads = new ThreadService(opened.db);
+    const onRunning = vi.fn(() => threads.getRuntime(threads.getById(delivery.sessionId)!));
+    provider.beforeSend = onRunning;
+    expect((await app.inject({ method: "POST", url: "/api/agent-control/resume", headers })).statusCode).toBe(200);
+    await vi.waitFor(async () => {
+      expect((await snapshot()).deliveries[0].status).toBe("completed");
+    });
+    expect(onRunning).toHaveReturnedWith(expect.objectContaining({ running: true, state: "running" }));
+    expect(provider.startSession).toHaveBeenCalledOnce();
+    expect(provider.sendTurn).toHaveBeenCalledOnce();
+    expect(await runtime()).toMatchObject({ running: false, state: "completed" });
+  });
+
   it("opens the same saved agent chat across requests and scopes it to its owner", async () => {
     const url = "/api/persona-agents/Developer/chat";
     const open = () => app.inject({ method: "POST", url, headers });
