@@ -4687,7 +4687,7 @@
         "routes/auth-methods.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/auth.rs",
       "binaryTests": [
         {
@@ -4704,7 +4704,7 @@
         "routes/auth-methods.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/auth.rs",
       "binaryTests": [
         {
