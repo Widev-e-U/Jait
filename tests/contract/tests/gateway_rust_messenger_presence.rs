@@ -73,6 +73,7 @@ fn project(snapshot: Value) -> Value {
                 "senderPresence",
                 "threadRootId",
                 "replyTo",
+                "bridgeStatus",
             ] {
                 if let Some(value) = message.get(key) {
                     out[key] = value.clone();
@@ -465,4 +466,219 @@ async fn later_thread_watermarks_do_not_displace_earlier_main_reads_or_leak_brid
         })),
     )])
     .await;
+}
+
+fn bridge_event(id: &str, sender: Value, target: Value, status: Value, recipients: Value) -> Value {
+    json!({
+        "event_id":id,"type":"com.beeper.message_send_status","sender":sender,
+        "content":{"m.relates_to":{"rel_type":"m.reference","event_id":target},
+            "status":status,"delivered_to_users":recipients}
+    })
+}
+
+fn bridge_call(events: Vec<Value>, receipts: Value) -> Value {
+    let mut input = receipt_call(
+        receipts,
+        Some(
+            json!({"type":"m.bridge","state_key":"bridge","content":{"bridgebot":"@bridge:test"}}),
+        ),
+    );
+    input["room"]["events"]
+        .as_array_mut()
+        .unwrap()
+        .extend(events);
+    input
+}
+
+#[tokio::test]
+async fn bridge_receipts_acknowledge_only_the_exact_owned_main_timeline_message() {
+    let mut calls = Vec::new();
+    for scope in [
+        Value::Null,
+        json!(false),
+        json!(0),
+        json!(""),
+        json!("main"),
+        json!("$thread"),
+        json!(true),
+        json!([]),
+        json!({}),
+    ] {
+        for target in ["$own", "$peer", "$missing"] {
+            calls.push(bridge_call(
+                vec![],
+                json!({(target):{
+                    "@bridge:test":{"ts":50,"thread_id":scope}
+                }}),
+            ));
+        }
+    }
+    let mut later = bridge_call(
+        vec![],
+        json!({
+            "$own-later":{"@bridge:test":{"ts":50}},
+            "$own":{"@reader:test":{"ts":51}}
+        }),
+    );
+    later["room"]["events"].as_array_mut().unwrap().push(json!({
+        "event_id":"$own-later","type":"m.room.message","sender":"@self:test","content":{"body":"later"}
+    }));
+    calls.push(later);
+    compare(calls).await;
+}
+
+#[tokio::test]
+async fn bridge_status_requires_the_declared_bot_an_owned_reference_and_explicit_valid_recipients()
+{
+    let event = || {
+        bridge_event(
+            "$status",
+            json!("@bridge:test"),
+            json!("$own"),
+            json!("SUCCESS"),
+            json!(["@recipient:test"]),
+        )
+    };
+    let mut calls = Vec::new();
+    for sender in [
+        json!("@bridge:test"),
+        json!("@other:test"),
+        Value::Null,
+        json!(""),
+    ] {
+        let mut value = event();
+        value["sender"] = sender;
+        calls.push(bridge_call(vec![value], json!({})));
+    }
+    for target in [
+        json!("$own"),
+        json!("$peer"),
+        json!("$missing"),
+        json!(""),
+        Value::Null,
+        json!(42),
+    ] {
+        let mut value = event();
+        value["content"]["m.relates_to"]["event_id"] = target;
+        calls.push(bridge_call(vec![value], json!({})));
+    }
+    for relation in [
+        json!("m.reference"),
+        json!("m.thread"),
+        json!("m.annotation"),
+        Value::Null,
+        json!(42),
+    ] {
+        let mut value = event();
+        value["content"]["m.relates_to"]["rel_type"] = relation;
+        calls.push(bridge_call(vec![value], json!({})));
+    }
+    for status in [json!("UNKNOWN"), json!("success"), Value::Null, json!(true)] {
+        let mut value = event();
+        value["content"]["status"] = status;
+        calls.push(bridge_call(vec![value], json!({})));
+    }
+    for recipients in [
+        Value::Null,
+        json!(" @recipient:test"),
+        json!({}),
+        json!([]),
+        json!([
+            null,
+            false,
+            42,
+            {},
+            [],
+            "invalid",
+            "@:test",
+            "@user:",
+            "@self:test",
+            "@bridge:test"
+        ]),
+        json!(["@recipient:test"]),
+        json!(["@user:server:port"]),
+        json!(["@user:\u{0085}server"]),
+        json!(["@\u{0085}user:server"]),
+        json!(["@user:\u{feff}server"]),
+        json!(["@\u{feff}user:server"]),
+        json!(["@user:ser ver"]),
+        json!(["@user:ser\tver"]),
+        json!([format!("@{}:{}", "u".repeat(600), "s".repeat(600))]),
+    ] {
+        let mut value = event();
+        value["content"]["delivered_to_users"] = recipients;
+        calls.push(bridge_call(vec![value], json!({})));
+    }
+    let mut second_bot = event();
+    second_bot["content"]["delivered_to_users"] = json!(["@second-bridge:test"]);
+    let mut input = bridge_call(vec![second_bot], json!({}));
+    input["room"]["states"].as_array_mut().unwrap().push(json!({
+        "type":"uk.half-shot.bridge","state_key":"second","content":{"bridgebot":"@second-bridge:test"}
+    }));
+    calls.push(input);
+    compare(calls).await;
+}
+
+#[tokio::test]
+async fn bridge_delivery_survives_retry_updates_but_failures_and_recovery_follow_arrival_order() {
+    let mut events = Vec::new();
+    let mut calls = Vec::new();
+    for (index, (status, recipients)) in [
+        ("SUCCESS", json!([])),
+        ("PENDING", Value::Null),
+        ("SUCCESS", json!(["@recipient:test"])),
+        ("SUCCESS", json!([])),
+        ("PENDING", Value::Null),
+        ("FAIL_RETRIABLE", Value::Null),
+        ("FAIL_PERMANENT", Value::Null),
+        ("SUCCESS", Value::Null),
+        ("FAIL_RETRIABLE", Value::Null),
+        ("UNKNOWN", Value::Null),
+        ("SUCCESS", json!(["@recipient:test"])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut event = bridge_event(
+            &format!("$status-{index}"),
+            json!("@bridge:test"),
+            json!("$own"),
+            json!(status),
+            recipients,
+        );
+        event["origin_server_ts"] = json!(1000 - index);
+        events.push(event);
+        calls.push(bridge_call(
+            events.clone(),
+            json!({"$own":{"@bridge:test":{"ts":5000}}}),
+        ));
+    }
+    let delivered = bridge_event(
+        "$delivered",
+        json!("@bridge:test"),
+        json!("$own"),
+        json!("SUCCESS"),
+        json!(["@recipient:test"]),
+    );
+    calls.push(bridge_call(vec![
+        delivered.clone(),
+        json!({"event_id":"$redact-status","type":"m.room.redaction","redacts":"$delivered","content":{}}),
+    ], json!({"$own":{"@bridge:test":{"ts":50}}})));
+    let mut redacted_failure = bridge_event(
+        "$failed",
+        json!("@bridge:test"),
+        json!("$own"),
+        json!("FAIL_PERMANENT"),
+        Value::Null,
+    );
+    redacted_failure["unsigned"] = json!({"redacted_because":{}});
+    calls.push(bridge_call(
+        vec![delivered.clone(), redacted_failure],
+        json!({}),
+    ));
+    calls.push(bridge_call(vec![
+        delivered,
+        json!({"event_id":"$redact-message","type":"m.room.redaction","redacts":"$own","content":{}}),
+    ], json!({})));
+    compare(calls).await;
 }

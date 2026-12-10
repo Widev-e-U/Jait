@@ -1,5 +1,48 @@
 # Gateway migration to Rust
 
+## Canonical Messenger bridge acknowledgements — 2026-12-10
+
+The canonical native message projection now exposes optional `bridgeStatus`
+values (`pending`, `sent`, `delivered`, `failed`). A bridge bot's main-timeline
+receipt acknowledges only its exact owned event as sent, never as a human read
+or as recipient delivery.
+
+Only a bot identified by the room's bridge state can supply a
+`com.beeper.message_send_status` event. It must reference a loaded message from
+the current session user through `m.reference`. `SUCCESS` means sent unless
+`delivered_to_users` contains a syntactically valid other, non-bot Matrix user.
+Later sent/retry updates do not downgrade delivered; permanent failure and later
+recovery follow active-event arrival order, not timestamps. Unknown statuses,
+redacted events/targets and forged or unrelated references are ignored.
+
+The existing Matrix-ID validator now uses ECMAScript whitespace semantics for
+both this recipient check and command validation, matching the TypeScript regex
+at the NEL/BOM boundary. Human read-receipt scope still uses the same main-timeline
+predicate as bridge receipt fallback.
+
+The live `gateway_rust_messenger_presence` comparisons cover receipt fallback,
+ownership, declared senders, malformed/long/Unicode recipients, transitions,
+recovery and redaction. A native sync-entry test checks actual ingestion of
+bridge acknowledgements and status events. The existing web message component
+consumes `bridgeStatus` separately from human `readBy`.
+
+```bash
+node tests/contract/run.mjs test --test gateway_rust_messenger_presence
+node packages/gateway-rust/run.mjs test --lib services::messenger_service::
+bun run test packages/gateway/src/services/messenger-service.test.ts
+```
+
+Capturing `bridgeStatus` exposed five baseline failures, including the three
+new delivery checks. The target now passes 18 checks; all 72 native Messenger
+tests and 43 TypeScript reference tests pass, as do strict native-library and
+focused-contract Clippy checks and the adapter's typecheck/lint.
+
+These are bridge-reported observations, not independent delivery verification.
+This ports the canonical service model; the separate composed Messenger host
+and full Matrix transport/crypto integration remain unchanged. No provider
+catalogue, shared runtime wiring, dependencies or coverage manifests change,
+and production remains TypeScript until replacement gates pass.
+
 ## Canonical Messenger read-receipt scope — 2026-12-09
 
 The native canonical Messenger service now retains `thread_id` when parsing
@@ -31,8 +74,9 @@ The three new differential checks failed before the port; the target now passes
 along with strict native-library and focused-contract Clippy checks.
 
 This slice changes the canonical service model, not the separate composed HTTP
-Messenger host. Bridge-delivery status projection, per-thread UI receipts and
-host integration remain separate. Provider catalogue, shared runtime wiring,
+Messenger host. The subsequent bridge-acknowledgement slice above adds delivery
+status; per-thread UI receipts and host integration remain separate.
+Provider catalogue, shared runtime wiring,
 dependencies and coverage manifests are unchanged; production remains
 TypeScript until the replacement gates pass.
 

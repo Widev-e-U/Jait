@@ -275,6 +275,14 @@ pub struct Receipt {
     pub thread_id: Option<Value>,
 }
 
+impl Receipt {
+    fn is_main_timeline(&self) -> bool {
+        self.thread_id
+            .as_ref()
+            .is_none_or(|scope| !json_truthy(scope) || scope == "main")
+    }
+}
+
 /// Per-room state retained by a connection.
 #[derive(Clone, Debug, Default)]
 pub struct Room {
@@ -432,6 +440,15 @@ pub struct MessageReply {
     pub body: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BridgeMessageStatus {
+    Pending,
+    Sent,
+    Delivered,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessengerMessage {
@@ -451,6 +468,8 @@ pub struct MessengerMessage {
     pub edited: bool,
     pub reactions: Vec<MessageReaction>,
     pub read_by: Vec<ReadBy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge_status: Option<BridgeMessageStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachment: Option<MessageAttachment>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -636,10 +655,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
             for (user_id, receipt) in js_object_entries(users) {
                 if Some(user_id.as_str()) == session_user
                     || bridge_bots.contains(user_id.as_str())
-                    || receipt
-                        .thread_id
-                        .as_ref()
-                        .is_some_and(|scope| json_truthy(scope) && scope != "main")
+                    || !receipt.is_main_timeline()
                 {
                     continue;
                 }
@@ -664,6 +680,79 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                     );
                 }
             }
+        }
+    }
+
+    let mut bridge_statuses = BTreeMap::new();
+    if let Some(room) = room {
+        for (event_id, users) in &room.receipts {
+            if originals
+                .get(event_id.as_str())
+                .and_then(|event| event.sender.as_deref())
+                == session_user
+                && users.iter().any(|(user, receipt)| {
+                    bridge_bots.contains(user.as_str()) && receipt.is_main_timeline()
+                })
+            {
+                bridge_statuses.insert(event_id.as_str(), BridgeMessageStatus::Sent);
+            }
+        }
+    }
+    for event in &active {
+        let Some(sender) = event.sender.as_deref().filter(|sender| !sender.is_empty()) else {
+            continue;
+        };
+        if event.kind != "com.beeper.message_send_status" || !bridge_bots.contains(sender) {
+            continue;
+        }
+        let Some(relation) = event.relates_to() else {
+            continue;
+        };
+        if relation["rel_type"] != "m.reference" {
+            continue;
+        }
+        let Some(target) = relation["event_id"].as_str() else {
+            continue;
+        };
+        let Some(original) = originals.get(target) else {
+            continue;
+        };
+        if original.sender.as_deref() != session_user {
+            continue;
+        }
+        match event.content["status"].as_str() {
+            Some("SUCCESS") => {
+                let delivered =
+                    event.content["delivered_to_users"]
+                        .as_array()
+                        .is_some_and(|recipients| {
+                            recipients.iter().filter_map(Value::as_str).any(|id| {
+                                route_validation::valid_matrix_user_id(id)
+                                    && Some(id) != session_user
+                                    && !bridge_bots.contains(id)
+                            })
+                        });
+                if delivered || bridge_statuses.get(target) != Some(&BridgeMessageStatus::Delivered)
+                {
+                    bridge_statuses.insert(
+                        target,
+                        if delivered {
+                            BridgeMessageStatus::Delivered
+                        } else {
+                            BridgeMessageStatus::Sent
+                        },
+                    );
+                }
+            }
+            Some("PENDING" | "FAIL_RETRIABLE") => {
+                if bridge_statuses.get(target) != Some(&BridgeMessageStatus::Delivered) {
+                    bridge_statuses.insert(target, BridgeMessageStatus::Pending);
+                }
+            }
+            Some("FAIL_PERMANENT") => {
+                bridge_statuses.insert(target, BridgeMessageStatus::Failed);
+            }
+            _ => {}
         }
     }
 
@@ -833,6 +922,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                     body: quoted,
                 })
             });
+            let bridge_status = bridge_statuses.get(event_id.as_str()).copied();
             MessengerMessage {
                 id: event_id,
                 sender: truncate_name(&sender_name),
@@ -852,6 +942,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 edited: edit.is_some(),
                 reactions: event_reactions,
                 read_by,
+                bridge_status,
                 attachment,
                 thread_root_id,
                 reply_to,
@@ -3423,6 +3514,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sync_projects_bridge_receipts_and_ordered_delivery_status_without_human_reads() {
+        let connection: Connection<()> =
+            Connection::new("owner", lifecycle_directory("sync-bridge-status"), None);
+        connection.set_session(Some(MessengerSession {
+            user_id: "@self:test".into(),
+            ..Default::default()
+        }));
+        connection.apply_sync(&json!({"rooms":{"join":{"!room:test":{
+            "state":{"events":[
+                {"type":"m.bridge","state_key":"bridge","content":{"bridgebot":"@bridge:test"}}
+            ]},
+            "timeline":{"events":[
+                {"type":"m.room.message","event_id":"$owned","sender":"@self:test","content":{"body":"owned"}},
+                {"type":"m.room.message","event_id":"$incoming","sender":"@peer:test","content":{"body":"incoming"}}
+            ]},
+            "ephemeral":{"events":[{"type":"m.receipt","content":{"$owned":{"m.read":{
+                "@bridge:test":{"ts":4}
+            }}}}]}
+        }}}}), &()).await.unwrap();
+        let assert_status = |expected| {
+            let messages = connection.messages("!room:test");
+            assert_eq!(messages.len(), 2);
+            assert_eq!(messages[0].bridge_status, Some(expected));
+            assert_eq!(messages[1].bridge_status, None);
+            assert!(messages[0].read_by.is_empty());
+        };
+        assert_status(BridgeMessageStatus::Sent);
+        for (index, (sender, status, expected)) in [
+            ("@forged:test", "SUCCESS", BridgeMessageStatus::Sent),
+            ("@bridge:test", "SUCCESS", BridgeMessageStatus::Delivered),
+            (
+                "@bridge:test",
+                "FAIL_RETRIABLE",
+                BridgeMessageStatus::Delivered,
+            ),
+            (
+                "@bridge:test",
+                "FAIL_PERMANENT",
+                BridgeMessageStatus::Failed,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            connection.apply_sync(&json!({"rooms":{"join":{"!room:test":{
+                "timeline":{"events":[{
+                    "type":"com.beeper.message_send_status","event_id":format!("$status-{index}"),
+                    "sender":sender,"content":{
+                        "m.relates_to":{"rel_type":"m.reference","event_id":"$owned"},
+                        "status":status,"delivered_to_users":["@peer:test"]
+                    }
+                }]}
+            }}}}), &()).await.unwrap();
+            assert_status(expected);
+        }
+    }
+
+    #[tokio::test]
     async fn sync_status_room_classification_follows_name_and_topic() {
         let connection: Connection<()> =
             Connection::new("owner", lifecycle_directory("sync-status"), None);
@@ -5188,8 +5337,10 @@ pub mod route_validation {
         };
         !localpart.is_empty()
             && !server.is_empty()
-            && !localpart.chars().any(|c| c == ':' || c.is_whitespace())
-            && !server.chars().any(char::is_whitespace)
+            && !localpart
+                .chars()
+                .any(|c| c == ':' || crate::text::js_whitespace(c))
+            && !server.chars().any(crate::text::js_whitespace)
     }
 
     /// `/^[A-Za-z0-9+/]*={0,2}$/` — padded standard base64.
@@ -5467,6 +5618,8 @@ pub mod route_validation {
             assert!(!valid_matrix_user_id("@alice:"));
             assert!(!valid_matrix_user_id("@al ice:example.org"));
             assert!(!valid_matrix_user_id("@alice:exa mple"));
+            assert!(valid_matrix_user_id("@alice:\u{0085}example"));
+            assert!(!valid_matrix_user_id("@alice:\u{feff}example"));
             // `/^@[^:\s]+:[^\s]+$/` only forbids a colon in the **localpart**;
             // the server part may contain more colons (`@a:b:c` matches zod).
             assert!(valid_matrix_user_id("@a:b:c"));

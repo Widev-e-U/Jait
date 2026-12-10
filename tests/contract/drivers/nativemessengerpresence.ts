@@ -38,6 +38,7 @@ function project(snapshot: MessengerSnapshot) {
       ...(message.senderPresence !== undefined ? { senderPresence: message.senderPresence } : {}),
       ...(message.threadRootId !== undefined ? { threadRootId: message.threadRootId } : {}),
       ...(message.replyTo !== undefined ? { replyTo: message.replyTo } : {}),
+      ...(message.bridgeStatus !== undefined ? { bridgeStatus: message.bridgeStatus } : {}),
     })),
   };
 }
