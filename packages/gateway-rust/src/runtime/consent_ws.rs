@@ -166,6 +166,7 @@ mod tests {
         db.execute_batch(
             r#"CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT);
              INSERT INTO sessions VALUES ('origin', 'owner'), ('private', 'other');
+             CREATE TABLE agent_threads (id TEXT PRIMARY KEY, user_id TEXT);
              CREATE TABLE orchestration_runs (id TEXT PRIMARY KEY, user_id TEXT, definition TEXT);
              INSERT INTO orchestration_runs VALUES
                  ('run', 'owner', '{"originSessionId":"origin"}'),
