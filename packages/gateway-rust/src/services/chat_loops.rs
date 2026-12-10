@@ -310,6 +310,133 @@ pub(crate) fn owner_loop_view(session: &SessionRecord) -> Option<Value> {
     }
     Some(view)
 }
+/// Replace the owner's checks in the saved loop without rewriting the rest of
+/// the session metadata. The caller must persist the result with a compare-and-set.
+pub(crate) fn configure_user_checks(
+    session: &SessionRecord,
+    inputs: &[Value],
+    now: &str,
+) -> Result<String, String> {
+    let missing = "This chat has no loop goal";
+    let mut doc =
+        JsonDocument::parse(session.metadata.as_deref().ok_or(missing)?).map_err(|_| missing)?;
+    let loop_id = doc.field(doc.root, "loop").ok_or(missing)?;
+    let current = parse_at(&doc, loop_id).ok_or(missing)?;
+    if doc
+        .field(loop_id, "workspaceRoot")
+        .and_then(|id| doc.string(id))
+        .is_none_or(|root| root.0.is_empty())
+    {
+        return Err("This goal has no project directory for checks".into());
+    }
+
+    let agent = Utf16Text::from("agent");
+    let mut checks: Vec<usize> = doc
+        .field(loop_id, "checks")
+        .and_then(|id| match &doc.nodes[id] {
+            JsonValue::Array(checks) => Some(checks.as_slice()),
+            _ => None,
+        })
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|&id| {
+            doc.field(id, "source")
+                .and_then(|source| doc.string(source))
+                == Some(&agent)
+        })
+        .collect();
+    for (index, input) in inputs.iter().enumerate() {
+        let check = normalize_user_check(input, index + 1, current.criteria.len())?;
+        let mut fields = Vec::new();
+        for (name, value) in check {
+            fields.push((name.encode_utf16().collect(), doc.nodes.len()));
+            doc.nodes.push(value);
+        }
+        checks.push(doc.nodes.len());
+        doc.nodes.push(JsonValue::Object(fields));
+    }
+    if session.status.as_deref() != Some("active") {
+        return Err("Active chat not found".into());
+    }
+    if checks.len() > 20 {
+        schema_result(vec![size_issue("array", false, 20, vec![json!("checks")])])?;
+    }
+    let JsonValue::Object(fields) = &mut doc.nodes[loop_id] else {
+        unreachable!("parsed loop is an object");
+    };
+    for name in ["checks", "checkResults", "completionRetry"] {
+        let name: Vec<u16> = name.encode_utf16().collect();
+        fields.retain(|(key, _)| *key != name);
+    }
+    if !checks.is_empty() {
+        let id = doc.nodes.len();
+        doc.nodes.push(JsonValue::Array(checks));
+        doc.set_field(loop_id, "checks", id);
+    }
+    for (name, value) in [
+        ("revision", JsonValue::Number(current.revision + 1.0)),
+        ("updatedAt", JsonValue::String(Utf16Text::from(now))),
+    ] {
+        let id = doc.nodes.len();
+        doc.nodes.push(value);
+        doc.set_field(loop_id, name, id);
+    }
+    Ok(doc.stringify())
+}
+
+fn normalize_user_check(
+    input: &Value,
+    index: usize,
+    criteria_count: usize,
+) -> Result<Vec<(&'static str, JsonValue)>, String> {
+    let criterion = input["criterion"].as_f64();
+    if criterion.is_some_and(|n| n.fract() != 0.0 || n < 0.0 || n >= criteria_count as f64) {
+        return Err(format!("Check {index} names an invalid criterion"));
+    }
+    let mut issues = Vec::new();
+    let command = string_input(
+        input.get("command"),
+        vec![json!("command")],
+        1,
+        2000,
+        true,
+        &mut issues,
+    );
+    let timeout = input["timeoutSeconds"].as_f64();
+    if let Some(n) = timeout {
+        let path = vec![json!("timeoutSeconds")];
+        if n.fract() != 0.0 {
+            issues.push(json!({"code":"invalid_type","expected":"integer","received":"float","message":"Expected integer, received float","path":path}));
+        }
+        if n <= 0.0 {
+            issues.push(json!({"code":"too_small","minimum":0,"type":"number","inclusive":false,"exact":false,"message":"Number must be greater than 0","path":path}));
+        }
+        if n > 3600.0 {
+            issues.push(json!({"code":"too_big","maximum":3600,"type":"number","inclusive":true,"exact":false,"message":"Number must be less than or equal to 3600","path":path}));
+        }
+    }
+    schema_result(issues)?;
+    let mut check = vec![
+        (
+            "id",
+            JsonValue::String(Utf16Text::from(format!("user-{index}").as_str())),
+        ),
+        ("command", JsonValue::String(command)),
+        ("source", JsonValue::String(Utf16Text::from("user"))),
+    ];
+    if let Some(criterion) = criterion {
+        check.push(("criterion", JsonValue::Number(criterion)));
+    }
+    if input["hidden"].as_bool() == Some(true) {
+        check.push(("hidden", JsonValue::Boolean(true)));
+    }
+    if let Some(timeout) = timeout {
+        check.push(("timeoutSeconds", JsonValue::Number(timeout)));
+    }
+    Ok(check)
+}
+
 fn type_name(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",

@@ -3805,24 +3805,20 @@ async fn session_loop_checks(
         Err(error) => return *error,
     };
     let owner = user.id.clone();
+    let user_events = state.user_events.clone();
     let updated = state
         .auth
         .with_database(move |db| {
+            use crate::services::chat_loops::{configure_user_checks, owner_loop_view};
+
             let svc = SessionService::new(db);
-            let Some(existing) = svc.get(&session, Some(&owner))? else {
+            let Some(mut existing) = svc.get(&session, Some(&owner))? else {
                 return Ok(response(404, json!({"error":"NOT_FOUND"})));
             };
             let Some(checks) = value["checks"].as_array() else {
                 return Ok(response(400, json!({"error":"VALIDATION_ERROR"})));
             };
-            if checks.len() > 20
-                || checks.iter().any(|c| {
-                    !c.is_object()
-                        || c["command"]
-                            .as_str()
-                            .is_none_or(|cmd| cmd.trim().is_empty())
-                })
-            {
+            if checks.len() > 20 || checks.iter().any(|c| !c["command"].is_string()) {
                 return Ok(response(400, json!({"error":"VALIDATION_ERROR"})));
             }
             let conflict = |details: &str| {
@@ -3831,63 +3827,24 @@ async fn session_loop_checks(
                     json!({"error":"LOOP_CONFLICT","details":details}),
                 ))
             };
-            let Some(current) = crate::services::chat_loops::owner_loop_view(&existing) else {
-                return conflict("This chat has no loop goal");
-            };
-            if current["workspaceRoot"].as_str().is_none_or(str::is_empty) {
-                return conflict("This goal has no project directory for checks");
-            }
-            if existing.status.as_deref() != Some("active") {
-                return conflict("Active chat not found");
-            }
-            let mut metadata: Value = existing
-                .metadata
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or_else(|| json!({}));
-            let Some(loop_obj) = metadata.get_mut("loop").and_then(Value::as_object_mut) else {
-                return conflict("This chat has no loop goal");
-            };
-            let sanitized: Vec<Value> = checks
-                .iter()
-                .map(|c| {
-                    let mut obj = serde_json::Map::new();
-                    obj.insert("command".into(), c["command"].clone());
-                    if let Some(crit) = c["criterion"].as_i64() {
-                        obj.insert("criterion".into(), json!(crit));
-                    }
-                    if c["hidden"].as_bool() == Some(true) {
-                        obj.insert("hidden".into(), json!(true));
-                    }
-                    if let Some(t) = c["timeoutSeconds"].as_i64() {
-                        obj.insert("timeoutSeconds".into(), json!(t));
-                    }
-                    Value::Object(obj)
-                })
-                .collect();
-            loop_obj.insert("checks".into(), Value::Array(sanitized));
-            let rev = loop_obj
-                .get("revision")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                + 1;
-            loop_obj.insert("revision".into(), json!(rev));
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            loop_obj.insert("updatedAt".into(), json!(&now));
-            let serialized = serde_json::to_string(&metadata)?;
+            let metadata = match configure_user_checks(&existing, checks, &now) {
+                Ok(metadata) => metadata,
+                Err(details) => return conflict(&details),
+            };
             let changed = db.execute(
                 "UPDATE sessions SET metadata = ?1 WHERE id = ?2 AND user_id = ?3 \
                  AND status = 'active' AND metadata IS ?4",
-                rusqlite::params![&serialized, &session, &owner, &existing.metadata],
+                rusqlite::params![&metadata, &session, &owner, &existing.metadata],
             )?;
             if changed != 1 {
                 return conflict("Loop changed before it could be saved");
             }
-            let view = svc
-                .get(&session, Some(&owner))?
-                .as_ref()
-                .and_then(crate::services::chat_loops::owner_loop_view);
-            Ok(response(200, json!({"loop": view})))
+            existing.metadata = Some(metadata);
+            if let Some(sink) = user_events {
+                sink(&owner, "chat.updated", json!({"session": &existing}));
+            }
+            Ok(response(200, json!({"loop": owner_loop_view(&existing)})))
         })
         .await;
     updated.unwrap_or_else(|_| auth::internal_error())

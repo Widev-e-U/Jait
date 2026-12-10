@@ -2715,8 +2715,113 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert_eq!(saved["loop"]["revision"], 1);
+    assert_eq!(saved["loop"]["revision"].as_f64(), Some(1.0));
     assert!(saved["loop"].get("checks").is_none());
+
+    let agent_check = json!({"id":"agent-1", "source":"agent", "command":"bun run lint"});
+    {
+        let conn = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let metadata: String = conn
+            .query_row(
+                "SELECT metadata FROM sessions WHERE id = ?1",
+                [&sid],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut metadata: Value = serde_json::from_str(&metadata).unwrap();
+        let goal = &mut metadata["loop"];
+        goal["workspaceRoot"] = json!(gateway.directory);
+        goal["checks"] = json!([agent_check, {"id":"user-1", "source":"user", "command":"old"}]);
+        goal["checkResults"] = json!({"passed": false});
+        goal["completionRetry"] = json!({"paused":true});
+        conn.execute(
+            "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+            rusqlite::params![metadata.to_string(), &sid],
+        )
+        .unwrap();
+    }
+
+    for (check, detail) in [
+        (
+            json!({"command":" \n "}),
+            "String must contain at least 1 character(s)",
+        ),
+        (
+            json!({"command":"test", "criterion":0.5}),
+            "Check 1 names an invalid criterion",
+        ),
+        (
+            json!({"command":"test", "criterion":1}),
+            "Check 1 names an invalid criterion",
+        ),
+        (
+            json!({"command":"test", "timeoutSeconds":0}),
+            "Number must be greater than 0",
+        ),
+    ] {
+        let invalid = client
+            .put(&checks_url)
+            .bearer_auth(&owner)
+            .json(&json!({"checks": [check]}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(invalid.status(), 409);
+        let body: Value = invalid.json().await.unwrap();
+        assert_eq!(body["error"], "LOOP_CONFLICT");
+        assert!(body["details"].as_str().unwrap().contains(detail), "{body}");
+    }
+    let configured: Value = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&json!({"checks": [{
+            "id":"forged", "source":"agent", "command":"\u{feff} bun run test  ",
+            "criterion":0.0, "hidden":true, "timeoutSeconds":60.0,
+        }]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(configured["loop"]["revision"].as_f64(), Some(2.0));
+    assert_eq!(
+        configured["loop"]["checks"],
+        json!([
+            agent_check,
+            {"id":"user-1", "source":"user", "command":"bun run test", "criterion":0,
+             "hidden":true, "timeoutSeconds":60},
+        ])
+    );
+    assert!(configured["loop"].get("checkResults").is_none());
+    assert!(configured["loop"].get("completionRetry").is_none());
+    let cleared: Value = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&json!({"checks": []}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cleared["loop"]["revision"].as_f64(), Some(3.0));
+    assert_eq!(cleared["loop"]["checks"], json!([agent_check]));
+    let persisted: String = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite"))
+        .unwrap()
+        .query_row(
+            "SELECT metadata FROM sessions WHERE id = ?1",
+            [&sid],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let persisted: Value = serde_json::from_str(&persisted).unwrap();
+    assert_eq!(persisted["loop"]["checks"], cleared["loop"]["checks"]);
+    assert!(persisted["loop"].get("completionRetry").is_none());
 
     // GET /api/sessions/:sessionId/plan
     let got_plan: Value = client
