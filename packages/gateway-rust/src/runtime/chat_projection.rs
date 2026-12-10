@@ -173,9 +173,9 @@ fn add_tool_group(segments: &mut Vec<Value>, id: &str) {
     }
 }
 
-// External providers own these calls. They are display data and have no local model
-// call or execution record. Keep the durable checks for underscore frames separate.
-fn apply_provider_tool_frame(
+// These frames carry display data without a local model call or execution record.
+// The caller keeps provider and synthetic skill calls separate from local calls.
+fn apply_display_tool_frame(
     calls: &mut Vec<Value>,
     segments: &mut Vec<Value>,
     frame: &Value,
@@ -186,7 +186,7 @@ fn apply_provider_tool_frame(
     };
     let existing = calls.iter_mut().find(|call| call["callId"] == id);
     match (frame["type"].as_str(), existing) {
-        (Some("tool.start"), existing) => {
+        (Some("tool.start" | "skill.start"), existing) => {
             let args = frame
                 .get("args")
                 .filter(|args| !args.is_null())
@@ -211,7 +211,7 @@ fn apply_provider_tool_frame(
                 message.push_str(frame["content"].as_str().unwrap_or_default());
             }
         }
-        (Some("tool.result"), Some(call)) => {
+        (Some("tool.result" | "skill.result"), Some(call)) => {
             call["ok"] = frame["ok"].clone();
             call["status"] = json!(if frame["ok"] == true {
                 "success"
@@ -553,6 +553,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         let (mut provider_content, mut provider_thinking, mut provider_segments) =
             (String::new(), String::new(), Vec::new());
         let mut provider_calls = Vec::new();
+        let (mut skill_calls, mut skill_segments) = (Vec::new(), Vec::new());
         while let Some(row) = rows.next()? {
             let size: i64 = row.get(1)?;
             if !(0..=65536).contains(&size) {
@@ -564,6 +565,19 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 return Err("Stream history exceeds limits".into());
             }
             let frame: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            // Skills are announced before the first provider response, regardless of
+            // how many later model records the turn writes.
+            if matches!(frame["type"].as_str(), Some("skill.start" | "skill.result"))
+                && frame["sessionId"] == session
+            {
+                apply_display_tool_frame(
+                    &mut skill_calls,
+                    &mut skill_segments,
+                    &frame,
+                    row.get(2)?,
+                );
+                continue;
+            }
             if row.get::<_, i64>(3)? < last_model {
                 if frame["sessionId"] == session {
                     match frame["type"].as_str() {
@@ -577,7 +591,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                             )?;
                         }
                         Some("tool.start" | "tool.output" | "tool.result") => {
-                            apply_provider_tool_frame(
+                            apply_display_tool_frame(
                                 &mut provider_calls,
                                 &mut provider_segments,
                                 &frame,
@@ -610,7 +624,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 Some("tool.start" | "tool.output" | "tool.result")
                     if frame["sessionId"] == session =>
                 {
-                    calls_changed |= apply_provider_tool_frame(
+                    calls_changed |= apply_display_tool_frame(
                         &mut provider_calls,
                         &mut segments,
                         &frame,
@@ -639,6 +653,18 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 assistant.segments = provider_segments;
             }
             calls = provider_calls;
+            calls_changed = true;
+        }
+        if !skill_calls.is_empty() {
+            skill_calls.append(&mut calls);
+            calls = skill_calls;
+            if let Some(index) = assistant_index {
+                skill_segments.append(&mut projected[index].segments);
+                projected[index].segments = skill_segments;
+            } else {
+                skill_segments.append(&mut segments);
+                segments = skill_segments;
+            }
             calls_changed = true;
         }
         if !segments.is_empty() || calls_changed {
@@ -761,6 +787,7 @@ fn stream_tail(
             .collect::<std::collections::HashSet<_>>()
     });
     let mut slots = std::collections::HashMap::new();
+    let mut skill_calls = Vec::new();
     while let Some(row) = rows.next()? {
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
         match value["type"].as_str() {
@@ -783,7 +810,11 @@ fn stream_tail(
             }
             Some("tool.start" | "tool.output" | "tool.result") if value["sessionId"] == session => {
                 calls_changed |=
-                    apply_provider_tool_frame(&mut calls, &mut segments, &value, row.get(1)?);
+                    apply_display_tool_frame(&mut calls, &mut segments, &value, row.get(1)?);
+            }
+            Some("skill.start" | "skill.result") if value["sessionId"] == session => {
+                calls_changed |=
+                    apply_display_tool_frame(&mut skill_calls, &mut segments, &value, row.get(1)?);
             }
             Some("tool.approval-required") => {
                 // Display only approvals that are still pending in the consent owner.
@@ -807,7 +838,13 @@ fn stream_tail(
             _ => return Err("Unprojected stream frame".into()),
         }
     }
-    Ok((content, thinking, segments, calls_changed.then_some(calls)))
+    skill_calls.append(&mut calls);
+    Ok((
+        content,
+        thinking,
+        segments,
+        calls_changed.then_some(skill_calls),
+    ))
 }
 
 pub(crate) fn live_fork_snapshot(
@@ -1379,6 +1416,14 @@ mod tests {
             })
             .await
             .unwrap();
+        for frame in [
+            json!({"type":"skill.start","sessionId":"s","callId":"skill-fixture","tool":"skill","args":{"skills":"Fixture"}}),
+            json!({"type":"skill.result","sessionId":"s","callId":"skill-fixture","tool":"skill","ok":true,"message":"Using skills: Fixture"}),
+        ] {
+            store.append_stream_event(frame).await.unwrap();
+        }
+        let early = page(&auth, 10, None).await;
+        assert_eq!(early["messages"][1]["toolCalls"][0]["status"], "success");
         store
             .append(TurnEvent::Assistant {
                 content: String::new(),
@@ -1401,13 +1446,16 @@ mod tests {
             .await
             .unwrap();
         let snapshot = page(&auth, 10, None).await;
-        let call = &snapshot["messages"][1]["toolCalls"][0];
+        let call = &snapshot["messages"][1]["toolCalls"][1];
         assert_eq!(call["status"], "running");
         assert_eq!(call["tool"], "file.read");
         assert_eq!(call["args"], json!({"path":"a"}));
         assert_eq!(
-            snapshot["messages"][1]["segments"][0],
-            json!({"type":"toolGroup","callIds":["c"]})
+            snapshot["messages"][1]["segments"],
+            json!([
+                {"type":"toolGroup","callIds":["skill-fixture"]},
+                {"type":"toolGroup","callIds":["c"]},
+            ])
         );
         let start_seq = snapshot["seq"].as_i64().unwrap();
         store
@@ -1424,13 +1472,17 @@ mod tests {
             .unwrap();
         store.append_stream_event(json!({"type":"tool_result","call_id":"c","tool":"file.read","ok":true,"message":"read","data":{"value":1}})).await.unwrap();
         let snapshot = page(&auth, 10, None).await;
-        assert_eq!(snapshot["messages"][1]["toolCalls"][0]["status"], "success");
+        assert_eq!(snapshot["messages"][1]["toolCalls"][1]["status"], "success");
         assert_eq!(
-            snapshot["messages"][1]["toolCalls"][0]["data"],
+            snapshot["messages"][1]["toolCalls"][1]["data"],
             json!({"value":1})
         );
         assert!(snapshot["seq"].as_i64().unwrap() > start_seq);
         assert_eq!(page(&auth, 10, None).await, snapshot);
+        assert_eq!(
+            snapshot["messages"][1]["toolCalls"][0]["callId"],
+            "skill-fixture"
+        );
         auth.shutdown().await.unwrap();
     }
 

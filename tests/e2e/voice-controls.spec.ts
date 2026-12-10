@@ -35,8 +35,7 @@ for (const width of [1280, 320]) {
     const box = (await panel.boundingBox())!
     expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0)
     if (width < 768) {
-      const header = (await page.locator('[data-app-header]').boundingBox())!
-      expect(box.y).toBeGreaterThan(header.y + header.height)
+      expect(box.y + box.height).toBeGreaterThan(760)
     }
     const wireframe = panel.locator('canvas')
     await expect(wireframe).toHaveAttribute('data-voice-orb-state', 'listening')
@@ -65,10 +64,6 @@ for (const width of [1280, 320]) {
     await expect(status).toHaveText('Jait speaking')
     await expect(wireframe).toHaveAttribute('data-voice-orb-state', 'speaking')
     await expect.poll(() => wireframeWidth(wireframe)).toBeGreaterThan(quietWidth + 10)
-    if (width === 320) {
-      await page.screenshot({ clip: { x: 0, y: 0, width, height: 207 },
-        path: path.resolve(__dirname, '../../.jait/shots/voice-wireframe-mobile.png') })
-    }
     await page.getByRole('button', { name: 'Simulate connecting' }).click()
     await expect(status).toHaveText('Connecting…')
     await expect(wireframe).toHaveAttribute('data-voice-orb-state', 'connecting')
@@ -77,6 +72,41 @@ for (const width of [1280, 320]) {
     await expect(page.getByRole('button', { name: 'Start voice conversation' })).toBeVisible()
   })
 }
+
+test.describe('mobile live call', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('minimizes, moves, restores and ends the same call', async ({ page }) => {
+    await page.goto('/src/e2e-fixtures/index.html')
+    await page.evaluate(() => import('/src/e2e-fixtures/voice-controls.tsx'))
+    await page.getByRole('button', { name: 'Start voice conversation' }).tap()
+    const panel = page.getByRole('group', { name: 'Voice conversation controls' })
+    await expect(panel).toHaveCSS('opacity', '1')
+    await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/voice-call-mobile.png') })
+    await panel.getByRole('button', { name: 'Mute microphone' }).tap()
+    await panel.getByRole('button', { name: 'Minimize voice conversation controls' }).tap()
+    const globe = page.getByRole('button', { name: 'Restore voice conversation controls' })
+    await expect(globe).toBeFocused()
+    await expect(globe.getByRole('status')).toHaveText('Mic muted')
+    const start = (await globe.boundingBox())!
+    const cdp = await page.context().newCDPSession(page)
+    const from = { x: start.x + start.width / 2, y: start.y + start.height / 2 }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 70, y: 430 }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await cdp.detach()
+    const end = (await globe.boundingBox())!
+    expect(end.x).toBeLessThan(start.x - 100)
+    expect(end.y).toBeLessThan(start.y - 100)
+    await expect(panel).toBeHidden()
+    await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/voice-globe-mobile.png') })
+    await globe.tap()
+    await expect(panel.getByRole('button', { name: 'Minimize voice conversation controls' })).toBeFocused()
+    await expect(panel.getByRole('button', { name: 'Unmute microphone' })).toBeVisible()
+    await panel.getByRole('button', { name: 'End voice conversation' }).tap()
+    await expect(page.getByRole('button', { name: 'Start voice conversation' })).toBeVisible()
+  })
+})
 
 test('Tauri keeps the top-center call panel open when using the sidebar and workspace', async ({ page }) => {
   const width = 1100

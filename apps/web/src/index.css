@@ -5,6 +5,7 @@
 @layer base {
   :root {
     color-scheme: light;
+    --desktop-header-height: 52px;
     --motion-feedback: 120ms;
     --motion-exit: 140ms;
     --motion-overlay: 180ms;
@@ -466,6 +467,11 @@
     min-width: 0;
   }
 
+  /* Match the delivery icon width so a read receipt cannot move its bubble. */
+  button.inline-read-receipt {
+    min-width: 0;
+  }
+
   .ui-inline-action,
   .ui-inline-action-danger {
     min-height: 2.5rem;
@@ -746,6 +752,9 @@ html.is-dragging-row-resize {
   .chat-scroll-latest-with-rail { right: calc(var(--scroll-control-gap) + var(--chat-message-rail-width)); }
 }
 .chat-message-rail-scroll {
+  --chat-rail-tick-padding-start: 2px;
+  --chat-rail-tick-padding-end: 6px;
+  container-type: inline-size;
   width: 100%;
   min-height: 0;
   margin-block: auto;
@@ -759,42 +768,46 @@ html.is-dragging-row-resize {
   align-items: center;
   width: 100%;
   height: 12px;
-  padding-inline: 2px 6px;
+  padding-inline: var(--chat-rail-tick-padding-start) var(--chat-rail-tick-padding-end);
   border-radius: 4px;
 }
 .chat-message-rail-tick[data-kind="notice"] { --chat-rail-marker: var(--primary); }
 .chat-message-rail-tick[data-kind="error"] { --chat-rail-marker: var(--destructive); }
 .chat-message-rail-tick > span {
-  width: 36px;
-  height: 4px;
-  border-radius: 999px;
-  background: hsl(var(--chat-rail-marker) / 0.85);
-  transition:
-    width var(--motion-feedback) var(--motion-ease-out),
-    height var(--motion-feedback) var(--motion-ease-out),
-    background-color var(--motion-feedback) var(--motion-ease-out);
+  --chat-rail-track-width: calc(100cqi - var(--chat-rail-tick-padding-start) - var(--chat-rail-tick-padding-end));
+  --chat-rail-marker-width: 36px;
+  --chat-rail-marker-height-scale: 0.5;
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  background: hsl(var(--chat-rail-marker));
+  opacity: 0.85;
+  transform-origin: right center;
+  /* Convert the target width to a unitless scale and keep the layout box fixed. */
+  transform: scale(tan(atan2(var(--chat-rail-marker-width), var(--chat-rail-track-width))), var(--chat-rail-marker-height-scale));
+  transition: transform 70ms var(--motion-ease-out), opacity 70ms var(--motion-ease-out);
 }
 /* Taper the wave across the two ticks on either side. Hover takes priority over focus. */
 .chat-message-rail-tick:has(+ button + button:hover) > span,
 .chat-message-rail-tick:hover + button + button > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button + button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button + button > span {
-  width: min(46px, 82%);
-  background: hsl(var(--chat-rail-marker) / 0.9);
+  --chat-rail-marker-width: min(46px, 0.82 * var(--chat-rail-track-width));
+  opacity: 0.9;
 }
 .chat-message-rail-tick:has(+ button:hover) > span,
 .chat-message-rail-tick:hover + button > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button > span {
-  width: min(62px, 90%);
-  height: 5px;
-  background: hsl(var(--chat-rail-marker) / 0.95);
+  --chat-rail-marker-width: min(62px, 0.9 * var(--chat-rail-track-width));
+  --chat-rail-marker-height-scale: 0.625;
+  opacity: 0.95;
 }
 .chat-message-rail-tick:hover > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible > span {
-  width: 100%;
-  height: 8px;
-  background: hsl(var(--chat-rail-marker));
+  --chat-rail-marker-width: var(--chat-rail-track-width);
+  --chat-rail-marker-height-scale: 1;
+  opacity: 1;
 }
 .chat-message-rail-tick:focus-visible {
   outline: 1px solid hsl(var(--ring));
@@ -872,5 +885,32 @@ html.is-dragging-row-resize {
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* The Tauri toolbar owns the bell when it is present in the app shell. */
+body:has([data-desktop-titlebar]) [data-notification-corner] {
+  display: none;
+}
+
+[data-desktop-shell] {
+  --app-content-top: var(--desktop-header-height);
+}
+
+/* The left columns extend into the title bar while the page content stays below it. */
+[data-desktop-shell] [data-desktop-panel-layout] {
+  overflow: visible;
+}
+
+[data-desktop-shell] [data-desktop-side-panel='navigation'] {
+  position: relative;
+  margin-top: calc(-1 * var(--desktop-header-height));
+}
+
+/* Leave room for the title and caption buttons alongside wide, resizable panels. */
+@media (min-width: 1024px) {
+  [data-desktop-shell] [data-desktop-side-panel]:not([data-desktop-side-panel='navigation']) {
+    margin-top: calc(-1 * var(--desktop-header-height));
+    background-color: hsl(var(--background));
   }
 }

@@ -158,7 +158,6 @@ export function SessionRow({
   ) : null
   const showRunningLoop = !waitStatusIcon && loop?.status === 'running'
   const showStreamingSpinner = !waitStatusIcon && !showRunningLoop && loop?.status !== 'waiting' && isStreaming
-  const showLeadingStatus = !onToggleBranch || showRunningLoop || showStreamingSpinner
   const statusIcon = waitStatusIcon ?? (showRunningLoop ? (
     <TooltipHint content="Goal loop running">
       <span className="relative flex size-icon-sm shrink-0 items-center justify-center" role="status" aria-label="Goal loop running" data-testid="session-row-loop">
@@ -211,7 +210,7 @@ export function SessionRow({
             </button>
           </TooltipHint>
         ) : null}
-        {showLeadingStatus && statusIcon}
+        {statusIcon}
       </span>
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-compact-label ${unread ? 'font-bold text-foreground' : 'font-normal'}`}>
@@ -220,9 +219,8 @@ export function SessionRow({
         {buttonRow && unread && <span id={`${descriptionId}-unread`} className="sr-only">Unread</span>}
         {preview && <span id={`${descriptionId}-preview`} className="block truncate text-2xs text-muted-foreground">{preview}</span>}
       </span>
-      {!showLeadingStatus && statusIcon}
       <SessionChatIcon metadata={session.metadata ?? null} unread={unread} fallback={fallbackProvider} />
-      <span className="w-16 shrink-0 truncate text-right text-2xs tabular-nums text-muted-foreground">
+      <span className="w-14 shrink-0 truncate text-start text-2xs tabular-nums text-muted-foreground">
         {lastActivity && (
           <time id={buttonRow ? `${descriptionId}-time` : undefined} dateTime={lastActivity}>
             {formatAgo(lastActivity)}

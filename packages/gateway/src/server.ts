@@ -742,6 +742,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       providerRegistry: deps.providerRegistry,
       providerAccountService: deps.providerAccountService,
       providerUsageService: deps.providerUsageService,
+      sessionService: deps.sessionService,
       userService: deps.userService,
       ws: deps.ws,
       sqlite: deps.sqlite,

@@ -185,7 +185,7 @@ describe('gateway Messenger refresh and notifications', () => {
     }
     browser = Object.assign(new EventTarget(), { localStorage: storage }) as unknown as Window
     vi.stubGlobal('window', browser)
-    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true })
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => true }))
     remote = snapshot([])
     stores = []
     vi.stubGlobal('fetch', vi.fn(async () => json({ snapshot: remote })))
@@ -400,7 +400,7 @@ describe('gateway Messenger refresh and notifications', () => {
   })
 
   it('keeps a room notification while the room is open in an unfocused window', async () => {
-    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => false })
+    Object.assign(document, { hasFocus: () => false })
     const store = await start()
     recordNotification({ id: 'matrix-room:' + ROOM_ID, title: 'Alice', body: 'Hello', level: 'info' })
     store.setVisibleRoom(ROOM_ID)
@@ -408,7 +408,7 @@ describe('gateway Messenger refresh and notifications', () => {
     expect(revokeSystemNotification).not.toHaveBeenCalled()
     expect(getNotifications().map(item => item.id)).toEqual(['matrix-room:' + ROOM_ID])
 
-    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true })
+    Object.assign(document, { hasFocus: () => true })
     await notifyChanged()
     expect(revokeSystemNotification).toHaveBeenCalledWith('matrix-room:' + ROOM_ID)
   })

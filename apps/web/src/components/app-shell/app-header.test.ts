@@ -29,9 +29,10 @@ describe('AppHeader manager model control', () => {
       'utf8',
     )
 
-    expect(appSource).toContain("desktopRuntime === 'tauri' && desktopPlatform !== null && desktopPlatform !== 'linux'")
+    expect(appSource).toContain("desktopRuntime === 'tauri' && desktopPlatform !== null")
+    expect(appSource).toContain("hasCustomCaption = showDesktopHeader && desktopPlatform !== 'linux'")
     expect(appSource).toContain('data-desktop-titlebar')
-    expect(appSource).toContain('onMouseDown={showDesktopTitlebar ? handleDesktopDrag : undefined}')
+    expect(appSource).toContain('onMouseDown={hasCustomCaption ? handleDesktopDrag : undefined}')
     expect(appSource).toContain('window.jaitDesktop?.windowStartDrag()')
   })
 

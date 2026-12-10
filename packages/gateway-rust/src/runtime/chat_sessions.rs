@@ -1,6 +1,7 @@
 //! Application-owned admission for the candidate native chat path. Construct one
 //! manager per runtime and share clones; no HTTP route or production activation.
 use super::{
+    chat_events::SkillCard,
     chat_store::SqliteTurnStore,
     chat_turn::{
         TurnConfig, TurnCoordinator, TurnError, TurnEvent, TurnOutcome, TurnPersistence,
@@ -169,6 +170,7 @@ impl SessionTurnManager {
             return Err(SessionTurnError::ContextMismatch);
         }
         request.config.validate().map_err(SessionTurnError::Turn)?;
+        let (system_context, skill_card) = system_context.unzip();
         let result = async {
             request.config.timeout = deadline
                 .checked_duration_since(Instant::now())
@@ -180,7 +182,7 @@ impl SessionTurnManager {
                 tools: request.tools,
                 persistence: &store,
             }
-            .run(
+            .run_with_skill_card(
                 events
                     .iter()
                     .map(TurnEvent::to_message)
@@ -189,6 +191,7 @@ impl SessionTurnManager {
                 request.user_content,
                 request.context,
                 request.sink,
+                skill_card,
             )
             .await
             .map_err(SessionTurnError::Turn)
@@ -232,7 +235,7 @@ pub(crate) struct PreparedSessionTurn {
     store: LeasedStore,
     events: Vec<TurnEvent>,
     deadline: Instant,
-    system_context: Option<serde_json::Value>,
+    system_context: Option<(serde_json::Value, SkillCard)>,
 }
 
 impl PreparedSessionTurn {
@@ -243,10 +246,14 @@ impl PreparedSessionTurn {
     pub(crate) fn add_system_context(
         &mut self,
         block: String,
+        card: SkillCard,
         content: &str,
         max_history_bytes: usize,
     ) {
-        self.system_context = Some(serde_json::json!({"role": "system", "content": block}));
+        self.system_context = Some((
+            serde_json::json!({"role": "system", "content": block}),
+            card,
+        ));
         if self
             .validate_user_content(content, max_history_bytes)
             .is_err()
@@ -265,7 +272,11 @@ impl PreparedSessionTurn {
             .events
             .iter()
             .map(TurnEvent::to_message)
-            .chain(self.system_context.iter().cloned())
+            .chain(
+                self.system_context
+                    .iter()
+                    .map(|(message, _)| message.clone()),
+            )
             .collect();
         history.push(
             TurnEvent::User {

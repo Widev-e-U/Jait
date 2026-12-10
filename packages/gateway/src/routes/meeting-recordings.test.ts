@@ -183,16 +183,17 @@ describe("meeting recording routes", () => {
     expect(external.mock.calls.filter(([url]) => url.endsWith("/speaker-candidates"))).toHaveLength(2);
   });
 
-  it("resumes chunk upload after restart and retries a failed vault write without reprocessing", async () => {
+  it("resumes chunk upload after restart and retries a failed Memory write without reprocessing", async () => {
     const external = vi.fn(async (url: string, init: RequestInit) => {
       expect(init.redirect).toBe("error");
       if (url.endsWith("/transcribe")) return Response.json({ segments: [{ start: 81.8, text: "Ship on Friday." }] });
       if (url.endsWith("/chat/completions")) return Response.json({ choices: [{ message: { content: "## Decisions\n\nShip on Friday." } }] });
-      return new Response(null, { status: external.mock.calls.filter(([called]) => called.includes("/vault/")).length > 1 ? 204 : 503 });
+      throw new Error(`Unexpected outbound request: ${url}`);
     });
     vi.stubGlobal("fetch", external);
     const api = client();
-    await api.saveSettings(settings);
+    const { parakeetUrl, nemotronUrl, nemotronModel } = settings;
+    expect(await api.saveSettings({ parakeetUrl, nemotronUrl, nemotronModel })).toMatchObject({ configured: true, hasObsidianToken: false });
     const id = randomUUID();
     const create = { id, startedAt: "2026-11-27T08:15:30.000Z", totalBytes: 3, mimeType: "audio/webm;codecs=opus" };
     expect((await api.create(create)).stage).toBe("uploading");
@@ -204,24 +205,37 @@ describe("meeting recording routes", () => {
     app = createApp();
     expect((await api.create(create)).uploadedBytes).toBe(3);
     expect((await api.append(id, 0, "AQID")).uploadedBytes).toBe(3);
+    sqlite.exec("CREATE TRIGGER reject_meeting_note BEFORE INSERT ON meeting_notes BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END");
     await api.submit(id);
-    await vi.waitFor(async () => expect((await api.latest())?.stage).toBe("failed"));
+    await vi.waitFor(async () => expect(await api.latest()).toMatchObject({ stage: "failed", error: "Jait Memory could not save the note." }));
+    expect(await api.notes()).toEqual([]);
+    sqlite.exec("DROP TRIGGER reject_meeting_note");
     await app.close();
     app = createApp();
     await api.retry(id);
     await vi.waitFor(async () => expect((await api.latest())?.stage).toBe("complete"));
     expect(external.mock.calls.filter(([url]) => url.endsWith("/transcribe"))).toHaveLength(1);
     expect(external.mock.calls.filter(([url]) => url.endsWith("/chat/completions"))).toHaveLength(1);
-    const writes = external.mock.calls.filter(([url]) => url.includes("/vault/"));
-    expect(writes).toHaveLength(2);
-    expect(writes[0][0]).toBe(writes[1][0]);
-    expect(writes[1][1].headers).toMatchObject({ authorization: `Bearer ${settings.obsidianToken}` });
-    expect(writes[1][1].body).toContain("[00:01:21] Ship on Friday.");
-    expect((await api.latest())?.noteUrl).toContain("obsidian://open?vault=Test%20vault");
+    expect(external).toHaveBeenCalledTimes(2);
+    const path = `Meetings/2026/11/2026-11-27 Meeting ${id}.md`;
+    expect(await api.latest()).toMatchObject({ notePath: path, noteUrl: `/memory?meeting=${id}` });
+    expect(await api.notes()).toEqual([{ id, path, startedAt: create.startedAt }]);
+    const note = await api.note(id);
+    expect(note.markdown).toContain("## Decisions");
+    expect(note.markdown).toContain("[00:01:21] Ship on Friday.");
+    await expect(client(guestToken).notes()).rejects.toThrow("gateway owner");
+    await expect(client(guestToken).note(id)).rejects.toThrow("gateway owner");
+    await expect(client(guestToken).updateNote(id, "# Private", note.revision)).rejects.toThrow("gateway owner");
+    expect(await api.updateNote(id, "# Edited", note.revision)).toEqual({ revision: 2 });
+    await expect(api.updateNote(id, "# Stale", note.revision)).rejects.toThrow("This note changed");
+    expect(await api.note(id)).toMatchObject({ markdown: "# Edited", revision: 2 });
     expect(sqlite.prepare("SELECT transcript, summary FROM meeting_recordings WHERE id = ?").get(id)).toEqual({ transcript: null, summary: null });
+    sqlite.prepare("DELETE FROM meeting_recordings WHERE id = ?").run(id);
+    expect(await api.note(id)).toMatchObject({ markdown: "# Edited" });
+    await expect(api.create(create)).rejects.toThrow();
   });
 
-  it.each([true, false])("keeps live edits for review before Obsidian export (complete draft: %s)", async (complete) => {
+  it.each([true, false])("keeps live edits for review before saving to Memory (complete draft: %s)", async (complete) => {
     const external = vi.fn(async (url: string, init: RequestInit) => {
       if (url.endsWith("/transcribe")) {
         return Response.json({ segments: [{ start: 4.8, text: "Send the manual tomorrow." }] });
@@ -253,9 +267,7 @@ describe("meeting recording routes", () => {
     expect((await api.latest())?.transcript).toBe(expected);
     await api.save(id, transcript);
     await vi.waitFor(async () => expect((await api.latest())?.stage).toBe("complete"));
-    const writes = external.mock.calls.filter(([url]) => url.includes("/vault/"));
-    expect(writes).toHaveLength(1);
-    expect(writes[0][1].body).toContain(transcript);
+    expect((await api.note(id)).markdown).toContain(transcript);
     expect((await api.latest())?.transcript).toBeUndefined();
   });
 
@@ -289,11 +301,9 @@ describe("meeting recording routes", () => {
     }
     await vi.waitFor(async () => expect((await api.latest())?.stage).toBe("complete"));
     expect(external.mock.calls.filter(([url]) => url.endsWith("/transcribe"))).toHaveLength(complete ? 0 : 2);
-    const writes = external.mock.calls.filter(([url]) => url.includes("/vault/"));
-    expect(writes).toHaveLength(1);
-    const [, write] = writes[0];
-    expect(write.body).toContain(transcript);
-    if (!complete) expect(write.body).toContain("[00:00:02] Recovered speech.");
-    expect((await api.latest())?.notePath).toBe(`Meetings/2026-11-27 Meeting ${id}.md`);
+    const note = await api.note(id);
+    expect(note.markdown).toContain(transcript);
+    if (!complete) expect(note.markdown).toContain("[00:00:02] Recovered speech.");
+    expect(note.path).toBe(`Meetings/2026/11/2026-11-27 Meeting ${id}.md`);
   });
 });

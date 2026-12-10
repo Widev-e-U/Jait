@@ -28,6 +28,10 @@ impl Gateway {
 
     /// Starts the binary with extra environment entries on top of the isolated base.
     fn start_with(extra: &[(&str, String)]) -> Self {
+        Self::start_seeded(extra, |_| {})
+    }
+
+    fn start_seeded(extra: &[(&str, String)], seed: impl FnOnce(&std::path::Path)) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-thread-turns-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -35,6 +39,7 @@ impl Gateway {
         let directory = directory.canonicalize().unwrap();
         // The approved write in the consent test replaces this note.
         std::fs::write(directory.join("thread-note.txt"), "original\n").unwrap();
+        seed(&directory);
         let (child, base) = Self::spawn(&directory, extra);
         Self {
             child,
@@ -4666,10 +4671,21 @@ async fn read_chat_sse_turn(mut response: reqwest::Response) -> Vec<Value> {
 
 #[tokio::test]
 async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
-    let gateway = Gateway::start_with(&[(
-        "JAIT_ACP_PROVIDERS",
-        fake_acp_providers("approval").to_string(),
-    )]);
+    let gateway = Gateway::start_seeded(
+        &[(
+            "JAIT_ACP_PROVIDERS",
+            fake_acp_providers("approval").to_string(),
+        )],
+        |directory| {
+            let skill = directory.join(".jait/skills/fixture-inspection");
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(
+                skill.join("SKILL.md"),
+                "---\nname: Fixture inspection\ndescription: Inspect a sample fixture\n---\nPrivate ACP fixture guidance",
+            )
+            .unwrap();
+        },
+    );
     let client = client();
     let base = &gateway.base;
     let owner = register(&client, base).await;
@@ -4680,7 +4696,7 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
         base,
         &owner,
         &session,
-        "inspect fixture",
+        "/fixture-inspection inspect fixture",
         "user-acpapprove01",
         json!({}),
     );
@@ -4693,16 +4709,6 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
         let consent_id = request["id"].as_str().unwrap();
         let action_id = request["actionId"].as_str().unwrap();
         let messages = session_messages(&client, base, &owner, &session).await;
-        let pending = find_message(&messages, "assistant", "");
-        assert_eq!(
-            pending["toolCalls"][0]["approvalRequestId"], action_id,
-            "{messages}"
-        );
-        assert_eq!(pending["toolCalls"][0]["approvalState"], "pending");
-        assert_eq!(
-            pending["segments"][0]["callIds"],
-            json!([format!("approval-{action_id}")])
-        );
         let (status, body) = post_json(
             &client,
             base,
@@ -4712,10 +4718,26 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
         )
         .await;
         assert_eq!(status, 200, "{body}");
-        request["actionId"].as_str().unwrap().to_owned()
+        (action_id.to_owned(), messages)
     };
-    let ((status, events), action_id) = tokio::join!(turn, approve);
+    let ((status, events), (action_id, pending_messages)) = tokio::join!(turn, approve);
     assert_eq!(status, 200);
+    assert_eq!(events[0]["type"], "tool_start", "{events:?}");
+    assert_eq!(events[0]["tool"], "skill");
+    assert_eq!(events[1]["type"], "tool_result");
+    assert_eq!(events[1]["call_id"], events[0]["call_id"]);
+    assert_eq!(events[1]["data"]["names"], json!(["Fixture inspection"]));
+    assert!(
+        !json!(events)
+            .to_string()
+            .contains("Private ACP fixture guidance")
+    );
+    assert!(acp_requests(&gateway.directory).iter().any(|request| {
+        request["method"] == "session/prompt"
+            && request["params"]["prompt"]
+                .to_string()
+                .contains("Private ACP fixture guidance")
+    }));
     assert!(events.contains(&json!({"type":"approval_required","request_id":action_id,
         "call_id":format!("approval-{action_id}"),"tool":"Inspect fixture","args":{"fixture":"sample"}})), "{events:?}");
     assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
@@ -4723,6 +4745,30 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
         events
             .iter()
             .any(|event| event["type"] == "token" && event["content"] == "ACP approved.")
+    );
+    let pending = find_message(&pending_messages, "assistant", "");
+    let calls = pending["toolCalls"].as_array().unwrap();
+    let skill = calls
+        .iter()
+        .find(|call| call["tool"] == "skill")
+        .unwrap_or_else(|| panic!("Missing skill in pending transcript: {pending_messages}"));
+    assert_eq!(skill["status"], "success");
+    let approval = calls
+        .iter()
+        .find(|call| call["approvalRequestId"] == action_id)
+        .expect("ACP approval should coexist with the skill card");
+    assert_eq!(approval["approvalState"], "pending");
+    let approval_call = json!(format!("approval-{action_id}"));
+    assert!(
+        pending["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|segment| {
+                segment["callIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(&approval_call))
+            })
     );
     let messages = session_messages(&client, base, &owner, &session).await;
     let completed = find_message(&messages, "assistant", "ACP approved.");

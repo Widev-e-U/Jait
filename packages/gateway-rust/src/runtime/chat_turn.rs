@@ -1,6 +1,7 @@
 //! Bounded native chat/tool composition. Deliberately not mounted on HTTP.
 //! Server code supplies configuration, authenticated context and persistence;
 //! model arguments can only be input to an advertised tool.
+use super::chat_events::SkillCard;
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::openai_stream::{
@@ -216,10 +217,22 @@ pub struct TurnCoordinator<'a> {
 impl TurnCoordinator<'_> {
     pub async fn run(
         &self,
+        history: Vec<Value>,
+        user_content: String,
+        context: &ToolExecutionContext,
+        sink: EventSink,
+    ) -> Result<TurnOutcome, TurnError> {
+        self.run_with_skill_card(history, user_content, context, sink, None)
+            .await
+    }
+
+    pub(crate) async fn run_with_skill_card(
+        &self,
         mut history: Vec<Value>,
         user_content: String,
         context: &ToolExecutionContext,
         sink: EventSink,
+        mut skill_card: Option<SkillCard>,
     ) -> Result<TurnOutcome, TurnError> {
         let tools = self.config.tools()?;
         let deadline = Instant::now() + self.config.timeout;
@@ -253,6 +266,16 @@ impl TurnCoordinator<'_> {
             ) / 6;
             // Worst-case JSON escaping remains below the store's 1 MiB event cap.
             let snapshot_budget = snapshot_budget.min(128 * 1024);
+            if let Some(frames) = skill_card
+                .take()
+                .and_then(|card| card.frames(&context.session_id))
+            {
+                // The user/request and each stream frame are owner-checked and committed
+                // before delivery. Recheck authority before entering the provider.
+                for frame in frames {
+                    emit_tool_event(&sink, frame, &context.cancellation, deadline).await?;
+                }
+            }
             let (round_sink, partial) = partial_sink(sink.clone(), snapshot_budget);
             bounded(
                 self.persistence.check_authority(),

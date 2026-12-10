@@ -50,8 +50,8 @@ export class MeetingJobs {
     const existing = this.row(userId, input.id);
     if (existing) return existing.total_bytes === input.totalBytes && existing.mime_type === input.mimeType ? this.get(userId, input.id) : null;
     this.db.prepare(`INSERT OR IGNORE INTO meeting_recordings
-      (id, user_id, started_at, stage, mime_type, total_bytes, created_at) VALUES (?, ?, ?, 'uploading', ?, ?, ?)`)
-      .run(input.id, userId, input.startedAt, input.mimeType, input.totalBytes, new Date().toISOString());
+      (id, user_id, started_at, stage, mime_type, total_bytes, created_at) SELECT ?, ?, ?, 'uploading', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM meeting_notes WHERE user_id = ? AND id = ?)`)
+      .run(input.id, userId, input.startedAt, input.mimeType, input.totalBytes, new Date().toISOString(), userId, input.id);
     return this.get(userId, input.id);
   }
 
@@ -171,11 +171,16 @@ export class MeetingJobs {
       const summary = row.summary ?? (transcript ? await endpoints.summarize(transcript) : "## Summary\n\nNo speech was recorded.");
       this.db.prepare("UPDATE meeting_recordings SET summary = ?, stage = 'saving' WHERE id = ?").run(summary, row.id);
       stage = "saving";
-      const path = `Meetings/${row.started_at.slice(0, 10)} Meeting ${row.id}.md`;
-      const body = `# Meeting ${row.started_at.slice(0, 10)}\n\nRecorded at ${row.started_at}\n\n${summary}\n\n## Transcript\n\n${transcript.split("\n").map(line => `    ${line}`).join("\n")}\n`;
-      const url = await endpoints.saveNote(path, body);
+      const date = row.started_at.slice(0, 10);
+      const path = `Meetings/${date.slice(0, 4)}/${date.slice(5, 7)}/${date} Meeting ${row.id}.md`;
+      const body = `# Meeting ${date}\n\nRecorded at ${row.started_at}\n\n${summary}\n\n## Transcript\n\n${transcript.split("\n").map(line => `    ${line}`).join("\n")}\n`;
+      const url = `/memory?meeting=${encodeURIComponent(row.id)}`;
       this.db.transaction(() => {
-        this.db.prepare("UPDATE meeting_recordings SET stage = 'complete', note_path = ?, note_url = ?, transcript = NULL, summary = NULL WHERE id = ?").run(path, url, row.id);
+        const result = this.db.prepare(`UPDATE meeting_recordings SET stage = 'complete', note_path = ?, note_url = ?,
+          transcript = NULL, summary = NULL WHERE user_id = ? AND id = ? AND stage = 'saving' RETURNING id`).get(path, url, row.user_id, row.id);
+        if (!result) return;
+        this.db.prepare("INSERT INTO meeting_notes (user_id, id, path, started_at, markdown) VALUES (?, ?, ?, ?, ?)")
+          .run(row.user_id, row.id, path, row.started_at, body);
         this.db.prepare(`DELETE FROM meeting_recordings WHERE user_id = ? AND stage = 'complete' AND id NOT IN
           (SELECT id FROM meeting_recordings WHERE user_id = ? AND stage = 'complete' ORDER BY created_at DESC LIMIT 20)`)
           .run(row.user_id, row.user_id);
@@ -183,7 +188,7 @@ export class MeetingJobs {
     } catch {
       if (this.shutdown.signal.aborted) return;
       const message = stage === "transcribing" ? "Parakeet could not transcribe this recording."
-        : stage === "summarizing" ? "Nemotron could not summarize this transcript." : "Obsidian could not save the note.";
+        : stage === "summarizing" ? "Nemotron could not summarize this transcript." : "Jait Memory could not save the note.";
       this.db.prepare("UPDATE meeting_recordings SET stage = 'failed', error = ? WHERE id = ?").run(message, row.id);
     }
   }

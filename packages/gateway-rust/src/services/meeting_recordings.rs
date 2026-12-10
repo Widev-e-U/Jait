@@ -35,7 +35,9 @@ pub struct MeetingSettings {
     parakeet_url: String,
     nemotron_url: String,
     nemotron_model: String,
+    #[serde(default)]
     obsidian_url: String,
+    #[serde(default)]
     obsidian_vault: String,
 }
 
@@ -357,9 +359,6 @@ impl MeetingConfiguration {
             &self.settings.parakeet_url,
             &self.settings.nemotron_url,
             &self.settings.nemotron_model,
-            &self.settings.obsidian_url,
-            &self.settings.obsidian_vault,
-            &self.obsidian_token,
         ]
         .iter()
         .all(|value| !value.is_empty())
@@ -442,7 +441,7 @@ async fn json_with_limit(mut response: Response, limit: usize) -> Option<Value> 
 pub async fn connection_checks(
     client: &Client,
     configuration: &MeetingConfiguration,
-) -> [Value; 3] {
+) -> [Value; 2] {
     let parakeet = async {
         let url = service_url(&configuration.settings.parakeet_url, "/health")?;
         let response = successful(client.get(url), 10).await?;
@@ -458,20 +457,10 @@ pub async fn connection_checks(
                 .contains(&configuration.settings.nemotron_model),
         )
     };
-    let obsidian = async {
-        let url = service_url(&configuration.settings.obsidian_url, "/vault/Meetings/")?;
-        successful(
-            client.get(url).bearer_auth(&configuration.obsidian_token),
-            10,
-        )
-        .await
-        .map(|_| true)
-    };
-    let (parakeet, nemotron, obsidian) = tokio::join!(parakeet, nemotron, obsidian);
+    let (parakeet, nemotron) = tokio::join!(parakeet, nemotron);
     [
         serde_json::json!({"service":"Parakeet","ok":parakeet.unwrap_or(false)}),
         serde_json::json!({"service":"Nemotron","ok":nemotron.unwrap_or(false)}),
-        serde_json::json!({"service":"Obsidian","ok":obsidian.unwrap_or(false)}),
     ]
 }
 
@@ -816,43 +805,4 @@ pub(super) async fn summarize(
             .join("\n");
     }
     Some(notes)
-}
-
-pub(super) async fn save_note(
-    client: &Client,
-    configuration: &MeetingConfiguration,
-    file: &str,
-    body: String,
-) -> Option<(String, String)> {
-    let path = format!("Meetings/{file}");
-    let mut url = service_url(&configuration.settings.obsidian_url, "/vault/Meetings/")?;
-    url.path_segments_mut().ok()?.pop_if_empty().push(file);
-    successful(
-        client
-            .put(url)
-            .bearer_auth(&configuration.obsidian_token)
-            .header("content-type", "text/markdown; charset=utf-8")
-            .body(body),
-        30,
-    )
-    .await?;
-    let component = |value: &str| {
-        const ESCAPED: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
-            .remove(b'-')
-            .remove(b'_')
-            .remove(b'.')
-            .remove(b'!')
-            .remove(b'~')
-            .remove(b'*')
-            .remove(b'\'')
-            .remove(b'(')
-            .remove(b')');
-        percent_encoding::utf8_percent_encode(value, ESCAPED).to_string()
-    };
-    let link = format!(
-        "obsidian://open?vault={}&file={}",
-        component(&configuration.settings.obsidian_vault),
-        component(&path)
-    );
-    Some((path, link))
 }

@@ -37,11 +37,11 @@ while reviewing the inventory rules. These dispositions award no native credit.
 
 - `routes/plan-runs-crash.fixture.ts` serves only the abrupt-process regression.
   The test starts the child, waits for an active worker and sends `SIGKILL`.
-  Rust’s current composed recovery case seeds an in-flight run before restarting
-  the binary. Actual worker interruption remains a recovery verification item.
+  Rust verifies abrupt interruption using a running provider request in the
+  composed gateway and then restarts against the same database (`732f5ead`).
   [Reference fixture](../packages/gateway/src/routes/plan-runs-crash.fixture.ts) ·
   [Reference caller](../packages/gateway/src/routes/plan-runs-restart.test.ts#L59) ·
-  [Rust recovery test](../packages/gateway-rust/tests/binary_plans_routes.rs#L850).
+  [Rust recovery test](../packages/gateway-rust/tests/binary_plans_routes.rs).
 - `surfaces/browser-bench/fixture-site.ts` supplies a test storefront to the
   browser benchmark and speed integration test. The storefront is outside the
   supported gateway runtime. Browser interaction and performance remain separate
@@ -224,6 +224,22 @@ production replacement scope.
 | --- | --- |
 | [`routes/plan-runs-crash.fixture.ts`](../packages/gateway/src/routes/plan-runs-crash.fixture.ts) | The [restart test](../packages/gateway/src/routes/plan-runs-restart.test.ts) launches this child so it can kill a running plan worker. Verify persisted plan state and recovery through the real routes after a Rust gateway restart. |
 | [`surfaces/browser-bench/fixture-site.ts`](../packages/gateway/src/surfaces/browser-bench/fixture-site.ts) and [`surfaces/browser-bench/flow.ts`](../packages/gateway/src/surfaces/browser-bench/flow.ts) | The [browser benchmark](../packages/gateway/src/surfaces/browser-speed.integration.test.ts) uses a synthetic site and compares calls through Jait with raw Playwright. Verify the browser tool contracts and measure their performance on the composed Rust gateway. |
+
+The browser speed suite measures heavy snapshot and overlay handling, field and
+click latency, redirect settling, popup adoption, modal detection, and small
+page responsiveness in the in-process and Node bridge runtimes. The browser-control contract
+suite uses synthetic page adapters to assert visible-tab selection, cursor
+movement, guarded field operations, and cancellation in the TypeScript helpers.
+Use those scenarios as the reference for a native composed comparison. The
+adapter tests supply no Chromium timing or native execution evidence.
+[Speed scenarios](../packages/gateway/src/surfaces/browser-speed.integration.test.ts) ·
+[TypeScript driver](../tests/contract/drivers/browsercontrol.ts) ·
+[Reference assertions](../tests/contract/tests/gateway_browser_control.rs).
+
+On `732f5ead`, source comparison found 393 committed ledger references and 37
+unmapped inventory paths. The working ledger had 396 references and 34 unmapped
+paths. Both use a declared denominator of 405 against 430 inventory paths
+(`01a25dcd-eff3-77b1-a7ef-43b1d2b965b3`).
 
 Preserve observable contracts with differential tests. For intentional changes
 to ordering, overload, disconnect, retries, or recovery, record the compatibility
@@ -587,6 +603,15 @@ API inventory freshness check in `01a259d9-d6b6-7702-93d5-1de8d79e76a3`.
 All 19 TypeScript command and artifact verifier cases passed on archived
 `fd0f282f` in `01a259f7-2796-7f47-a845-285b161199b0`. The first archive run
 needed the installed workspace dependency links to load the command suite.
+
+Commit `732f5ead` extends the composed plan regression to kill the gateway
+while a provider request is in flight. It verifies the interrupted run and
+attempt, foreign-owner denial, refusal to resume without an explicit decision,
+and successful retry under a distinct attempt ID. Formatting and the focused
+composed test passed on frozen `f91b0c39` with the exact test patch
+(`01a25db8-fab9-79a4-92af-279ee92bae49`). The independent commit candidate
+matched all 827 recorded inputs (`01a25dca-0712-75be-8c59-d621532dfe8e`).
+[Composed plan test](../packages/gateway-rust/tests/binary_plans_routes.rs).
 
 ## Preview subscription replay
 
@@ -1791,6 +1816,19 @@ The composed regression, unit regression and strict all-target Clippy passed
 in `01a25da9-1144-7464-8c7e-a8b3511d4701`. The staged candidate matched all 827
 recorded inputs in `01a25db4-8bfa-72d5-87a5-984bf0238068`.
 [Room state](../packages/gateway-rust/src/routes/messenger/room_state.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger assistant reads
+
+Commit `96e199be` wires the owner-scoped Matrix read handler into project
+chat, MCP, direct tool execution, and scheduled execution. The composed
+Messenger fixture exercises tool policy, opt-in and owner isolation. Six
+composed cases, the removed scheduler owner regression, and strict all-target
+Clippy passed on the frozen candidate (`01a25db6-c6d1-7489-b058-f01626ea1d1c`).
+All 828 recorded inputs matched the commit candidate
+(`01a25dca-0712-75be-8c59-d621532dfe8e`). A separate full library run exposed a
+room-name query failure. Full assistant verification is pending that correction.
+[Assistant handler](../packages/gateway-rust/src/routes/messenger/assistant.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
 ### Messenger search and snapshot contracts

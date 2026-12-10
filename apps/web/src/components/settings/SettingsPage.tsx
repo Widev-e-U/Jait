@@ -1346,7 +1346,7 @@ export function SettingsPage({
     draft.OPENAI_REALTIME_MODEL,
     draft.OPENAI_REALTIME_VOICE,
   )
-  const showMeetingSection = matchesSearch('Meeting recording', 'Parakeet', 'Nemotron', 'Obsidian')
+  const showMeetingSection = matchesSearch('Meeting recording', 'Parakeet', 'Nemotron', 'Memory')
   const filteredApiFields = API_KEY_FIELDS.filter((field) => matchesSearch(
     field,
     field.replaceAll('_', ' '),

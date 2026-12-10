@@ -105,12 +105,7 @@ final class ChatNotifications {
         manager.notify(cardId, 0, builder.build());
     }
 
-    static void attachAvatar(Context context, String cardId, String eventId, android.graphics.Bitmap avatar) {
-        attachAvatar(context, cardId, eventId, avatar, false);
-    }
-
-    static synchronized void attachAvatar(Context context, String cardId, String eventId, android.graphics.Bitmap avatar,
-                                          boolean roomAvatar) {
+    static synchronized void attachAvatar(Context context, String cardId, String eventId, android.graphics.Bitmap avatar) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         StatusBarNotification posted = card(manager, cardId);
         if (posted == null) return;
@@ -120,9 +115,7 @@ final class ChatNotifications {
         NotificationCompat.Builder builder = rebuild(context, posted.getNotification());
         MessengerNotification conversation = MessengerNotification.restore(posted.getNotification());
         boolean latest = eventId.equals(ids.get(ids.size() - 1));
-        if (roomAvatar) {
-            if (conversation == null || !conversation.setRoomAvatar(avatar, latest)) return;
-        } else if (conversation != null) {
+        if (conversation != null) {
             conversation.setAvatar(eventId, avatar);
         } else if (!latest) return;
         applyContent(context, builder, ids, lines, conversation, true);

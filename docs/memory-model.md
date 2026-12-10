@@ -41,6 +41,15 @@ Users must be able to inspect and edit memory records. The Memory page should ex
 - Provenance when a response materially used memory.
 - Feedback controls for "should have remembered this" and "wrong memory used".
 
+## Meeting Notes
+
+The gateway saves completed recordings as Markdown documents in its local
+SQLite store. **Memory → Meetings** shows them under `Meetings/<year>/<month>/`,
+based on the recording date in UTC. The gateway owner can open notes from the
+recorder, edit Markdown, or copy it. Notes include the summary and transcript
+and outlive the recording job's history. They are outside automatic memory
+retrieval. Notes previously written to an Obsidian vault stay there.
+
 ## Migration Direction
 
 Legacy append-only `MEMORY.md` behavior should move toward editable canonical records in SQLite. `MEMORY.md` can remain as a human-readable export, but it should not be the source of truth. Migration should deduplicate repeated facts, preserve source provenance, and keep existing user data intact.

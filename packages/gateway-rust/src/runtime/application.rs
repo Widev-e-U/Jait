@@ -4129,7 +4129,14 @@ mod ownership_tests {
         })
         .await
         .unwrap();
-        assert!(Application::bind(listener.clone(), config()).await.is_err());
+        let conflict = Application::bind(listener.clone(), config())
+            .await
+            .err()
+            .expect("a second application must not open the live database");
+        assert_eq!(
+            conflict.to_string(),
+            "Gateway database is already owned or cannot be locked"
+        );
         let state: String = first
             .auth
             .with_database(|db| {
@@ -4141,6 +4148,18 @@ mod ownership_tests {
         drop(turn);
         first.auth.shutdown().await.unwrap();
         drop(first);
+        // Parallel tests can fork while the lock descriptor is open. An inherited
+        // descriptor can retain the lock briefly, until the child execs.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if acquire_database_owner(&path).is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("database lock was not released after shutdown");
         let restarted = Application::bind(listener, config()).await.unwrap();
         let state: String = restarted
             .auth

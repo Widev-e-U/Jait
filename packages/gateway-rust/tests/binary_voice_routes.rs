@@ -357,7 +357,14 @@ async fn voice_routes_through_the_binary() {
         }))
         .route("/chat/completions", post(|| async {
             Json(json!({"choices":[{"message":{"content":"## Summary"},"finish_reason":"stop"}]}))
-        }));
+        }))
+        .route(
+            "/vault/Meetings/{file}",
+            axum::routing::put(|headers: axum::http::HeaderMap| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture-token");
+                axum::http::StatusCode::OK
+            }),
+        );
     let speech = tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
     let (st, b) = call(
         M::PUT,
@@ -365,7 +372,8 @@ async fn voice_routes_through_the_binary() {
         owner.clone(),
         Some(json!({
             "parakeetUrl":format!("http://{address}"), "nemotronUrl":format!("http://{address}"),
-            "nemotronModel":"nemotron",
+            "nemotronModel":"nemotron", "obsidianUrl":format!("http://{address}"),
+            "obsidianVault":"Fixture Vault", "obsidianToken":"fixture-token",
         })),
     )
     .await;

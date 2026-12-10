@@ -2249,8 +2249,19 @@ async fn maintenance_runs_are_served_and_execution_needs_consent() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[tokio::test]
+// Provider discovery reads channel config through the production runtime.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn jobs_are_created_listed_and_removed() {
+    let catalogue = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(|| async {
+            axum::Json(serde_json::json!({"data": [{"id": "fixture-job-model"}]}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let catalogue_base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, catalogue).await.unwrap() });
+
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -2259,6 +2270,19 @@ async fn jobs_are_created_listed_and_removed() {
     let anon = client.get(format!("{base}/api/jobs")).send().await.unwrap();
     assert_eq!(anon.status(), 401);
     let token = token(&client, &base).await;
+    let saved = client
+        .patch(format!("{base}/api/auth/settings"))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({"api_keys": {
+            "OPENAI_API_KEY": "fixture-key",
+            "OPENAI_BASE_URL": format!("{catalogue_base}/v1"),
+            "OLLAMA_URL": catalogue_base,
+            "OMNIROUTE_BASE_URL": catalogue_base,
+        }}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
     let created = client
         .post(format!("{base}/api/jobs"))
         .bearer_auth(&token)
@@ -2286,6 +2310,11 @@ async fn jobs_are_created_listed_and_removed() {
         .await
         .unwrap();
     assert_eq!(providers.status(), 200);
+    let providers: serde_json::Value = providers.json().await.unwrap();
+    assert_eq!(
+        providers["providers"]["jait"]["models"],
+        serde_json::json!(["fixture-job-model"]),
+    );
     let deleted = client
         .delete(format!("{base}/api/jobs/{id}"))
         .bearer_auth(&token)

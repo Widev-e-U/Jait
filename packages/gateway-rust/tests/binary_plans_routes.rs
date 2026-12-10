@@ -1000,10 +1000,6 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
                 {"id":"configured-model"}, {"id":""}, {"id":42}, {"id":"😀".repeat(251)}]}))
         }))
         .route("/redirect/models", get(|| async { Redirect::temporary("/models") }))
-        .route("/vault/Meetings/", get(|headers: HeaderMap| async move {
-            assert_eq!(headers["authorization"], "Bearer fixture-token");
-            axum::http::StatusCode::OK
-        }))
         .route("/transcribe", post(|headers: HeaderMap, body: Bytes| async move {
             assert_eq!(headers["content-type"], "audio/wav");
             assert_eq!(body.as_ref(), b"abc");
@@ -1165,7 +1161,7 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
         .unwrap();
     assert_eq!(
         checks,
-        json!([{"service":"Parakeet","ok":true},{"service":"Nemotron","ok":true},{"service":"Obsidian","ok":true}])
+        json!([{"service":"Parakeet","ok":true},{"service":"Nemotron","ok":true}])
     );
     assert_eq!(
         preview(json!({"audio":"!!!!","mimeType":"audio/wav"}))
@@ -1203,7 +1199,7 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert_eq!(cleared["configured"], false);
+    assert_eq!(cleared["configured"], true);
     assert_eq!(cleared["hasObsidianToken"], false);
     mock.abort();
 }
@@ -1307,13 +1303,7 @@ async fn meeting_dictation_label_persists_through_the_binary() {
 
 #[tokio::test]
 async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
-    use axum::{
-        Json, Router,
-        body::Bytes,
-        extract::Path,
-        http::{HeaderMap, StatusCode},
-        routing::{post, put},
-    };
+    use axum::{Json, Router, body::Bytes, http::HeaderMap, routing::post};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering::SeqCst},
@@ -1325,12 +1315,8 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let transcribed = Arc::new(AtomicUsize::new(0));
     let summarized = Arc::new(AtomicUsize::new(0));
-    let original_writes = Arc::new(AtomicUsize::new(0));
-    let updated_writes = Arc::new(AtomicUsize::new(0));
     let summary_started = Arc::new(tokio::sync::Notify::new());
     let release_summary = Arc::new(tokio::sync::Notify::new());
-    let (save_started, started) = tokio::sync::oneshot::channel();
-    let save_started = Arc::new(std::sync::Mutex::new(Some(save_started)));
     let mock = Router::new()
         .route("/transcribe", post({
             let count = transcribed.clone();
@@ -1359,33 +1345,6 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
                 release_summary.notified().await;
                 Json(json!({"choices":[{"message":{"content":"# Summary\nReviewed meeting."},"finish_reason":"stop"}]}))
             }
-        }))
-        .route("/vault/Meetings/{file}", put({
-            let writes = original_writes.clone();
-            move |Path(file): Path<String>, headers: HeaderMap, body: String| async move {
-                assert_eq!(file, format!("2026-11-29 Meeting {id}.md"));
-                assert_eq!(headers["authorization"], "Bearer meeting-token");
-                assert_eq!(headers["content-type"], "text/markdown; charset=utf-8");
-                assert!(body.contains("## Summary\nReviewed meeting."));
-                assert!(body.ends_with("## Transcript\n\n    Reviewed content\n"));
-                writes.fetch_add(1, SeqCst);
-                StatusCode::SERVICE_UNAVAILABLE
-            }
-        }))
-        .route("/updated/vault/Meetings/{file}", put({
-            let writes = updated_writes.clone();
-            move |Path(file): Path<String>, headers: HeaderMap, body: String| async move {
-                assert_eq!(file, format!("2026-11-29 Meeting {id}.md"));
-                assert!(body.ends_with("## Transcript\n\n    Reviewed content\n"));
-                if writes.fetch_add(1, SeqCst) == 0 {
-                    assert_eq!(headers["authorization"], "Bearer retry-token");
-                    save_started.lock().unwrap().take().unwrap().send(()).unwrap();
-                    std::future::pending().await
-                } else {
-                    assert_eq!(headers["authorization"], "Bearer restart-token");
-                    StatusCode::NO_CONTENT
-                }
-            }
         }));
     let fixture = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
 
@@ -1402,7 +1361,7 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
     assert_eq!(
         client
             .get(&jobs)
-            .bearer_auth(guest)
+            .bearer_auth(&guest)
             .send()
             .await
             .unwrap()
@@ -1427,8 +1386,8 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
             .send()
     };
     assert_eq!(create(id).await.unwrap().status(), 409);
-    let settings = json!({"parakeetUrl":endpoint,"nemotronUrl":endpoint,"nemotronModel":"meeting-fixture",
-        "obsidianUrl":endpoint,"obsidianVault":"Test Vault","obsidianToken":"meeting-token"});
+    let settings =
+        json!({"parakeetUrl":endpoint,"nemotronUrl":endpoint,"nemotronModel":"meeting-fixture"});
     client
         .put(url(&gateway.base, "settings"))
         .bearer_auth(&owner)
@@ -1538,63 +1497,104 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
     tokio::time::timeout(Duration::from_secs(10), summary_started.notified())
         .await
         .unwrap();
-    let update_obsidian = |token: &str, vault: &str| {
-        let mut settings = settings.clone();
-        settings["obsidianUrl"] = json!(format!("{endpoint}/updated"));
-        settings["obsidianToken"] = json!(token);
-        settings["obsidianVault"] = json!(vault);
-        client
-            .put(url(&gateway.base, "settings"))
-            .bearer_auth(&owner)
-            .json(&settings)
-            .send()
-    };
-    update_obsidian("retry-token", "Retry Vault")
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_meeting_note BEFORE INSERT ON meeting_notes BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END").unwrap();
     release_summary.notify_one();
     let failed = wait_for(&gateway.base, "failed").await;
-    assert_eq!(failed["error"], "Obsidian could not save the note.");
-    assert_eq!(original_writes.load(SeqCst), 1);
-    assert_eq!(updated_writes.load(SeqCst), 0);
+    assert_eq!(failed["error"], "Jait Memory could not save the note.");
     assert!(failed.get("transcript").is_none());
+    db.execute_batch("DROP TRIGGER reject_meeting_note")
+        .unwrap();
+    drop(db);
+    gateway.restart();
     client
-        .post(format!("{jobs}/{id}/retry"))
+        .post(url(&gateway.base, &format!("jobs/{id}/retry")))
         .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
         .error_for_status()
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), started)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(wait_for(&gateway.base, "saving").await["id"], id);
-    update_obsidian("restart-token", "Restart Vault")
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    gateway.restart();
     let complete = wait_for(&gateway.base, "complete").await;
-    assert_eq!(
-        complete["notePath"],
-        format!("Meetings/2026-11-29 Meeting {id}.md")
-    );
-    assert_eq!(
-        complete["noteUrl"],
-        format!(
-            "obsidian://open?vault=Restart%20Vault&file=Meetings%2F2026-11-29%20Meeting%20{id}.md"
-        )
-    );
+    let path = format!("Meetings/2026/11/2026-11-29 Meeting {id}.md");
+    assert_eq!(complete["notePath"], path);
+    assert_eq!(complete["noteUrl"], format!("/memory?meeting={id}"));
     assert!(complete.get("transcript").is_none() && complete.get("error").is_none());
     assert_eq!(transcribed.load(SeqCst), 1);
     assert_eq!(summarized.load(SeqCst), 1);
-    assert_eq!(original_writes.load(SeqCst), 1);
-    assert_eq!(updated_writes.load(SeqCst), 2);
+
+    let notes = url(&gateway.base, "notes");
+    assert_eq!(
+        client
+            .get(&notes)
+            .bearer_auth(&guest)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let tied_id = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        assert_eq!(
+            db.execute(
+                "INSERT INTO meeting_notes (user_id, id, path, started_at, markdown)
+                 SELECT user_id, ?, path, started_at, markdown FROM meeting_notes WHERE id = ?",
+                [tied_id, id],
+            )
+            .unwrap(),
+            1
+        );
+    }
+    let listed = client.get(&notes).bearer_auth(&owner).send().await.unwrap();
+    assert_eq!(listed.headers()["cache-control"], "no-store");
+    assert_eq!(
+        listed.json::<Value>().await.unwrap(),
+        json!([
+            {"id":tied_id,"path":path,"startedAt":input(id)["startedAt"]},
+            {"id":id,"path":path,"startedAt":input(id)["startedAt"]}
+        ])
+    );
+    for missing in ["invalid", "00000000-0000-0000-0000-000000000000"] {
+        let response = client
+            .get(format!("{notes}/{missing}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 404);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+    }
+    let note_url = format!("{notes}/{id}");
+    let note = client
+        .get(&note_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(
+        note["markdown"]
+            .as_str()
+            .unwrap()
+            .ends_with("## Transcript\n\n    Reviewed content\n")
+    );
+    for (revision, status) in [(1.5, 400), (1.0, 200), (1.0, 409)] {
+        assert_eq!(
+            client
+                .put(&note_url)
+                .bearer_auth(&owner)
+                .json(&json!({"markdown":"# Edited note","revision":revision}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            status
+        );
+    }
 
     let jobs = url(&gateway.base, "jobs");
     client

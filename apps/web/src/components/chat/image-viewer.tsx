@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { Minus, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -8,10 +8,11 @@ type View = Point & { scale: number }
 const initialView: View = { scale: 1, x: 0, y: 0 }
 
 /** Shared expanded image view. Scale is relative to the image fitted to the viewport. */
-function ImageViewer({ src, alt }: { src: string; alt: string }) {
+export function ZoomableImage({ src, alt, toolbarEnd }: { src: string; alt: string; toolbarEnd?: ReactNode }) {
   const viewport = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
   const current = useRef<View>(initialView)
+  const frame = useRef<number | null>(null)
   const pointers = useRef(new Map<number, Point>())
   const [view, setView] = useState(initialView)
   const [dragging, setDragging] = useState(false)
@@ -24,8 +25,14 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
       const limitY = Math.max(0, (img.offsetHeight * next.scale - area.clientHeight) / 2)
       next = { ...next, x: Math.max(-limitX, Math.min(limitX, next.x)), y: Math.max(-limitY, Math.min(limitY, next.y)) }
     }
+    const previous = current.current
+    if (previous.scale === next.scale && previous.x === next.x && previous.y === next.y) return
     current.current = next
-    setView(next)
+    // Keep input calculations current while committing at most once per frame.
+    frame.current ??= requestAnimationFrame(() => {
+      frame.current = null
+      setView(current.current)
+    })
   }
 
   function zoom(factor: number, anchor: Point = { x: 0, y: 0 }, movement: Point = { x: 0, y: 0 }) {
@@ -40,7 +47,7 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
     return { x: clientX - rect.left - rect.width / 2, y: clientY - rect.top - rect.height / 2 }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const area = viewport.current!
     // A native non-passive listener prevents page scrolling and browser trackpad zoom.
     const wheel = (event: WheelEvent) => {
@@ -51,8 +58,14 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
     area.addEventListener('wheel', wheel, { passive: false })
     const observer = new ResizeObserver(() => update(initialView))
     observer.observe(area)
-    update(initialView)
-    return () => { area.removeEventListener('wheel', wheel); observer.disconnect() }
+    current.current = initialView
+    setView(initialView)
+    return () => {
+      area.removeEventListener('wheel', wheel)
+      observer.disconnect()
+      if (frame.current !== null) cancelAnimationFrame(frame.current)
+      frame.current = null
+    }
   }, [src])
 
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -87,8 +100,6 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
   }
 
   return <>
-    <DialogTitle className="sr-only">{alt}</DialogTitle>
-    <DialogDescription className="sr-only">Scroll to zoom · Middle mouse to drag · Pinch and drag on touchscreens</DialogDescription>
     <div className="flex shrink-0 items-center gap-1">
       <Button type="button" variant="outline" size="icon" className="size-9" aria-label="Zoom out" disabled={view.scale <= 1} onClick={() => zoom(1 / 1.5)}>
         <Minus aria-hidden="true" />
@@ -100,11 +111,7 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
       <Button type="button" variant="outline" size="sm" className="h-9 px-2 text-xs" onClick={() => update(initialView)}>
         Reset zoom
       </Button>
-      <DialogClose asChild>
-        <Button type="button" variant="ghost" size="icon" className="ml-auto size-9" aria-label="Close">
-          <X aria-hidden="true" />
-        </Button>
-      </DialogClose>
+      {toolbarEnd}
     </div>
     <div ref={viewport} role="region" aria-label="Image viewport" tabIndex={0}
       className="relative flex min-h-0 flex-1 touch-none select-none items-center justify-center overflow-hidden rounded bg-muted/30 outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -116,7 +123,7 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
         if (event.key === '+' || event.key === '=') zoom(1.5)
         else if (event.key === '-') zoom(1 / 1.5)
         else if (event.key === '0') update(initialView)
-        else if (event.key.startsWith('Arrow')) update({ ...current.current, x: current.current.x + (event.key === 'ArrowLeft' ? 40 : event.key === 'ArrowRight' ? -40 : 0), y: current.current.y + (event.key === 'ArrowUp' ? 40 : event.key === 'ArrowDown' ? -40 : 0) })
+        else if (current.current.scale > 1 && event.key.startsWith('Arrow')) update({ ...current.current, x: current.current.x + (event.key === 'ArrowLeft' ? 40 : event.key === 'ArrowRight' ? -40 : 0), y: current.current.y + (event.key === 'ArrowUp' ? 40 : event.key === 'ArrowDown' ? -40 : 0) })
         else return
         event.preventDefault()
       }}>
@@ -129,6 +136,14 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
 
 export function ImageViewerContent(props: { src: string; alt: string }) {
   return <DialogContent data-no-message-edit onClick={event => event.stopPropagation()} className="flex h-[92dvh] w-[96vw] max-w-none flex-col gap-1.5 overflow-hidden p-2" showCloseButton={false}>
-    <ImageViewer {...props} />
+    <DialogTitle className="sr-only">{props.alt}</DialogTitle>
+    <DialogDescription className="sr-only">Scroll to zoom. Drag to pan. Pinch to zoom on touchscreens.</DialogDescription>
+    <ZoomableImage {...props} toolbarEnd={
+      <DialogClose asChild>
+        <Button type="button" variant="ghost" size="icon" className="ml-auto size-9" aria-label="Close">
+          <X aria-hidden="true" />
+        </Button>
+      </DialogClose>
+    } />
   </DialogContent>
 }

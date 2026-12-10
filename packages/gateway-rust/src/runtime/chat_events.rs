@@ -14,13 +14,13 @@ use std::{
 };
 use tokio::sync::broadcast;
 
-/// Translate provider tool events to the chat SSE contract. The stored events and
-/// thread activity keep the provider contract so their correlation stays intact.
-pub(crate) fn provider_tool_frame(event: &Value) -> Option<Value> {
+/// Translate external provider and synthetic skill events to the chat SSE contract.
+/// Stored events retain their origins for history projection.
+pub(crate) fn client_tool_frame(event: &Value) -> Option<Value> {
     let kind = match event["type"].as_str()? {
-        "tool.start" => "tool_start",
+        "tool.start" | "skill.start" => "tool_start",
         "tool.output" => "tool_output",
-        "tool.result" => "tool_result",
+        "tool.result" | "skill.result" => "tool_result",
         "tool.approval-required" => "approval_required",
         _ => return None,
     };
@@ -40,6 +40,39 @@ pub(crate) fn provider_tool_frame(event: &Value) -> Option<Value> {
         fields.insert("call_id".into(), json!(call_id));
     }
     Some(Value::Object(fields))
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct SkillCardEntry {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) description: String,
+}
+
+pub(crate) struct SkillCard(pub(crate) Vec<SkillCardEntry>);
+
+impl SkillCard {
+    pub(crate) fn frames(self, session: &str) -> Option<[Value; 2]> {
+        let call_id = format!("skill-{}", uuid::Uuid::new_v4());
+        let names: Vec<_> = self.0.iter().map(|skill| skill.name.as_str()).collect();
+        let names_text = names.join(", ");
+        let start = json!({
+            "type": "skill.start", "sessionId": session, "callId": call_id,
+            "tool": "skill", "args": {"skills": names_text},
+        });
+        let result = json!({
+            "type": "skill.result", "sessionId": session, "callId": call_id,
+            "tool": "skill", "ok": true, "message": format!("Using skills: {names_text}"),
+            "data": {"names": names, "skills": self.0},
+        });
+        // Installed metadata can be large. Keep optional display data comfortably
+        // within the durable frame budget without changing the model prompt.
+        let frames = [start, result];
+        frames
+            .iter()
+            .all(|frame| frame.to_string().len() <= 16 * 1024)
+            .then_some(frames)
+    }
 }
 
 /// Upper bound on concurrently fanned-out sessions; an idle entry is dropped as

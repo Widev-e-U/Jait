@@ -50,7 +50,8 @@ import { serializePersistedToolCalls } from "../lib/persisted-tool-calls.js";
 import { persistSubAgentHistories, stripSubAgentPayloads } from "../lib/sub-agent-persistence.js";
 import { requireAuth } from "../security/http-auth.js";
 import { signAuthToken } from "../security/http-auth.js";
-import { generateChatNotificationDetail } from "../services/chat-notification.js";
+import { CHAT_NOTIFICATION_TIMEOUT_MS, generateChatNotificationDetail } from "../services/chat-notification.js";
+import { collectProviderTurnText } from "../providers/collect-turn-text.js";
 import { JaitConfigError, resolveJaitLlmConfig, type ResolvedJaitLlmConfig } from "../services/jait-llm.js";
 import {
   estimateJsonTokens,
@@ -3505,6 +3506,7 @@ export function registerChatRoutes(
   // turn so the idle agent wakes up and reacts to the result.
   type CommandCompletion = BackgroundCommandResult & { executionId?: string };
   const pendingCommandCompletions = new Map<string, CommandCompletion[]>();
+  const pendingNotificationSummaries = new Map<string, AbortController>();
   const queueCommandCompletion = (result: CommandCompletion): void => {
     const pending = pendingCommandCompletions.get(result.sessionId) ?? [];
     pending.push(result);
@@ -4537,6 +4539,7 @@ export function registerChatRoutes(
     // meaningful for the Jait loop, where timed tools always emit a failed
     // result whose message starts with "timed out after …".
     let ranCliProvider = false;
+    let summaryProvider: { adapter: CliProviderAdapter; workingDirectory: string } | undefined;
     // Whether the agentic loop already persisted the assistant message via its
     // onPersist callback. The post-loop fallback persists must be skipped when
     // this is true to avoid writing a duplicate DB row (which scrambled message
@@ -4699,6 +4702,7 @@ export function registerChatRoutes(
     getOrCreateAccumulator(sessionId).persona = persona;
     activePersonaOwners.set(sessionId, authUser.id);
     activeStreams.add(sessionId);
+    pendingNotificationSummaries.get(sessionId)?.abort();
     ws?.broadcastToUser(authUser.id, {
       type: "session.streaming",
       sessionId,
@@ -5692,6 +5696,7 @@ export function registerChatRoutes(
 
         usedCliProvider = true;
         ranCliProvider = true;
+        summaryProvider = { adapter: cliProvider, workingDirectory: cliWsRoot };
         } // end availability else
 
       }
@@ -6217,41 +6222,59 @@ export function registerChatRoutes(
     const loopAtCompletion = chatLoops?.get(sessionId) ?? null;
     const isGoalLoopTurn = loopAtTurnStart?.status === "running"
       || (loopAtCompletion !== null && (loopAtCompletion.id !== loopAtTurnStart?.id || loopAtCompletion.revision !== loopAtTurnStart?.revision));
-    if (!isGoalLoopTurn && !loopErrorMessage && !turnCancelledOrErrored && !hitMaxRounds) {
+    if ((ws || mobilePush) && !isGoalLoopTurn && !turnErrorMessage && !loopErrorMessage && !turnCancelledOrErrored && !hitMaxRounds) {
       const queuedState = sessionStateService?.get(sessionId, ["queued_messages"]);
       if (parseQueuedChatMessages(queuedState?.queued_messages).length === 0) {
-        // CLI chat adapters do not supply a completion API. For the summary,
-        // resolve the configured Jait backend as for other model utilities.
-        let notificationDetail: string | null = null;
-        try {
-          const summaryRuntime = isCliProviderRequest
-            ? resolveJaitLlmConfig({ config, apiKeys: userApiKeys, jaitBackend })
-            : llmRuntime;
-          notificationDetail = await generateChatNotificationDetail({
-            task: content,
-            response: fullContent,
-            llm: summaryRuntime,
-          });
-        } catch (error) {
-          request.log.debug({ err: error }, "Could not configure the chat notification summary");
-        }
-        const agentIdentity = personaProfile ? {
-          id: personaProfile.id, name: personaProfile.name, avatar: personaProfile.avatar, role: personaProfile.role,
-        } : null;
-        const notification = {
-          id: `chat-complete:${sessionId}:${randomUUID()}`,
-          replaceId: `chat-complete:${sessionId}`,
-          kind: "completion" as const,
-          sessionId,
-          link: chatNotificationLink(sessionId, completedSession?.projectId),
-          title: completedSession?.name?.trim() || "Chat",
-          body: notificationDetail ?? "",
-          level: "success" as const,
-          includeToast: false,
-          ...notificationAgentContext(agentIdentity),
-        };
-        ws?.publishChatNotification(authUser.id, notification);
-        void mobilePush?.sendChatCompleted(authUser.id, notification).catch(() => { /* best effort */ });
+        const cli = summaryProvider;
+        const summary = new AbortController();
+        pendingNotificationSummaries.set(sessionId, summary);
+        void generateChatNotificationDetail({
+          signal: summary.signal,
+          task: content,
+          response: fullContent,
+          ...(cli ? {
+            complete: (prompt, signal) => waitForCliProviderRequest(async () => {
+              const session = await cli.adapter.startSession({
+                threadId: uuidv7(),
+                workingDirectory: cli.workingDirectory,
+                mode: "supervised",
+                model: requestBodyModel || undefined,
+                mcpServers: [],
+              });
+              try {
+                signal.throwIfAborted();
+                return await collectProviderTurnText(cli.adapter, session.id, prompt, CHAT_NOTIFICATION_TIMEOUT_MS, signal);
+              } finally {
+                void cli.adapter.stopSession(session.id).catch((err) => {
+                  request.log.debug({ err }, "Could not stop the chat notification provider session");
+                });
+              }
+            }, signal),
+          } : { llm: llmRuntime }),
+        }).then((detail) => {
+          if (summary.signal.aborted) return;
+          const agentIdentity = personaProfile ? {
+            id: personaProfile.id, name: personaProfile.name, avatar: personaProfile.avatar, role: personaProfile.role,
+          } : null;
+          const notification = {
+            id: `chat-complete:${sessionId}:${randomUUID()}`,
+            replaceId: `chat-complete:${sessionId}`,
+            kind: "completion" as const,
+            sessionId,
+            link: chatNotificationLink(sessionId, completedSession?.projectId),
+            title: detail ?? "Response ready",
+            body: "",
+            level: "success" as const,
+            includeToast: false,
+            ...notificationAgentContext(agentIdentity),
+          };
+          ws?.publishChatNotification(authUser.id, notification);
+          void mobilePush?.sendChatCompleted(authUser.id, notification).catch(() => { /* best effort */ });
+        }).catch((err) => {
+          request.log.debug({ err }, "Could not publish the chat notification");
+        }).finally(() => {
+          if (pendingNotificationSummaries.get(sessionId) === summary) pendingNotificationSummaries.delete(sessionId);
+        });
       }
     }
     const loopAtEnd = isGoalLoopTurn ? chatLoops?.finishTurn(sessionId, turnErrorMessage ?? loopErrorMessage ?? undefined, turnCancelledOrErrored, performance.now() - loopTurnStartedAt, fullContent) : null;

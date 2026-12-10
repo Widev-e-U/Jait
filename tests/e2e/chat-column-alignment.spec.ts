@@ -102,6 +102,44 @@ test('scroll to latest remains clickable beside the message rail', async ({ page
   await expect(button).toBeHidden()
 })
 
+test('message rail hover does not animate layout dimensions', async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 1440, height: 820 })
+  await page.goto('/src/e2e-fixtures/index.html?long', { waitUntil: 'domcontentloaded' })
+  await page.evaluate(() => import('/src/e2e-fixtures/chat-column-alignment.tsx'))
+  const rail = page.getByRole('navigation', { name: 'Chat message navigation' })
+  const ticks = rail.getByRole('button')
+  await expect(ticks).toHaveCount(8)
+  const centers = await ticks.evaluateAll(buttons => buttons.map(button => {
+    const { x, y, width, height } = button.getBoundingClientRect()
+    return [x + width / 2, y + height / 2] as const
+  }))
+  const session = browserName === 'chromium' ? await page.context().newCDPSession(page) : null
+  await session?.send('Performance.enable')
+  const before = await session?.send('Performance.getMetrics')
+  const animatedProperties = new Set<string>()
+  for (const [x, y] of [...centers, ...centers.slice(0, -1).reverse()]) {
+    await page.mouse.move(x, y)
+    const properties = await rail.evaluate(element => element.getAnimations({ subtree: true })
+      .filter((animation): animation is CSSTransition => animation instanceof CSSTransition)
+      .map(animation => animation.transitionProperty))
+    properties.forEach(property => animatedProperties.add(property))
+  }
+  await page.mouse.move(10, 10)
+  await rail.evaluate(element => Promise.allSettled(element.getAnimations({ subtree: true })
+    .map(animation => animation.finished)).then(() => undefined))
+  if (session) {
+    const after = await session.send('Performance.getMetrics')
+    const metric = (sample: typeof after | undefined, name: string) =>
+      sample?.metrics.find(item => item.name === name)?.value ?? 0
+    const count = metric(after, 'LayoutCount') - metric(before, 'LayoutCount')
+    const duration = metric(after, 'LayoutDuration') - metric(before, 'LayoutDuration')
+    console.log(`Rail hover sweep: ${count} layouts, ${(duration * 1000).toFixed(2)} ms in layout`)
+    await session.detach()
+  }
+  expect([...animatedProperties]).not.toEqual([])
+  expect([...animatedProperties].filter(property => property === 'width' || property === 'height')).toEqual([])
+})
+
 test('message rail previews user prompts and jumps across virtualized history', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 820 })
   await page.goto('/src/e2e-fixtures/index.html?long', { waitUntil: 'domcontentloaded' })
@@ -118,7 +156,7 @@ test('message rail previews user prompts and jumps across virtualized history', 
   const userMessage = page.locator('[data-conversation-scroll]').getByText(/^Prompt 2:/)
   await expect(userMessage).toHaveCount(0)
   const tickWidths = () => ticks.locator('span').evaluateAll(lines =>
-    lines.map(line => getComputedStyle(line).width),
+    lines.map(line => `${Math.round(line.getBoundingClientRect().width)}px`),
   )
   const messageFontSize = await page.locator('[data-conversation-scroll]').getByText('A right aligned user message').evaluate(element => getComputedStyle(element).fontSize)
   const restingWidth = '36px'

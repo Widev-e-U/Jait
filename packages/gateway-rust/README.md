@@ -1300,13 +1300,13 @@ behavior is unported. They are now `partial`, with the missing piece in `remaini
   `resolveTerminalSpawnSpec` — direct spawn unless Linux, `/usr/bin/systemd-run`
   present, `JAIT_TERMINAL_ISOLATION != "0"` and either `JAIT_TERMINAL_ISOLATION=1`
   or a service-owned `JAIT_UNIT`; then `--user --scope --quiet --collect
-  --unit=jait-terminal-<id>.scope --property=OOMPolicy=kill` plus
+  --unit=jait-terminal-<id>-<instance>.scope --property=OOMPolicy=kill` plus
   `MemoryHigh=1536M`/`MemoryMax=2G`/`MemorySwapMax=1G` defaults overridden only by
   `JAIT_TERMINAL_MEMORY_HIGH`/`_MAX`/`JAIT_TERMINAL_SWAP_MAX` when they match
   `<digits>` with an optional `K`/`M`/`G`/`T`/`P`/`E` suffix (case-insensitive, value
   trimmed), with the id sanitized to `[A-Za-z0-9_.-]` and truncated to 180
-  chars, and the shell placed after `--`. Terminal ids now thread into `spawn_shell`
-  so a live terminal receives its own scope name. Still unported: supervised
+  chars, and the shell placed after `--`. A per-launch instance suffix lets a
+  replacement start while the previous scope is still active. Still unported: supervised
   process lifetime (scope teardown/ownership tracking after the gateway exits).
   Focused evidence only: `cargo test --lib --
   available_shells_are_allowlisted_and_labeled missing_shell_is_not_reported

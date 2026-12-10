@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { messengerMentionPartsSchema } from '@jait/shared';
 import type { AppConfig } from '../config.js';
 import { requireAuth } from '../security/http-auth.js';
 import {
@@ -46,6 +47,7 @@ const command = z.discriminatedUnion('action', [
       roomId,
       text: z.string().trim().min(1).max(10000),
       replyToEventId: z.string().min(1).max(512).optional(),
+      mentionParts: messengerMentionPartsSchema.optional(),
     })
     .strict(),
   z

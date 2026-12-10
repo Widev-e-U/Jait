@@ -11,34 +11,30 @@ const fields = [
   { name: 'parakeetUrl', label: 'Parakeet URL', placeholder: 'http://127.0.0.1:18170' },
   { name: 'nemotronUrl', label: 'Nemotron URL', placeholder: 'http://127.0.0.1:18172/v1' },
   { name: 'nemotronModel', label: 'Nemotron model', placeholder: 'nemotron' },
-  { name: 'obsidianUrl', label: 'Obsidian URL', placeholder: 'http://127.0.0.1:18171' },
-  { name: 'obsidianVault', label: 'Obsidian vault name', placeholder: 'vault' },
 ] as const
 
 export function MeetingRecordingSettings() {
   const recording = useContext(MeetingRecordingContext)
   const setup = recording?.setup
   const [draft, setDraft] = useState<MeetingSettings>()
-  const [token, setToken] = useState('')
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState('')
   const [models, setModels] = useState<string[]>([])
   const [results, setResults] = useState<{ service: string; ok: boolean }[]>([])
   useEffect(() => {
     if (setup) {
-      const { configured: _configured, hasObsidianToken: _hasObsidianToken, voiceProfileSamples: _voiceProfileSamples, dictationVoiceLabel: _dictationVoiceLabel, ...settings } = setup
-      setDraft(settings)
+      const { parakeetUrl, nemotronUrl, nemotronModel } = setup
+      setDraft({ parakeetUrl, nemotronUrl, nemotronModel })
     }
-    setToken('')
   }, [setup])
   if (!recording || !setup || !draft) return null
 
-  const dirty = !!token.trim() || fields.some(({ name }) => draft[name] !== setup[name])
-  async function save(clearToken = false) {
+  const dirty = fields.some(({ name }) => draft[name] !== setup[name])
+  async function save() {
     if (!recording || !draft) return
     setBusy('Saving…'); setStatus(''); setResults([])
     try {
-      recording.setSetup(await meetingRecordingApi.saveSettings({ ...draft, obsidianToken: clearToken ? '' : token.trim() || undefined }))
+      recording.setSetup(await meetingRecordingApi.saveSettings(draft))
       setStatus('Meeting settings saved.')
     } catch (failure) { setStatus((failure as Error).message) }
     finally { setBusy('') }
@@ -67,7 +63,7 @@ export function MeetingRecordingSettings() {
     <Card>
       <CardHeader>
         <CardTitle>Meeting recording</CardTitle>
-        <CardDescription>Record on Jait Desktop or Android. Parakeet transcribes as you record. When you stop, Nemotron summarizes the transcript and Jait saves the meeting note to Obsidian’s Meetings folder.</CardDescription>
+        <CardDescription>Record on Jait Desktop or Android. Parakeet transcribes as you record. When you stop, Nemotron summarizes the transcript and Jait saves the meeting note under Meetings in Memory.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid gap-4 md:grid-cols-2">
@@ -86,16 +82,10 @@ export function MeetingRecordingSettings() {
                 onClick={() => void loadModels()}>Load models</Button>
             </>}
           </div>)}
-          <div className="space-y-1.5">
-            <Label htmlFor="meeting-token">Obsidian bearer token</Label>
-            <Input id="meeting-token" type="password" value={token} autoComplete="new-password"
-              onChange={event => setToken(event.target.value)} placeholder={setup.hasObsidianToken ? 'Saved in encrypted storage' : undefined} />
-          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" disabled={!!busy || !dirty} onClick={() => void save()}>Save meeting settings</Button>
           <Button variant="outline" size="sm" disabled={!!busy || dirty || !setup.configured} onClick={() => void test()}>Test connections</Button>
-          {setup.hasObsidianToken && <Button variant="ghost" size="sm" disabled={!!busy || dirty} onClick={() => void save(true)}>Remove token</Button>}
         </div>
         {(busy || status || results.length > 0) && <div className="text-sm" role="status">
           {busy || status}

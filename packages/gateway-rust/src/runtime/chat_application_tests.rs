@@ -188,7 +188,66 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         .await
         .unwrap();
     assert_eq!(first.status(), 200);
-    assert!(first.text().await.unwrap().contains("\"type\":\"done\""));
+    let first = first.text().await.unwrap();
+    assert!(!first.contains("private fixture guidance"));
+    let frames: Vec<Value> = first
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .map(|payload| serde_json::from_str(payload).unwrap())
+        .collect();
+    let card_start = &frames[0];
+    let card_result = &frames[1];
+    assert_eq!(card_start["type"], "tool_start");
+    assert_eq!(card_start["tool"], "skill");
+    assert_eq!(card_start["args"], json!({"skills":"Fixture turn context"}));
+    assert_eq!(card_result["type"], "tool_result");
+    assert_eq!(card_result["call_id"], card_start["call_id"]);
+    assert_eq!(
+        card_result["data"],
+        json!({
+            "names":["Fixture turn context"],
+            "skills":[{"id":"fixture-turn-context", "name":"Fixture turn context", "description":"Zebrafrost calibration fixture"}]
+        })
+    );
+    assert_eq!(frames[2]["type"], "token");
+    assert_eq!(frames.last().unwrap()["type"], "done");
+
+    let mut replay = client
+        .get(format!("{base}/api/sessions/{id}/stream"))
+        .header("Last-Event-ID", "0")
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), 200);
+    let mut replay_bytes = Vec::new();
+    let replay_cards = loop {
+        replay_bytes.extend(replay.chunk().await.unwrap().expect("turn should replay"));
+        let text = String::from_utf8_lossy(&replay_bytes);
+        let replayed: Vec<Value> = text
+            .split("\n\n")
+            .filter_map(|frame| frame.lines().find_map(|line| line.strip_prefix("data: ")))
+            .filter_map(|payload| serde_json::from_str(payload).ok())
+            .collect();
+        if replayed.iter().any(|frame| frame["type"] == "done") {
+            assert!(!text.contains("private fixture guidance"));
+            break replayed
+                .into_iter()
+                .filter(|frame| frame["tool"] == "skill")
+                .collect::<Vec<_>>();
+        }
+    };
+    drop(replay);
+    let expected_cards: Vec<Value> = [card_start, card_result]
+        .into_iter()
+        .map(|frame| {
+            let mut frame = frame.clone();
+            frame["replay"] = json!(true);
+            frame
+        })
+        .collect();
+    assert_eq!(replay_cards, expected_cards);
+
     let duplicate =
         send(json!({"sessionId":id,"content":"again","clientMessageId":"user-abcdefgh-1"}))
             .await
@@ -213,7 +272,9 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         .await
         .unwrap();
         assert_eq!(ignored.status(), 200);
-        assert!(ignored.text().await.unwrap().contains("\"type\":\"done\""));
+        let stream = ignored.text().await.unwrap();
+        assert!(stream.contains("\"type\":\"done\""));
+        assert!(!stream.contains("tool_start"));
     }
     let messages: Value = client
         .get(format!("{base}/api/sessions/{id}/messages"))
@@ -230,6 +291,13 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
     );
     assert_eq!(messages["total"], 8);
     assert!(!messages.to_string().contains("private fixture guidance"));
+    let first_reply = &messages["messages"][1];
+    assert_eq!(first_reply["toolCalls"][0]["callId"], card_start["call_id"]);
+    assert_eq!(first_reply["toolCalls"][0]["data"], card_result["data"]);
+    assert_eq!(
+        first_reply["segments"][0],
+        json!({"type":"toolGroup","callIds":[card_start["call_id"]]})
+    );
     {
         let seen = requests.lock().unwrap();
         assert_eq!(seen.len(), 4);
@@ -309,14 +377,18 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         .unwrap()
         .error_for_status()
         .unwrap();
-    assert!(allowed.text().await.unwrap().contains("\"type\":\"done\""));
+    let allowed = allowed.text().await.unwrap();
+    assert!(allowed.contains("\"type\":\"done\""));
+    assert!(allowed.contains("tool_start"));
     let revoked = async {
         let response = send_to_profile("zebrafrost revoke")
             .await
             .unwrap()
             .error_for_status()
             .unwrap();
-        assert!(response.text().await.unwrap().contains("\"type\":\"done\""));
+        let stream = response.text().await.unwrap();
+        assert!(stream.contains("\"type\":\"done\""));
+        assert!(!stream.contains("tool_start"));
     };
     let change_profile = async {
         tokio::time::timeout(Duration::from_secs(5), ranking_entered.notified())
@@ -335,10 +407,17 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         .unwrap()
         .error_for_status()
         .unwrap();
-    assert!(excluded.text().await.unwrap().contains("\"type\":\"done\""));
+    let excluded = excluded.text().await.unwrap();
+    assert!(excluded.contains("\"type\":\"done\""));
+    assert!(!excluded.contains("tool_start"));
     {
         let seen = requests.lock().unwrap();
         assert_eq!(seen.len(), 7);
+        assert!(seen.iter().all(|body| {
+            !body
+                .to_string()
+                .contains(card_start["call_id"].as_str().unwrap())
+        }));
         assert!(seen[4].to_string().contains("private fixture guidance"));
         assert!(
             seen[5..]
@@ -346,6 +425,24 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
                 .all(|body| !body.to_string().contains("private fixture guidance"))
         );
     }
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), app)
+        .await
+        .unwrap()
+        .unwrap();
+    let (restarted, stop, app) = start(&work, &model_url).await;
+    let reopened: Value = client
+        .get(format!("{restarted}/api/sessions/{id}/messages"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reopened["messages"][1], *first_reply);
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), app)
         .await

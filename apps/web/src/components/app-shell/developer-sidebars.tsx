@@ -1,4 +1,4 @@
-import { Boxes, FolderOpen, Folders, GitBranch, Globe, MessagesSquare, Terminal as TerminalIcon } from 'lucide-react'
+import { Boxes, FolderOpen, GitBranch, Globe, MessagesSquare, PanelsTopLeft, Terminal as TerminalIcon } from 'lucide-react'
 import { useRef, type FocusEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type ReactNode } from 'react'
 
 import { SessionSelector, type RecentChat } from '@/components/chat/session-selector'
@@ -181,7 +181,7 @@ export function DeveloperSidebars({
           currentView={currentView}
           onNavigate={onNavigate}
           items={[
-            { id: 'projects', label: 'Projects & Chats', icon: Folders, active: showSidebar && sidebarView === 'projects', onSelect: () => onSelectSidebarView('projects') },
+            { id: 'projects', label: 'Projects & Chats', icon: PanelsTopLeft, active: showSidebar && sidebarView === 'projects', onSelect: () => onSelectSidebarView('projects') },
             ...((activeProjectId || activeProject) ? [
               { id: 'files', label: 'Files', icon: FolderOpen, active: showSidebar && sidebarView === 'files', onSelect: () => onSelectSidebarView('files') },
               { id: 'git', label: 'Source Control', icon: GitBranch, active: showSidebar && sidebarView === 'git', badge: changedFilesCount, onSelect: () => onSelectSidebarView('git') },
@@ -200,6 +200,7 @@ export function DeveloperSidebars({
       {showSidebar && sidebarView === 'projects' && !isMobile && (
         <aside
           data-browser-sidebar
+          data-desktop-side-panel
           ref={sidebarRef}
           tabIndex={-1}
           onBlur={onBlur}

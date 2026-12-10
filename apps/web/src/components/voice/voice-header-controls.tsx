@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
-import { Mic, MicOff, Phone, PhoneOff, RotateCcw, Ear } from 'lucide-react'
+import { useId, useRef, useState } from 'react'
+import { Mic, MicOff, Minus, Phone, PhoneOff, RotateCcw, Ear } from 'lucide-react'
 import { VoiceWireframe, type VoiceOrbState } from './voice-wireframe'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipHint } from '@/components/ui/tooltip'
@@ -119,14 +120,15 @@ export function VoiceSidebarControl({ collapsed, voiceOverlayOpen, canStartVoice
 type VoiceCallPanelProps = Pick<VoiceHeaderControlsBaseProps,
   'voiceOverlayOpen' | 'setVoiceOverlayOpen' | 'voiceAssistant' | 'startVoiceSession' | 'isDesktop'> & {
   isMobile: boolean
-  hasDesktopTitlebar?: boolean
+  hasDesktopHeader?: boolean
 }
 
-export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopTitlebar, ...controls }: VoiceCallPanelProps) {
-  // The mobile header starts at top-2 and is h-10. Clip the animation below it.
-  const top = controls.isMobile ? 'top-12' : hasDesktopTitlebar ? 'top-8' : 'top-0'
+export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopHeader, ...controls }: VoiceCallPanelProps) {
+  const edge = controls.isMobile
+    ? 'bottom-[env(safe-area-inset-bottom)]'
+    : hasDesktopHeader ? 'top-[var(--desktop-header-height)]' : 'top-0'
   return (
-    <div className={`pointer-events-none fixed inset-x-0 ${top} z-[45] flex justify-center overflow-hidden px-2 pb-4 pt-2`}>
+    <div className={`pointer-events-none fixed inset-x-0 ${edge} z-[45] flex justify-center overflow-hidden px-2 pb-4 pt-2`}>
       <AnimatePresence>
         {voiceOverlayOpen && <VoiceActiveControls {...controls} />}
       </AnimatePresence>
@@ -134,11 +136,16 @@ export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopTitlebar, ...contro
   )
 }
 
-function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSession, isDesktop }:
+function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSession, isDesktop, isMobile }:
   Omit<VoiceCallPanelProps, 'voiceOverlayOpen'>) {
   const isPresent = useIsPresent()
   const reducedMotion = useReducedMotion()
-  const offscreen = { opacity: 0, y: reducedMotion ? 0 : -168 }
+  const [minimized, setMinimized] = useState(false)
+  const [position, setPosition] = useState<{ x: number; y: number }>()
+  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null)
+  const focusOnChange = useRef(false)
+  const statusId = useId()
+  const offscreen = { opacity: 0, y: reducedMotion ? 0 : isMobile ? 168 : -168 }
   const hasError = voiceAssistant.status === 'error'
   const connecting = !voiceAssistant.micReady || ['connecting', 'connected', 'reconnecting'].includes(voiceAssistant.status)
   const orbState: VoiceOrbState = hasError ? 'error'
@@ -152,13 +159,63 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSe
   }[orbState]
   const close = () => { voiceAssistant.disconnect(); setVoiceOverlayOpen(false) }
 
+  const restore = () => {
+    focusOnChange.current = true
+    setMinimized(false)
+  }
+
+  if (isMobile && minimized) {
+    return (
+      <button id={voiceCallPanelId} type="button" aria-label="Restore voice conversation controls" aria-describedby={statusId}
+        ref={(element) => { if (element && focusOnChange.current) { element.focus(); focusOnChange.current = false } }}
+        disabled={!isPresent}
+        className="pointer-events-auto fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] flex size-16 touch-none select-none items-center justify-center rounded-full border border-border bg-background shadow-lg"
+        style={position && {
+          right: 'auto', bottom: 'auto',
+          left: `clamp(max(8px, env(safe-area-inset-left)), ${position.x}px, calc(100dvw - 4rem - max(8px, env(safe-area-inset-right))))`,
+          top: `clamp(max(8px, env(safe-area-inset-top)), ${position.y}px, calc(100dvh - 4rem - max(8px, env(safe-area-inset-bottom))))`,
+        }}
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return
+          const { left, top } = event.currentTarget.getBoundingClientRect()
+          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left, top, moved: false }
+          event.currentTarget.setPointerCapture(event.pointerId)
+        }}
+        onPointerMove={(event) => {
+          const start = drag.current
+          if (!start || start.id !== event.pointerId) return
+          const dx = event.clientX - start.x
+          const dy = event.clientY - start.y
+          if (!start.moved && Math.hypot(dx, dy) < 6) return
+          start.moved = true
+          setPosition({ x: start.left + dx, y: start.top + dy })
+        }}
+        onPointerUp={(event) => {
+          const start = drag.current
+          if (start?.id === event.pointerId && !start.moved) restore()
+        }}
+        onLostPointerCapture={() => { drag.current = null }}
+        onClick={(event) => { if (event.detail === 0) restore() }}>
+        <VoiceWireframe state={orbState} getAudioLevel={voiceAssistant.getAudioLevel} animate={isPresent && !reducedMotion} compact />
+        <span id={statusId} role="status" className="sr-only">{status}</span>
+      </button>
+    )
+  }
+
   return (
     <motion.div id={voiceCallPanelId} role="group" aria-label="Voice conversation controls" tabIndex={-1}
       ref={(element) => { if (element) element.inert = !isPresent }} aria-hidden={!isPresent}
       initial={offscreen} animate={{ opacity: 1, y: 0 }} exit={offscreen}
       transition={{ duration: reducedMotion ? 0 : 0.26, ease: 'easeInOut' }}
-      className={`grid w-full max-w-[16rem] grid-cols-[1fr_auto_1fr] items-center gap-x-2 gap-y-1 rounded-3xl border border-border/70 bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur-md sm:max-w-[18rem] sm:px-4 ${isPresent ? 'pointer-events-auto' : ''}`}
+      className={`relative grid w-full max-w-[16rem] grid-cols-[1fr_auto_1fr] items-center gap-x-2 gap-y-1 rounded-3xl border border-border/70 bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur-md sm:max-w-[18rem] sm:px-4 ${isPresent ? 'pointer-events-auto' : ''}`}
       style={noDragStyle(isDesktop)}>
+      {isMobile && <Button type="button" variant="ghost" size="icon"
+        className="absolute top-1 right-1 z-10 size-11 rounded-full"
+        aria-label="Minimize voice conversation controls"
+        ref={(element) => { if (element && focusOnChange.current) { element.focus(); focusOnChange.current = false } }}
+        onClick={() => { focusOnChange.current = true; setMinimized(true) }}>
+        <Minus aria-hidden="true" className="size-4" />
+      </Button>}
       <div role="status" aria-live="polite" className={hasError ? 'contents' : 'sr-only'}>
         {hasError ? (
           <TooltipHint content={voiceAssistant.error || status}>

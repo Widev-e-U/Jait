@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, type ComponentProps, type ComponentType } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Root, Link, Definition } from 'mdast'
@@ -39,10 +39,10 @@ function remarkMessageLinks() {
   }
 }
 
-export const MessageText = memo(function MessageText({ children }: { children: string }) {
+export const MessageText = memo(function MessageText({ children, Link = MessageLink }: { children: string; Link?: ComponentType<ComponentProps<'a'>> }) {
   return <ReactMarkdown remarkPlugins={[remarkGfm, remarkMessageLinks]} skipHtml
     allowedElements={['a', 'p']} unwrapDisallowed components={{
       p: ({ children }) => <span>{children}</span>,
-      a: ({ node: _node, ...props }) => <MessageLink {...props} />,
+      a: ({ node: _node, ...props }) => <Link {...props} />,
     }}>{children}</ReactMarkdown>
 })

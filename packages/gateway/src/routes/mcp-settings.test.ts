@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig } from "../config.js";
@@ -17,6 +18,7 @@ import { UserSecretService } from "../services/user-secrets.js";
 import { UserService } from "../services/users.js";
 import { ToolRegistry } from "../tools/registry.js";
 import type { SettingsIntegrations } from "../tools/settings-integrations.js";
+import { createMeetingNoteTools } from "../tools/meeting-note-tools.js";
 import { createSettingsTools } from "../tools/settings-tools.js";
 import { registerMcpRoutes } from "./mcp-server.js";
 
@@ -43,6 +45,7 @@ async function setup(integrations?: SettingsIntegrations) {
   const meetingSecrets = new UserSecretService(db, config.jwtSecret);
   const registry = new ToolRegistry();
   for (const tool of createSettingsTools(userService, registry, secrets, { ...integrations, meetingSecrets })) registry.register(tool);
+  for (const tool of createMeetingNoteTools(sqlite, userService)) registry.register(tool);
   const consent = new ConsentManager({ defaultTimeoutMs: 2000 });
   const executor = new ConsentAwareExecutor({
     toolRegistry: registry, consentManager: consent, trustEngine: new TrustEngine(),
@@ -68,7 +71,7 @@ async function setup(integrations?: SettingsIntegrations) {
     method: "POST", url: endpoint, headers: signed!.headers!,
     payload: { jsonrpc: "2.0", id: 1, method: "tools/list" },
   })).json();
-  return { owner, other, userService, sessionService, session, sessionState, bearer, otherBearer, secrets, meetingSecrets, consent, call, list, signed: signed!.headers! };
+  return { sqlite, owner, other, userService, sessionService, session, sessionState, bearer, otherBearer, secrets, meetingSecrets, consent, call, list, signed: signed!.headers! };
 }
 
 async function pending(consent: ConsentManager) {
@@ -254,5 +257,37 @@ describe("account settings through MCP", () => {
     const snapshot = JSON.stringify(await call("settings_get", {}, signed));
     expect(snapshot).toContain("telegram");
     expect(snapshot).not.toContain("fixture-channel-token");
+  });
+});
+
+describe("meeting notes through MCP", () => {
+  it("lists owner notes, pages Markdown, and protects updates with consent and revision checks", async () => {
+    const { sqlite, owner, other, otherBearer, signed, consent, call, list, session, sessionState } = await setup();
+    const id = randomUUID();
+    const otherId = randomUUID();
+    const markdown = "a".repeat(7_999) + "😀\nFriday launch";
+    const insert = sqlite.prepare("INSERT INTO meeting_notes (id, user_id, path, started_at, markdown) VALUES (?, ?, ?, ?, ?)");
+    insert.run(id, owner.id, "Meetings/owner.md", "2026-12-09T00:00:00Z", markdown);
+    insert.run(otherId, other.id, "Meetings/other.md", "2026-12-09T00:00:00Z", "Friday launch");
+    const tools = await list();
+    expect(tools.result.tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining([
+      "meeting_notes_list", "meeting_notes_read", "meeting_notes_update",
+    ]));
+    const matches = await call("meeting_notes_list", { query: "Friday launch" }, signed);
+    expect(JSON.stringify(matches)).toContain(id);
+    expect(JSON.stringify(matches)).not.toContain(otherId);
+    expect(await call("meeting_notes_read", { id: otherId }, signed)).toMatchObject({ result: { isError: true } });
+    expect(await call("meeting_notes_read", { id }, { authorization: `Bearer ${otherBearer}` })).toMatchObject({ result: { isError: true } });
+    const first = await call("meeting_notes_read", { id }, signed);
+    expect(JSON.stringify(first)).toContain("😀");
+    const second = await call("meeting_notes_read", { id, offset: 8_001 }, signed);
+    expect(JSON.stringify(second)).toContain("Friday launch");
+    sessionState.set(session.id, { "chat.providerRuntimeMode": "supervised" });
+    const update = call("meeting_notes_update", { id, markdown: "# Updated", revision: 1 }, signed);
+    consent.approve((await pending(consent)).id);
+    expect(JSON.stringify(await update)).toContain("Updated meeting note");
+    const stale = call("meeting_notes_update", { id, markdown: "# Stale", revision: 1 }, signed);
+    expect(JSON.stringify(await stale)).toContain("Meeting note missing or changed");
+    expect(JSON.stringify(await call("meeting_notes_read", { id }, signed))).toContain("# Updated");
   });
 });

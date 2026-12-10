@@ -1,3 +1,5 @@
+import type { JaitPageId } from "../capability-catalog.js";
+
 /** Voice-assistant types (OpenAI Realtime API, bundled in Jait). */
 
 export type VoiceAssistantStatus =
@@ -36,8 +38,15 @@ export const DEFAULT_REALTIME_VOICE = "marin";
 
 // ── WebSocket protocol between browser ↔ gateway ────────────
 
+export interface VoiceWorkspaceContext {
+  page: JaitPageId;
+  projectId: string | null;
+  sessionId: string | null;
+}
+
 /** Messages the browser sends to the gateway. */
 export type VoiceClientMessage =
+  | { type: "workspace.context"; context: VoiceWorkspaceContext }
   | { type: "audio"; data: string }          // base64 PCM16 24kHz mono
   | { type: "wake_idle" }                     // wake word followed by silence
   | { type: "initial_text"; text: string }   // wake-word command captured before the live session
@@ -50,6 +59,7 @@ export type VoiceClientMessage =
 /** Messages the gateway sends to the browser. */
 export type VoiceServerMessage =
   | { type: "session.started" }
+  | { type: "workspace.navigate"; page: JaitPageId }
   | { type: "audio"; data: string; itemId?: string; contentIndex?: number } // base64 PCM16 24kHz mono
   | { type: "audio.done" }                    // assistant finished speaking
   | { type: "audio.interrupt" }               // user interrupted — clear playback

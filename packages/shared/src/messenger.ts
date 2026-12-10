@@ -68,6 +68,27 @@ export interface MessengerRoomPeer {
   lastActiveAgo?: number
 }
 
+export interface MessengerMentionMember { userId: string; name: string }
+
+export const messengerMentionPartsSchema = z.array(z.object({
+  text: z.string().min(1).max(10_000),
+  userId: z.string().min(1).max(512).optional(),
+}).strict()).min(1).max(101)
+
+export type MessengerMentionPart = z.infer<typeof messengerMentionPartsSchema>[number]
+
+export function formatMessengerMentions(parts: readonly MessengerMentionPart[]) {
+  const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  const userIds = new Set<string>()
+  const html = parts.map(({ text, userId }) => {
+    const label = escape(text).replace(/\n/g, '<br>')
+    if (!userId) return label
+    userIds.add(userId)
+    return `<a href="https://matrix.to/#/${encodeURIComponent(userId)}">${label}</a>`
+  }).join('')
+  return { format: 'org.matrix.custom.html', formatted_body: html, 'm.mentions': { user_ids: [...userIds] } }
+}
+
 export interface MessengerMessage {
   id: string
   sender: string
@@ -80,6 +101,8 @@ export interface MessengerMessage {
   body: string
   /** `body` rebuilt with Markdown links when the sender's rich text carried link targets. */
   linkedBody?: string
+  /** Matrix custom HTML, converted to safe links by the Messenger renderer. */
+  formattedBody?: string
   timestamp: number
   own: boolean
   encrypted: boolean
@@ -187,6 +210,7 @@ export interface MessengerSnapshot {
   session: Pick<MessengerSession, 'homeserver' | 'userId' | 'deviceId'> | null
   rooms: MessengerRoom[]
   selectedRoomId: string | null
+  mentionMembers?: MessengerMentionMember[]
   messages: MessengerMessage[]
   hasEarlier?: boolean
   historyLimited?: boolean

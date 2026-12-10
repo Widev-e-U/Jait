@@ -1,3 +1,4 @@
+import type { JaitPageId, VoiceWorkspaceContext } from '@jait/shared'
 import { useCallback, useRef, useState } from 'react'
 import { useVoiceAssistant } from '@/hooks/useVoiceAssistant'
 import { summarizeForVoice } from '@/lib/voice-levels'
@@ -6,6 +7,8 @@ import { agentsApi, type AgentThread } from '@/lib/agents-api'
 export interface UseVoiceSessionOptions {
   /** Auth token forwarded to the realtime voice-assistant connection. */
   token: string | null
+  workspace: VoiceWorkspaceContext
+  onNavigate: (page: JaitPageId) => void
 }
 
 export interface UseVoiceSessionResult {
@@ -22,13 +25,15 @@ export interface UseVoiceSessionResult {
  * overlay open state, the underlying `useVoiceAssistant` connection, and the
  * spoken thread-completion announcements.
  */
-export function useVoiceSession({ token }: UseVoiceSessionOptions): UseVoiceSessionResult {
+export function useVoiceSession({ token, workspace, onNavigate }: UseVoiceSessionOptions): UseVoiceSessionResult {
   const [voiceOverlayOpen, setVoiceOverlayOpen] = useState(false)
   const voiceAssistantRef = useRef<ReturnType<typeof useVoiceAssistant> | null>(null)
   const voiceOverlayOpenRef = useRef(false)
 
   const voiceAssistant = useVoiceAssistant({
     authToken: token,
+    workspace,
+    onNavigate,
     onError: (err) => {
       console.warn('[voice] error:', err)
     },

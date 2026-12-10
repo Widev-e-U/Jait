@@ -901,7 +901,7 @@ export function SessionSelector({
           {touchDrag.active.source.label}
         </div>
       )}
-      <div className="shrink-0 border-b px-2 py-2">
+      <div data-desktop-no-drag className="shrink-0 border-b px-2 py-2">
         <div className="flex items-center gap-1.5">
           <label className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? 'h-11' : 'h-8'}`}>
             {searchLoading && normalizedSearchQuery
@@ -1213,8 +1213,8 @@ export function SessionSelector({
                           </button>
                         ) : pathMissing ? (
                           <FolderX className="h-3.5 w-3.5 shrink-0 text-red-500" />
-                        ) : isActiveProject ? (
-                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" style={folderIconStyle} />
+                        ) : isExpanded || isActiveProject ? (
+                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" style={isExpanded ? undefined : folderIconStyle} />
                         ) : (
                           <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" style={folderIconStyle} />
                         )}

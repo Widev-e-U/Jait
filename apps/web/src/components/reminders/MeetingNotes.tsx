@@ -1,0 +1,155 @@
+import { useEffect, useMemo, useState } from 'react'
+import { FileText, Folder } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import type { MeetingNote, MeetingNoteEntry } from '@jait/shared'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
+import { meetingRecordingApi } from '@/lib/meeting-recording'
+import { cn } from '@/lib/utils'
+
+const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' })
+const meetingTime = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
+const dateOf = (note: MeetingNoteEntry) => new Date(note.startedAt)
+
+function MeetingDocument({ initial, onEditing }: { initial: MeetingNote; onEditing: (value: boolean) => void }) {
+  const [note, setNote] = useState(initial)
+  const [draft, setDraft] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+
+  function finishEditing() {
+    setDraft(undefined)
+    onEditing(false)
+  }
+
+  async function save() {
+    if (draft === undefined) return
+    setBusy(true)
+    setError('')
+    try {
+      const { revision } = await meetingRecordingApi.updateNote(note.id, draft, note.revision)
+      setNote({ ...note, markdown: draft, revision })
+      finishEditing()
+      setStatus('Saved')
+    } catch (failure) {
+      setError((failure as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copy() {
+    setStatus('')
+    try {
+      await navigator.clipboard.writeText(draft ?? note.markdown)
+      setStatus('Markdown copied')
+    } catch {
+      setError('Could not copy Markdown.')
+    }
+  }
+
+  return <section aria-label="Meeting note" className="min-w-0 overflow-hidden rounded-lg border">
+    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+      <span className="mr-auto text-sm text-muted-foreground">{meetingTime.format(dateOf(note))} UTC</span>
+      <Button variant="outline" size="sm" onClick={() => void copy()}>Copy Markdown</Button>
+      {draft === undefined ? <Button variant="outline" size="sm" onClick={() => {
+        setStatus(''); setError(''); setDraft(note.markdown); onEditing(true)
+      }}>Edit</Button> : <>
+        <Button size="sm" disabled={busy || draft === note.markdown} onClick={() => void save()}>Save</Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setError(''); finishEditing() }}>Cancel</Button>
+      </>}
+    </div>
+    {status && <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{status}</p>}
+    {error && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{error}</p>}
+    {draft === undefined ? <article className="prose prose-sm max-w-none break-words p-4 dark:prose-invert [&_pre]:overflow-auto [&_table]:block [&_table]:overflow-auto sm:p-6">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{note.markdown}</ReactMarkdown>
+    </article> : <div className="p-4">
+      <Textarea aria-label="Meeting Markdown" value={draft} disabled={busy} onChange={event => setDraft(event.target.value)} className="min-h-96 font-mono" />
+    </div>}
+  </section>
+}
+
+export function MeetingNotes({ linkedId, refresh }: { linkedId: string | null; refresh: number }) {
+  const [notes, setNotes] = useState<MeetingNoteEntry[]>()
+  const [selectedId, setSelectedId] = useState(linkedId)
+  const [note, setNote] = useState<MeetingNote>()
+  const [listError, setListError] = useState('')
+  const [noteError, setNoteError] = useState('')
+  const [loadVersion, setLoadVersion] = useState(0)
+  const [editing, setEditing] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    setListError('')
+    void meetingRecordingApi.notes().then(result => { if (active) setNotes(result) }, error => {
+      if (active) setListError((error as Error).message)
+    })
+    return () => { active = false }
+  }, [loadVersion, refresh])
+
+  useEffect(() => {
+    setSelectedId(linkedId)
+    setEditing(false)
+  }, [linkedId])
+
+  useEffect(() => {
+    if (!selectedId) return
+    let active = true
+    setNote(undefined)
+    setNoteError('')
+    void meetingRecordingApi.note(selectedId).then(result => { if (active) setNote(result) }, error => {
+      if (active) setNoteError((error as Error).message)
+    })
+    return () => { active = false }
+  }, [selectedId, loadVersion])
+
+  const tree = useMemo(() => {
+    const years = new Map<string, Map<string, MeetingNoteEntry[]>>()
+    for (const entry of notes ?? []) {
+      const [, year, month] = entry.path.split('/')
+      const months = years.get(year) ?? new Map<string, MeetingNoteEntry[]>()
+      const entries = months.get(month) ?? []
+      entries.push(entry)
+      months.set(month, entries)
+      years.set(year, months)
+    }
+    return years
+  }, [notes])
+  const activePath = notes?.find(entry => entry.id === selectedId)?.path ?? notes?.[0]?.path
+  const [, activeYear, activeMonth] = activePath?.split('/') ?? []
+
+  if (listError) return <div className="flex items-center gap-3 text-sm">
+    <p role="alert">{listError}</p><Button variant="outline" size="sm" onClick={() => setLoadVersion(value => value + 1)}>Retry</Button>
+  </div>
+  if (!notes) return <p role="status" className="text-sm text-muted-foreground">Loading meeting notes…</p>
+  if (!notes.length && !selectedId) return <p className="rounded-lg border p-4 text-sm text-muted-foreground">Saved recordings with summaries and transcripts will appear here.</p>
+
+  return <div className="grid items-start gap-4 md:grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)]">
+    <nav aria-label="Meeting folders" className="max-h-64 overflow-auto rounded-lg border p-3 text-sm md:max-h-[70vh]">
+      <div className="mb-1 flex items-center gap-2 px-1 font-medium"><Folder className="size-4" aria-hidden />Meetings</div>
+      {[...tree].map(([year, months]) => <details key={year} open={year === activeYear} className="ml-2">
+        <summary className="cursor-pointer rounded px-2 py-1 hover:bg-muted">{year}</summary>
+        {[...months].map(([month, entries]) => <details key={month} open={year === activeYear && month === activeMonth} className="ml-3">
+          <summary className="cursor-pointer rounded px-2 py-1 hover:bg-muted">{monthName.format(dateOf(entries[0]))}</summary>
+          <ul className="ml-2 space-y-0.5 border-l pl-1">
+            {entries.map(entry => <li key={entry.id}>
+              <button type="button" title={entry.path} aria-current={selectedId === entry.id ? 'true' : undefined}
+                disabled={editing && selectedId !== entry.id} onClick={() => setSelectedId(entry.id)}
+                className={cn('flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted disabled:opacity-50', selectedId === entry.id && 'bg-muted font-medium')}>
+                <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />{meetingTime.format(dateOf(entry))}
+              </button>
+            </li>)}
+          </ul>
+        </details>)}
+      </details>)}
+    </nav>
+    {selectedId && noteError ? <div className="flex items-center gap-3 text-sm">
+      <p role="alert">{noteError}</p><Button size="sm" variant="outline" onClick={() => setLoadVersion(value => value + 1)}>Retry</Button>
+    </div> : note && note.id === selectedId ? <MeetingDocument key={note.id} initial={note} onEditing={setEditing} />
+      : <p className="rounded-lg border p-4 text-sm text-muted-foreground" role={selectedId ? 'status' : undefined}>
+        {selectedId ? 'Loading meeting note…' : 'Select a meeting to read its note.'}
+      </p>}
+  </div>
+}

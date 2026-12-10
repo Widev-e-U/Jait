@@ -1,5 +1,5 @@
 import { MeetingRecordingControl } from '@/components/meetings/MeetingRecordingControl'
-import { BarChart3, LogIn, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Settings, Sun, Network, type LucideIcon } from 'lucide-react'
+import { BarChart3, LogIn, LogOut, Monitor, Moon, PanelLeft, Settings, Sun, Network, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -182,13 +182,13 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
   }
 
   return (
-    <aside data-browser-sidebar aria-label="Workspace sidebar" className={`flex ${collapsed ? 'w-14' : 'w-56'} shrink-0 flex-col overflow-hidden border-r bg-background px-2 py-3 transition-[width] duration-200 ease-out motion-reduce:transition-none`}>
+    <aside data-browser-sidebar data-desktop-side-panel="navigation" aria-label="Workspace sidebar" className={`flex ${collapsed ? 'w-14' : 'w-56'} shrink-0 flex-col overflow-hidden border-r bg-background px-2 py-3 transition-[width] duration-200 ease-out motion-reduce:transition-none`}>
       <div className="mb-3 flex h-9 shrink-0 items-center overflow-hidden">
         <div className="flex w-[207px] shrink-0 items-center justify-between pr-1">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-9 w-[39px] shrink-0 justify-center px-0" onClick={() => setCollapsed(value => !value)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-                {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+              <Button variant="ghost" size="sm" className="h-9 w-[39px] shrink-0 justify-center px-0" onClick={() => setCollapsed(value => !value)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed}>
+                <PanelLeft aria-hidden="true" className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side={collapsed ? 'right' : 'bottom'}>{collapsed ? 'Expand sidebar' : 'Collapse sidebar'}</TooltipContent>

@@ -1,3 +1,6 @@
+import { getApiUrl } from '../gateway-url'
+import { getAuthToken } from '../auth-token'
+
 /** Resolve authenticated Matrix media to a small, self-contained notification icon. */
 export async function notificationAvatarUrl(mxcUrl: string | undefined, load: (url: string) => Promise<Blob>): Promise<string | undefined> {
   if (!mxcUrl?.startsWith('mxc://')) return undefined
@@ -26,4 +29,24 @@ export async function notificationImageDataUrl(blob: Blob, maxBytes: number): Pr
   let binary = ''
   for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
   return `data:${type};base64,${btoa(binary)}`
+}
+
+/** Fetch the profile picture of the sender on a server-verified event. */
+export async function notificationSenderAvatarUrl(roomId: string, eventId: string): Promise<string | undefined> {
+  const token = getAuthToken()
+  if (!token) return undefined
+  try {
+    const response = await fetch(getApiUrl() + '/api/messenger/notification-avatar', {
+      method: 'POST',
+      credentials: 'include',
+      redirect: 'error',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId, eventId }),
+      signal: AbortSignal.timeout(4500),
+    })
+    if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return undefined
+    return await notificationImageDataUrl(await response.blob(), 256 * 1024)
+  } catch {
+    return undefined
+  }
 }

@@ -12,7 +12,7 @@ use crate::{
     security::{path_guard::PathGuard, scoped_file::ScopedFileRoot},
 };
 use regex::RegexSet;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -60,7 +60,7 @@ pub(crate) struct LoopGuardStore {
     processes: ProcessPool,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LoopGuard {
     digest: String,
@@ -68,6 +68,24 @@ pub(crate) struct LoopGuard {
     #[serde(skip_serializing_if = "Option::is_none")]
     base_commit: Option<String>,
     taken_at: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct LoopGuardVerification {
+    pub(crate) passed: bool,
+    changed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+}
+
+impl LoopGuardVerification {
+    fn failed(reason: &str) -> Self {
+        Self {
+            passed: false,
+            changed: vec![],
+            reason: Some(reason.into()),
+        }
+    }
 }
 
 impl LoopGuardStore {
@@ -158,6 +176,68 @@ impl LoopGuardStore {
                     base_commit,
                     taken_at: chrono::Utc::now()
                         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                })
+            })
+            .await?
+    }
+
+    /// Compare a persisted snapshot after the caller has authorized the workspace.
+    pub(crate) async fn verify(
+        &self,
+        root: PathBuf,
+        scope: std::sync::Arc<ScopedFileRoot>,
+        session: String,
+        loop_id: String,
+        guard: Option<LoopGuard>,
+    ) -> io::Result<LoopGuardVerification> {
+        let Some(guard) = guard else {
+            return Ok(LoopGuardVerification::failed(
+                "Existing test files were not snapshotted when the goal started. Ask the user to reset the goal checks.",
+            ));
+        };
+        let state_dir = self.state_dir.clone();
+        self.filesystem
+            .run(move || {
+                let Ok(entries) = load_entries(&state_dir, &session, &loop_id, &guard) else {
+                    return Ok(LoopGuardVerification::failed(
+                        "The protected-file snapshot is missing or altered. Ask the user to reset the goal checks.",
+                    ));
+                };
+                let policy = PathGuard::new(&root, &[], false)?;
+                let deadline = Instant::now() + MAX_HASH_TIME;
+                let mut count = 0;
+                let mut changed = Vec::new();
+                for name in sorted_paths(&entries) {
+                    if !is_protected(name) || !policy.is_allowed(name) {
+                        return Ok(LoopGuardVerification::failed(
+                            "The protected-file snapshot contains a path outside the allowed test scope. Ask the user to reset the goal checks.",
+                        ));
+                    }
+                    if Instant::now() >= deadline {
+                        return Ok(LoopGuardVerification::failed(
+                            "Verifying protected test files timed out.",
+                        ));
+                    }
+                    match hash_file(&scope, Path::new(name), deadline) {
+                        Ok(current) if current == entries[name] => continue,
+                        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                            return Ok(LoopGuardVerification::failed(
+                                "Verifying protected test files timed out.",
+                            ));
+                        }
+                        _ => {}
+                    }
+                    count += 1;
+                    if changed.len() < 20 {
+                        changed.push(name.clone());
+                    }
+                }
+                Ok(LoopGuardVerification {
+                    passed: count == 0,
+                    changed,
+                    reason: (count > 0).then(|| {
+                        format!("{count} existing test or test-config file(s) were modified or deleted")
+                    }),
                 })
             })
             .await?
@@ -303,17 +383,71 @@ fn hash_file(scope: &ScopedFileRoot, path: &Path, deadline: Instant) -> io::Resu
     }
 }
 
-fn digest_of(entries: &BTreeMap<String, String>) -> String {
+fn sorted_paths(entries: &BTreeMap<String, String>) -> Vec<&String> {
     let mut paths: Vec<_> = entries.keys().collect();
     paths.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    paths
+}
+
+fn digest_of(entries: &BTreeMap<String, String>) -> String {
     let mut hash = Sha256::new();
-    for path in paths {
+    for path in sorted_paths(entries) {
         hash.update(path.as_bytes());
         hash.update(b"\0");
         hash.update(entries[path].as_bytes());
         hash.update(b"\n");
     }
     format!("{:x}", hash.finalize())
+}
+
+fn snapshot_name(session: &str, digest: &str) -> String {
+    let session_key = format!("{:x}", Sha256::digest(session.as_bytes()));
+    format!("{session_key}-{digest}.json")
+}
+
+fn is_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn load_entries(
+    state_dir: &Path,
+    session: &str,
+    loop_id: &str,
+    guard: &LoopGuard,
+) -> io::Result<BTreeMap<String, String>> {
+    let invalid = || io::Error::other("Invalid protected-file snapshot");
+    if !is_digest(&guard.digest) || guard.count > MAX_FILES {
+        return Err(invalid());
+    }
+    let store = Directory::open(state_dir)?.child("loop-guards", false)?;
+    store.ensure_owned()?;
+    let data =
+        match store.read_single_link(&snapshot_name(session, &guard.digest), MAX_SNAPSHOT_BYTES) {
+            Ok(data) => data,
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && (1..=200).contains(&loop_id.len())
+                    && loop_id.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+                    }) =>
+            {
+                // TypeScript used the loop UUID by itself. Accept a pre-existing
+                // snapshot only when its digest also matches the saved summary.
+                store.read_single_link(&format!("{loop_id}.json"), MAX_SNAPSHOT_BYTES)?
+            }
+            Err(error) => return Err(error),
+        };
+    let entries: BTreeMap<String, String> = serde_json::from_slice(&data)?;
+    if entries.len() != guard.count
+        || !entries.values().all(|hash| is_digest(hash))
+        || digest_of(&entries) != guard.digest
+    {
+        return Err(invalid());
+    }
+    Ok(entries)
 }
 
 fn save_entries(
@@ -325,8 +459,7 @@ fn save_entries(
     let state = Directory::open(state_dir)?;
     let store = state.child("loop-guards", true)?;
     store.ensure_owned()?;
-    let session_key = format!("{:x}", Sha256::digest(session.as_bytes()));
-    let target = format!("{session_key}-{digest}.json");
+    let target = snapshot_name(session, digest);
     let data = serde_json::to_vec(entries)?;
     if data.len() > MAX_SNAPSHOT_BYTES {
         return Err(io::Error::other("Protected-file snapshot is too large"));
@@ -340,4 +473,85 @@ fn save_entries(
         let _ = store.remove_file(&temporary);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stored_guard_accepts_only_the_saved_baseline() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/gateway-rust/loop-guard-fixtures")
+            .join(uuid::Uuid::new_v4().to_string());
+        let state = parent.join("state");
+        let workspace = parent.join("workspace");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(workspace.join("tests")).unwrap();
+        let state = state.canonicalize().unwrap();
+        let workspace = workspace.canonicalize().unwrap();
+        let existing = workspace.join("tests/original.txt");
+        std::fs::write(&existing, b"protected baseline\n").unwrap();
+        let session = "fixture-session";
+        let loop_id = "fixture-loop";
+        let store = LoopGuardStore::new(state.clone());
+        let directory = std::sync::Arc::new(ScopedFileRoot::open_canonical(&workspace).unwrap());
+        let guard = store
+            .capture(workspace.clone(), directory.clone(), session.into())
+            .await
+            .unwrap();
+        let baseline = serde_json::to_value(&guard).unwrap();
+        let snapshot = state
+            .join("loop-guards")
+            .join(snapshot_name(session, &guard.digest));
+        let legacy = state.join("loop-guards").join(format!("{loop_id}.json"));
+        let verify = || {
+            store.verify(
+                workspace.clone(),
+                directory.clone(),
+                session.into(),
+                loop_id.into(),
+                Some(serde_json::from_value(baseline.clone()).unwrap()),
+            )
+        };
+
+        std::fs::write(workspace.join("tests/new.txt"), b"new test\n").unwrap();
+        assert!(verify().await.unwrap().passed);
+        std::fs::write(&existing, b"changed\n").unwrap();
+        let changed = verify().await.unwrap();
+        assert!(!changed.passed);
+        assert_eq!(changed.changed, ["tests/original.txt"]);
+        std::fs::remove_file(&existing).unwrap();
+        assert_eq!(verify().await.unwrap().changed, ["tests/original.txt"]);
+
+        let outside = parent.join("outside.txt");
+        std::fs::write(&outside, b"protected baseline\n").unwrap();
+        std::os::unix::fs::symlink(&outside, &existing).unwrap();
+        let symlinked = verify().await.unwrap();
+        assert!(!symlinked.passed);
+        assert_eq!(symlinked.changed, ["tests/original.txt"]);
+        std::fs::remove_file(&existing).unwrap();
+        std::fs::write(&existing, b"protected baseline\n").unwrap();
+
+        std::fs::rename(&snapshot, &legacy).unwrap();
+        assert!(verify().await.unwrap().passed);
+        std::os::unix::fs::symlink(&legacy, &snapshot).unwrap();
+        assert!(!verify().await.unwrap().passed);
+        std::fs::remove_file(&snapshot).unwrap();
+        std::fs::write(&snapshot, b"{}").unwrap();
+        assert!(!verify().await.unwrap().passed);
+        std::fs::remove_file(&snapshot).unwrap();
+        std::fs::remove_file(&legacy).unwrap();
+        let missing = verify().await.unwrap();
+        assert!(!missing.passed);
+        assert!(missing.changed.is_empty());
+        assert!(
+            missing
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("missing or altered")
+        );
+        std::fs::remove_dir_all(parent).unwrap();
+    }
 }

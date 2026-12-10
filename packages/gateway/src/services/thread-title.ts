@@ -1,5 +1,6 @@
 import type { AppConfig } from "../config.js";
-import type { CliProviderAdapter, ProviderEvent } from "../providers/contracts.js";
+import type { CliProviderAdapter } from "../providers/contracts.js";
+import { collectProviderTurnText } from "../providers/collect-turn-text.js";
 import { resolveJaitLlmConfig, callJaitLlmCompletion } from "./jait-llm.js";
 import type { JaitBackend } from "./users.js";
 
@@ -29,59 +30,7 @@ export async function generateTitleViaTurn(
 ): Promise<string> {
   const prompt = `${THREAD_TITLE_PROMPT}\n\n${task.trim()}`;
 
-  return new Promise<string>((resolve, reject) => {
-    let text = "";
-    let unsub = () => {};
-    let settled = false;
-    const cleanup = () => {
-      settled = true;
-      clearTimeout(timer);
-      unsub();
-      unsub = () => {};
-    };
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new Error("Title turn timed out"));
-    }, TITLE_TURN_TIMEOUT_MS);
-
-    try {
-      const unsubscribe = provider.onEvent((event: ProviderEvent) => {
-        if (!("sessionId" in event) || event.sessionId !== sessionId) return;
-        if (event.type === "token") {
-          text += event.content;
-        } else if (event.type === "message" && event.role === "assistant") {
-          // Full message replaces streamed tokens
-          text = event.content;
-        } else if (event.type === "turn.completed") {
-          cleanup();
-          resolve(text.trim());
-        } else if (event.type === "session.error") {
-          cleanup();
-          reject(new Error(event.error));
-        } else if (event.type === "session.completed") {
-          cleanup();
-          resolve(text.trim());
-        }
-      });
-      if (settled) unsubscribe();
-      else unsub = unsubscribe;
-    } catch (err) {
-      cleanup();
-      reject(err);
-      return;
-    }
-
-    // Fire the turn — the prompt asks for only a title
-    try {
-      provider.sendTurn(sessionId, prompt).catch((err) => {
-        cleanup();
-        reject(err);
-      });
-    } catch (err) {
-      cleanup();
-      reject(err);
-    }
-  });
+  return collectProviderTurnText(provider, sessionId, prompt, TITLE_TURN_TIMEOUT_MS);
 }
 
 /**

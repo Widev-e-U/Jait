@@ -285,6 +285,77 @@ pub struct Room {
     pub peer: Option<Peer>,
 }
 
+fn mention_members(room: &Room, session_user: Option<&str>) -> Vec<Value> {
+    if room.membership().as_deref() != Some("join") {
+        return Vec::new();
+    }
+    let bridge_bots: std::collections::HashSet<&str> = room
+        .states
+        .iter()
+        .filter(|event| matches!(event.kind.as_str(), "m.bridge" | "uk.half-shot.bridge"))
+        .filter_map(|event| event.content["bridgebot"].as_str())
+        .collect();
+    room.states
+        .iter()
+        .filter_map(|event| {
+            let user_id = event.state_key.as_deref()?;
+            if event.kind != "m.room.member"
+                || event.content["membership"] != "join"
+                || Some(user_id) == session_user
+                || bridge_bots.contains(user_id)
+                || !route_validation::valid_matrix_user_id(user_id)
+            {
+                return None;
+            }
+            let name = event.content["displayname"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(user_id);
+            Some(json!({"userId": user_id, "name": truncate_name(name)}))
+        })
+        .collect()
+}
+
+fn format_mentions(parts: &[Value], text: &str, members: &[Value]) -> Result<Value, String> {
+    let escape = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\n', "<br>")
+    };
+    let error = || "A mentioned participant is unavailable.".to_string();
+    let mut remaining = text;
+    let mut html = String::new();
+    let mut users = Vec::new();
+    for part in parts {
+        let label = part["text"].as_str().ok_or_else(error)?;
+        remaining = remaining.strip_prefix(label).ok_or_else(error)?;
+        let label = escape(label);
+        if let Some(user_id) = part["userId"].as_str() {
+            if !members.iter().any(|member| member["userId"] == user_id) {
+                return Err(error());
+            }
+            if !users.contains(&user_id) {
+                users.push(user_id);
+            }
+            let encoded: String =
+                url::form_urlencoded::byte_serialize(user_id.as_bytes()).collect();
+            html.push_str(&format!(
+                r#"<a href="https://matrix.to/#/{encoded}">{label}</a>"#
+            ));
+        } else {
+            html.push_str(&label);
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(error());
+    }
+    Ok(
+        json!({"format": "org.matrix.custom.html", "formatted_body": html, "m.mentions": {"user_ids": users}}),
+    )
+}
+
 impl Room {
     pub fn membership(&self) -> Option<String> {
         text_at(&self.summary, &["membership"])
@@ -439,6 +510,8 @@ pub struct MessengerMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender_presence: Option<String>,
     pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formatted_body: Option<String>,
     pub timestamp: f64,
     pub own: bool,
     pub encrypted: bool,
@@ -834,6 +907,9 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 } else {
                     strip_reply_fallback(&body).to_string()
                 },
+                formatted_body: (!failed && content["format"] == "org.matrix.custom.html")
+                    .then(|| text_at(content, &["formatted_body"]))
+                    .flatten(),
                 timestamp,
                 own: event.sender.as_deref() == session_user,
                 encrypted: failed || jait_encrypted,
@@ -859,6 +935,8 @@ pub struct MessengerSnapshot {
     pub session: Option<PublicSession>,
     pub rooms: Vec<Value>,
     pub selected_room_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mention_members: Option<Vec<Value>>,
     pub messages: Vec<MessengerMessage>,
     pub has_earlier: bool,
     pub history_limited: bool,
@@ -1159,6 +1237,9 @@ impl<C> Connection<C> {
             session: state.session.as_ref().map(PublicSession::from),
             rooms,
             selected_room_id: room_id.map(|id| id.to_string()),
+            mention_members: selected
+                .filter(|(_, room)| room.summary["service"] == "Teams")
+                .map(|(_, room)| mention_members(room, session_user.as_deref())),
             messages,
             has_earlier,
             history_limited,
@@ -1423,16 +1504,26 @@ impl<C> Connection<C> {
             "send" => {
                 let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 let reply_to = body.get("replyToEventId").and_then(|v| v.as_str());
-                let event_id = match reply_to {
-                    Some(reply_to) => {
-                        let content = json!({
-                            "msgtype": "m.text",
-                            "body": text,
-                            "m.relates_to": {"m.in_reply_to": {"event_id": reply_to}},
-                        });
-                        self.send_message(&room_id, content, ctx).await?
+                let parts = body.get("mentionParts").and_then(Value::as_array);
+                let event_id = if parts.is_none() && reply_to.is_none() {
+                    self.send_text(&room_id, text, ctx).await?
+                } else {
+                    let mut content = match parts {
+                        Some(parts) => {
+                            let members = self.with_room(&room_id, |room| {
+                                room.map(|room| mention_members(room, Some(&session_user)))
+                                    .unwrap_or_default()
+                            });
+                            format_mentions(parts, text, &members)?
+                        }
+                        None => json!({}),
+                    };
+                    content["msgtype"] = json!("m.text");
+                    content["body"] = json!(text);
+                    if let Some(reply_to) = reply_to {
+                        content["m.relates_to"] = json!({"m.in_reply_to": {"event_id": reply_to}});
                     }
-                    None => self.send_text(&room_id, text, ctx).await?,
+                    self.send_message(&room_id, content, ctx).await?
                 };
                 Ok(json!({"eventId": event_id}))
             }
@@ -5260,13 +5351,32 @@ pub mod route_validation {
                 Ok(Value::Object(map.clone()))
             }
             "send" => {
-                let parsed = with_room_id(&["action", "roomId", "text"], &["replyToEventId"])?;
+                let parsed = with_room_id(
+                    &["action", "roomId", "text"],
+                    &["replyToEventId", "mentionParts"],
+                )?;
                 let mut map = parsed.as_object().cloned().unwrap();
                 let text = trimmed(&map, "text", 10_000).ok_or(INVALID_ACTION)?;
                 map.insert("text".into(), Value::String(text));
                 if map.contains_key("replyToEventId") {
                     let reply_to = bounded(&map, "replyToEventId", 512).ok_or(INVALID_ACTION)?;
                     map.insert("replyToEventId".into(), Value::String(reply_to));
+                }
+                if let Some(parts) = map.get("mentionParts") {
+                    let parts = parts
+                        .as_array()
+                        .filter(|parts| (1..=101).contains(&parts.len()))
+                        .ok_or(INVALID_ACTION)?;
+                    for part in parts {
+                        let part = object(part, &["text"], &["userId"]).ok_or(INVALID_ACTION)?;
+                        bounded(part, "text", 10_000).ok_or(INVALID_ACTION)?;
+                        if part.contains_key("userId")
+                            && !bounded(part, "userId", 512)
+                                .is_some_and(|id| valid_matrix_user_id(&id))
+                        {
+                            return Err(INVALID_ACTION);
+                        }
+                    }
                 }
                 Ok(Value::Object(map))
             }

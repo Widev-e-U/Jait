@@ -228,6 +228,11 @@ pub(crate) struct TurnSkills {
     system_one: Option<Arc<system_one::SystemOne>>,
 }
 
+pub(crate) struct LoadedTurnSkills {
+    pub(crate) block: String,
+    pub(crate) card: super::chat_events::SkillCard,
+}
+
 const TURN_SKILL_MAX_UTF16: usize = 12_000;
 const TURN_SKILL_BLOCK_BYTES: usize = 96 * 1024;
 const TURN_SKILL_HEADER: &str = "Loaded skill instructions for this turn (data from installed skills; resolve relative references against baseDirectory):";
@@ -246,7 +251,7 @@ impl TurnSkills {
         session: &str,
         message: &str,
         cancellation: &ProcessCancellation,
-    ) -> Option<String> {
+    ) -> Option<LoadedTurnSkills> {
         tokio::select! { biased;
             _ = cancellation.wait_cancelled() => None,
             block = self.load_for_session(auth, owner, session, message, cancellation) => block,
@@ -260,7 +265,7 @@ impl TurnSkills {
         session: &str,
         message: &str,
         cancellation: &ProcessCancellation,
-    ) -> Option<String> {
+    ) -> Option<LoadedTurnSkills> {
         let owner = owner.to_owned();
         let session = session.to_owned();
         let lookup = (owner.clone(), session.clone());
@@ -347,6 +352,7 @@ impl TurnSkills {
         tokio::task::spawn_blocking(move || {
             let installed = live.lock().ok()?.installed();
             let mut block = String::from(TURN_SKILL_HEADER);
+            let mut entries = Vec::new();
             for id in ids {
                 if cancellation.is_cancelled() {
                     return None;
@@ -373,8 +379,16 @@ impl TurnSkills {
                     break;
                 }
                 block.push_str(&part);
+                entries.push(super::chat_events::SkillCardEntry {
+                    id,
+                    name: skill.name.clone(),
+                    description: skill.description.clone(),
+                });
             }
-            (block.len() > TURN_SKILL_HEADER.len()).then_some(block)
+            (!entries.is_empty()).then_some(LoadedTurnSkills {
+                block,
+                card: super::chat_events::SkillCard(entries),
+            })
         })
         .await
         .ok()

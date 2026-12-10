@@ -231,6 +231,7 @@ export type {
   VoiceAssistantState,
   VoiceClientMessage,
   VoiceServerMessage,
+  VoiceWorkspaceContext,
 } from "./voice-assistant.js";
 export { DEFAULT_REALTIME_MODEL, DEFAULT_REALTIME_VOICE, VOICE_ASSISTANT_INITIAL_STATE } from "./voice-assistant.js";
 

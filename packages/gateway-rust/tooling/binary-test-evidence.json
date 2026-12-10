@@ -5282,6 +5282,36 @@
           "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/notes",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/notes/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/meeting-recordings/notes/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [
@@ -6876,6 +6906,26 @@
         {
           "file": "tests/binary_coverage_100_batch3.rs",
           "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "workspace.context",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_scopes_workspace_context_and_navigation_to_the_calling_browser"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "workspace.navigate",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_scopes_workspace_context_and_navigation_to_the_calling_browser"
         }
       ]
     }

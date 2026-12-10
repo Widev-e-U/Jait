@@ -1,3 +1,5 @@
+import type { MessengerMentionMember } from '@jait/shared'
+import { mentionChoices } from '@/lib/messenger/mentions'
 import { toast } from 'sonner'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { automaticReadAllowed } from '@/lib/messenger/notification-actions'
@@ -107,17 +109,67 @@ function StagedFile({ file, onRemove }: { file: File; onRemove: () => void }) {
 type MessengerComposerHandle = { reset: () => void; setDraft: (value: string) => void; focus: () => void }
 
 /** Let the editor own local edits while the page retains drafts for room switches. */
-const MessengerComposer = forwardRef<MessengerComposerHandle, Omit<ComponentProps<typeof PromptInput>, 'value' | 'onChange'> & { initialDraft: string; initialSegments?: UserMessageSegment[]; onDraftChange: (value: string, segments: UserMessageSegment[]) => void }>(function MessengerComposer({ initialDraft, initialSegments, onDraftChange, ...props }, ref) {
+type MessengerComposerProps = Omit<ComponentProps<typeof PromptInput>, 'value' | 'onChange'> & {
+  initialDraft: string
+  initialSegments?: UserMessageSegment[]
+  onDraftChange: (value: string, segments: UserMessageSegment[]) => void
+  mentionMembers?: MessengerMentionMember[]
+}
+
+const MessengerComposer = forwardRef<MessengerComposerHandle, MessengerComposerProps>(function MessengerComposer({ initialDraft, initialSegments, onDraftChange, mentionMembers, ...props }, ref) {
   const [draft] = useState(() => ({ value: initialDraft, segments: initialSegments }))
   const input = useRef<PromptInputHandle>(null)
+  const [query, setQuery] = useState<{ prefix: string; text: string }>()
+  const [active, setActive] = useState(0)
+  const choices = useMemo(() => mentionChoices(mentionMembers ?? []), [mentionMembers])
+  const matches = !props.disabled && query ? choices.filter(({ name, userId }) => {
+    const text = query.text.toLowerCase()
+    return name.toLowerCase().includes(text) || userId.slice(1).toLowerCase().startsWith(text)
+  }).slice(0, 6) : []
+  const selected = Math.min(active, matches.length - 1)
+  const select = (member: (typeof choices)[number]) => {
+    if (!query) return
+    input.current?.replaceDraftText(`${query.prefix}@${member.label} `)
+    setQuery(undefined)
+    input.current?.focus()
+  }
   useImperativeHandle(ref, () => ({
-    reset: () => input.current?.reset(),
+    reset: () => { setQuery(undefined); input.current?.reset() },
     setDraft: next => input.current?.replaceDraftText(next),
     focus: () => input.current?.focus(),
   }), [])
-  return <PromptInput {...props} {...draft} ref={input} onChange={value => {
+  const editor = <PromptInput {...props} {...draft} ref={input} onChange={value => {
     onDraftChange(value, input.current?.getSegments() ?? [])
+    const match = mentionMembers?.length ? /(^|[\s([{,])@([^@\r\n]*)$/.exec(value) : null
+    setQuery(match && match[2]!.length <= 512 ? { prefix: value.slice(0, match.index + match[1]!.length), text: match[2]! } : undefined)
+    setActive(0)
   }} />
+  if (props.messengerService?.toLowerCase() !== 'teams') return editor
+  return <div className="relative" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setQuery(undefined)
+  }} onKeyDownCapture={event => {
+    if (!matches.length || event.nativeEvent.isComposing || !(event.target as HTMLElement).isContentEditable) return
+    if (!['Escape', 'ArrowDown', 'ArrowUp', 'Enter', 'Tab'].includes(event.key)
+      || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.key === 'Escape') setQuery(undefined)
+    else if (event.key === 'ArrowDown') setActive((selected + 1) % matches.length)
+    else if (event.key === 'ArrowUp') setActive((selected + matches.length - 1) % matches.length)
+    else select(matches[selected]!)
+  }}>
+    <span role="status" className="sr-only">{matches[selected]?.name}</span>
+    {!!matches.length && <ul aria-label="Mention a Teams participant" className="absolute bottom-full z-20 mb-1 w-full max-w-80 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
+      {matches.map((member, index) => <li key={member.userId}>
+        <button type="button" className={'flex min-h-9 w-full flex-col justify-center rounded px-2 py-1 text-left text-sm hover:bg-accent ' + (index === selected ? 'bg-accent' : '')}
+          onPointerDown={event => event.preventDefault()} onClick={() => select(member)}>
+          <span className="max-w-full truncate font-medium text-blue-700 dark:text-blue-300">{member.name.startsWith('@') ? member.name : '@' + member.name}</span>
+          {member.label !== member.name && !member.name.startsWith('@') && <span className="max-w-full truncate text-xs text-muted-foreground">{member.userId}</span>}
+        </button>
+      </li>)}
+    </ul>}
+    {editor}
+  </div>
 })
 
 /** Provider name for a chat row; a tenant-based provider names its tenant, e.g. "Teams (EVN Tenant)". */
@@ -155,7 +207,7 @@ function MessengerConversationList({ children, className, onHide }: { children: 
   }, [])
   useEffect(() => finishDrag, [finishDrag])
 
-  return <aside aria-label="Conversations" style={{ '--list-w': width + 'px' } as CSSProperties} className={className + 'relative w-full shrink-0 flex-col border-r md:w-[var(--list-w)]'}>
+  return <aside data-desktop-side-panel aria-label="Conversations" style={{ '--list-w': width + 'px' } as CSSProperties} className={className + 'relative w-full shrink-0 flex-col border-r md:w-[var(--list-w)]'}>
     <div role="separator" aria-label="Resize conversations list" aria-orientation="vertical" aria-valuemin={LIST_MIN} aria-valuemax={LIST_MAX} aria-valuenow={width} tabIndex={0}
       className="sash-handle absolute inset-y-0 right-0 z-20 hidden w-3 translate-x-1/2 cursor-col-resize touch-none outline-none md:block"
       onKeyDown={event => {
@@ -620,6 +672,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
               <Conversation
                 key={room.id}
                 variant="messenger"
+                animateAppends={!search}
                 mobile={mobile}
                 messageContents={imageGroups.map(group => group.messages.flatMap(message => [message.body, ...(threads?.replies.get(message.id) ?? []).map(reply => reply.body)]).join(' '))}
                 messageEstimateInputs={imageGroups.map(group => ({ content: group.messages.flatMap(message => [message.body, ...(threads?.replies.get(message.id) ?? []).map(reply => reply.body)]).join(' '), role: group.messages[0]!.own ? 'user' : 'assistant' }))}
@@ -713,6 +766,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                   ref={composerRef}
                   variant="messenger"
                   messengerService={room.service}
+                  mentionMembers={snapshot.mentionMembers}
                   initialDraft={drafts.current[room.id] ?? ''}
                   initialSegments={draftSegments.current[room.id]}
                   onDraftChange={(value, segments) => {

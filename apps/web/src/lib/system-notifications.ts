@@ -1,3 +1,4 @@
+import { notificationSenderAvatarUrl } from './messenger/notification-avatar'
 import { handleMessengerNotification, parseMessengerReadLink } from './messenger/notification-actions'
 import { getNotifications, markNotificationsRead, onNotificationRead, recordNotification, type NotificationEntry } from './notification-center'
 import { showMessengerBrowserNotification, closeMessengerBrowserNotification, type BrowserNotificationOptions } from './messenger/browser-notifications'
@@ -112,6 +113,9 @@ async function notifyWithBrowserApi(
     scope?: string
     iconUrl?: string
     browserImageUrl?: string
+    groupSender?: string
+    roomId?: string
+    eventId?: string
     receipt?: NotificationEntry['receipt']
   },
 ): Promise<void> {
@@ -122,14 +126,18 @@ async function notifyWithBrowserApi(
     : NotificationCtor.permission
   if (permission !== 'granted') return
 
+  let iconUrl = notif.iconUrl
   if (notif.link?.startsWith('/messenger?')) {
-    try { if (await showMessengerBrowserNotification({ ...notif, link: notif.link })) return } catch { /* Try the page notification as a fallback. */ }
+    if (!iconUrl && notif.groupSender && notif.roomId && notif.eventId) {
+      iconUrl = await notificationSenderAvatarUrl(notif.roomId, notif.eventId)
+    }
+    try { if (await showMessengerBrowserNotification({ ...notif, link: notif.link, iconUrl })) return } catch { /* Try the page notification as a fallback. */ }
   }
   const options: BrowserNotificationOptions = {
     body: notif.body,
     tag: notif.id,
     ...(notif.receipt ? { requireInteraction: true } : {}),
-    icon: notif.iconUrl || NOTIFICATION_ICON,
+    icon: iconUrl || NOTIFICATION_ICON,
     badge: NOTIFICATION_BADGE,
     ...(notif.browserImageUrl ? { image: notif.browserImageUrl } : {}),
   }

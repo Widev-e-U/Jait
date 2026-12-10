@@ -94,7 +94,7 @@ test('sidebar section headers collapse independently and search reveals collapse
 test.describe('sidebar metadata layout', () => {
   test.use({ locale: 'de-DE', timezoneId: 'UTC' })
 
-  test('aligns provider icons across relative, localized, and absent dates', async ({ page }) => {
+  test('aligns provider icons beside relative and localized dates', async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 720 })
     await page.clock.setFixedTime(new Date('2026-07-04T12:00:00Z'))
     await page.goto('/src/e2e-fixtures/index.html?preview=1&sections=1&sidebarMetadata=1')
@@ -110,20 +110,26 @@ test.describe('sidebar metadata layout', () => {
     await expect(older.locator('time')).toHaveText('3.7.2026')
     await expect(agent.locator('time')).toHaveCount(0)
 
-    const icons = [
-      recent.getByRole('img', { name: /Codex/i }),
-      older.getByRole('img', { name: /Claude/i }),
-      projectChat.getByRole('img', { name: 'Jait' }),
-      agent.getByRole('img', { name: /Codex/i }),
-    ]
-    const positions = await Promise.all(icons.map(async icon => {
-      await expect(icon).toBeVisible()
-      return (await icon.boundingBox())!.x
-    }))
-    expect(new Set(positions).size).toBe(1)
+    const recentIcon = recent.getByRole('img', { name: /Codex/i })
+    const olderIcon = older.getByRole('img', { name: /Claude/i })
+    for (const width of [320, 390, 800]) {
+      await page.setViewportSize({ width, height: 720 })
+      expect((await recentIcon.boundingBox())!.x).toBe((await olderIcon.boundingBox())!.x)
+    }
+
+    for (const [row, provider] of [[recent, /Codex/i], [older, /Claude/i], [projectChat, 'Jait']] as const) {
+      const icon = await row.getByRole('img', { name: provider }).boundingBox()
+      const time = await row.locator('time').boundingBox()
+      expect(icon).not.toBeNull()
+      expect(time).not.toBeNull()
+      const gap = time!.x - icon!.x - icon!.width
+      expect(gap).toBeGreaterThanOrEqual(0)
+      expect(gap).toBeLessThanOrEqual(8)
+    }
+    await expect(agent.getByRole('img', { name: /Codex/i })).toBeVisible()
 
     await sidebar.getByRole('button', { name: 'Projects', exact: true }).getByText('Projects').hover()
-    await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/jait-sidebar-aligned-metadata.png') })
+    await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/jait-sidebar-compact-metadata.png') })
   })
 })
 
@@ -680,6 +686,11 @@ test('preserves nested subchat collapse state when navigating and reloading', as
 
   await openProject(page).click()
   await expect(grandchild).toBeVisible()
+  const chatIcon = projectParent.locator('.lucide-message-square')
+  const title = projectParent.locator('.text-compact-label')
+  await expect(chatIcon).toBeVisible()
+  expect((await collapse(projectParent).boundingBox())!.x).toBeLessThan((await chatIcon.boundingBox())!.x)
+  expect((await chatIcon.boundingBox())!.x).toBeLessThan((await title.boundingBox())!.x)
   await collapse(watcher).click()
   await expect(grandchild).toHaveCount(0)
   await collapse(projectParent).click()
@@ -701,6 +712,26 @@ test('preserves nested subchat collapse state when navigating and reloading', as
   await expect(grandchild).toBeVisible()
 })
 
+
+test('the mobile sidebar shows a blue open folder for an expanded project', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/src/e2e-fixtures/index.html?touch=1&status=1&preview=1')
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await loadSidebar(page)
+
+  const jait = projectRow(page, 'project-1')
+  const toggle = openProject(page, 'Jait')
+  await expect(jait.locator('.lucide-folder')).toBeVisible()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(jait.locator('.lucide-folder-open')).toHaveCSS('color', 'rgb(94, 153, 247)')
+  await expect(projectRow(page, 'project-2').locator('.lucide-folder')).toBeVisible()
+  await page.getByRole('complementary', { name: 'Projects and chats' }).screenshot({
+    path: path.resolve(__dirname, '../../.jait/shots/mobile-expanded-project-folder.png'),
+  })
+  await toggle.click()
+  await expect(jait.locator('.lucide-folder')).toBeVisible()
+})
 
 test('the mobile sidebar applies live events and catches up after being hidden', async ({ page }) => {
   const sockets: WebSocketRoute[] = []

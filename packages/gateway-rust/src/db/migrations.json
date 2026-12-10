@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "795c1de560499523e2f7645a63a93aa83a48699d8e7aac740f4a8ef355ca7859",
+  "source_sha256": "d10b772fb547384b3863a52f88b938e721c5c60d394d2ecf466a304b9ca7e17d",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -1885,6 +1885,22 @@
         {
           "kind": "sql",
           "sql": "CREATE UNIQUE INDEX idx_auth_oidc_issuer_user ON auth_oidc_identities(issuer, user_id)",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 92,
+      "name": "meeting_notes",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "CREATE TABLE meeting_notes (\n        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n        id TEXT NOT NULL,\n        path TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        markdown TEXT NOT NULL,\n        revision INTEGER NOT NULL DEFAULT 1,\n        PRIMARY KEY (user_id, id)\n      )",
+          "ignore_errors": false
+        },
+        {
+          "kind": "sql",
+          "sql": "CREATE INDEX idx_meeting_notes_path ON meeting_notes(user_id, path DESC)",
           "ignore_errors": false
         }
       ]

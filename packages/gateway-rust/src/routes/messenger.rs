@@ -1836,7 +1836,7 @@ impl NativeMessengerService {
         room_id: &str,
         authorized: impl Fn(&PersistedSession) -> bool,
     ) -> Result<(), ()> {
-        let (generation, endpoint, access_token, count) = {
+        let (generation, membership_revision, endpoint, access_token, count) = {
             let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = guard
                 .get(owner)
@@ -1851,6 +1851,7 @@ impl NativeMessengerService {
                 .ok_or(())?;
             (
                 session.generation,
+                session.membership_revision,
                 format!(
                     "{}/_matrix/client/v3/rooms/{}/messages",
                     session.homeserver,
@@ -1866,7 +1867,11 @@ impl NativeMessengerService {
                 let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                 let session = guard
                     .get(owner)
-                    .filter(|session| session.generation == generation && authorized(session))
+                    .filter(|session| {
+                        session.generation == generation
+                            && session.membership_revision == membership_revision
+                            && authorized(session)
+                    })
                     .ok_or(())?;
                 let room = session
                     .rooms
@@ -1916,7 +1921,11 @@ impl NativeMessengerService {
             let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = guard
                 .get_mut(owner)
-                .filter(|session| session.generation == generation && authorized(session))
+                .filter(|session| {
+                    session.generation == generation
+                        && session.membership_revision == membership_revision
+                        && authorized(session)
+                })
                 .ok_or(())?;
             let room = session
                 .rooms
@@ -2514,6 +2523,82 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn history_discards_an_in_flight_page_after_membership_changes() {
+        let requested = Arc::new(Notify::new());
+        let respond = Arc::new(Notify::new());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let homeserver = format!("http://{}", listener.local_addr().unwrap());
+        let room_id = "!room:local";
+        let server = {
+            let requested = requested.clone();
+            let respond = respond.clone();
+            let messages_path = "/_matrix/client/v3/rooms/{room}/messages";
+            let app = axum::Router::new().route(
+                messages_path,
+                axum::routing::get(move || async move {
+                    requested.notify_one();
+                    respond.notified().await;
+                    axum::Json(json!({
+                        "chunk": [{
+                            "event_id": "$stale", "type": "m.room.message", "sender": "@alice:local",
+                            "origin_server_ts": 1, "content": {"msgtype": "m.text", "body": "Old page"}
+                        }],
+                        "end": "next"
+                    }))
+                }),
+            );
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() })
+        };
+        let state_dir =
+            std::env::temp_dir().join(format!("matrix-history-{}", uuid::Uuid::new_v4()));
+        let service = NativeMessengerService::new(state_dir, Weak::new());
+        let mut session: PersistedSession = serde_json::from_value(json!({
+            "owner_id": "owner", "homeserver": homeserver, "user_id": "@owner:local",
+            "device_id": "TEST", "access_token": "fixture",
+            "rooms": [{"id": room_id, "name": "Room", "joined": true, "history": {"Previous": "same"}}]
+        }))
+        .unwrap();
+        session.sync_readiness = SyncReadiness::Ready;
+        service
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("owner".into(), session);
+
+        let change_membership = async {
+            requested.notified().await;
+            // A rejoin can make the room visible again with the same cursor.
+            service
+                .sessions
+                .lock()
+                .unwrap()
+                .get_mut("owner")
+                .unwrap()
+                .membership_revision += 1;
+            respond.notify_one();
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                service.load_earlier("owner", room_id, |_| true),
+                change_membership
+            )
+        })
+        .await
+        .expect("history request and fixture reply");
+        server.abort();
+        let persisted = service.session_file("owner").exists();
+        if persisted {
+            std::fs::remove_dir_all(&service.state_dir).unwrap();
+        }
+        assert_eq!(result, Err(()));
+        let sessions = service.sessions.lock().unwrap();
+        let room = &sessions["owner"].rooms[0];
+        assert!(room.events.is_empty());
+        assert!(matches!(&room.history, Some(HistoryCursor::Previous(cursor)) if cursor == "same"));
+        assert!(!persisted);
+    }
 
     #[test]
     fn sync_refreshes_the_reply_fallback_of_an_older_cached_edit() {

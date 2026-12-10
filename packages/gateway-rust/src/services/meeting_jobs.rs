@@ -126,14 +126,16 @@ impl MeetingJobStore<'_> {
         self.0.execute(
             "INSERT OR IGNORE INTO meeting_recordings
             (id, user_id, started_at, stage, mime_type, total_bytes, created_at)
-            VALUES (?, ?, ?, 'uploading', ?, ?, ?)",
+            SELECT ?, ?, ?, 'uploading', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM meeting_notes WHERE user_id = ? AND id = ?)",
             params![
                 input.id,
                 owner,
                 input.started_at,
                 input.mime_type,
                 input.total_bytes,
-                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                owner,
+                input.id,
             ],
         )?;
         Ok(self
@@ -344,10 +346,21 @@ impl MeetingJobStore<'_> {
         Ok(())
     }
 
-    pub(super) fn complete(&self, row: &Recording, path: &str, url: &str) -> rusqlite::Result<()> {
+    pub(super) fn complete(
+        &self,
+        row: &Recording,
+        path: &str,
+        markdown: &str,
+    ) -> rusqlite::Result<()> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
-        tx.execute("UPDATE meeting_recordings SET stage = 'complete', note_path = ?, note_url = ?, transcript = NULL, summary = NULL
-            WHERE user_id = ? AND id = ?", params![path, url, row.user_id, row.id])?;
+        let url = format!("/memory?meeting={}", row.id);
+        let changed = tx.execute("UPDATE meeting_recordings SET stage = 'complete', note_path = ?, note_url = ?, transcript = NULL, summary = NULL
+            WHERE user_id = ? AND id = ? AND stage = 'saving'", params![path, url, row.user_id, row.id])?;
+        if changed == 0 {
+            return Ok(());
+        }
+        tx.execute("INSERT INTO meeting_notes (user_id, id, path, started_at, markdown) VALUES (?, ?, ?, ?, ?)",
+            params![row.user_id, row.id, path, row.started_at, markdown])?;
         tx.execute("DELETE FROM meeting_recordings WHERE user_id = ? AND stage = 'complete' AND id NOT IN
             (SELECT id FROM meeting_recordings WHERE user_id = ? AND stage = 'complete' ORDER BY created_at DESC LIMIT 20)",
             params![row.user_id, row.user_id])?;

@@ -118,15 +118,17 @@ impl MeetingWorker {
                     Some(Checkpoint::Summary(summary)) => {
                         store.checkpoint_summary(&row, &summary)?;
                     }
-                    Some(Checkpoint::Note(path, url)) => {
-                        store.complete(&row, &path, &url)?;
+                    Some(Checkpoint::Note(path, markdown)) => {
+                        if store.complete(&row, &path, &markdown).is_err() {
+                            store.fail(&row, "Jait Memory could not save the note.")?;
+                        }
                         return Ok(None);
                     }
                     None => {
                         let reason = match row.stage.as_str() {
                             "transcribing" => "Parakeet could not transcribe this recording.",
                             "summarizing" => "Nemotron could not summarize this transcript.",
-                            _ => "Obsidian could not save the note.",
+                            _ => "Jait Memory could not save the note.",
                         };
                         store.fail(&row, reason)?;
                         return Ok(None);
@@ -250,7 +252,12 @@ impl MeetingWorker {
         {
             return Ok(None);
         }
-        let file = format!("{date} Meeting {}.md", row.id);
+        let path = format!(
+            "Meetings/{}/{}/{date} Meeting {}.md",
+            &date[..4],
+            &date[5..7],
+            row.id
+        );
         let transcript = transcript
             .split('\n')
             .map(|line| format!("    {line}"))
@@ -260,11 +267,7 @@ impl MeetingWorker {
             "# Meeting {date}\n\nRecorded at {}\n\n{summary}\n\n## Transcript\n\n{transcript}\n",
             row.started_at
         );
-        Ok(
-            meeting_recordings::save_note(&self.client, configuration, &file, markdown)
-                .await
-                .map(|(path, url)| Checkpoint::Note(path, url)),
-        )
+        Ok(Some(Checkpoint::Note(path, markdown)))
     }
 }
 

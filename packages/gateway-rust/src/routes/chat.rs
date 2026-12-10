@@ -10,7 +10,7 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::openai_stream::EventSink,
     runtime::{
-        chat_events::{EventBus, provider_tool_frame},
+        chat_events::{EventBus, client_tool_frame},
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::SqliteTurnStore,
         chat_turn::{TurnConfig, TurnError, TurnProvider, TurnTools},
@@ -1174,7 +1174,7 @@ async fn start_turn(
         let task = input.content.clone();
         let mut admitted = admitted;
         if let Some(skills) = &drain.turn_skills
-            && let Some(block) = tokio::time::timeout_at(
+            && let Some(loaded) = tokio::time::timeout_at(
                 admitted.deadline(),
                 skills.load(
                     &drain.auth,
@@ -1188,7 +1188,12 @@ async fn start_turn(
             .ok()
             .flatten()
         {
-            admitted.add_system_context(block, &task, prepared.config.max_history_bytes);
+            admitted.add_system_context(
+                loaded.block,
+                loaded.card,
+                &task,
+                prepared.config.max_history_bytes,
+            );
         }
         let result = manager
             .run_prepared(
@@ -2985,7 +2990,7 @@ fn event_sink(
                 if event["type"] == "tool.approval-response" {
                     return store.record_thread_approval_response(event).await;
                 }
-                let client_frame = provider_tool_frame(&event);
+                let client_frame = client_tool_frame(&event);
                 let data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
                 if data.len() > limits.event_bytes
                     || bytes

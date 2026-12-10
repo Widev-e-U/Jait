@@ -240,8 +240,8 @@ describe("chat route OpenRouter backend selection", () => {
       await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledOnce());
       expect(sendChatCompleted).toHaveBeenCalledWith(user.id, expect.objectContaining({
         kind: "completion",
-        title: "Notification Session",
-        body: failSummary ? "" : "Confirmed the connection works",
+        title: failSummary ? "Response ready" : "Confirmed the connection works",
+        body: "",
       }));
     } finally {
       await app.close();

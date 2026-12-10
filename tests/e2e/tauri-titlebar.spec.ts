@@ -1,11 +1,15 @@
 import { registerTestUser } from './helpers/agent-user'
 import { test, expect } from '@playwright/test'
 import { resolve } from 'node:path'
+import { JAIT_PAGES, JAIT_PAGE_IDS } from '../../packages/shared/src/capability-catalog'
 
 const API_URL = process.env.API_URL || 'http://127.0.0.1:8100'
 
-test('Tauri titlebar fades over the sidebar and workspace while controls remain clickable', async ({ page, request }) => {
-  test.setTimeout(90_000)
+test('Tauri side panels overlap the shared title bar without blocking controls or search', async ({ page, request }) => {
+  test.setTimeout(180_000)
+  const expectReady = expect.configure({ timeout: 25_000 })
+  const capture = process.env.JAIT_CAPTURE_TITLEBAR === '1'
+  await page.setViewportSize({ width: 1440, height: 900 })
   const registration = await registerTestUser(request, API_URL, { data: {
     username: `titlebar-${Date.now()}`, password: 'titlebar-test-password',
   } })
@@ -27,6 +31,12 @@ test('Tauri titlebar fades over the sidebar and workspace while controls remain 
     hasMore: false,
     seq: 0,
   } }))
+  await page.route(/\/api\/messenger(?:\?.*)?$/, route => route.fulfill({ json: { snapshot: {
+    status: 'ready', error: null, notifications: false, assistantAccess: false,
+    session: { homeserver: 'https://matrix.test', userId: '@desktop:matrix.test', deviceId: 'A' },
+    messages: [], typing: [], hasEarlier: false,
+    rooms: [{ id: '!desktop:matrix.test', name: 'Release planning', service: 'Teams', membership: 'join', encrypted: true, unread: 2, timestamp: Date.UTC(2026, 11, 9), preview: 'The release checklist is ready.' }],
+  } } }))
   await page.context().addCookies([{ name: 'jait_token', value: token, url: API_URL, httpOnly: true, sameSite: 'Lax' }])
   await page.addInitScript(({ token, api }) => {
     localStorage.setItem('jait-auth-token', token)
@@ -46,7 +56,7 @@ test('Tauri titlebar fades over the sidebar and workspace while controls remain 
         getSetting: async (key: string) => key === 'jait-device-name' ? 'Test desktop' : true,
         setSetting: async () => {},
         gatewayUrl: api,
-        getInfo: async () => ({ platform: 'win32', gatewayUrl: api }),
+        getInfo: async () => ({ platform: localStorage.getItem('test-desktop-platform') ?? 'win32', gatewayUrl: api }),
         windowIsMaximized: async () => maximized,
         onMaximizedChange: (listener: typeof onMaximizedChange) => {
           onMaximizedChange = listener
@@ -69,49 +79,148 @@ test('Tauri titlebar fades over the sidebar and workspace while controls remain 
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto(`/chat?sessionId=${session.id}`, { waitUntil: 'domcontentloaded' })
   const titlebar = page.locator('[data-desktop-titlebar]')
+  const windowCalls = () => page.evaluate(() => (window as any).__windowCalls)
   const workspace = page.locator('[data-browser-workspace]')
-  await expect(titlebar).toBeVisible()
-  await expect(workspace.getByText('What should we review before shipping the desktop update?')).toBeVisible()
+  await expect(titlebar).toBeVisible({ timeout: 40_000 })
+  await expectReady(workspace.getByText('What should we review before shipping the desktop update?')).toBeVisible()
   await titlebar.getByRole('button', { name: 'Minimize', exact: true }).click({ trial: true })
   await expect(titlebar).toHaveText('')
   const barBounds = (await titlebar.boundingBox())!
-  expect(barBounds).toMatchObject({ y: 0, height: 44 })
-  expect((await workspace.boundingBox())?.y).toBe(0)
+  expect(barBounds).toMatchObject({ y: 0, height: 52 })
+  expect((await workspace.boundingBox())?.y).toBe(52)
   const sidebar = workspace.getByRole('complementary', { name: 'Workspace sidebar' })
   expect((await sidebar.boundingBox())?.y).toBe(0)
+  await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await sidebar.getByRole('button', { name: 'Expand sidebar' }).click()
+  await expect(sidebar).toHaveCSS('width', '224px')
   await sidebar.getByRole('button', { name: 'Projects & Chats', exact: true }).click()
   const projectsPanel = workspace.locator('aside[data-browser-sidebar]:not([aria-label])')
   const projectSearch = projectsPanel.getByPlaceholder('Search', { exact: true })
   await projectSearch.click()
   await expect(projectSearch).toBeFocused()
+  await projectSearch.pressSequentially('Release')
+  await expect(projectSearch).toHaveValue('Release')
+  await projectSearch.clear()
   expect((await projectsPanel.boundingBox())?.y).toBe(0)
+  // Empty space in the search row also belongs to search, not window dragging.
+  const projectSearchRow = projectsPanel.locator('[data-desktop-no-drag]')
+  await projectSearchRow.click({ position: { x: 2, y: 2 } })
+  expect(await windowCalls()).toEqual([])
   await expect(titlebar).toHaveCSS('background-image', /linear-gradient/)
   await expect(titlebar).toHaveCSS('border-bottom-width', '0px')
-  expect(await workspace.evaluate(element => {
-    const { left, top } = element.getBoundingClientRect()
-    return element.contains(document.elementFromPoint(left + 20, top + 8))
-  })).toBe(true)
-  if (process.env.JAIT_CAPTURE_TITLEBAR === '1') {
-    await sidebar.getByRole('button', { name: 'Collapse sidebar', exact: true }).click()
+  const bell = titlebar.getByRole('button', { name: /^Notifications/ })
+  await bell.click()
+  await expect(page.getByText('No unread notifications.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(bell).toBeFocused()
+  if (capture) {
+    await page.mouse.click(640, 53)
     await page.mouse.move(640, 450)
-    await expect(sidebar).toHaveCSS('width', '56px')
-    await page.screenshot({ path: resolve(__dirname, '../../.jait/shots/tauri-titlebar-overlay.png') })
+    await page.screenshot({ animations: 'disabled', path: resolve(__dirname, '../../.jait/shots/tauri-panel-overlap/chat.png') })
   }
 
+  await sidebar.click({ position: { x: 100, y: 53 } })
+  await page.mouse.click(640, 53)
+  expect(await windowCalls()).toEqual([])
   await page.mouse.click(640, 20, { button: 'right' })
-  expect(await page.evaluate(() => (window as any).__windowCalls)).toEqual([])
+  expect(await windowCalls()).toEqual([])
   await page.mouse.move(640, 20)
   await page.mouse.down()
   await page.mouse.move(700, 65)
   await page.mouse.up()
-  expect(await page.evaluate(() => (window as any).__windowCalls)).toEqual(['drag'])
+  expect(await windowCalls()).toEqual(['drag'])
+  await sidebar.click({ position: { x: 100, y: 6 } })
+  expect(await windowCalls()).toEqual(['drag', 'drag'])
 
   for (const name of ['Minimize', 'Maximize', 'Restore', 'Close']) {
     await titlebar.getByRole('button', { name, exact: true }).click()
   }
-  expect(await page.evaluate(() => (window as any).__windowCalls)).toEqual(['drag', 'minimize', 'maximize', 'restore', 'close'])
+  const captionCalls = ['drag', 'drag', 'minimize', 'maximize', 'restore', 'close']
+  expect(await windowCalls()).toEqual(captionCalls)
 
-  await page.goto('/agents', { waitUntil: 'domcontentloaded' })
+  await sidebar.getByRole('button', { name: 'Team Chats', exact: true }).click()
+  const teamChats = page.getByRole('complementary', { name: 'Team chats panel' })
+  await expect(teamChats).toBeVisible()
+  expect((await teamChats.boundingBox())?.y).toBe(0)
+  await teamChats.getByRole('textbox', { name: 'Search team chats' }).click()
+  expect(await windowCalls()).toEqual(captionCalls)
+  if (capture) {
+    await page.mouse.move(640, 450)
+    await page.screenshot({ animations: 'disabled', path: resolve(__dirname, '../../.jait/shots/tauri-panel-overlap/team-chats.png') })
+  }
+  await teamChats.getByRole('button', { name: 'Back to chat' }).click()
+
+  const navigate = (path: string) => page.evaluate(path => {
+    history.pushState(null, '', path)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, path)
+  for (const id of JAIT_PAGE_IDS.filter(id => id !== 'chat')) {
+    const { path } = JAIT_PAGES[id]
+    await navigate(path)
+    await expect(page).toHaveURL(url => url.pathname === path)
+    await expectReady(titlebar).toHaveText('')
+    await expect(bell).toBeVisible()
+    await expectReady(page.getByText(/^Loading (?:page|messenger|agents|threads)…$/)).toHaveCount(0)
+    const nav = page.getByRole('complementary', { name: 'Workspace sidebar' })
+    expect((await nav.boundingBox())?.y).toBe(0)
+    if (id === 'messenger') {
+      const conversations = page.getByRole('complementary', { name: 'Conversations' })
+      const search = conversations.getByRole('textbox', { name: 'Search conversations and messages' })
+      await expectReady(search).toBeVisible()
+      expect((await conversations.boundingBox())?.y).toBe(0)
+      await search.click()
+      await search.pressSequentially('Release')
+      await expect(search).toHaveValue('Release')
+      await search.clear()
+      expect(await windowCalls()).toEqual(captionCalls)
+    }
+    if (id === 'threads') {
+      await nav.getByRole('button', { name: 'Repositories', exact: true }).click()
+      const repositories = page.getByRole('complementary', { name: 'Repositories' })
+      await expect(repositories).toBeVisible()
+      expect((await repositories.boundingBox())?.y).toBe(0)
+      await repositories.click({ position: { x: 145, y: 8 } })
+      captionCalls.push('drag')
+      expect(await windowCalls()).toEqual(captionCalls)
+    }
+    if (capture) {
+      await page.mouse.move(640, 450)
+      await page.screenshot({ animations: 'disabled', path: resolve(__dirname, `../../.jait/shots/tauri-panel-overlap/${id}.png`) })
+    }
+  }
+
+  await page.setViewportSize({ width: 1000, height: 900 })
+  await navigate('/messenger')
+  const conversations = page.getByRole('complementary', { name: 'Conversations' })
+  await expectReady(conversations).toBeVisible()
+  expect((await conversations.boundingBox())?.y).toBe(52)
+  await expect(bell).toBeVisible()
+  await bell.click()
+  await expect(page.getByText('No unread notifications.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 1440, height: 900 })
+
+  await navigate('/agents')
   await page.getByRole('button', { name: 'New agent', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible()
+
+  await page.evaluate(() => localStorage.setItem('test-desktop-platform', 'linux'))
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/settings', { waitUntil: 'domcontentloaded' })
+  await expectReady(titlebar).toHaveText('')
+  await expect(titlebar.getByRole('button', { name: 'Minimize', exact: true })).toHaveCount(0)
+  await expect(bell).toBeVisible()
+  await page.mouse.click(640, 20)
+  await page.getByRole('complementary', { name: 'Workspace sidebar' }).click({ position: { x: 100, y: 6 } })
+  expect(await windowCalls()).toEqual([])
+  if (capture) {
+    await expect(page.getByText('Loading page…')).toHaveCount(0)
+    await page.screenshot({ animations: 'disabled', path: resolve(__dirname, '../../.jait/shots/tauri-panel-overlap/settings-linux-light.png') })
+  }
+
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(titlebar).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Notifications/ })).toBeVisible()
+  }
 })

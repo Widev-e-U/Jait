@@ -24,6 +24,7 @@ import { TeamActivity } from '@/components/chat/team-activity'
 import { VoiceCallPanel } from '@/components/voice/voice-header-controls'
 import { LinuxWindowControls } from '@/components/desktop/linux-window-controls'
 import { WinCaptionButtons } from '@/components/desktop/win-caption-buttons'
+import { NotificationBell } from '@/components/ui/notification-center'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import { FolderGit2, ListChecks, MessagesSquare, ScrollText } from 'lucide-react'
 import { useMessengerListHidden } from '@/lib/messenger/list-visibility'
@@ -289,8 +290,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     const path = window.location.pathname.replace(/^\/+/, '').split('/')[0]
     return isLegacyTeamChatLocation(window.location) ? 'chat' : parseAppView(path) ?? 'chat'
   })
+  const isMobile = useIsMobile()
   const [themeMode, setThemeMode] = useState<ThemeMode>('system')
-  const [showSidebar, setShowSidebar] = useState(() => localStorage.getItem('showSessionsSidebar') === 'true')
+  const [showSidebar, setShowSidebar] = useState(() => {
+    const saved = localStorage.getItem('showSessionsSidebar')
+    return saved === null ? !isMobile : saved === 'true'
+  })
   const [sidebarView, setSidebarView] = useState<DeveloperSidebarView>(() => (localStorage.getItem('developerSidebarView') === 'git' ? 'git' : localStorage.getItem('developerSidebarView') === 'files' ? 'files' : 'projects'))
   const [developerSidebarWidth, setDeveloperSidebarWidth] = useState(() => readDeveloperSidebarWidth(localStorage, window.innerWidth))
   const handleDeveloperSidebarWidthChange = useCallback((width: number) => {
@@ -432,7 +437,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const [fsNodes, setFsNodes] = useState<import('@jait/shared').FsNode[]>([])
   const projectRef = useRef<ProjectPanelHandle>(null)
   const promptInputRef = useRef<PromptInputHandle>(null)
-  const isMobile = useIsMobile()
 
   useEffect(() => {
     showProjectRef.current = showProject
@@ -1278,7 +1282,15 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     voiceAssistant,
     startVoiceSession,
     announceThreadResult
-  } = useVoiceSession({ token })
+  } = useVoiceSession({
+    token,
+    workspace: {
+      page: currentView,
+      projectId: activeProjectId ?? null,
+      sessionId: currentView === 'chat' && !showTeamChats ? activeSessionId ?? null : null,
+    },
+    onNavigate: setCurrentView,
+  })
 
   useEffect(() => {
     const nextStatuses: Record<string, ThreadStatus> = {}
@@ -5515,17 +5527,67 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     />
   ) : null
 
-  const showDesktopTitlebar = !requiresAuthGate && !isMobile && desktopRuntime === 'tauri' && desktopPlatform !== null && desktopPlatform !== 'linux'
-  const handleDesktopDrag = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || event.defaultPrevented || event.clientY >= 28) return
-    if (!(event.target instanceof Element) || event.target.closest(
-      'button, input, textarea, select, a, label, summary, [contenteditable], [draggable="true"], [tabindex]:not([tabindex="-1"]), [role="button"], [role="separator"]',
+  const showDesktopHeader = !requiresAuthGate && !isMobile && desktopRuntime === 'tauri' && desktopPlatform !== null
+  const hasCustomCaption = showDesktopHeader && desktopPlatform !== 'linux'
+  const handleDesktopDrag = (event: React.MouseEvent<HTMLElement>) => {
+    if (event.button !== 0 || event.defaultPrevented) return
+    const { target, currentTarget, clientY } = event
+    if (!(target instanceof Element) || !currentTarget.contains(target) || target.closest(
+      'button, input, textarea, select, a, label, summary, [contenteditable], [tabindex]:not([tabindex="-1"]), [role="button"], [role="separator"], [data-desktop-no-drag]',
     )) return
+    if (!target.closest('[data-desktop-titlebar]')) {
+      if (!target.closest('[data-desktop-side-panel]')) return
+      const titlebar = currentTarget.querySelector('[data-desktop-titlebar]')
+      if (!titlebar || clientY >= titlebar.getBoundingClientRect().bottom) return
+    }
     event.preventDefault()
     void window.jaitDesktop?.windowStartDrag().catch((error: unknown) => {
       console.error('Failed to start window drag', error)
     })
   }
+
+  const chatToolbar = (
+    <ChatToolbar
+      activeProject={activeProject}
+      activeProjectId={activeProjectId}
+      automation={automation}
+      changedFilesCount={gitCounts.fileCount}
+      compactManagerToolbar={compactManagerToolbar}
+      currentView={currentView}
+      isMobile={isMobile}
+      mobileProjectControlState={mobileProjectControlState}
+      previewOpen={previewOpen}
+      showArchitecture={showArchitecture}
+      showDebugPanel={showDebugPanel}
+      showProject={showProject}
+      showSidebar={showSidebar}
+      showTerminal={showTerminal}
+      token={token}
+      viewMode={viewMode}
+      onBackFromManagerThread={() => {
+        automation.setSelectedThreadId(null)
+        setInputValue('')
+      }}
+      onMobileProjectTargetAction={(target) => {
+        void handleMobileProjectTargetAction(target)
+      }}
+      onToggleArchitecture={() => {
+        void handleSidebarArchitectureToggle()
+      }}
+      onToggleDebugPanel={() => setShowDebugPanel((d) => !d)}
+      onToggleEditor={() => {
+        if (viewMode === 'manager') setCurrentView('chat')
+        void handleToggleEditor()
+      }}
+      onTogglePreview={() => {
+        void handleSidebarPreviewToggle()
+      }}
+      onToggleSidebar={() => setShowSidebar((s) => !s)}
+      onToggleTerminal={() => {
+        void handleToggleTerminal()
+      }}
+    />
+  )
 
   return (
     <MeetingRecordingContext.Provider value={meetingRecording}>
@@ -5536,8 +5598,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     <TooltipProvider>
       <MeetingRecordingSurface />
       <div
+        data-desktop-shell={showDesktopHeader || undefined}
         className="fixed inset-0 flex flex-col overflow-hidden safe-top safe-bottom safe-left safe-right"
-        onMouseDown={showDesktopTitlebar ? handleDesktopDrag : undefined}
+        onMouseDown={hasCustomCaption ? handleDesktopDrag : undefined}
       >
         {showNodePermissionsGate && deviceNameSetup && <DeviceNameDialog {...deviceNameSetup} onSubmit={submitDeviceName} />}
         {showNodePermissionsGate && !deviceNameSetup && <NodePermissionsGate token={token} onFirstRunComplete={() => setNodePermissionSetupReady(true)} onOpenNodeSettings={(nodeId) => {
@@ -5563,16 +5626,21 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         )}
         {!requiresAuthGate && (
           <>
-            {showDesktopTitlebar && (
-              <div data-desktop-titlebar className="pointer-events-none absolute inset-x-0 top-0 z-[65] flex h-11 justify-end bg-gradient-to-b from-background/35 to-transparent">
-                <div className="pointer-events-auto flex h-7 shrink-0 items-center">
-                  {desktopPlatform === 'win32' ? (
-                    <WinCaptionButtons isMaximized={isMaximized} />
+            {showDesktopHeader && (
+              <header
+                data-desktop-titlebar
+                aria-label="Desktop toolbar"
+                className="flex h-[var(--desktop-header-height)] shrink-0 items-center justify-end gap-2 bg-gradient-to-b from-muted/60 to-background dark:from-black"
+              >
+                <NotificationBell className="!size-9 last:mr-4 hover:bg-muted" />
+                {hasCustomCaption && (
+                  desktopPlatform === 'win32' ? (
+                    <div className="self-stretch"><WinCaptionButtons isMaximized={isMaximized} /></div>
                   ) : (
-                    <div className="px-2"><LinuxWindowControls isMaximized={isMaximized} /></div>
-                  )}
-                </div>
-              </div>
+                    <div className="pr-2"><LinuxWindowControls isMaximized={isMaximized} /></div>
+                  )
+                )}
+              </header>
             )}
             {/* Reserve header space before manager banners and toolbars, so their actions remain reachable. */}
             {isMobile && (currentView === 'threads' || currentView === 'agents' || showTeamChatDirectory || compactManagerToolbar
@@ -5616,48 +5684,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               userInitial={userInitial}
               voiceControlProps={voiceControlProps}
             />}
-            <VoiceCallPanel {...voiceControlProps} isMobile={isMobile} hasDesktopTitlebar={showDesktopTitlebar} />
+            <VoiceCallPanel {...voiceControlProps} isMobile={isMobile} hasDesktopHeader={showDesktopHeader} />
 
-            <ChatToolbar
-              activeProject={activeProject}
-              activeProjectId={activeProjectId}
-              automation={automation}
-              changedFilesCount={gitCounts.fileCount}
-              compactManagerToolbar={compactManagerToolbar}
-              currentView={currentView}
-              isMobile={isMobile}
-              mobileProjectControlState={mobileProjectControlState}
-              previewOpen={previewOpen}
-              showArchitecture={showArchitecture}
-              showDebugPanel={showDebugPanel}
-              showProject={showProject}
-              showSidebar={showSidebar}
-              showTerminal={showTerminal}
-              token={token}
-              viewMode={viewMode}
-              onBackFromManagerThread={() => {
-                automation.setSelectedThreadId(null)
-                setInputValue('')
-              }}
-              onMobileProjectTargetAction={(target) => {
-                void handleMobileProjectTargetAction(target)
-              }}
-              onToggleArchitecture={() => {
-                void handleSidebarArchitectureToggle()
-              }}
-              onToggleDebugPanel={() => setShowDebugPanel((d) => !d)}
-              onToggleEditor={() => {
-                if (viewMode === 'manager') setCurrentView('chat')
-                void handleToggleEditor()
-              }}
-              onTogglePreview={() => {
-                void handleSidebarPreviewToggle()
-              }}
-              onToggleSidebar={() => setShowSidebar((s) => !s)}
-              onToggleTerminal={() => {
-                void handleToggleTerminal()
-              }}
-            />
+            {!showDesktopHeader && chatToolbar}
 
             {currentView === 'threads' || currentView === 'agents' ? (
               <ManagerMode
@@ -5669,6 +5698,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 threadSidebarItems={threadSidebarItems}
                 repositoriesPanel={repositoriesPanel}
               >
+                {showDesktopHeader && chatToolbar}
                 {currentView === 'threads' ? (
                   <Suspense fallback={<div role="status" className="p-6 text-sm text-muted-foreground">Loading threads…</div>}>
                     <ThreadsPage
@@ -5749,7 +5779,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 )}
               </ManagerMode>
             ) : currentView !== 'chat' ? (
-              <div className="flex min-h-0 flex-1 overflow-hidden">
+              <div data-desktop-panel-layout className="flex min-h-0 flex-1 overflow-hidden">
                 {!isMobile && (
                   <AppNavigationSidebar
                     account={sidebarAccount}
@@ -5829,7 +5859,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
             ) : (
               <>
               {showTeamChatDirectory && (
-                <div className="flex min-h-0 flex-1 overflow-hidden">
+                <div data-desktop-panel-layout className="flex min-h-0 flex-1 overflow-hidden">
                   {!isMobile && <AppNavigationSidebar
                     account={sidebarAccount}
                     voiceControls={sidebarVoiceControls}
@@ -5845,7 +5875,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                   </TeamChatsPanel>
                 </div>
               )}
-              <div data-browser-workspace className={showTeamChatDirectory ? 'hidden' : `relative flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
+              <div data-browser-workspace data-desktop-panel-layout className={showTeamChatDirectory ? 'hidden' : `relative flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
                 <div className={isMobile ? 'contents' : chatCollapsed ? 'relative flex min-h-0 flex-1 min-w-0' : 'relative flex min-h-0 shrink-0'}>
                   {viewMode === 'developer' && (
                     <DeveloperSidebars

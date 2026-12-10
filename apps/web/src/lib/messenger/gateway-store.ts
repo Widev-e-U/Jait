@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { messengerAttachmentNotificationText, messengerNotificationPreview } from '@jait/shared';
+import { formatMessengerMentions, messengerAttachmentNotificationText, messengerNotificationPreview } from '@jait/shared';
 import type { MessengerStoreApi, MessengerLogin } from './store';
 import { subscribeGatewayEvents } from '@/lib/gateway-events';
 import { getApiUrl } from '@/lib/gateway-url';
@@ -8,6 +8,7 @@ import { getNotifications } from '@/lib/notification-center';
 import { revokeSystemNotification, triggerSystemNotification } from '@/lib/system-notifications';
 import { messengerReadLink } from './notification-actions';
 import type { MessengerSnapshot, MessengerMessage, MessengerRoom } from './model';
+import { splitMentions } from './mentions';
 import { cachedBlob, clearBlobCache } from './blob-cache';
 import { notificationAvatarUrl, notificationImageDataUrl } from './notification-avatar';
 
@@ -61,6 +62,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
   private refreshPending = false;
   private refreshing = false;
   private pageActive = false;
+  private foreground = false;
   private roomCache = new Map<string, MessengerMessage[]>();
   private requestGeneration = 0;
   private visible: string | null = null;
@@ -168,6 +170,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     body: string,
     request: () => Promise<{ eventId?: string }>,
     replyTo?: MessengerMessage['replyTo'],
+    formattedBody?: string,
   ) {
     const localId =
       LOCAL_ECHO_PREFIX + roomId + ':' + ++this.optimisticIds + ':' + Date.now();
@@ -184,6 +187,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
         pending: true,
         failed: false,
         ...(replyTo ? { replyTo } : {}),
+        ...(formattedBody ? { formattedBody } : {}),
       },
     });
     this.publishMessages(roomId);
@@ -362,6 +366,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
         ? this.withOptimistic(roomId, snapshot.messages)
         : keepTimeline ? current.messages : [],
       typing: includesTimeline ? snapshot.typing : keepTimeline ? current.typing : [],
+      mentionMembers: includesTimeline ? snapshot.mentionMembers : keepTimeline ? current.mentionMembers : undefined,
       hasEarlier: includesTimeline ? snapshot.hasEarlier : keepTimeline && current.hasEarlier,
       historyLimited: includesTimeline ? snapshot.historyLimited : keepTimeline && current.historyLimited,
       selectedRoomId,
@@ -372,6 +377,16 @@ export class GatewayMessengerStore implements MessengerStoreApi {
   setPageActive(active: boolean) {
     this.pageActive = active;
   }
+  private onAttentionChange = () => {
+    const foreground = document.visibilityState === 'visible' && document.hasFocus();
+    const returned = foreground && !this.foreground;
+    this.foreground = foreground;
+    // Hidden tabs refresh the inbox only. Catch up the selected timeline even
+    // when the gateway has no new change event to send on return.
+    if (returned && this.pageActive && this.remoteSnapshot.selectedRoomId) {
+      void this.refreshOnChange();
+    }
+  };
   private async refreshOnChange() {
     this.refreshPending = true;
     if (this.refreshing) return;
@@ -403,7 +418,13 @@ export class GatewayMessengerStore implements MessengerStoreApi {
         this.publish({ status: 'reconnecting', error: 'Gateway connection interrupted.' });
       }
     });
-    if (typeof window !== 'undefined') window.addEventListener('storage', this.onStorage);
+    if (typeof window !== 'undefined') {
+      this.foreground = document.visibilityState === 'visible' && document.hasFocus();
+      window.addEventListener('storage', this.onStorage);
+      window.addEventListener('focus', this.onAttentionChange);
+      window.addEventListener('blur', this.onAttentionChange);
+      document.addEventListener('visibilitychange', this.onAttentionChange);
+    }
     // Chrome only shows the permission prompt from a user gesture.
     if (typeof window !== 'undefined' && Capacitor.getPlatform() !== 'android' && 'Notification' in window && !window.jaitDesktop?.notify && Notification.permission === 'default')
       window.addEventListener('pointerdown', () => { void Notification.requestPermission().catch(() => {}); }, { once: true });
@@ -433,6 +454,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     if (id !== this.remoteSnapshot.selectedRoomId) {
       this.publish({
         selectedRoomId: id,
+        mentionMembers: undefined,
         typing: [],
         messages: id ? this.withOptimistic(id, this.roomCache.get(id) ?? []) : [],
         hasEarlier: false,
@@ -446,6 +468,8 @@ export class GatewayMessengerStore implements MessengerStoreApi {
   async send(roomId: string, text: string, replyTo?: NonNullable<MessengerMessage['replyTo']>) {
     const body = text.trim();
     if (!body) return;
+    const mentionParts = this.remoteSnapshot.selectedRoomId === roomId
+      ? splitMentions(body, this.remoteSnapshot.mentionMembers ?? []) : undefined;
     await this.sendOptimistic(
       roomId,
       body,
@@ -455,8 +479,10 @@ export class GatewayMessengerStore implements MessengerStoreApi {
           roomId,
           text: body,
           ...(replyTo ? { replyToEventId: replyTo.id } : {}),
+          ...(mentionParts ? { mentionParts } : {}),
         }),
       replyTo,
+      mentionParts && formatMessengerMentions(mentionParts).formatted_body,
     );
   }
   async edit(roomId: string, eventId: string, text: string) {
@@ -642,7 +668,12 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     await this.refreshRemote();
   }
   dispose() {
-    if (typeof window !== 'undefined') window.removeEventListener('storage', this.onStorage);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', this.onStorage);
+      window.removeEventListener('focus', this.onAttentionChange);
+      window.removeEventListener('blur', this.onAttentionChange);
+      document.removeEventListener('visibilitychange', this.onAttentionChange);
+    }
     this.stopped = true;
     ++this.requestGeneration;
     this.unsubscribe?.();

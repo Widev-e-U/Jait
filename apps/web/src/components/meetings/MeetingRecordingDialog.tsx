@@ -10,7 +10,7 @@ import { meetingTimestamp, type LiveMeetingLine } from '@/lib/meeting-live-trans
 const inputStyle = 'min-w-0 rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70'
 
 type Recorder = ReturnType<typeof useMeetingRecording>
-export type MeetingPanelState = Pick<Recorder, 'phase' | 'seconds' | 'transcript' | 'job' | 'pending' | 'error' | 'saving' | 'review' | 'suggestedSpeakerLabels' | 'speakerMessage'> & { configured: boolean }
+export type MeetingPanelState = Pick<Recorder, 'phase' | 'seconds' | 'processingStartedAt' | 'transcript' | 'job' | 'pending' | 'error' | 'saving' | 'review' | 'suggestedSpeakerLabels' | 'speakerMessage'> & { configured: boolean }
 export type MeetingPanelActions = Pick<Recorder, 'editLine' | 'editReview' | 'rememberSpeakers'> & {
   start: () => void
   stop: () => void
@@ -79,6 +79,17 @@ function TranscriptDraft({ text, onReveal }: { text: string; onReveal: () => voi
   )
 }
 
+function ProcessingTimer({ label, startedAt }: { label: string; startedAt?: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (startedAt === undefined) return
+    const timer = window.setInterval(() => setNow(Date.now()), 250)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+  const elapsed = startedAt === undefined ? 0 : Math.max(0, Math.floor((now - startedAt) / 1000))
+  return <time className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" aria-label={label}>{meetingTimestamp(elapsed)}</time>
+}
+
 export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
   state: MeetingPanelState
   actions: MeetingPanelActions
@@ -107,34 +118,36 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
   const uploading = phase === 'uploading'
   const reviewing = job?.stage === 'reviewing'
   const processing = uploading || job?.stage === 'transcribing' || job?.stage === 'summarizing' || job?.stage === 'saving'
+  const finalizing = !uploading && (job?.stage === 'summarizing' || job?.stage === 'saving')
   const completed = !active && !starting && !uploading && job?.stage === 'complete'
   const failure = error || job?.error
   const canDiscard = !active && !processing && !starting && (pending || reviewing || job?.stage === 'failed' || job?.stage === 'uploading')
   const labeledSpeakers = transcript.lines.map(line => line.speaker.trim()).filter(Boolean)
   const suggestedSpeakers = [...new Set([...state.suggestedSpeakerLabels, ...labeledSpeakers])]
   const status = active ? 'Recording' : starting ? 'Starting microphone' : uploading ? 'Preparing transcript'
-    : reviewing ? 'Ready for review' : job?.stage === 'transcribing' ? 'Transcribing recording'
-      : job?.stage === 'summarizing' ? 'Summarizing with Nemotron' : job?.stage === 'saving' ? 'Saving to Obsidian'
-        : completed ? 'Saved to Obsidian' : failure ? 'Recording needs attention' : pending ? 'Recording ready to upload' : 'Ready to record'
+    : reviewing ? 'Review transcript' : job?.stage === 'transcribing' ? 'Transcribing recording'
+      : job?.stage === 'summarizing' ? 'Summarizing with Nemotron' : job?.stage === 'saving' ? 'Saving to Memory'
+        : completed ? (job?.noteUrl?.startsWith('/memory?meeting=') ? 'Saved to Memory' : 'Recording complete') : failure ? 'Recording needs attention' : pending ? 'Recording ready to upload' : 'Ready to record'
   const StatusLabel = floating ? 'h1' : 'span'
   return (
     <>
       <header className="flex shrink-0 items-stretch border-b bg-muted/35">
         {!floating && <DialogTitle ref={heading} tabIndex={-1} className="sr-only">Meeting recorder</DialogTitle>}
-        <div className={`flex min-w-0 flex-1 items-center gap-4 px-4 py-3 sm:px-6 ${floating ? 'cursor-grab select-none active:cursor-grabbing' : ''}`}
-          role="status" onMouseDown={startDrag ? event => { if (event.button === 0) startDrag() } : undefined}>
-          <StatusLabel className="flex items-center gap-2 text-sm font-medium">
+        <div className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-6 ${floating ? 'cursor-grab select-none active:cursor-grabbing' : ''}`}
+          onMouseDown={startDrag ? event => { if (event.button === 0) startDrag() } : undefined}>
+          <StatusLabel aria-live="polite" className="flex items-center gap-2 text-sm font-medium">
             {active ? <span className="h-2 w-2 rounded-full bg-red-500" /> : processing || starting || saving ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
               : completed ? <CircleCheck aria-hidden="true" className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : <FileText aria-hidden="true" className="h-4 w-4 text-muted-foreground" />}
             {status}
           </StatusLabel>
-          {active && <>
-            {/* The monospaced digits sit above the visual center of their line box. */}
-            <span className="shrink-0 translate-y-0.5 font-mono text-xs tabular-nums text-muted-foreground" aria-label="Elapsed time">
-              {meetingTimestamp(seconds)}
-            </span>
-            <span className="text-xs text-muted-foreground">{transcript.queued ? 'Transcribing audio…' : 'Listening'}</span>
-          </>}
+          {(active || (!starting && seconds > 0)) && <time className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" aria-label="Recording duration" title="Recording duration">
+            {meetingTimestamp(seconds)}
+          </time>}
+          {processing && <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <span>Elapsed</span>
+            <ProcessingTimer startedAt={state.processingStartedAt} label={`${status} elapsed time`} />
+          </span>}
+          {active && <span className="text-xs text-muted-foreground">{transcript.queued ? 'Transcribing audio…' : 'Listening'}</span>}
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -154,7 +167,7 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
           <textarea ref={reviewInput} className={`${inputStyle} min-h-[min(20rem,38dvh)] w-full resize-y p-3 font-mono leading-relaxed`} maxLength={MEETING_TRANSCRIPT_MAX_LENGTH}
             value={review} placeholder="No speech was detected. Add meeting notes here if needed." disabled={saving}
             onChange={event => { setReview(event.target.value); editReview(event.target.value) }} />
-        </label> : completed ? <div className="flex items-center gap-3 rounded-lg border bg-card p-4">
+        </label> : finalizing ? (state.review && <pre className="whitespace-pre-wrap break-words rounded-lg border bg-card p-3 font-mono text-sm leading-relaxed" aria-label="Submitted transcript">{state.review}</pre>) : completed ? <div className="flex items-center gap-3 rounded-lg border bg-card p-4">
           <FileText className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" /><p className="break-all text-sm">{job?.notePath}</p>
         </div> : <>
           {transcript.hasGap && (active || processing) && <p className="mb-3 rounded-md border bg-card px-3 py-2 text-sm text-muted-foreground">Jait will transcribe any missed audio after you stop and keep your live edits in the note.</p>}
@@ -175,16 +188,16 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
       <footer className={`flex min-h-16 shrink-0 flex-wrap items-center justify-end gap-2 border-t px-4 py-3 sm:px-6 ${floating ? 'empty:hidden' : ''}`}>
         {confirmDiscard ? <>
           <p className="mr-auto text-sm">Discard this recording and its edits?</p>
-          <Button variant="outline" size="sm" onClick={() => setConfirmDiscard(false)}>Keep recording</Button>
+          <Button variant="outline" size="sm" onClick={() => setConfirmDiscard(false)}>Keep transcript</Button>
           <Button variant="destructive" size="sm" onClick={() => { setConfirmDiscard(false); void discard() }}>Discard recording</Button>
         </> : <>
           {canDiscard && <Button variant="ghost" size="sm" className="mr-auto" disabled={saving} onClick={() => setConfirmDiscard(true)}>Discard</Button>}
           {active && state.speakerMessage && <p role={state.speakerMessage.failed ? 'alert' : 'status'} className="text-sm text-muted-foreground">{state.speakerMessage.text}</p>}
           {active && labeledSpeakers.length > 0 && <Button variant="outline" size="sm" onClick={actions.rememberSpeakers}>Remember speakers</Button>}
           {active && <Button variant="destructive" size="sm" onClick={stop}><Square className="mr-2 h-3 w-3 fill-current" aria-hidden="true" />Stop recording</Button>}
-          {reviewing && <Button size="sm" disabled={saving} onClick={() => void saveTranscript(review.trim())}>Save to Obsidian</Button>}
+          {reviewing && <Button size="sm" disabled={saving} onClick={() => void saveTranscript(review)}>Summarize and save</Button>}
           {completed && configured && <Button size="sm" variant="outline" onClick={() => void start()}>New recording</Button>}
-          {completed && job?.noteUrl && <Button size="sm" onClick={openNote}>Open in Obsidian</Button>}
+          {completed && job?.noteUrl?.startsWith('/memory?meeting=') && <Button size="sm" onClick={openNote}>Open in Memory</Button>}
           {!active && !processing && !starting && !reviewing && (pending || job?.stage === 'failed') && <Button size="sm" onClick={() => void retry()}>Retry</Button>}
           {!starting && !active && !processing && !pending && !job && failure && <Button size="sm" onClick={() => void start()}>Record again</Button>}
         </>}
