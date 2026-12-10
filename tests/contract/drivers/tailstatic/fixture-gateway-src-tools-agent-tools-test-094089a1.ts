@@ -99,7 +99,7 @@ await (async()=>{
 
     const result = await tool.execute(
       { prompt: "do the thing", description: "test task" },
-      { ...baseContext, providerId: "claude-code", model: "opus" },
+      { ...baseContext, providerId: "claude-code", model: "opus", runtimeMode: "full-access" },
     );
 
     __jait_capture(0, (result.ok));
@@ -283,7 +283,7 @@ const baseContext: ToolContext = {
   userId: "user-1",
 };
 /*__jait_scope_open__*/{
-const __jait_hook_4489 = () => {
+const __jait_hook_4533 = () => {
     vi.restoreAllMocks();
   };
 
@@ -303,7 +303,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4489();
+await __jait_hook_4533();
 }
 }
 
@@ -342,7 +342,7 @@ const baseContext: ToolContext = {
   userId: "user-1",
 };
 /*__jait_scope_open__*/{
-const __jait_hook_4489 = () => {
+const __jait_hook_4533 = () => {
     vi.restoreAllMocks();
   };
 
@@ -411,7 +411,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4489();
+await __jait_hook_4533();
 }
 }
 
@@ -450,7 +450,7 @@ const baseContext: ToolContext = {
   userId: "user-1",
 };
 /*__jait_scope_open__*/{
-const __jait_hook_7657 = () => {
+const __jait_hook_7701 = () => {
     vi.restoreAllMocks();
   };
 
@@ -513,7 +513,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_7657();
+await __jait_hook_7701();
 }
 }
 

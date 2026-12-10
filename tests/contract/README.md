@@ -312,6 +312,10 @@ native test target, inventories its registered tests, and requires exactly one
 result for each registration. Setup/build failures, missing/duplicate results,
 failed processes, cancellation, deadlines, and source drift fail the report.
 No filters are accepted for this evidence profile; use `translated` for diagnosis.
+The build deadline is ten minutes and the test stage is bounded to one hour.
+The expanded suite launches over 4,000 isolated peers; a contended local host
+can exceed the earlier five-minute build and twenty-minute test deadlines.
+Cancellation still stops the owned process groups and fails the report.
 
 Ignored cases have `status: "skipped"`, appear in `not_covered`, and cannot satisfy
 a reviewed declaration. The profile is `translated-enabled-typescript-reference`:
@@ -319,6 +323,16 @@ success means every enabled test passed against TypeScript. It does not grant
 assertion-equivalence credit or Rust gateway runtime parity. Review fragments
 remain necessary. Logs are bounded, and owned process groups are cleaned up on
 cancellation or timeout. CI runs this profile before the current-evidence audit.
+Generated tests with a leading capability probe that returns without assertions
+are explicitly unresolved, not passing coverage. This includes the browser MP4
+recording fixture when its media/browser prerequisites cannot be established.
+
+The Bun peers share only a private source-root-local transpiler cache, using the
+same helper as the internal driver. Processes, module state, HOME, temporary
+files and application state remain isolated. The mock adapter supports both the
+older exported spy registry and the current Vitest lifecycle functions. Tests
+for table bindings, computed expected keys and import-form module mocks execute
+generated fixtures; regeneration alone is not validation.
 
 ## Remaining migration gates
 

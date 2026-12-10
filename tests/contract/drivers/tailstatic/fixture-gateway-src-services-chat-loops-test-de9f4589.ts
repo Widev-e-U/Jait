@@ -91,7 +91,7 @@ await (async()=>{
     __jait_capture(5, (updated.completedMilestones));
     __jait_capture(6, (loops.check(sessionId, { revision: updated.revision, outcome: "complete", summary: "Verified", evidence: ["First result", "Second result"] }).completedMilestones));
     __jait_capture(7, (loops.goal(sessionId, "Next goal", criteria, undefined, [], ["Custom checkpoint"])));
-
+  
 })();
 
 } finally {
@@ -1028,7 +1028,7 @@ await (async()=>{
     __jait_capture(1, (result.monitor?.reason));
     __jait_capture(2, (result.monitor?.reason));
     __jait_capture(3, (result.nextMessage), (result.monitor?.reason));
-
+  
 })();
 
 } finally {
@@ -1621,7 +1621,7 @@ await (async()=>{
     __jait_capture(5, (recorded[1].outputTail));
     __jait_capture(6, (result.monitor));
     __jait_capture(7, (JSON.stringify(loops.get(sessionId))));
-
+  
 })();
 
 } finally {
@@ -1692,7 +1692,7 @@ await (async()=>{
     __jait_capture(5, (sent(2).length));
     __jait_capture(6, (sent(2)));
     __jait_capture(7, (loops.get(sessionId)?.monitor?.status));
-
+  
 })();
 
 } finally {

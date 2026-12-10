@@ -160,7 +160,8 @@ describe("meeting recording routes", () => {
       await api.append(id, 0, "AQID");
       await api.submit(id, { complete: true, transcript: "Meeting", autoSave: true });
       await vi.waitFor(async () => expect(await api.latest()).toMatchObject({ id, stage: "complete" }));
-      expect(sqlite.prepare("SELECT audio FROM meeting_recording_chunks WHERE recording_id = ?").get(id)).toBeUndefined();
+      // Bun's SQLite returns null for a missing row; the Vitest shim returns undefined.
+      expect(sqlite.prepare("SELECT audio FROM meeting_recording_chunks WHERE recording_id = ?").get(id) ?? undefined).toBeUndefined();
     }
     await record();
     const voices = await api.voiceProfiles();

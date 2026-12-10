@@ -425,6 +425,48 @@ try {
 await (async()=>{
 
     const service = new ProviderUsageService(db);
+    const fiveHour = { usedPercent: 10, windowDurationMins: 300, resetsAt: 1_700_000_000 };
+    const weekly = { usedPercent: 22, windowDurationMins: 10_080, resetsAt: 1_700_100_000 };
+    service.recordCodexRateLimits("privat", {
+      rateLimits: { primary: fiveHour, secondary: weekly, planType: "plus" },
+    });
+    service.recordCodexRateLimits("other", { rateLimits: { primary: fiveHour } });
+    service.recordCodexRateLimits("privat", {
+      rateLimits: { primary: { ...weekly, usedPercent: 0 }, secondary: null, planType: "prolite" },
+    });
+
+    __jait_capture(0, (service.listForUser(["privat"])));
+    __jait_capture(1, (service.listForUser(["other"])));
+  
+})();
+
+} finally {
+await __jait_hook_521();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_198_3": {
+
+
+let sqlite: SqliteDatabase;
+let db: JaitDB;
+const __jait_hook_371 = async () => {
+  const opened = await openDatabase(":memory:");
+  sqlite = opened.sqlite;
+  db = opened.db;
+  migrateDatabase(sqlite);
+};
+const __jait_hook_521 = () => {
+  sqlite.close();
+};
+/*__jait_scope_open__*/{
+await __jait_hook_371();
+try {
+await (async()=>{
+
+    const service = new ProviderUsageService(db);
     service.recordCodexRateLimits("codex-account", {
       rateLimits: {
         primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1_700_000_000 },
@@ -457,7 +499,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_211_3_each0": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_229_3_each0": {
 
 
 let sqlite: SqliteDatabase;
@@ -501,7 +543,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_211_3_each1": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_229_3_each1": {
 
 
 let sqlite: SqliteDatabase;
@@ -545,7 +587,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_229_3_each0": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_247_3_each0": {
 
 
 let sqlite: SqliteDatabase;
@@ -586,7 +628,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_229_3_each1": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_247_3_each1": {
 
 
 let sqlite: SqliteDatabase;
@@ -627,7 +669,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_229_3_each2": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_247_3_each2": {
 
 
 let sqlite: SqliteDatabase;
@@ -668,7 +710,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_245_3": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_263_3": {
 
 
 let sqlite: SqliteDatabase;
@@ -707,7 +749,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_258_3": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_276_3": {
 
 
 let sqlite: SqliteDatabase;
@@ -762,7 +804,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_301_3": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_319_3": {
 
 
 let sqlite: SqliteDatabase;
@@ -824,7 +866,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_356_3": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_374_3": {
 
 
 let sqlite: SqliteDatabase;
@@ -888,7 +930,7 @@ await __jait_hook_521();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_393_3": {
+case "tailstatic_packages_gateway_src_services_provider_usage_test_ts_411_3": {
 
 
 let sqlite: SqliteDatabase;

@@ -136,6 +136,8 @@ function staticValue(n){
  if(ts.isArrayLiteralExpression(n))return n.elements.map(staticValue);
  if(ts.isObjectLiteralExpression(n))return Object.fromEntries(n.properties.map(p=>{
   if(!ts.isPropertyAssignment(p))throw Error('nonliteral object property');
+  // A computed name such as [gateway.id] has no static text; reading .text would invent the key "undefined".
+  if(ts.isComputedPropertyName(p.name)){const key=staticValue(p.name.expression);if(typeof key!=='string'&&typeof key!=='number')throw Error('Dynamic computed property');return [String(key),staticValue(p.initializer)];}
   return [p.name.text,staticValue(p.initializer)];
  }));
  throw Error('dynamic expected');
@@ -148,6 +150,8 @@ function hybridPlan(n,expressions){
   if(['objectContaining','arrayContaining','stringContaining'].includes(kind))return {__jait_matcher:kind,value:hybridPlan(n.arguments[0],expressions)};
   throw Error('Unsupported hybrid asymmetric matcher');
  }
+ // Dynamic keys without nested matchers are evaluated by the reference and compared whole.
+ if(ts.isObjectLiteralExpression(n)&&!hasIdentifier(n,'expect')&&n.properties.some(p=>ts.isPropertyAssignment(p)&&ts.isComputedPropertyName(p.name))){const index=expressions.length;expressions.push(n);return {__jait_observed:index};}
  if(ts.isObjectLiteralExpression(n))return Object.fromEntries(n.properties.map(p=>{
   if(ts.isPropertyAssignment(p)&&!ts.isComputedPropertyName(p.name))return [p.name.text,hybridPlan(p.initializer,expressions)];
   if(ts.isShorthandPropertyAssignment(p))return [p.name.text,hybridPlan(p.name,expressions)];
@@ -188,8 +192,10 @@ for(const f of files){
    }
    pathAdjustments.push({start:literal.getStart(sf),end:literal.end,text:JSON.stringify(relativeModule(literal.text))});
   }
-  if(ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&ts.isIdentifier(n.expression.expression)&&n.expression.expression.text==='vi'&&['mock','doMock','importActual'].includes(n.expression.name.text)&&n.arguments[0]&&ts.isStringLiteral(n.arguments[0])){
-   const literal=n.arguments[0];
+  // Vitest also accepts vi.mock(import("x"), factory); the shim needs the specifier, not a Promise.
+  const importedSpecifier=a=>a&&ts.isCallExpression(a)&&a.expression.kind===ts.SyntaxKind.ImportKeyword&&a.arguments.length===1&&ts.isStringLiteral(a.arguments[0])?a.arguments[0]:undefined;
+  if(ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&ts.isIdentifier(n.expression.expression)&&n.expression.expression.text==='vi'&&['mock','doMock','importActual'].includes(n.expression.name.text)&&n.arguments[0]&&(ts.isStringLiteral(n.arguments[0])||importedSpecifier(n.arguments[0]))){
+   const span=n.arguments[0],literal=importedSpecifier(span)??span;
    let replacement;
    if(literal.text.startsWith('.')){
     let target=path.resolve(path.dirname(f.path),literal.text);
@@ -198,7 +204,8 @@ for(const f of files){
     replacement='__jait_fileURLToPath(new URL('+JSON.stringify(relative.startsWith('.')?relative:'./'+relative)+',import.meta.url))';
    }else if(literal.text.startsWith('node:'))replacement=literal.getText(sf);
    else replacement='Bun.resolveSync('+literal.getText(sf)+', __jait_original_dir)';
-   pathAdjustments.push({start:literal.getStart(sf),end:literal.end,text:replacement});
+   pathAdjustments.push({start:span.getStart(sf),end:span.end,text:replacement});
+   if(span!==literal){n.arguments.slice(1).forEach(adjust);return;}
   }
   ts.forEachChild(n,adjust);
  }
@@ -268,11 +275,27 @@ for(const f of files){
   add(name,initializer);
   return {statement:'const '+text(name)+' = '+text(initializer)+';',environment:next};
  }
+ let variantTemporary=0;
+ const boundNames=(name,out=new Set())=>{if(ts.isIdentifier(name))out.add(name.text);else for(const entry of name.elements)if(ts.isBindingElement(entry))boundNames(entry.name,out);return out;};
+ function referencedNames(node,out=new Set()){
+  if(ts.isIdentifier(node)){out.add(node.text);return out;}
+  if(ts.isShorthandPropertyAssignment(node)){out.add(node.name.text);return out;}
+  ts.forEachChild(node,child=>{
+   if((ts.isPropertyAssignment(node)&&child===node.name)||(ts.isPropertyAccessExpression(node)&&child===node.name))return;
+   referencedNames(child,out);
+  });
+  return out;
+ }
  function variantBindings(fn,item,environment){
   const unwrapped=unwrap(item),args=ts.isArrayLiteralExpression(unwrapped)?[...unwrapped.elements]:[item];
-  const statements=[];let env=environment;
-  fn.parameters.forEach((param,index)=>{const result=bind(param.name,param.dotDotDotToken?ts.factory.createArrayLiteralExpression(args.slice(index)):(args[index]??param.initializer??ts.factory.createIdentifier('undefined')),env);statements.push(result.statement);env=result.environment;});
-  return {statements,environment:env};
+  const statements=[],preamble=[];let env=environment;
+  fn.parameters.forEach((param,index)=>{const initializer=param.dotDotDotToken?ts.factory.createArrayLiteralExpression(args.slice(index)):(args[index]??param.initializer??ts.factory.createIdentifier('undefined'));const result=bind(param.name,initializer,env);
+   // A row such as `{ issuer }` that reuses a name the row binds would read the new block binding before initialization.
+   const bound=boundNames(param.name),references=initializer.pos>=0?referencedNames(initializer):new Set();
+   if([...bound].some(name=>references.has(name))){const temporary='__jait_variant_'+(variantTemporary++);preamble.push('const '+temporary+' = '+text(initializer)+';');statements.push('const '+text(param.name)+' = '+temporary+';');}
+   else statements.push(result.statement);
+   env=result.environment;});
+  return {statements,preamble,environment:env};
  }
  function visit(n,scopes=[],lifecycle=[],suffix='',environment=new Map()){
   if(ts.isCallExpression(n)&&ts.isCallExpression(n.expression)&&ts.isPropertyAccessExpression(n.expression.expression)&&n.expression.expression.name.text==='each'){
@@ -320,7 +343,7 @@ for(const f of files){
      const fn=n.arguments.find(a=>ts.isArrowFunction(a)||ts.isFunctionExpression(a));
      const variants=table(n.expression.arguments[0]);
      const plain=ts.factory.updateCallExpression(n,ts.factory.createIdentifier(property.expression.text),n.typeArguments,n.arguments);
-     variants.forEach((item,index)=>{const binding=variantBindings(fn,item,environment);visit(plain,[...scopes,'/*__jait_scope_open__*/{',...binding.statements],lifecycle,suffix+'_each'+index,binding.environment);});
+     variants.forEach((item,index)=>{const binding=variantBindings(fn,item,environment);visit(plain,[...scopes,...binding.preamble,'/*__jait_scope_open__*/{',...binding.statements],lifecycle,suffix+'_each'+index,binding.environment);});
     }catch{
      const fn=n.arguments.find(a=>ts.isArrowFunction(a)||ts.isFunctionExpression(a));
      if(fn){
@@ -447,7 +470,10 @@ for(const f of files){
     const hookCall=h=>'await '+hookName(h)+'();';
     const driverBody=`${prelude}\n${setup}\n${before.map(hookCall).join('\n')}\ntry {\nawait (async()=>{\n${body}\n})();\n${completion}\n} finally {\n${after.map(hookCall).join('\n')}\n}\n${closeLoops}\n`;
     if(/\bexpect\s*\(/.test(driverBody))throw Error('Untranslated assertion');
-    cases.push({id,body:driverBody,rules,report,...sourceGates(scopes)});
+    // A leading `try { probe } catch { return; }` passes vacuously when the capability is absent.
+    const first=ts.isBlock(fn.body)?fn.body.statements[0]:undefined;
+    const capabilityProbe=first&&ts.isTryStatement(first)&&first.catchClause&&first.catchClause.block.statements.length===1&&ts.isReturnStatement(first.catchClause.block.statements[0])&&!first.catchClause.block.statements[0].expression;
+    cases.push({id,body:driverBody,rules,report,...sourceGates(capabilityProbe?[...scopes,'/*__jait_source_gate__ capability probe returns early */']:scopes)});
     translated.push({id,report,rules});
     report.status=report.gaps?'partial-authored-unrun':'authored-unrun';report.vectors.push(id);report.assertionsCovered=`${rules.filter(rule=>rule.matcher!=='toComplete').length} original comparison sites and ${rules.filter(rule=>rule.matcher==='toComplete').length} synthetic completion guards; runtime loop repetitions are evaluated by Rust.`;
    }catch(e){report.gaps=e.message;report.status=report.vectors.length?'partial-authored-unrun':'gap';}

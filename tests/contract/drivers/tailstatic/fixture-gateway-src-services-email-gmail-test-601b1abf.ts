@@ -1,4 +1,5 @@
 // Translated fixture from packages/gateway/src/services/email/gmail.test.ts; expected literals are in tail_static.rs.
+
 import { GmailClient } from "../../../../packages/gateway/src/services/email/gmail.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
@@ -41,10 +42,10 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_services_email_gmail_test_ts_7_3_each0": {
+case "tailstatic_packages_gateway_src_services_email_gmail_test_ts_8_3_each0": {
 
-
-const __jait_hook_105 = () => vi.unstubAllGlobals();
+const { simpleParser } = await import((typeof Bun!=="undefined"?Bun.resolveSync("mailparser", __jait_original_dir):__jait_require.resolve("mailparser")));
+const __jait_hook_148 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
 const body = { emailAddress: "owner@example.com" };
@@ -60,17 +61,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_105();
+await __jait_hook_148();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_email_gmail_test_ts_7_3_each1": {
+case "tailstatic_packages_gateway_src_services_email_gmail_test_ts_8_3_each1": {
 
-
-const __jait_hook_105 = () => vi.unstubAllGlobals();
+const { simpleParser } = await import((typeof Bun!=="undefined"?Bun.resolveSync("mailparser", __jait_original_dir):__jait_require.resolve("mailparser")));
+const __jait_hook_148 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
 const body = {};
@@ -86,7 +87,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_105();
+await __jait_hook_148();
 }
 }
 }

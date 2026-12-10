@@ -767,10 +767,10 @@ const __jait_hook_3265 = () => {
 try {
 await (async()=>{
 
-    cleanupPath = mkdtempSync(join(__jait_fixture_dir, "jait-remote-executor-"));
     const ws = createMockWs();
 
-    __jait_captureType(0, (resolveRemoteNodeForSession(ws, cleanupPath, "gateway")));
+    __jait_captureType(0, (resolveRemoteNodeForSession(ws, "/definitely/missing/jait/project", "gateway", "jait.terminal")));
+    __jait_capture(1, (ws.getFsNodes.mock.calls));
   
 })();
 
@@ -781,7 +781,7 @@ await __jait_hook_3265();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_142_3_gateway_bound": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_149_3": {
 
 
 const remoteNode: FsNode = {
@@ -836,11 +836,11 @@ const __jait_hook_3265 = () => {
 try {
 await (async()=>{
 
+    cleanupPath = mkdtempSync(join(__jait_fixture_dir, "jait-remote-executor-"));
     const ws = createMockWs();
 
-    __jait_captureType(0, resolveRemoteNodeForSession(ws, "/definitely/missing/jait/project", "gateway", "jait.terminal"));
-    __jait_capture(1, ws.getFsNodes.mock.calls);
-
+    __jait_captureType(0, (resolveRemoteNodeForSession(ws, cleanupPath, "gateway")));
+  
 })();
 
 } finally {
@@ -850,7 +850,7 @@ await __jait_hook_3265();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_159_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_166_3": {
 
 
 const remoteNode: FsNode = {
@@ -895,7 +895,7 @@ function createMockWs(overrides: Partial<WsControlPlane> = {}) {
 }
 /*__jait_scope_open__*/{
 let cleanupPath: string | null = null;
-const __jait_hook_5316 = () => {
+const __jait_hook_5626 = () => {
     if (cleanupPath) {
       rmSync(cleanupPath, { force: true, recursive: true });
       cleanupPath = null;
@@ -918,13 +918,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5316();
+await __jait_hook_5626();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_174_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_181_3": {
 
 
 const remoteNode: FsNode = {
@@ -969,7 +969,7 @@ function createMockWs(overrides: Partial<WsControlPlane> = {}) {
 }
 /*__jait_scope_open__*/{
 let cleanupPath: string | null = null;
-const __jait_hook_5316 = () => {
+const __jait_hook_5626 = () => {
     if (cleanupPath) {
       rmSync(cleanupPath, { force: true, recursive: true });
       cleanupPath = null;
@@ -991,13 +991,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5316();
+await __jait_hook_5626();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_188_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_195_3": {
 
 
 const remoteNode: FsNode = {
@@ -1042,7 +1042,7 @@ function createMockWs(overrides: Partial<WsControlPlane> = {}) {
 }
 /*__jait_scope_open__*/{
 let cleanupPath: string | null = null;
-const __jait_hook_5316 = () => {
+const __jait_hook_5626 = () => {
     if (cleanupPath) {
       rmSync(cleanupPath, { force: true, recursive: true });
       cleanupPath = null;
@@ -1070,13 +1070,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5316();
+await __jait_hook_5626();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_205_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_212_3": {
 
 
 const remoteNode: FsNode = {
@@ -1121,7 +1121,7 @@ function createMockWs(overrides: Partial<WsControlPlane> = {}) {
 }
 /*__jait_scope_open__*/{
 let cleanupPath: string | null = null;
-const __jait_hook_5316 = () => {
+const __jait_hook_5626 = () => {
     if (cleanupPath) {
       rmSync(cleanupPath, { force: true, recursive: true });
       cleanupPath = null;
@@ -1143,13 +1143,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5316();
+await __jait_hook_5626();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_221_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_228_3": {
 
 
 const remoteNode: FsNode = {
@@ -1194,7 +1194,7 @@ function createMockWs(overrides: Partial<WsControlPlane> = {}) {
 }
 /*__jait_scope_open__*/{
 let cleanupPath: string | null = null;
-const __jait_hook_5316 = () => {
+const __jait_hook_5626 = () => {
     if (cleanupPath) {
       rmSync(cleanupPath, { force: true, recursive: true });
       cleanupPath = null;
@@ -1219,13 +1219,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5316();
+await __jait_hook_5626();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_238_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_245_3": {
 
 
 const remoteNode: FsNode = {
@@ -1270,7 +1270,7 @@ function createMockWs(overrides: Partial<WsControlPlane> = {}) {
 }
 /*__jait_scope_open__*/{
 let cleanupPath: string | null = null;
-const __jait_hook_5316 = () => {
+const __jait_hook_5626 = () => {
     if (cleanupPath) {
       rmSync(cleanupPath, { force: true, recursive: true });
       cleanupPath = null;
@@ -1294,13 +1294,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5316();
+await __jait_hook_5626();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_258_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_266_3_each0": {
 
 
 const remoteNode: FsNode = {
@@ -1345,17 +1345,18 @@ function createMockWs(overrides: Partial<WsControlPlane> = {}) {
 }
 /*__jait_scope_open__*/{
 let cleanupPath: string | null = null;
-const __jait_hook_5316 = () => {
+const __jait_hook_5626 = () => {
     if (cleanupPath) {
       rmSync(cleanupPath, { force: true, recursive: true });
       cleanupPath = null;
     }
   };
+/*__jait_scope_open__*/{
+const toolName = "jait.terminal";
 
 try {
 await (async()=>{
 
-    for (const [index, toolName] of ["jait.terminal", "terminal.run", "execute"].entries()) {
       const ws = createMockWs({ findNodeByDeviceId: vi.fn((id) => id === windowsNode.id ? windowsNode : undefined) });
       const localExecutor = vi.fn(async () => ({ ok: true, message: "fallback result" }));
       const context = { ...createToolContext(), projectRoot: "C:\\Users\\test\\repo" };
@@ -1363,22 +1364,25 @@ await (async()=>{
       const nodeId = resolveRemoteNodeForSession(ws, context.projectRoot, projectNodeId, toolName);
       const execute = createRemoteToolExecutor({ ws, localExecutor }, nodeId);
 
-      await __jait_captureResolved(index * 4, execute(toolName, { command: "Get-Location" }, context));
-      __jait_capture(index * 4 + 1, ws.getFsNodes.mock.calls);
-      __jait_capture(index * 4 + 2, localExecutor.mock.calls);
-      __jait_capture(index * 4 + 3, ws.proxyToolOp.mock.calls);
-    }
-  
+      await __jait_captureResolved(0, (execute(toolName, { command: "Get-Location" }, context)), ({
+        ok: false,
+        message: `Project node ${projectNodeId} is disconnected; terminal command was not run`,
+      }));
+      __jait_capture(1, (ws.getFsNodes.mock.calls));
+      __jait_capture(2, (localExecutor.mock.calls));
+      __jait_capture(3, (ws.proxyToolOp.mock.calls));
+    
 })();
 
 } finally {
-await __jait_hook_5316();
+await __jait_hook_5626();
+}
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_272_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_266_3_each1": {
 
 
 const remoteNode: FsNode = {
@@ -1423,7 +1427,171 @@ function createMockWs(overrides: Partial<WsControlPlane> = {}) {
 }
 /*__jait_scope_open__*/{
 let cleanupPath: string | null = null;
-const __jait_hook_5316 = () => {
+const __jait_hook_5626 = () => {
+    if (cleanupPath) {
+      rmSync(cleanupPath, { force: true, recursive: true });
+      cleanupPath = null;
+    }
+  };
+/*__jait_scope_open__*/{
+const toolName = "terminal.run";
+
+try {
+await (async()=>{
+
+      const ws = createMockWs({ findNodeByDeviceId: vi.fn((id) => id === windowsNode.id ? windowsNode : undefined) });
+      const localExecutor = vi.fn(async () => ({ ok: true, message: "fallback result" }));
+      const context = { ...createToolContext(), projectRoot: "C:\\Users\\test\\repo" };
+      const projectNodeId = "disconnected-windows-node";
+      const nodeId = resolveRemoteNodeForSession(ws, context.projectRoot, projectNodeId, toolName);
+      const execute = createRemoteToolExecutor({ ws, localExecutor }, nodeId);
+
+      await __jait_captureResolved(0, (execute(toolName, { command: "Get-Location" }, context)), ({
+        ok: false,
+        message: `Project node ${projectNodeId} is disconnected; terminal command was not run`,
+      }));
+      __jait_capture(1, (ws.getFsNodes.mock.calls));
+      __jait_capture(2, (localExecutor.mock.calls));
+      __jait_capture(3, (ws.proxyToolOp.mock.calls));
+    
+})();
+
+} finally {
+await __jait_hook_5626();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_266_3_each2": {
+
+
+const remoteNode: FsNode = {
+  id: "node-linux",
+  name: "Linux Desktop",
+  platform: "linux",
+  clientId: "client-linux",
+  isGateway: false,
+  registeredAt: "2026-01-01T00:00:00.000Z",
+};
+const windowsNode: FsNode = {
+  id: "node-windows",
+  name: "Windows Desktop",
+  platform: "windows",
+  clientId: "client-windows",
+  isGateway: false,
+  registeredAt: "2026-01-01T00:00:00.000Z",
+};
+const gatewayNode: FsNode = {
+  id: "gateway",
+  name: "Gateway",
+  platform: "linux",
+  clientId: "gateway-client",
+  isGateway: true,
+  registeredAt: "2026-01-01T00:00:00.000Z",
+};
+function createToolContext(): ToolContext {
+  return {
+    sessionId: "session-1",
+    actionId: "action-1",
+    projectRoot: "/remote/project",
+    requestedBy: "test-user",
+  };
+}
+function createMockWs(overrides: Partial<WsControlPlane> = {}) {
+  return {
+    getFsNodes: vi.fn(() => [gatewayNode, remoteNode, windowsNode]),
+    findNodeByDeviceId: vi.fn((nodeId: string) => (nodeId === remoteNode.id ? remoteNode : undefined)),
+    proxyToolOp: vi.fn(async () => ({ ok: true, message: "remote result" })),
+    ...overrides,
+  } as unknown as WsControlPlane;
+}
+/*__jait_scope_open__*/{
+let cleanupPath: string | null = null;
+const __jait_hook_5626 = () => {
+    if (cleanupPath) {
+      rmSync(cleanupPath, { force: true, recursive: true });
+      cleanupPath = null;
+    }
+  };
+/*__jait_scope_open__*/{
+const toolName = "execute";
+
+try {
+await (async()=>{
+
+      const ws = createMockWs({ findNodeByDeviceId: vi.fn((id) => id === windowsNode.id ? windowsNode : undefined) });
+      const localExecutor = vi.fn(async () => ({ ok: true, message: "fallback result" }));
+      const context = { ...createToolContext(), projectRoot: "C:\\Users\\test\\repo" };
+      const projectNodeId = "disconnected-windows-node";
+      const nodeId = resolveRemoteNodeForSession(ws, context.projectRoot, projectNodeId, toolName);
+      const execute = createRemoteToolExecutor({ ws, localExecutor }, nodeId);
+
+      await __jait_captureResolved(0, (execute(toolName, { command: "Get-Location" }, context)), ({
+        ok: false,
+        message: `Project node ${projectNodeId} is disconnected; terminal command was not run`,
+      }));
+      __jait_capture(1, (ws.getFsNodes.mock.calls));
+      __jait_capture(2, (localExecutor.mock.calls));
+      __jait_capture(3, (ws.proxyToolOp.mock.calls));
+    
+})();
+
+} finally {
+await __jait_hook_5626();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_286_3": {
+
+
+const remoteNode: FsNode = {
+  id: "node-linux",
+  name: "Linux Desktop",
+  platform: "linux",
+  clientId: "client-linux",
+  isGateway: false,
+  registeredAt: "2026-01-01T00:00:00.000Z",
+};
+const windowsNode: FsNode = {
+  id: "node-windows",
+  name: "Windows Desktop",
+  platform: "windows",
+  clientId: "client-windows",
+  isGateway: false,
+  registeredAt: "2026-01-01T00:00:00.000Z",
+};
+const gatewayNode: FsNode = {
+  id: "gateway",
+  name: "Gateway",
+  platform: "linux",
+  clientId: "gateway-client",
+  isGateway: true,
+  registeredAt: "2026-01-01T00:00:00.000Z",
+};
+function createToolContext(): ToolContext {
+  return {
+    sessionId: "session-1",
+    actionId: "action-1",
+    projectRoot: "/remote/project",
+    requestedBy: "test-user",
+  };
+}
+function createMockWs(overrides: Partial<WsControlPlane> = {}) {
+  return {
+    getFsNodes: vi.fn(() => [gatewayNode, remoteNode, windowsNode]),
+    findNodeByDeviceId: vi.fn((nodeId: string) => (nodeId === remoteNode.id ? remoteNode : undefined)),
+    proxyToolOp: vi.fn(async () => ({ ok: true, message: "remote result" })),
+    ...overrides,
+  } as unknown as WsControlPlane;
+}
+/*__jait_scope_open__*/{
+let cleanupPath: string | null = null;
+const __jait_hook_5626 = () => {
     if (cleanupPath) {
       rmSync(cleanupPath, { force: true, recursive: true });
       cleanupPath = null;
@@ -1451,7 +1619,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5316();
+await __jait_hook_5626();
 }
 }
 

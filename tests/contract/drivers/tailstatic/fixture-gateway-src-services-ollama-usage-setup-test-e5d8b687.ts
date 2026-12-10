@@ -43,13 +43,8 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
 case "tailstatic_packages_gateway_src_services_ollama_usage_setup_test_ts_19_3": {
-await vi.mock("node:fs/promises", async (importOriginal) => ({
-  ...await importOriginal(),
-  access: vi.fn(),
-  stat: vi.fn(),
-}));
-await vi.mock("node:os", async (importOriginal) => ({
-  ...await importOriginal(),
+await vi.mock("node:fs/promises", () => ({ access: vi.fn(), stat: vi.fn() }));
+await vi.mock("node:os", () => ({
   hostname: () => "gateway-host",
   userInfo: () => ({ username: "gateway-user", uid: 1234 }),
   homedir: () => "/home/gateway-user",
@@ -81,13 +76,8 @@ await __jait_hook_664();
 break;
 }
 case "tailstatic_packages_gateway_src_services_ollama_usage_setup_test_ts_24_3": {
-await vi.mock("node:fs/promises", async (importOriginal) => ({
-  ...await importOriginal(),
-  access: vi.fn(),
-  stat: vi.fn(),
-}));
-await vi.mock("node:os", async (importOriginal) => ({
-  ...await importOriginal(),
+await vi.mock("node:fs/promises", () => ({ access: vi.fn(), stat: vi.fn() }));
+await vi.mock("node:os", () => ({
   hostname: () => "gateway-host",
   userInfo: () => ({ username: "gateway-user", uid: 1234 }),
   homedir: () => "/home/gateway-user",
@@ -119,13 +109,8 @@ await __jait_hook_664();
 break;
 }
 case "tailstatic_packages_gateway_src_services_ollama_usage_setup_test_ts_29_3": {
-await vi.mock("node:fs/promises", async (importOriginal) => ({
-  ...await importOriginal(),
-  access: vi.fn(),
-  stat: vi.fn(),
-}));
-await vi.mock("node:os", async (importOriginal) => ({
-  ...await importOriginal(),
+await vi.mock("node:fs/promises", () => ({ access: vi.fn(), stat: vi.fn() }));
+await vi.mock("node:os", () => ({
   hostname: () => "gateway-host",
   userInfo: () => ({ username: "gateway-user", uid: 1234 }),
   homedir: () => "/home/gateway-user",
@@ -156,13 +141,8 @@ await __jait_hook_664();
 break;
 }
 case "tailstatic_packages_gateway_src_services_ollama_usage_setup_test_ts_33_3": {
-await vi.mock("node:fs/promises", async (importOriginal) => ({
-  ...await importOriginal(),
-  access: vi.fn(),
-  stat: vi.fn(),
-}));
-await vi.mock("node:os", async (importOriginal) => ({
-  ...await importOriginal(),
+await vi.mock("node:fs/promises", () => ({ access: vi.fn(), stat: vi.fn() }));
+await vi.mock("node:os", () => ({
   hostname: () => "gateway-host",
   userInfo: () => ({ username: "gateway-user", uid: 1234 }),
   homedir: () => "/home/gateway-user",
@@ -195,13 +175,8 @@ await __jait_hook_664();
 break;
 }
 case "tailstatic_packages_gateway_src_services_ollama_usage_setup_test_ts_41_2": {
-await vi.mock("node:fs/promises", async (importOriginal) => ({
-  ...await importOriginal(),
-  access: vi.fn(),
-  stat: vi.fn(),
-}));
-await vi.mock("node:os", async (importOriginal) => ({
-  ...await importOriginal(),
+await vi.mock("node:fs/promises", () => ({ access: vi.fn(), stat: vi.fn() }));
+await vi.mock("node:os", () => ({
   hostname: () => "gateway-host",
   userInfo: () => ({ username: "gateway-user", uid: 1234 }),
   homedir: () => "/home/gateway-user",

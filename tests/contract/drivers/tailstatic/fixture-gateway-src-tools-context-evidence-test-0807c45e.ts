@@ -1,5 +1,5 @@
 // Translated fixture from packages/gateway/src/tools/context-evidence.test.ts; expected literals are in tail_static.rs.
-import { ContextEvidence } from "../../../../packages/gateway/src/tools/context-evidence.js";
+import { ContextEvidence, createContextReadTool } from "../../../../packages/gateway/src/tools/context-evidence.js";
 import { boundModelData } from "../../../../packages/gateway/src/tools/model-result.js";
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
@@ -69,6 +69,34 @@ await (async()=>{
 break;
 }
 case "tailstatic_packages_gateway_src_tools_context_evidence_test_ts_17_3": {
+
+
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const store = new ContextEvidence();
+    const scope = { sessionId: "s", userId: "owner" };
+    const reference = store.save(scope, "x".repeat(8_001))!;
+    const page = store.read(scope, reference, 0, 8_000);
+    __jait_capture(0, (page));
+    __jait_capture(1, (store.read(scope, reference, 8_000)));
+    const description = createContextReadTool().parameters.properties.limit?.description;
+    __jait_capture(2, (description));
+    __jait_capture(3, (description));
+    __jait_capture(4, (store.read(scope, reference, 0, 8_001)), ({ ok: false, message: `Invalid limit. ${description}` }));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_context_evidence_test_ts_29_3": {
 
 
 /*__jait_scope_open__*/{

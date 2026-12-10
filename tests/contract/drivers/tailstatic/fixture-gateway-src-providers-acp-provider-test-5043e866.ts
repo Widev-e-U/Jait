@@ -10,6 +10,8 @@ import {
   loadAcpProviderConfigs,
   omnirouteAcpEnv,
 } from "../../../../packages/gateway/src/providers/acp-provider.js";
+import { encodeMcpToolName, findRegisteredMcpToolName } from "../../../../packages/gateway/src/tools/mcp-tool-names.js";
+import { ToolRegistry } from "../../../../packages/gateway/src/tools/registry.js";
 import type { ProviderAuthStatus, ProviderEvent } from "../../../../packages/gateway/src/providers/contracts.js";
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
@@ -51,7 +53,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_401_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_403_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -549,7 +551,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -611,13 +613,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_433_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_435_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -1115,7 +1117,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -1180,13 +1182,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_483_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_485_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -1684,7 +1686,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -1745,13 +1747,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_533_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_535_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -2249,7 +2251,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -2304,13 +2306,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_549_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_551_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -2808,7 +2810,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -2864,13 +2866,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_568_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_570_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -3368,7 +3370,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -3421,13 +3423,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_595_3_each0": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_597_3_each0": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -3925,7 +3927,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -3980,14 +3982,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_595_3_each1": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_597_3_each1": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -4485,7 +4487,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -4540,14 +4542,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_618_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_620_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -5045,7 +5047,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -5100,13 +5102,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_647_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_649_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -5604,7 +5606,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -5656,13 +5658,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_671_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_673_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -6160,7 +6162,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -6227,13 +6229,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_708_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_710_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -6731,7 +6733,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -6790,13 +6792,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_743_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_745_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -7294,7 +7296,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -7358,13 +7360,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_786_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_788_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -7862,7 +7864,1743 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const provider = new AcpProvider({
+      id: "antigravity-acp",
+      name: "Antigravity",
+      description: "Antigravity via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    const cases = [
+      { id: "run", title: "Run mcp_jait_core_tools_search", rawInput: { query: "files" }, expectedTool: "tools.search" },
+      { id: "name", name: "mcp__jait__sample_future_tool", title: "Browsing records", rawInput: { title: "User input" }, expectedTool: "sample.future.tool" },
+      { id: "c1", title: "mcp_jait_file_read", rawInput: { path: "README.md" }, expectedTool: "file.read" },
+      { id: "c2", title: "mcp_jait_core_todo", rawInput: { todoList: [] }, expectedTool: "todo" },
+      { id: "c3", title: "default_api:mcp_jait_browser_navigate", rawInput: { url: "https://example.com" }, expectedTool: "browser.navigate" },
+      { id: "c4", title: "mcp.jait.file_patch", rawInput: { path: "a.ts" }, expectedTool: "file.patch" },
+      { id: "c5", title: "jait:web_search", rawInput: { query: "acp" }, expectedTool: "web.search" },
+      { id: "c6", title: "jait_core/user_ask", rawInput: { title: "Pick one" }, expectedTool: "user.ask" },
+    ];
+
+    for (const c of cases) {
+      provider.handleSessionUpdate("provider-session-1", {
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: c.id,
+          title: c.title,
+          name: c.name,
+          kind: "other",
+          status: "in_progress",
+          rawInput: c.rawInput,
+        },
+      } as any);
+    }
+    unsubscribe();
+
+    for (const c of cases) {
+      __jait_capture(0, (events), ({
+        type: "tool.start",
+        sessionId: "provider-session-1",
+        tool: c.expectedTool,
+        callId: c.id,
+        args: c.rawInput,
+      }));
+    }
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_836_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
+    const provider = new AcpProvider({
+      id: "antigravity-acp",
+      name: "Antigravity",
+      description: "Antigravity via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    }, (reference) => findRegisteredMcpToolName(registry, reference));
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    for (const name of ["example.future_tool_with_underscores", "example.future_tool.with_underscores"]) {
+      registry.register({
+        name,
+        description: "Sample tool",
+        parameters: { type: "object", properties: {} },
+        async execute() { throw new Error("Presentation must never execute tools"); },
+      });
+    }
+
+    const name = "example.future_tool_with_underscores";
+    const encoded = encodeMcpToolName(name);
+    const rawInput = { title: "Keep the argument", server: "jait_core", tool: "todo" };
+    provider.handleSessionUpdate("session", {
+      sessionId: "adapter-session",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "exact",
+        name: `mcp__jait__${name}`,
+        title: "Run mcp_jait_core_todo",
+        rawInput,
+      },
+    });
+    provider.handleSessionUpdate("session", {
+      sessionId: "adapter-session",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "ambiguous",
+        name: `mcp__jait__${encoded}`,
+      },
+    });
+    registry.unregister("example.future_tool.with_underscores");
+    provider.handleSessionUpdate("session", {
+      sessionId: "adapter-session",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "unique",
+        name: `mcp__jait__${encoded}`,
+      },
+    });
+    unsubscribe();
+
+    __jait_capture(0, (events), ([
+      { type: "tool.start", sessionId: "session", callId: "exact", tool: name, args: rawInput },
+      { type: "tool.start", sessionId: "session", callId: "ambiguous", tool: encoded, args: {} },
+      { type: "tool.start", sessionId: "session", callId: "unique", tool: name, args: {} },
+    ]));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_896_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const provider = new AcpProvider({
+      id: "antigravity-acp",
+      name: "Antigravity",
+      description: "Antigravity via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    provider.handleSessionUpdate("provider-session-1", {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "exec-1",
+        title: "run_command",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { CommandLine: "git status" },
+      },
+    } as any);
+    unsubscribe();
+
+    __jait_capture(0, (events));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_932_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -7918,13 +9656,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_823_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_969_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -8422,7 +10160,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -8484,13 +10222,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_892_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1028_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -8988,7 +10726,553 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Codex via ACP", command: process.execPath, args: ["-e", fakeAcpAgentScript] });
+    (provider as unknown as { sessions: Map<string, { toolCalls: Map<string, Record<string, unknown>> }> }).sessions.set("s1", { toolCalls: new Map() });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent(event => events.push(event));
+    provider.handleSessionUpdate("s1", { update: { sessionUpdate: "tool_call", toolCallId: "c1", title: "spawnAgent", kind: "other", status: "in_progress", rawInput: { senderThreadId: "parent", prompt: "Inspect" } } } as any);
+    provider.handleSessionUpdate("s1", { update: { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed", rawInput: { senderThreadId: "parent", prompt: "Inspect", receiverThreadIds: ["child"], agentsStates: { child: { status: "running" } } }, rawOutput: null } } as any);
+    unsubscribe();
+    __jait_capture(0, (events));
+    __jait_capture(1, (events));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1052_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -9070,13 +11354,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_935_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1095_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -9574,7 +11858,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -9647,7087 +11931,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_971_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    // Enabling this by default would silently redirect a user's paid Claude or
-    // ChatGPT subscription through a third-party router the moment the router
-    // happened to be installed.
-    __jait_captureType(0, (omnirouteAcpEnv("claude-code", {})));
-    __jait_captureType(1, (omnirouteAcpEnv("codex", { JAIT_ACP_VIA_OMNIROUTE: "0" })));
-    __jait_captureType(2, (loadAcpProviderConfigs().find((c) => c.id === "claude-code")?.env));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_980_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    // Regression: codex/claude-code definitions normally come from the ACP
-    // registry, and mergeFallbackDefinitions() lets the registry entry win. An
-    // overlay attached to loadAcpProviderConfigs() is therefore dropped on the
-    // real path, making JAIT_ACP_VIA_OMNIROUTE silently do nothing.
-    process.env.JAIT_ACP_VIA_OMNIROUTE = "1";
-    try {
-      const fromRegistry = new AcpProvider({
-        id: "claude-code",
-        name: "Claude Code",
-        description: "from registry, carries no env of its own",
-        command: "npx",
-        args: ["-y", "@agentclientprotocol/claude-agent-acp"],
-      });
-
-      __jait_capture(0, ((fromRegistry as unknown as { config: { env?: Record<string, string> } }).config.env));
-    } finally {
-      delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-    }
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1002_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    const provider = new AcpProvider({
-      id: "codex",
-      name: "Codex",
-      description: "registry Codex adapter",
-      command: "npx",
-      args: ["-y", "@agentclientprotocol/codex-acp@1.3.0"],
-    });
-    const config = (provider as unknown as { config: { command: string; args: string[] } }).config;
-    __jait_capture(0, (config.command), (process.execPath));
-    __jait_capture(1, (config.args[0]));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1015_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    const provider = new AcpProvider({
-      id: "claude-code",
-      name: "Claude Code",
-      description: "registry Claude adapter",
-      command: "npx",
-      args: ["-y", "@agentclientprotocol/claude-agent-acp", "--example"],
-    });
-    const config = (provider as unknown as { config: { command: string; args: string[] } }).config;
-    __jait_capture(0, (config.command), (process.execPath));
-    __jait_capture(1, (config.args[0]));
-    __jait_capture(2, (config.args[1]));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1029_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    const provider = new AcpProvider({
-      id: "custom",
-      name: "Custom",
-      description: "custom adapter",
-      command: "npx",
-      args: ["-y", "custom-acp"],
-    });
-    const config = (provider as unknown as { config: { command: string; args: string[] } }).config;
-    __jait_capture(0, (config));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1041_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    process.env.JAIT_ACP_VIA_OMNIROUTE = "1";
-    try {
-      const codex = new AcpProvider({
-        id: "codex",
-        name: "Codex",
-        description: "from registry",
-        command: "npx",
-        args: ["-y", "@agentclientprotocol/codex-acp"],
-      });
-
-      const env = (codex as unknown as { config: { env?: Record<string, string> } }).config.env ?? {};
-      __jait_capture(0, (env.OPENAI_BASE_URL));
-      __jait_captureType(1, (env.CODEX_CONFIG));
-    } finally {
-      delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-    }
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1060_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    // The Anthropic-compatible endpoint lives at the router root — the CLI
-    // appends /v1/messages itself, so passing …/v1 would yield /v1/v1/messages.
-    __jait_capture(0, (omnirouteAcpEnv("claude-code", {
-      JAIT_ACP_VIA_OMNIROUTE: "1",
-      OMNIROUTE_BASE_URL: "http://localhost:20128/v1",
-      OMNIROUTE_API_KEY: "sk-omni",
-    })));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1073_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    __jait_capture(0, (omnirouteAcpEnv("codex", { JAIT_ACP_VIA_OMNIROUTE: "1" })));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1080_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    __jait_captureType(0, (omnirouteAcpEnv("cursor", { JAIT_ACP_VIA_OMNIROUTE: "1" })));
-    __jait_captureType(1, (omnirouteAcpEnv("pi", { JAIT_ACP_VIA_OMNIROUTE: "1" })));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1087_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    __jait_capture(0, (loadAcpProviderConfigs().find((config) => config.id === "pi")));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1098_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    const provider = new AcpProvider({
-      id: "wrapped-provider",
-      name: "Wrapped provider",
-      description: "ACP wrapper around a host CLI",
-      command: process.execPath,
-      availabilityCommand: "missing-jait-acp-host-cli",
-    });
-
-    await __jait_captureResolved(0, (provider.checkAvailability()));
-    __jait_capture(1, (provider.info.unavailableReason));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1113_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    const codex = loadAcpProviderConfigs().find((config) => config.id === "codex");
-    const config = JSON.parse(codex?.env?.CODEX_CONFIG ?? "{}");
-
-    __jait_capture(0, (config.features?.code_mode?.direct_only_tool_namespaces));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1120_3": {
-
-
-const originalCodexHome = process.env.CODEX_HOME;
-const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
-const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
-const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
-const fakeAcpAgentScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "test-login", name: "Test login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAuthRequiredScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Authentication required" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModelTimeoutScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32000, message: "Operation timed out" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpNoModelsScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-no-models"
-        }
-      }) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpCompositeModelsWithConfigScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let lastSelection = "initial";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: []
-        }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "session-composite-models",
-          models: {
-            currentModelId: "gpt-5.6-sol[low]",
-            availableModels: [
-              {
-                modelId: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                description: "Fast responses"
-              },
-              {
-                modelId: "gpt-5.6-sol[high]",
-                name: "GPT-5.6-Sol (high)",
-                description: "Deep reasoning"
-              }
-            ]
-          },
-          configOptions: [
-            {
-              type: "select",
-              id: "model",
-              name: "Model",
-              category: "model",
-              currentValue: "gpt-5.6-sol",
-              options: [
-                {
-                  value: "gpt-5.6-sol",
-                  name: "GPT-5.6-Sol",
-                  description: "Frontier coding model"
-                }
-              ]
-            },
-            {
-              type: "select",
-              id: "reasoning_effort",
-              name: "Reasoning effort",
-              category: "thought_level",
-              currentValue: "low",
-              options: [
-                { value: "low", name: "Low", description: "Fast responses" },
-                { value: "high", name: "High", description: "Deep reasoning" }
-              ]
-            }
-          ]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const selectingModel = request.params.configId === "model"
-        && request.params.value === "gpt-5.6-sol[low]"
-        && lastSelection === "initial";
-      const selectingEffort = request.params.configId === "reasoning_effort"
-        && request.params.value === "high"
-        && lastSelection === "model";
-      const valid = selectingModel || selectingEffort;
-      if (selectingModel) lastSelection = "model";
-      if (selectingEffort) lastSelection = "effort";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
-      ) + "\\n");
-    } else if (request.method === "session/close") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpAgentAuthScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Provider Login" }]
-        }
-      }) + "\\n");
-    } else if (request.method === "authenticate" || request.method === "logout") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpTerminalAuthScript = `
-if (process.argv.includes("--login")) {
-  process.stdout.write([
-    "Follow these steps to sign in with ChatGPT using device code authorization:",
-    "1. Open this link in your browser and sign in to your account",
-    "   https://auth.openai.com/codex/device",
-    "2. Enter this one-time code (expires in 15 minutes)",
-    "   1URT-UU74B",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: { auth: { logout: {} } },
-            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
-          }
-        }) + "\\n");
-      } else if (request.method === "logout") {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCopilotTerminalAuthScript = `
-if (process.argv.includes("--copilot-login")) {
-  const probe = [
-    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
-    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
-    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
-  ].join(" ");
-  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
-  process.stdout.write([
-    probe,
-    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
-    "Waiting for authorization...",
-    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
-    ""
-  ].join("\\n"));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk;
-    let index;
-    while ((index = buffer.indexOf("\\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const request = JSON.parse(line);
-      if (request.method === "initialize") {
-        process.stdout.write(JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            protocolVersion: 1,
-            agentCapabilities: {},
-            authMethods: [{
-              id: "copilot-login",
-              name: "Log in with Copilot CLI",
-              description: "Run \`copilot login\` to authenticate",
-              _meta: {
-                "terminal-auth": {
-                  label: "Copilot Login",
-                  command: process.execPath,
-                  args: [process.argv[1], "--copilot-login"]
-                }
-              }
-            }]
-          }
-        }) + "\\n");
-      }
-    }
-  });
-}
-`;
-const fakeCodexDeviceAuthScript = `
-process.stdout.write([
-  "Follow these steps to sign in with ChatGPT using device code authorization:",
-  "1. Open this link in your browser and sign in to your account",
-  "   https://auth.openai.com/codex/device",
-  "2. Enter this one-time code (expires in 15 minutes)",
-  "   8K2R-X4D9",
-  ""
-].join("\\n"));
-setInterval(() => {}, 1000);
-`;
-const fakeAcpBackgroundTerminalScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-let sessionId = null;
-let terminalCapability = null;
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      terminalCapability = request.params.clientCapabilities.terminal;
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      sessionId = "acp-session-1";
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
-    } else if (request.method === "session/set_mode") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
-    } else if (request.method === "session/prompt") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
-        },
-      }) + "\\n");
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpModeRejectScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpConfigOptionModelScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
-    } else if (request.method === "session/set_model") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        error: { code: -32601, message: "Method not found" }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
-    }
-  }
-});
-`;
-const fakeAcpReasoningEffortScript = `
-process.stdin.setEncoding("utf8");
-let buffer = "";
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf("\\n")) >= 0) {
-    const line = buffer.slice(0, index).trim();
-    buffer = buffer.slice(index + 1);
-    if (!line) continue;
-    const request = JSON.parse(line);
-    if (request.method === "initialize") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
-      }) + "\\n");
-    } else if (request.method === "session/new") {
-      process.stdout.write(JSON.stringify({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          sessionId: "acp-session-1",
-          configOptions: [{
-            type: "select",
-            id: "effort",
-            name: "Effort",
-            category: "thought_level",
-            currentValue: "medium",
-            options: [
-              { value: "low", name: "Low" },
-              { value: "xhigh", name: "Extra high" }
-            ]
-          }]
-        }
-      }) + "\\n");
-    } else if (request.method === "session/set_config_option") {
-      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
-      process.stdout.write(JSON.stringify(valid
-        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
-        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
-      ) + "\\n");
-    }
-  }
-});
-`;
-const __jait_hook_11905 = () => {
-  if (originalCodexHome === undefined) {
-    delete process.env.CODEX_HOME;
-  } else {
-    process.env.CODEX_HOME = originalCodexHome;
-  }
-  if (originalOpenAiApiKey === undefined) {
-    delete process.env.OPENAI_API_KEY;
-  } else {
-    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
-  }
-  if (originalAnthropicApiKey === undefined) {
-    delete process.env.ANTHROPIC_API_KEY;
-  } else {
-    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
-  }
-  // Vitest pools workers across files, so leaking this would silently reroute
-  // ACP providers in unrelated suites.
-  if (originalAcpViaOmniRoute === undefined) {
-    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
-  } else {
-    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
-  }
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    const providers = loadAcpProviderConfigs();
-
-    __jait_capture(0, (providers.filter((provider) => provider.id !== "pi").every((provider) => provider.auth !== false)));
-    __jait_capture(1, (providers.find((provider) => provider.id === "muse")));
-  
-})();
-
-} finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
@@ -17231,7 +12435,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -17260,21 +12464,23 @@ const __jait_hook_11905 = () => {
 try {
 await (async()=>{
 
-    const providers = loadAcpProviderConfigs().map((config) => new AcpProvider(config));
-
-    __jait_capture(0, (providers.find((provider) => provider.id === "codex")?.info.auth));
-    __jait_capture(1, (providers.find((provider) => provider.id === "claude-code")?.info.auth));
+    // Enabling this by default would silently redirect a user's paid Claude or
+    // ChatGPT subscription through a third-party router the moment the router
+    // happened to be installed.
+    __jait_captureType(0, (omnirouteAcpEnv("claude-code", {})));
+    __jait_captureType(1, (omnirouteAcpEnv("codex", { JAIT_ACP_VIA_OMNIROUTE: "0" })));
+    __jait_captureType(2, (loadAcpProviderConfigs().find((c) => c.id === "claude-code")?.env));
   
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1146_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1140_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -17772,7 +12978,7085 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    // Regression: codex/claude-code definitions normally come from the ACP
+    // registry, and mergeFallbackDefinitions() lets the registry entry win. An
+    // overlay attached to loadAcpProviderConfigs() is therefore dropped on the
+    // real path, making JAIT_ACP_VIA_OMNIROUTE silently do nothing.
+    process.env.JAIT_ACP_VIA_OMNIROUTE = "1";
+    try {
+      const fromRegistry = new AcpProvider({
+        id: "claude-code",
+        name: "Claude Code",
+        description: "from registry, carries no env of its own",
+        command: "npx",
+        args: ["-y", "@agentclientprotocol/claude-agent-acp"],
+      });
+
+      __jait_capture(0, ((fromRegistry as unknown as { config: { env?: Record<string, string> } }).config.env));
+    } finally {
+      delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+    }
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1162_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const provider = new AcpProvider({
+      id: "codex",
+      name: "Codex",
+      description: "registry Codex adapter",
+      command: "npx",
+      args: ["-y", "@agentclientprotocol/codex-acp@1.3.0"],
+    });
+    const config = (provider as unknown as { config: { command: string; args: string[] } }).config;
+    __jait_capture(0, (config.command), (process.execPath));
+    __jait_capture(1, (config.args[0]));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1175_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const provider = new AcpProvider({
+      id: "claude-code",
+      name: "Claude Code",
+      description: "registry Claude adapter",
+      command: "npx",
+      args: ["-y", "@agentclientprotocol/claude-agent-acp", "--example"],
+    });
+    const config = (provider as unknown as { config: { command: string; args: string[] } }).config;
+    __jait_capture(0, (config.command), (process.execPath));
+    __jait_capture(1, (config.args[0]));
+    __jait_capture(2, (config.args[1]));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1189_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const provider = new AcpProvider({
+      id: "custom",
+      name: "Custom",
+      description: "custom adapter",
+      command: "npx",
+      args: ["-y", "custom-acp"],
+    });
+    const config = (provider as unknown as { config: { command: string; args: string[] } }).config;
+    __jait_capture(0, (config));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1201_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    process.env.JAIT_ACP_VIA_OMNIROUTE = "1";
+    try {
+      const codex = new AcpProvider({
+        id: "codex",
+        name: "Codex",
+        description: "from registry",
+        command: "npx",
+        args: ["-y", "@agentclientprotocol/codex-acp"],
+      });
+
+      const env = (codex as unknown as { config: { env?: Record<string, string> } }).config.env ?? {};
+      __jait_capture(0, (env.OPENAI_BASE_URL));
+      __jait_captureType(1, (env.CODEX_CONFIG));
+    } finally {
+      delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+    }
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1220_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    // The Anthropic-compatible endpoint lives at the router root — the CLI
+    // appends /v1/messages itself, so passing …/v1 would yield /v1/v1/messages.
+    __jait_capture(0, (omnirouteAcpEnv("claude-code", {
+      JAIT_ACP_VIA_OMNIROUTE: "1",
+      OMNIROUTE_BASE_URL: "http://localhost:20128/v1",
+      OMNIROUTE_API_KEY: "sk-omni",
+    })));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1233_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    __jait_capture(0, (omnirouteAcpEnv("codex", { JAIT_ACP_VIA_OMNIROUTE: "1" })));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1240_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    __jait_captureType(0, (omnirouteAcpEnv("cursor", { JAIT_ACP_VIA_OMNIROUTE: "1" })));
+    __jait_captureType(1, (omnirouteAcpEnv("pi", { JAIT_ACP_VIA_OMNIROUTE: "1" })));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1247_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    __jait_capture(0, (loadAcpProviderConfigs().find((config) => config.id === "pi")));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1258_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const provider = new AcpProvider({
+      id: "wrapped-provider",
+      name: "Wrapped provider",
+      description: "ACP wrapper around a host CLI",
+      command: process.execPath,
+      availabilityCommand: "missing-jait-acp-host-cli",
+    });
+
+    await __jait_captureResolved(0, (provider.checkAvailability()));
+    __jait_capture(1, (provider.info.unavailableReason));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1273_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const codex = loadAcpProviderConfigs().find((config) => config.id === "codex");
+    const config = JSON.parse(codex?.env?.CODEX_CONFIG ?? "{}");
+
+    __jait_capture(0, (config.features?.code_mode?.direct_only_tool_namespaces));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1280_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const providers = loadAcpProviderConfigs();
+
+    __jait_capture(0, (providers.filter((provider) => provider.id !== "pi").every((provider) => provider.auth !== false)));
+    __jait_capture(1, (providers.find((provider) => provider.id === "muse")));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1291_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
+  if (originalCodexHome === undefined) {
+    delete process.env.CODEX_HOME;
+  } else {
+    process.env.CODEX_HOME = originalCodexHome;
+  }
+  if (originalOpenAiApiKey === undefined) {
+    delete process.env.OPENAI_API_KEY;
+  } else {
+    process.env.OPENAI_API_KEY = originalOpenAiApiKey;
+  }
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY;
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey;
+  }
+  // Vitest pools workers across files, so leaking this would silently reroute
+  // ACP providers in unrelated suites.
+  if (originalAcpViaOmniRoute === undefined) {
+    delete process.env.JAIT_ACP_VIA_OMNIROUTE;
+  } else {
+    process.env.JAIT_ACP_VIA_OMNIROUTE = originalAcpViaOmniRoute;
+  }
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const providers = loadAcpProviderConfigs().map((config) => new AcpProvider(config));
+
+    __jait_capture(0, (providers.find((provider) => provider.id === "codex")?.info.auth));
+    __jait_capture(1, (providers.find((provider) => provider.id === "claude-code")?.info.auth));
+  
+})();
+
+} finally {
+await __jait_hook_12049();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1306_3": {
+
+
+const originalCodexHome = process.env.CODEX_HOME;
+const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY;
+const originalAcpViaOmniRoute = process.env.JAIT_ACP_VIA_OMNIROUTE;
+const fakeAcpAgentScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "test-login", name: "Test login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAuthRequiredScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Authentication required" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModelTimeoutScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32000, message: "Operation timed out" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpNoModelsScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-no-models"
+        }
+      }) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpCompositeModelsWithConfigScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let lastSelection = "initial";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          authMethods: []
+        }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "session-composite-models",
+          models: {
+            currentModelId: "gpt-5.6-sol[low]",
+            availableModels: [
+              {
+                modelId: "gpt-5.6-sol[low]",
+                name: "GPT-5.6-Sol (low)",
+                description: "Fast responses"
+              },
+              {
+                modelId: "gpt-5.6-sol[high]",
+                name: "GPT-5.6-Sol (high)",
+                description: "Deep reasoning"
+              }
+            ]
+          },
+          configOptions: [
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "gpt-5.6-sol",
+              options: [
+                {
+                  value: "gpt-5.6-sol",
+                  name: "GPT-5.6-Sol",
+                  description: "Frontier coding model"
+                }
+              ]
+            },
+            {
+              type: "select",
+              id: "reasoning_effort",
+              name: "Reasoning effort",
+              category: "thought_level",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low", description: "Fast responses" },
+                { value: "high", name: "High", description: "Deep reasoning" }
+              ]
+            }
+          ]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const selectingModel = request.params.configId === "model"
+        && request.params.value === "gpt-5.6-sol[low]"
+        && lastSelection === "initial";
+      const selectingEffort = request.params.configId === "reasoning_effort"
+        && request.params.value === "high"
+        && lastSelection === "model";
+      const valid = selectingModel || selectingEffort;
+      if (selectingModel) lastSelection = "model";
+      if (selectingEffort) lastSelection = "effort";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Model must be selected before effort" } }
+      ) + "\\n");
+    } else if (request.method === "session/close") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpAgentAuthScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { auth: { logout: {} } },
+          authMethods: [{ id: "login", name: "Provider Login" }]
+        }
+      }) + "\\n");
+    } else if (request.method === "authenticate" || request.method === "logout") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpTerminalAuthScript = `
+if (process.argv.includes("--login")) {
+  process.stdout.write([
+    "Follow these steps to sign in with ChatGPT using device code authorization:",
+    "1. Open this link in your browser and sign in to your account",
+    "   https://auth.openai.com/codex/device",
+    "2. Enter this one-time code (expires in 15 minutes)",
+    "   1URT-UU74B",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { auth: { logout: {} } },
+            authMethods: [{ id: "chat-gpt", name: "ChatGPT", type: "terminal", args: ["--login"] }]
+          }
+        }) + "\\n");
+      } else if (request.method === "logout") {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCopilotTerminalAuthScript = `
+if (process.argv.includes("--copilot-login")) {
+  const probe = [
+    "gh_token=" + (process.env.GH_TOKEN ?? "unset"),
+    "github_token=" + (process.env.GITHUB_TOKEN ?? "unset"),
+    "copilot_github_token=" + (process.env.COPILOT_GITHUB_TOKEN ?? "unset"),
+  ].join(" ");
+  // Mirrors the real \`copilot login\` output observed from the standalone CLI.
+  process.stdout.write([
+    probe,
+    "To authenticate, visit https://github.com/login/device and enter code 362A-4FC3",
+    "Waiting for authorization...",
+    "Failed to copy to clipboard. Please visit https://github.com/login/device and enter the code 362A-4FC3 manually.",
+    ""
+  ].join("\\n"));
+  setInterval(() => {}, 1000);
+} else {
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [{
+              id: "copilot-login",
+              name: "Log in with Copilot CLI",
+              description: "Run \`copilot login\` to authenticate",
+              _meta: {
+                "terminal-auth": {
+                  label: "Copilot Login",
+                  command: process.execPath,
+                  args: [process.argv[1], "--copilot-login"]
+                }
+              }
+            }]
+          }
+        }) + "\\n");
+      }
+    }
+  });
+}
+`;
+const fakeCodexDeviceAuthScript = `
+process.stdout.write([
+  "Follow these steps to sign in with ChatGPT using device code authorization:",
+  "1. Open this link in your browser and sign in to your account",
+  "   https://auth.openai.com/codex/device",
+  "2. Enter this one-time code (expires in 15 minutes)",
+  "   8K2R-X4D9",
+  ""
+].join("\\n"));
+setInterval(() => {}, 1000);
+`;
+const fakeAcpBackgroundTerminalScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+let sessionId = null;
+let terminalCapability = null;
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      terminalCapability = request.params.clientCapabilities.terminal;
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      sessionId = "acp-session-1";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId } }) + "\\n");
+    } else if (request.method === "session/set_mode") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+    } else if (request.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(terminalCapability) } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpModeRejectScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_mode" || request.method === "session/set_model" || request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpConfigOptionModelScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "acp-session-1" } }) + "\\n");
+    } else if (request.method === "session/set_model") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: "Method not found" }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }) + "\\n");
+    }
+  }
+});
+`;
+const fakeAcpReasoningEffortScript = `
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    if (request.method === "initialize") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+      }) + "\\n");
+    } else if (request.method === "session/new") {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          sessionId: "acp-session-1",
+          configOptions: [{
+            type: "select",
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "xhigh", name: "Extra high" }
+            ]
+          }]
+        }
+      }) + "\\n");
+    } else if (request.method === "session/set_config_option") {
+      const valid = request.params.configId === "effort" && request.params.value === "xhigh";
+      process.stdout.write(JSON.stringify(valid
+        ? { jsonrpc: "2.0", id: request.id, result: { configOptions: [] } }
+        : { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "Wrong reasoning effort" } }
+      ) + "\\n");
+    }
+  }
+});
+`;
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -17830,13 +20114,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1174_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1334_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -18334,7 +20618,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -18382,13 +20666,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1192_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1352_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -18886,7 +21170,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -18937,13 +21221,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1218_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1378_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -19441,7 +21725,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -19499,13 +21783,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1250_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1410_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -20003,7 +22287,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -20053,13 +22337,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1275_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1435_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -20557,7 +22841,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -20612,13 +22896,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1308_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1468_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -21116,7 +23400,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -21164,13 +23448,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1326_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1486_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -21668,7 +23952,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -21711,13 +23995,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1351_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1511_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -22215,7 +24499,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -22257,13 +24541,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1365_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1525_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -22761,7 +25045,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -22803,13 +25087,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1384_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1544_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -23307,7 +25591,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -23356,13 +25640,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1405_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1565_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -23860,7 +26144,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -23914,13 +26198,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1434_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1594_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -24418,7 +26702,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -24493,13 +26777,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1484_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1644_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -24997,7 +27281,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -25053,13 +27337,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1515_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1675_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -25557,7 +27841,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -25598,13 +27882,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1530_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1690_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -26102,7 +28386,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -26150,13 +28434,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1555_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1715_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -26654,7 +28938,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -26696,13 +28980,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1613_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1773_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -27200,7 +29484,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -27261,13 +29545,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1758_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1918_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -27765,7 +30049,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -27827,13 +30111,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1790_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1950_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -28331,7 +30615,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -28391,13 +30675,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1819_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1979_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -28895,7 +31179,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -28955,13 +31239,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1849_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_2009_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -29459,7 +31743,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -29527,13 +31811,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1905_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_2065_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -30031,7 +32315,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -30075,13 +32359,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1914_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_2074_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -30579,7 +32863,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -30627,13 +32911,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1925_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_2085_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -31131,7 +33415,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -31175,13 +33459,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1932_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_2092_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -31679,7 +33963,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -31726,13 +34010,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1942_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_2102_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -32230,7 +34514,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -32279,13 +34563,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1954_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_2114_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -32783,7 +35067,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -32827,13 +35111,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1961_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_2121_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -33331,7 +35615,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -33379,13 +35663,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_1972_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_test_ts_2132_3": {
 
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -33883,7 +36167,7 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `;
-const __jait_hook_11905 = () => {
+const __jait_hook_12049 = () => {
   if (originalCodexHome === undefined) {
     delete process.env.CODEX_HOME;
   } else {
@@ -33925,7 +36209,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11905();
+await __jait_hook_12049();
 }
 }
 

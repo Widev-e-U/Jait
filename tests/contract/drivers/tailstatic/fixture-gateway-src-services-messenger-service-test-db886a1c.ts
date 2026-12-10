@@ -72,6 +72,49 @@ function setup() {
 try {
 await (async()=>{
 
+    const { c, room } = setup();
+    room.states = [{ type: 'm.room.member', state_key: '@carol:test', content: { membership: 'join', displayname: 'Carol Chen' } }] as any;
+    const text = '<Check> @Carol Chen';
+    const mentionParts = [{ text: '<Check> ' }, { text: '@Carol Chen', userId: '@carol:test' }];
+    const command = { action: 'send', roomId: '!room:test', text, replyToEventId: '$one', mentionParts };
+    await c.command(command);
+    __jait_capture(0, (c.client.sendMessage.mock.calls), (['!room:test',{
+      msgtype: 'm.text', body: text, format: 'org.matrix.custom.html',
+      formatted_body: '&lt;Check&gt; <a href="https://matrix.to/#/%40carol%3Atest">@Carol Chen</a>',
+      'm.mentions': { user_ids: ['@carol:test'] },
+      'm.relates_to': { 'm.in_reply_to': { event_id: '$one' } },
+    }]));
+    await __jait_rejected(1, c.command({ ...command, mentionParts: [mentionParts[0], { text: '@Carol Chen', userId: '@other:test' }] }));
+    __jait_capture(2, (c.client.sendMessage.mock.calls));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_49_3": {
+
+const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
+function setup() {
+  const service = new MessengerService('test', fileURLToPath(new URL('../../../../.jait/artifacts/messenger-fixes/state', __jait_original_url)));
+  const c = (service as any).connection('test');
+  c.status = 'ready';
+  c.session = { userId: '@alice:test' };
+  c.client = { doRequest: vi.fn(), sendMessage: vi.fn().mockResolvedValue('$edit'), sendEvent: vi.fn().mockResolvedValue('$reaction'), redactEvent: vi.fn().mockResolvedValue('$redaction'), leaveRoom: vi.fn().mockResolvedValue(undefined) };
+  const message = (id: string, sender = '@alice:test', content = { body: 'original', msgtype: 'm.text' }) => ({ event_id: id, sender, type: 'm.room.message', origin_server_ts: 1, content });
+  const room = { summary: { id: '!room:test', membership: 'join' }, events: [message('$one')], states: [], receipts: {}, previous: 'page1' };
+  c.rooms.set('!room:test', room);
+  return { service, c, room, message };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     const directory = fileURLToPath(new URL(`../../../../.jait/artifacts/messenger-access-${randomUUID()}`, __jait_original_url));
     try {
       const service = new MessengerService('test-secret', directory);
@@ -102,7 +145,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_54_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_74_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -145,7 +188,153 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_70_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_90_3": {
+
+const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
+function setup() {
+  const service = new MessengerService('test', fileURLToPath(new URL('../../../../.jait/artifacts/messenger-fixes/state', __jait_original_url)));
+  const c = (service as any).connection('test');
+  c.status = 'ready';
+  c.session = { userId: '@alice:test' };
+  c.client = { doRequest: vi.fn(), sendMessage: vi.fn().mockResolvedValue('$edit'), sendEvent: vi.fn().mockResolvedValue('$reaction'), redactEvent: vi.fn().mockResolvedValue('$redaction'), leaveRoom: vi.fn().mockResolvedValue(undefined) };
+  const message = (id: string, sender = '@alice:test', content = { body: 'original', msgtype: 'm.text' }) => ({ event_id: id, sender, type: 'm.room.message', origin_server_ts: 1, content });
+  const room = { summary: { id: '!room:test', membership: 'join' }, events: [message('$one')], states: [], receipts: {}, previous: 'page1' };
+  c.rooms.set('!room:test', room);
+  return { service, c, room, message };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { service, c, room, message } = setup();
+    const sharp = (await import(Bun.resolveSync("sharp", __jait_original_dir))).default;
+    const roomPhoto = await sharp({ create: { width: 30, height: 30, channels: 3, background: 'blue' } }).png().toBuffer();
+    const senderPhoto = await sharp({ create: { width: 40, height: 40, channels: 3, background: 'green' } }).png().toBuffer();
+    c.client.doRequest.mockImplementation(async (_method, url) => {
+      if (url === '/_matrix/client/v3/profile/%40bob%3Atest/avatar_url') return { avatar_url: 'mxc://test/bob' };
+      if (url === '/_matrix/client/v1/media/download/test/bob') return senderPhoto;
+      if (url === '/_matrix/client/v1/media/download/test/group') return roomPhoto;
+      throw new Error('Unexpected Matrix request');
+    });
+    room.summary.avatarUrl = 'mxc://test/group';
+    room.events.push(message('$message', '@bob:test'));
+
+    await __jait_rejected(0, service.notificationAvatar('test', '!room:test', '$missing', 'room'));
+    __jait_capture(1, (c.client.doRequest.mock.calls));
+    const group = await service.notificationAvatar('test', '!room:test', '$message', 'room');
+    __jait_capture(2, (await sharp(group).metadata()));
+    const sender = await service.notificationAvatar('test', '!room:test', '$message');
+    __jait_capture(3, (await sharp(sender).metadata()));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_111_3": {
+
+const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
+function setup() {
+  const service = new MessengerService('test', fileURLToPath(new URL('../../../../.jait/artifacts/messenger-fixes/state', __jait_original_url)));
+  const c = (service as any).connection('test');
+  c.status = 'ready';
+  c.session = { userId: '@alice:test' };
+  c.client = { doRequest: vi.fn(), sendMessage: vi.fn().mockResolvedValue('$edit'), sendEvent: vi.fn().mockResolvedValue('$reaction'), redactEvent: vi.fn().mockResolvedValue('$redaction'), leaveRoom: vi.fn().mockResolvedValue(undefined) };
+  const message = (id: string, sender = '@alice:test', content = { body: 'original', msgtype: 'm.text' }) => ({ event_id: id, sender, type: 'm.room.message', origin_server_ts: 1, content });
+  const room = { summary: { id: '!room:test', membership: 'join' }, events: [message('$one')], states: [], receipts: {}, previous: 'page1' };
+  c.rooms.set('!room:test', room);
+  return { service, c, room, message };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { service, c, room, message } = setup();
+    const sharp = (await import(Bun.resolveSync("sharp", __jait_original_dir))).default;
+    const senderPhoto = await sharp({ create: { width: 40, height: 40, channels: 3, background: 'green' } }).png().toBuffer();
+    room.summary.avatarUrl = 'mxc://test/group';
+    room.states = [{ type: 'm.room.member', state_key: '@bob:test', content: { avatar_url: 'mxc://test/stale' } }] as any;
+    room.events.push(message('$message', '@bob:test'));
+    const requests: string[] = [];
+    c.client.doRequest.mockImplementation(async (_method, url) => {
+      requests.push(url);
+      if (url === '/_matrix/client/v3/rooms/!room%3Atest/state/m.room.member/%40bob%3Atest') return { avatar_url: 'mxc://test/stale' };
+      if (url === '/_matrix/client/v3/profile/%40bob%3Atest/avatar_url') return { avatar_url: 'mxc://test/bob' };
+      if (url === '/_matrix/client/v1/media/download/test/bob') return senderPhoto;
+      throw new Error('Matrix media unavailable');
+    });
+
+    const avatar = await service.notificationAvatar('test', '!room:test', '$message');
+    __jait_capture(0, (await sharp(avatar).metadata()));
+    __jait_capture(1, (requests));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_136_3": {
+
+const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
+function setup() {
+  const service = new MessengerService('test', fileURLToPath(new URL('../../../../.jait/artifacts/messenger-fixes/state', __jait_original_url)));
+  const c = (service as any).connection('test');
+  c.status = 'ready';
+  c.session = { userId: '@alice:test' };
+  c.client = { doRequest: vi.fn(), sendMessage: vi.fn().mockResolvedValue('$edit'), sendEvent: vi.fn().mockResolvedValue('$reaction'), redactEvent: vi.fn().mockResolvedValue('$redaction'), leaveRoom: vi.fn().mockResolvedValue(undefined) };
+  const message = (id: string, sender = '@alice:test', content = { body: 'original', msgtype: 'm.text' }) => ({ event_id: id, sender, type: 'm.room.message', origin_server_ts: 1, content });
+  const room = { summary: { id: '!room:test', membership: 'join' }, events: [message('$one')], states: [], receipts: {}, previous: 'page1' };
+  c.rooms.set('!room:test', room);
+  return { service, c, room, message };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { service, c, room, message } = setup();
+    const sharp = (await import(Bun.resolveSync("sharp", __jait_original_dir))).default;
+    const photo = (background: string) => sharp({ create: { width: 40, height: 40, channels: 3, background } }).png().toBuffer();
+    Object.assign(room.summary, { service: 'Teams' });
+    const member = (userId: string, media: string, membership = 'join') => ({
+      type: 'm.room.member', state_key: `@${userId}:test`, content: { membership, avatar_url: `mxc://test/${media}` },
+    });
+    room.states = [member('alice', 'self'), member('bob', 'red'), member('carol', 'blue'),
+      member('teamsbot', 'bot'), member('former', 'former', 'leave')] as any;
+    room.events.push(message('$message', '@bob:test'));
+    c.client.doRequest.mockImplementation(async (_method, url) => {
+      if (url === '/_matrix/client/v1/media/download/test/red') return photo('red');
+      if (url === '/_matrix/client/v1/media/download/test/blue') return photo('blue');
+      throw new Error('Unexpected Matrix request');
+    });
+
+    const avatar = await service.notificationAvatar('test', '!room:test', '$message', 'room');
+    __jait_capture(0, (await sharp(avatar).metadata()));
+    const pixels = await sharp(avatar).raw().toBuffer();
+    __jait_capture(1, (pixels[0]));
+    __jait_capture(2, (pixels[(192 - 1) * 3 + 2]));
+    __jait_capture(3, (c.client.doRequest.mock.calls.map(([, url]) => url)));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_162_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -189,7 +378,107 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_90_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_182_3": {
+
+const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
+function setup() {
+  const service = new MessengerService('test', fileURLToPath(new URL('../../../../.jait/artifacts/messenger-fixes/state', __jait_original_url)));
+  const c = (service as any).connection('test');
+  c.status = 'ready';
+  c.session = { userId: '@alice:test' };
+  c.client = { doRequest: vi.fn(), sendMessage: vi.fn().mockResolvedValue('$edit'), sendEvent: vi.fn().mockResolvedValue('$reaction'), redactEvent: vi.fn().mockResolvedValue('$redaction'), leaveRoom: vi.fn().mockResolvedValue(undefined) };
+  const message = (id: string, sender = '@alice:test', content = { body: 'original', msgtype: 'm.text' }) => ({ event_id: id, sender, type: 'm.room.message', origin_server_ts: 1, content });
+  const room = { summary: { id: '!room:test', membership: 'join' }, events: [message('$one')], states: [], receipts: {}, previous: 'page1' };
+  c.rooms.set('!room:test', room);
+  return { service, c, room, message };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { service, c, room, message } = setup();
+    Object.assign(room.summary, { name: 'Engineering', timestamp: 6000 });
+    const entry = (index: number) => ({
+      ...message(`$search-${index}`, '@bob:test', { msgtype: 'm.text', body: 'CAFÉ timeline' }),
+      origin_server_ts: 5000 + index,
+    });
+    room.events = Array.from({ length: 52 }, (_, index) => entry(index));
+    room.events.push(
+      { ...entry(100), type: 'm.room.encrypted' },
+      { ...entry(101), type: 'm.room.topic' },
+    );
+    c.rooms.set('!left:test', {
+      ...room,
+      summary: { id: '!left:test', name: 'Left', membership: 'leave', timestamp: 6001 },
+      events: [entry(102)],
+    });
+
+    const hits = await service.search('test', 'café');
+    __jait_capture(0, (hits.map(hit => hit.message.id)), (Array.from({ length: 50 }, (_, index) => `$search-${51 - index}`)));
+    __jait_capture(1, (hits[0]));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_215_3": {
+
+const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
+function setup() {
+  const service = new MessengerService('test', fileURLToPath(new URL('../../../../.jait/artifacts/messenger-fixes/state', __jait_original_url)));
+  const c = (service as any).connection('test');
+  c.status = 'ready';
+  c.session = { userId: '@alice:test' };
+  c.client = { doRequest: vi.fn(), sendMessage: vi.fn().mockResolvedValue('$edit'), sendEvent: vi.fn().mockResolvedValue('$reaction'), redactEvent: vi.fn().mockResolvedValue('$redaction'), leaveRoom: vi.fn().mockResolvedValue(undefined) };
+  const message = (id: string, sender = '@alice:test', content = { body: 'original', msgtype: 'm.text' }) => ({ event_id: id, sender, type: 'm.room.message', origin_server_ts: 1, content });
+  const room = { summary: { id: '!room:test', membership: 'join' }, events: [message('$one')], states: [], receipts: {}, previous: 'page1' };
+  c.rooms.set('!room:test', room);
+  return { service, c, room, message };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { c, room, message } = setup();
+    room.summary.service = 'Teams';
+    room.events.push(message('$bob', '@bob:test'), message('$carol', '@carol:test'), message('$dave', '@dave:test'));
+    c.rooms.set('!direct:test', {
+      summary: { id: '!direct:test', membership: 'join', service: 'WhatsApp' },
+      peer: { userId: '@bob:test', name: 'Bob' }, events: [], states: [], receipts: {},
+    });
+    const update = (bob: string) => c.sync({ presence: { events: [
+      { type: 'm.presence', sender: '@bob:test', content: { presence: bob } },
+      { type: 'm.presence', sender: '@carol:test', content: { presence: 'unavailable' } },
+    ] } });
+    await update('online');
+    const first = c.snapshot('!room:test');
+    __jait_capture(0, (first.rooms.find((entry: { id: string }) => entry.id === '!direct:test')?.peer.presence));
+    __jait_capture(1, (first.messages.map((entry: { senderPresence?: string }) => entry.senderPresence)));
+    await update('offline');
+    // Bridged services never report real presence, so a homeserver "offline" is hidden, not shown as a grey dot.
+    const offline = c.snapshot('!room:test');
+    __jait_captureType(2, (offline.messages[1].senderPresence));
+    __jait_capture(3, (offline.rooms.find((entry: { id: string }) => entry.id === '!direct:test')?.peer.presence));
+    c.resetPresence();
+    __jait_captureType(4, (c.snapshot('!room:test').messages[1].senderPresence));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_240_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -234,7 +523,57 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_109_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_259_3": {
+
+const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
+function setup() {
+  const service = new MessengerService('test', fileURLToPath(new URL('../../../../.jait/artifacts/messenger-fixes/state', __jait_original_url)));
+  const c = (service as any).connection('test');
+  c.status = 'ready';
+  c.session = { userId: '@alice:test' };
+  c.client = { doRequest: vi.fn(), sendMessage: vi.fn().mockResolvedValue('$edit'), sendEvent: vi.fn().mockResolvedValue('$reaction'), redactEvent: vi.fn().mockResolvedValue('$redaction'), leaveRoom: vi.fn().mockResolvedValue(undefined) };
+  const message = (id: string, sender = '@alice:test', content = { body: 'original', msgtype: 'm.text' }) => ({ event_id: id, sender, type: 'm.room.message', origin_server_ts: 1, content });
+  const room = { summary: { id: '!room:test', membership: 'join' }, events: [message('$one')], states: [], receipts: {}, previous: 'page1' };
+  c.rooms.set('!room:test', room);
+  return { service, c, room, message };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    vi.useFakeTimers();
+    try {
+      const { c, room } = setup();
+      room.states = [
+        { type: 'm.bridge', state_key: 'whatsapp', content: { protocol: { displayname: 'WhatsApp' } } },
+        { type: 'm.room.member', state_key: '@bob:test', content: { displayname: 'Bob' } },
+      ] as any;
+      const update = (user_ids: string[]) => c.sync({ rooms: { join: { '!room:test': {
+        ephemeral: { events: [{ type: 'm.typing', content: { user_ids } }] },
+      } } } });
+      await update(['@bob:test']);
+      vi.advanceTimersByTime(150);
+      await update([]);
+      vi.advanceTimersByTime(1850);
+      const snapshot = c.snapshot('!room:test');
+      __jait_capture(0, (snapshot.rooms[0].service));
+      __jait_capture(1, (snapshot.typing));
+      __jait_capture(2, (snapshot.rooms[0].typing));
+      vi.advanceTimersByTime(501);
+      __jait_capture(3, (c.snapshot('!room:test').typing));
+    } finally { vi.useRealTimers(); }
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_283_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -281,7 +620,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_130_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_304_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -314,7 +653,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_136_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_310_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -352,7 +691,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_147_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_321_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -390,7 +729,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_158_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_332_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -423,7 +762,43 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_164_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_338_3": {
+
+const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
+function setup() {
+  const service = new MessengerService('test', fileURLToPath(new URL('../../../../.jait/artifacts/messenger-fixes/state', __jait_original_url)));
+  const c = (service as any).connection('test');
+  c.status = 'ready';
+  c.session = { userId: '@alice:test' };
+  c.client = { doRequest: vi.fn(), sendMessage: vi.fn().mockResolvedValue('$edit'), sendEvent: vi.fn().mockResolvedValue('$reaction'), redactEvent: vi.fn().mockResolvedValue('$redaction'), leaveRoom: vi.fn().mockResolvedValue(undefined) };
+  const message = (id: string, sender = '@alice:test', content = { body: 'original', msgtype: 'm.text' }) => ({ event_id: id, sender, type: 'm.room.message', origin_server_ts: 1, content });
+  const room = { summary: { id: '!room:test', membership: 'join' }, events: [message('$one')], states: [], receipts: {}, previous: 'page1' };
+  c.rooms.set('!room:test', room);
+  return { service, c, room, message };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { c, room, message } = setup();
+    room.events.push({ ...message('$thread-reply'), content: { body: 'thread reply', 'm.relates_to': {
+      rel_type: 'm.thread', event_id: '$unloaded-root', is_falling_back: true, 'm.in_reply_to': { event_id: '$one' },
+    } } });
+    const reply = c.messages('!room:test').find(item => item.id === '$thread-reply');
+    __jait_capture(0, (reply?.threadRootId));
+    __jait_captureType(1, (reply?.replyTo));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_347_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -457,7 +832,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_171_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_354_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -491,7 +866,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_178_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_361_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -527,7 +902,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_187_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_370_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -563,7 +938,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_196_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_379_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -602,7 +977,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_208_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_391_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -654,7 +1029,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_233_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_416_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -690,7 +1065,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_242_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_425_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -726,7 +1101,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_251_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_434_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -760,7 +1135,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_261_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_444_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -802,7 +1177,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_276_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_459_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -837,7 +1212,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_287_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_470_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -869,7 +1244,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_293_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_476_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -900,7 +1275,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_298_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_481_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -931,7 +1306,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_303_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_486_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -961,7 +1336,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_307_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_490_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -994,7 +1369,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_314_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_497_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1025,7 +1400,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_322_3_each0": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_505_3_each0": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1083,7 +1458,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_322_3_each1": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_505_3_each1": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1141,7 +1516,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_355_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_538_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1176,7 +1551,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_363_3_each0": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_546_3_each0": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1230,7 +1605,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_363_3_each1": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_546_3_each1": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1284,7 +1659,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_387_3_each0": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_570_3_each0": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1325,7 +1700,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_387_3_each1": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_570_3_each1": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1366,7 +1741,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_387_3_each2": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_570_3_each2": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1407,7 +1782,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_387_3_each3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_570_3_each3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1448,7 +1823,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_402_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_585_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1527,7 +1902,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_455_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_638_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {
@@ -1566,7 +1941,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_468_3": {
+case "tailstatic_packages_gateway_src_services_messenger_service_test_ts_651_3": {
 
 const { encryptAttachment } = await import((typeof Bun!=="undefined"?Bun.resolveSync("matrix-encrypt-attachment", __jait_original_dir):__jait_require.resolve("matrix-encrypt-attachment")));
 function setup() {

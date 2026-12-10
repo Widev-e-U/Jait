@@ -67,37 +67,9 @@ fn reader(stream: impl Read + Send + 'static) -> mpsc::Receiver<std::io::Result<
     receive
 }
 
-fn transpiler_cache(root: &Path) -> Result<PathBuf> {
-    #[cfg(unix)]
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-
-    let mut path = root
-        .canonicalize()
-        .context("resolve reference source root")?;
-    for component in [".jait", "artifacts", "contract-bun-cache"] {
-        path.push(component);
-        #[cfg(unix)]
-        let created = fs::DirBuilder::new().mode(0o700).create(&path);
-        #[cfg(not(unix))]
-        let created = fs::create_dir(&path);
-        if let Err(error) = created
-            && error.kind() != std::io::ErrorKind::AlreadyExists
-        {
-            return Err(error).context("create reference transpiler cache");
-        }
-        ensure!(
-            fs::symlink_metadata(&path)
-                .context("inspect reference transpiler cache")?
-                .is_dir(),
-            "reference transpiler cache must use a physical directory: {}",
-            path.display()
-        );
-    }
-    #[cfg(unix)]
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
-        .context("restrict reference transpiler cache")?;
-    Ok(path)
-}
+#[path = "bun_cache.rs"]
+mod bun_cache;
+use bun_cache::transpiler_cache;
 
 /// Sends a programmatically built request. Object key order follows `serde_json`'s
 /// ordering, so prefer [`call_request`] whenever vector-authored key order is observable.

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { performance } from 'node:perf_hooks';
@@ -379,6 +379,43 @@ test('the full contract CLI routes through parallel discovery from any working d
   const evidence = JSON.parse(readFileSync(join(directory, readdirSync(directory)[0], 'report.json'), 'utf8'));
   assert.equal(evidence.passed, true);
   assert.equal(evidence.completed, 2);
+});
+
+test('translated reports pin Bun on PATH for child processes and reject incompatible overrides', () => {
+  const f = fixture([]);
+  const runtime = join(f.root, 'reference-runtime');
+  mkdirSync(runtime);
+  const bun = join(runtime, 'bun');
+  writeFileSync(bun, "#!/usr/bin/env node\nconsole.log('1.4.0');\n", { mode: 0o755 });
+  const observed = join(f.root, 'runtime.json');
+  writeFileSync(f.cargo, '#!/usr/bin/env node\n' + `
+import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+const child = spawnSync('bun', ['--version'], {encoding:'utf8'});
+writeFileSync(${JSON.stringify(observed)}, JSON.stringify({
+  status:child.status, version:child.stdout?.trim(), args:process.argv.slice(2),
+}));
+process.exitCode = child.status ?? 1;
+`, { mode: 0o755 });
+  try {
+    const cli = contractCli(f);
+    const env = {
+      PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter),
+      JAIT_CONTRACT_BUN: bun,
+    };
+    const result = cli(['translated-report', '--profile', 'scanners'], env);
+    assert.equal(result.status, 0, result.stderr);
+    const child = JSON.parse(readFileSync(observed, 'utf8'));
+    assert.equal(child.status, 0);
+    assert.equal(child.version, '1.4.0');
+    assert.deepEqual(child.args.slice(-5), ['--bin', 'translated-contract', '--', '--profile', 'scanners']);
+    rmSync(observed);
+    writeFileSync(bun, "#!/usr/bin/env node\nconsole.log('0.0.0');\n", { mode: 0o755 });
+    const incompatible = cli(['translated-report'], env);
+    assert.notEqual(incompatible.status, 0);
+    assert.match(incompatible.stderr, /Contract tests require Bun 1\.4\.0/);
+    assert.equal(existsSync(observed), false);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
 
 test('focused parallel CLI compiles only the selected suites and retains the worker bound', () => {

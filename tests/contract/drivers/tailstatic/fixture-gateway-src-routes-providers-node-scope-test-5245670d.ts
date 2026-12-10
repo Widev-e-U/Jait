@@ -3,6 +3,7 @@
 import { loadConfig } from "../../../../packages/gateway/src/config.js"
 import { ProviderRegistry } from "../../../../packages/gateway/src/providers/registry.js"
 import { signAuthToken } from "../../../../packages/gateway/src/security/http-auth.js"
+import { ProviderUpdateService } from "../../../../packages/gateway/src/services/provider-updates.js"
 import { registerProviderRoutes } from "../../../../packages/gateway/src/routes/providers.js"
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
@@ -45,7 +46,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_118_3": {
+case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_123_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const USER = { id: 'user-1', username: 'scope-user' }
@@ -108,7 +109,10 @@ const GATEWAY_ACCOUNT = {
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 }
-async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
   const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
   const token = await signAuthToken(USER, config.jwtSecret)
 
@@ -139,6 +143,7 @@ async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
   registerProviderRoutes(app, config, {
     providerRegistry: registry,
     providerAccountService: providerAccountService as never,
+    providerUpdateService,
     ws: ws as never,
   })
 
@@ -181,7 +186,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_147_3": {
+case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_152_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const USER = { id: 'user-1', username: 'scope-user' }
@@ -244,7 +249,10 @@ const GATEWAY_ACCOUNT = {
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 }
-async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
   const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
   const token = await signAuthToken(USER, config.jwtSecret)
 
@@ -275,6 +283,293 @@ async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
   registerProviderRoutes(app, config, {
     providerRegistry: registry,
     providerAccountService: providerAccountService as never,
+    providerUpdateService,
+    ws: ws as never,
+  })
+
+  return { app, headers: { authorization: `Bearer ${token}` }, proxyProviderOp }
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const remoteUpdate = {
+      currentVersion: '1.0.0',
+      latestVersion: '1.1.0',
+      updateAvailable: true,
+      checkedAt: '2026-09-23T12:00:00.000Z',
+    }
+    let completeRemoteUpdate!: (value: typeof remoteUpdate) => void
+    const remoteUpdatePending = new Promise<typeof remoteUpdate>((resolve) => { completeRemoteUpdate = resolve })
+    let completeRegistryVersion!: (value: string) => void
+    const registryVersionPending = new Promise<string>((resolve) => { completeRegistryVersion = resolve })
+    const providerUpdates = new ProviderUpdateService({
+      execFile: async () => ({ stdout: '1.0.0', stderr: '' }),
+      fetchImpl: async () => Response.json({ version: await registryVersionPending }),
+    })
+    const proxyProviderOp = vi.fn(async (_nodeId: string, op: string) => {
+      if (op === 'update-status') return remoteUpdatePending
+      return { authenticated: true, login: true, logout: true, deviceCode: true }
+    })
+    const { app, headers } = await buildApp(proxyProviderOp as never, providerUpdates)
+
+    try {
+      for (const url of ['/api/providers', '/api/providers?fresh=1']) {
+        const response = await app.inject({ method: 'GET', url, headers })
+        __jait_capture(0, (response.statusCode))
+        __jait_capture(1, (response.json().providers))
+      }
+      __jait_capture(2, (proxyProviderOp.mock.calls.filter(([, operation]) => operation === 'update-status')))
+
+      completeRemoteUpdate(remoteUpdate)
+      completeRegistryVersion('1.2.0')
+      await providerUpdates.getStatus('codex')
+
+      const response = await app.inject({ method: 'GET', url: '/api/providers', headers })
+      __jait_capture(3, (response.json().providers), ([remoteUpdate]))
+    } finally {
+      completeRemoteUpdate(remoteUpdate)
+      completeRegistryVersion('1.2.0')
+      await app.close()
+    }
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_200_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+const USER = { id: 'user-1', username: 'scope-user' }
+function gatewayJaitProvider() {
+  return {
+    id: 'jait',
+    info: {
+      id: 'jait',
+      name: 'Jait',
+      description: 'Gateway provider',
+      available: true,
+      modes: ['full-access', 'supervised'],
+    },
+    checkAvailability: async () => true,
+    listModels: async () => [{ id: 'gateway-model', name: 'Gateway model' }],
+  }
+}
+function gatewayCodexAccount() {
+  return {
+    id: 'codex-gateway',
+    providerType: 'codex',
+    ownerUserId: USER.id,
+    info: {
+      id: 'codex-gateway',
+      providerType: 'codex',
+      name: 'Codex — Gateway',
+      description: 'Codex on the gateway',
+      available: true,
+      modes: ['full-access', 'supervised'],
+    },
+    checkAvailability: async () => true,
+    getAuthStatus: async () => ({ login: true, logout: true, deviceCode: true, authenticated: true }),
+    listModels: async () => [{ id: 'gateway-codex-model', name: 'Gateway Codex model' }],
+  }
+}
+const WINDOWS_NODE = {
+  id: 'windows-node',
+  name: 'Windows workstation',
+  platform: 'windows',
+  clientId: 'client-1',
+  isGateway: false,
+  providers: ['codex'],
+  registeredAt: new Date().toISOString(),
+}
+const WINDOWS_ACCOUNT = {
+  id: 'codex-windows',
+  userId: USER.id,
+  providerType: 'codex',
+  nodeId: WINDOWS_NODE.id,
+  label: 'Windows',
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+}
+const GATEWAY_ACCOUNT = {
+  id: 'codex-gateway',
+  userId: USER.id,
+  providerType: 'codex',
+  nodeId: 'gateway',
+  label: 'Gateway',
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+}
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
+  const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
+  const token = await signAuthToken(USER, config.jwtSecret)
+
+  const registry = new ProviderRegistry()
+  registry.register(gatewayJaitProvider() as never)
+  registry.register(gatewayCodexAccount() as never)
+
+  const accounts = [GATEWAY_ACCOUNT, WINDOWS_ACCOUNT]
+  const types: { id: string; name: string }[] = []
+  const providerAccountService = {
+    list: () => accounts,
+    get: (id: string) => accounts.find((account) => account.id === id) ?? null,
+    listTypes: () => types,
+    // The listing route resolves a display name through this. The stub is cast
+    // to `never`, so a missing method is not a type error — it surfaces as a
+    // 500 from the route instead. Derived from listTypes like the real service,
+    // so filling one keeps the other honest.
+    getType: (providerType: string) => types.find((type) => type.id === providerType) ?? null,
+  }
+
+  const ws = {
+    getFsNodes: () => [WINDOWS_NODE],
+    findNodeByDeviceId: (nodeId: string) => nodeId === WINDOWS_NODE.id ? WINDOWS_NODE : undefined,
+    proxyProviderOp,
+  }
+
+  const app = Fastify({ logger: false })
+  registerProviderRoutes(app, config, {
+    providerRegistry: registry,
+    providerAccountService: providerAccountService as never,
+    providerUpdateService,
+    ws: ws as never,
+  })
+
+  return { app, headers: { authorization: `Bearer ${token}` }, proxyProviderOp }
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const proxyProviderOp = vi.fn(async () => { throw new Error('Remote auth probe timed out') })
+    const { app, headers } = await buildApp(proxyProviderOp as never)
+
+    try {
+      const response = await app.inject({ method: 'GET', url: '/api/providers?fresh=1', headers })
+      __jait_capture(0, (response.statusCode))
+      __jait_capture(1, (response.json().providers))
+      __jait_capture(2, (proxyProviderOp.mock.calls))
+    } finally {
+      await app.close()
+    }
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_219_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+const USER = { id: 'user-1', username: 'scope-user' }
+function gatewayJaitProvider() {
+  return {
+    id: 'jait',
+    info: {
+      id: 'jait',
+      name: 'Jait',
+      description: 'Gateway provider',
+      available: true,
+      modes: ['full-access', 'supervised'],
+    },
+    checkAvailability: async () => true,
+    listModels: async () => [{ id: 'gateway-model', name: 'Gateway model' }],
+  }
+}
+function gatewayCodexAccount() {
+  return {
+    id: 'codex-gateway',
+    providerType: 'codex',
+    ownerUserId: USER.id,
+    info: {
+      id: 'codex-gateway',
+      providerType: 'codex',
+      name: 'Codex — Gateway',
+      description: 'Codex on the gateway',
+      available: true,
+      modes: ['full-access', 'supervised'],
+    },
+    checkAvailability: async () => true,
+    getAuthStatus: async () => ({ login: true, logout: true, deviceCode: true, authenticated: true }),
+    listModels: async () => [{ id: 'gateway-codex-model', name: 'Gateway Codex model' }],
+  }
+}
+const WINDOWS_NODE = {
+  id: 'windows-node',
+  name: 'Windows workstation',
+  platform: 'windows',
+  clientId: 'client-1',
+  isGateway: false,
+  providers: ['codex'],
+  registeredAt: new Date().toISOString(),
+}
+const WINDOWS_ACCOUNT = {
+  id: 'codex-windows',
+  userId: USER.id,
+  providerType: 'codex',
+  nodeId: WINDOWS_NODE.id,
+  label: 'Windows',
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+}
+const GATEWAY_ACCOUNT = {
+  id: 'codex-gateway',
+  userId: USER.id,
+  providerType: 'codex',
+  nodeId: 'gateway',
+  label: 'Gateway',
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+}
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
+  const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
+  const token = await signAuthToken(USER, config.jwtSecret)
+
+  const registry = new ProviderRegistry()
+  registry.register(gatewayJaitProvider() as never)
+  registry.register(gatewayCodexAccount() as never)
+
+  const accounts = [GATEWAY_ACCOUNT, WINDOWS_ACCOUNT]
+  const types: { id: string; name: string }[] = []
+  const providerAccountService = {
+    list: () => accounts,
+    get: (id: string) => accounts.find((account) => account.id === id) ?? null,
+    listTypes: () => types,
+    // The listing route resolves a display name through this. The stub is cast
+    // to `never`, so a missing method is not a type error — it surfaces as a
+    // 500 from the route instead. Derived from listTypes like the real service,
+    // so filling one keeps the other honest.
+    getType: (providerType: string) => types.find((type) => type.id === providerType) ?? null,
+  }
+
+  const ws = {
+    getFsNodes: () => [WINDOWS_NODE],
+    findNodeByDeviceId: (nodeId: string) => nodeId === WINDOWS_NODE.id ? WINDOWS_NODE : undefined,
+    proxyProviderOp,
+  }
+
+  const app = Fastify({ logger: false })
+  registerProviderRoutes(app, config, {
+    providerRegistry: registry,
+    providerAccountService: providerAccountService as never,
+    providerUpdateService,
     ws: ws as never,
   })
 
@@ -311,7 +606,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_168_3": {
+case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_240_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const USER = { id: 'user-1', username: 'scope-user' }
@@ -374,7 +669,10 @@ const GATEWAY_ACCOUNT = {
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 }
-async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
   const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
   const token = await signAuthToken(USER, config.jwtSecret)
 
@@ -405,6 +703,7 @@ async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
   registerProviderRoutes(app, config, {
     providerRegistry: registry,
     providerAccountService: providerAccountService as never,
+    providerUpdateService,
     ws: ws as never,
   })
 
@@ -439,7 +738,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_190_3": {
+case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_262_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const USER = { id: 'user-1', username: 'scope-user' }
@@ -502,7 +801,10 @@ const GATEWAY_ACCOUNT = {
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 }
-async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
   const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
   const token = await signAuthToken(USER, config.jwtSecret)
 
@@ -533,6 +835,7 @@ async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
   registerProviderRoutes(app, config, {
     providerRegistry: registry,
     providerAccountService: providerAccountService as never,
+    providerUpdateService,
     ws: ws as never,
   })
 
@@ -566,7 +869,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_206_3": {
+case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_278_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const USER = { id: 'user-1', username: 'scope-user' }
@@ -629,7 +932,10 @@ const GATEWAY_ACCOUNT = {
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 }
-async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
   const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
   const token = await signAuthToken(USER, config.jwtSecret)
 
@@ -660,6 +966,7 @@ async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
   registerProviderRoutes(app, config, {
     providerRegistry: registry,
     providerAccountService: providerAccountService as never,
+    providerUpdateService,
     ws: ws as never,
   })
 
@@ -698,7 +1005,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_231_3": {
+case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_303_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const USER = { id: 'user-1', username: 'scope-user' }
@@ -761,7 +1068,10 @@ const GATEWAY_ACCOUNT = {
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 }
-async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
   const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
   const token = await signAuthToken(USER, config.jwtSecret)
 
@@ -792,6 +1102,7 @@ async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
   registerProviderRoutes(app, config, {
     providerRegistry: registry,
     providerAccountService: providerAccountService as never,
+    providerUpdateService,
     ws: ws as never,
   })
 
@@ -834,7 +1145,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_261_3": {
+case "tailstatic_packages_gateway_src_routes_providers_node_scope_test_ts_333_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const USER = { id: 'user-1', username: 'scope-user' }
@@ -897,7 +1208,10 @@ const GATEWAY_ACCOUNT = {
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 }
-async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
   const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
   const token = await signAuthToken(USER, config.jwtSecret)
 
@@ -928,6 +1242,7 @@ async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
   registerProviderRoutes(app, config, {
     providerRegistry: registry,
     providerAccountService: providerAccountService as never,
+    providerUpdateService,
     ws: ws as never,
   })
 

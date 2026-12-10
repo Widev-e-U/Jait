@@ -252,6 +252,87 @@ function report(extra: Record<string, unknown> = {}): Record<string, unknown> {
 try {
 await (async()=>{
 
+    const token = `ghp_${"a".repeat(36)}`;
+    for (const fields of [
+      { changedFiles: [`src/${token}.txt`] },
+      { artifacts: [{ path: `out/${token}.txt` }] },
+    ]) {
+      const result = parseAgentTaskReport(report(fields), expected);
+      __jait_capture(0, (result.ok));
+      if (!result.ok) {
+        __jait_capture(1, (result.reason));
+        __jait_capture(2, (result.reason), (token));
+      }
+    }
+    __jait_capture(3, (parseAgentTaskReport(report({ changedFiles: ["src/token=example.txt"], artifacts: [{ path: "out/api_key=example.txt" }] }), expected).ok));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_orchestration_agent_report_test_ts_88_3": {
+
+
+const expected = { taskId: "A", attemptId: "attempt-1" };
+function report(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    taskId: "A",
+    attemptId: "attempt-1",
+    status: "completed",
+    summary: "Wrote the file.",
+    changedFiles: ["./src/lib.rs", "src/lib.rs"],
+    ...extra,
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const token = `ghp_${"a".repeat(36)}`;
+    const result = parseAgentTaskReport(
+      report({ artifacts: [{ path: "out/result.txt", kind: `${"x".repeat(40)} ${token}` }] }),
+      expected,
+    );
+    __jait_capture(0, (result.ok));
+    if (!result.ok) return;
+    const kind = result.report.artifacts[0]?.kind;
+    __jait_capture(1, (kind), (`${"x".repeat(40)} [redacted token]`));
+    __jait_capture(2, (kind?.length));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_orchestration_agent_report_test_ts_101_3": {
+
+
+const expected = { taskId: "A", attemptId: "attempt-1" };
+function report(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    taskId: "A",
+    attemptId: "attempt-1",
+    status: "completed",
+    summary: "Wrote the file.",
+    changedFiles: ["./src/lib.rs", "src/lib.rs"],
+    ...extra,
+  };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     const hostile = new Proxy({}, {
       ownKeys() {
         throw new Error("boom");
@@ -268,7 +349,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_agent_report_test_ts_81_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_agent_report_test_ts_110_3": {
 
 
 const expected = { taskId: "A", attemptId: "attempt-1" };
@@ -307,7 +388,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_agent_report_test_ts_96_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_agent_report_test_ts_125_3": {
 
 
 const expected = { taskId: "A", attemptId: "attempt-1" };

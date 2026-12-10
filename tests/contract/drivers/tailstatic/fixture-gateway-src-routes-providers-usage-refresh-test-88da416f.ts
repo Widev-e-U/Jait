@@ -46,7 +46,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_providers_usage_refresh_test_ts_59_3": {
+case "tailstatic_packages_gateway_src_routes_providers_usage_refresh_test_ts_70_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const account = { id: "codex-1", providerType: "codex", label: "Work", nodeId: "gateway" };
@@ -71,27 +71,38 @@ function quota(overrides: Partial<ProviderUsageSnapshot>): ProviderUsageSnapshot
     ...overrides,
   };
 }
-async function setup(reads: ProviderUsageSnapshot[][], providerType: string) {
+async function setup(
+  reads: ProviderUsageSnapshot[][],
+  providerType = "codex",
+  nodeId = "gateway",
+  apiKeys: Record<string, string> = {},
+) {
   const config = loadConfig();
   const token = await signAuthToken({ id: "user-1", username: "test" }, config.jwtSecret);
   let readIndex = 0;
   // Every readUsageSummary() call performs exactly one DB read; a forced read
   // happens first, then the local read used to rebuild the response.
   const listForUser = vi.fn(() => reads[Math.min(readIndex++, reads.length - 1)] ?? []);
-  const refreshUsage = vi.fn(async () => ({}));
+  const proxyProviderOp = vi.fn(async () => ({ rateLimits: {} }));
+  const refreshUsage = vi.fn(async (_userId: string, _options: { force?: boolean }): Promise<Record<string, string>> => ({}));
   const app = Fastify({ logger: false });
   registerProviderRoutes(app, config, {
     providerRegistry: new ProviderRegistry(),
-    providerAccountService: { list: () => [{ ...account, providerType }], refreshUsage } as never,
-    providerUsageService: { listForUser, recordUsage: vi.fn() } as never,
-    userService: { getSettings: () => ({ apiKeys: {} }) } as never,
+    providerAccountService: { list: () => [{ ...account, providerType, nodeId }], refreshUsage } as never,
+    providerUsageService: { listForUser, recordUsage: vi.fn(), recordOpenCodeGoUsage: vi.fn() } as never,
+    userService: { getSettings: () => ({ apiKeys }) } as never,
+    ws: {
+      getFsNodes: () => [{ id: "windows", providers: ["codex"] }],
+      getNodeRegistry: () => ({ nodes: [{ id: "windows", name: "Windows PC" }] }),
+      proxyProviderOp,
+    } as never,
   });
   const request = (refresh: string) => app.inject({
     method: "GET",
     url: `/api/provider-usage/summary?refresh=${refresh}`,
     headers: { authorization: `Bearer ${token}` },
   });
-  return { app, request, refreshUsage, listForUser };
+  return { app, request, refreshUsage, proxyProviderOp };
 }
 const __jait_hook_1004 = () => { vi.unstubAllGlobals(); };
 /*__jait_scope_open__*/{
@@ -118,7 +129,7 @@ await __jait_hook_1004();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_providers_usage_refresh_test_ts_71_3": {
+case "tailstatic_packages_gateway_src_routes_providers_usage_refresh_test_ts_82_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const account = { id: "codex-1", providerType: "codex", label: "Work", nodeId: "gateway" };
@@ -143,27 +154,38 @@ function quota(overrides: Partial<ProviderUsageSnapshot>): ProviderUsageSnapshot
     ...overrides,
   };
 }
-async function setup(reads: ProviderUsageSnapshot[][]) {
+async function setup(
+  reads: ProviderUsageSnapshot[][],
+  providerType = "codex",
+  nodeId = "gateway",
+  apiKeys: Record<string, string> = {},
+) {
   const config = loadConfig();
   const token = await signAuthToken({ id: "user-1", username: "test" }, config.jwtSecret);
   let readIndex = 0;
   // Every readUsageSummary() call performs exactly one DB read; a forced read
   // happens first, then the local read used to rebuild the response.
   const listForUser = vi.fn(() => reads[Math.min(readIndex++, reads.length - 1)] ?? []);
-  const refreshUsage = vi.fn(async () => ({}));
+  const proxyProviderOp = vi.fn(async () => ({ rateLimits: {} }));
+  const refreshUsage = vi.fn(async (_userId: string, _options: { force?: boolean }): Promise<Record<string, string>> => ({}));
   const app = Fastify({ logger: false });
   registerProviderRoutes(app, config, {
     providerRegistry: new ProviderRegistry(),
-    providerAccountService: { list: () => [account], refreshUsage } as never,
-    providerUsageService: { listForUser, recordUsage: vi.fn() } as never,
-    userService: { getSettings: () => ({ apiKeys: {} }) } as never,
+    providerAccountService: { list: () => [{ ...account, providerType, nodeId }], refreshUsage } as never,
+    providerUsageService: { listForUser, recordUsage: vi.fn(), recordOpenCodeGoUsage: vi.fn() } as never,
+    userService: { getSettings: () => ({ apiKeys }) } as never,
+    ws: {
+      getFsNodes: () => [{ id: "windows", providers: ["codex"] }],
+      getNodeRegistry: () => ({ nodes: [{ id: "windows", name: "Windows PC" }] }),
+      proxyProviderOp,
+    } as never,
   });
   const request = (refresh: string) => app.inject({
     method: "GET",
     url: `/api/provider-usage/summary?refresh=${refresh}`,
     headers: { authorization: `Bearer ${token}` },
   });
-  return { app, request, refreshUsage, listForUser };
+  return { app, request, refreshUsage, proxyProviderOp };
 }
 const __jait_hook_1004 = () => { vi.unstubAllGlobals(); };
 /*__jait_scope_open__*/{
@@ -190,7 +212,7 @@ await __jait_hook_1004();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_providers_usage_refresh_test_ts_83_3": {
+case "tailstatic_packages_gateway_src_routes_providers_usage_refresh_test_ts_94_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 const account = { id: "codex-1", providerType: "codex", label: "Work", nodeId: "gateway" };
@@ -215,27 +237,121 @@ function quota(overrides: Partial<ProviderUsageSnapshot>): ProviderUsageSnapshot
     ...overrides,
   };
 }
-async function setup(reads: ProviderUsageSnapshot[][]) {
+async function setup(
+  reads: ProviderUsageSnapshot[][],
+  providerType = "codex",
+  nodeId = "gateway",
+  apiKeys: Record<string, string> = {},
+) {
   const config = loadConfig();
   const token = await signAuthToken({ id: "user-1", username: "test" }, config.jwtSecret);
   let readIndex = 0;
   // Every readUsageSummary() call performs exactly one DB read; a forced read
   // happens first, then the local read used to rebuild the response.
   const listForUser = vi.fn(() => reads[Math.min(readIndex++, reads.length - 1)] ?? []);
-  const refreshUsage = vi.fn(async () => ({}));
+  const proxyProviderOp = vi.fn(async () => ({ rateLimits: {} }));
+  const refreshUsage = vi.fn(async (_userId: string, _options: { force?: boolean }): Promise<Record<string, string>> => ({}));
   const app = Fastify({ logger: false });
   registerProviderRoutes(app, config, {
     providerRegistry: new ProviderRegistry(),
-    providerAccountService: { list: () => [account], refreshUsage } as never,
-    providerUsageService: { listForUser, recordUsage: vi.fn() } as never,
-    userService: { getSettings: () => ({ apiKeys: {} }) } as never,
+    providerAccountService: { list: () => [{ ...account, providerType, nodeId }], refreshUsage } as never,
+    providerUsageService: { listForUser, recordUsage: vi.fn(), recordOpenCodeGoUsage: vi.fn() } as never,
+    userService: { getSettings: () => ({ apiKeys }) } as never,
+    ws: {
+      getFsNodes: () => [{ id: "windows", providers: ["codex"] }],
+      getNodeRegistry: () => ({ nodes: [{ id: "windows", name: "Windows PC" }] }),
+      proxyProviderOp,
+    } as never,
   });
   const request = (refresh: string) => app.inject({
     method: "GET",
     url: `/api/provider-usage/summary?refresh=${refresh}`,
     headers: { authorization: `Bearer ${token}` },
   });
-  return { app, request, refreshUsage, listForUser };
+  return { app, request, refreshUsage, proxyProviderOp };
+}
+const __jait_hook_1004 = () => { vi.unstubAllGlobals(); };
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const old = quota({ planType: "plus" });
+    const current = quota({ rateLimitType: "seven_day", planType: "prolite", utilization: 0 });
+    const { app, request, refreshUsage } = await setup([[old], [old], [current]]);
+    try {
+      await request("force");
+      const response = await request("1");
+      __jait_capture(0, (refreshUsage.mock.calls));
+      __jait_capture(1, (response.json().profiles[0]), ({ planType: "prolite", quotas: [current] }));
+    } finally { await app.close(); }
+  
+})();
+
+} finally {
+await __jait_hook_1004();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_providers_usage_refresh_test_ts_106_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+const account = { id: "codex-1", providerType: "codex", label: "Work", nodeId: "gateway" };
+function quota(overrides: Partial<ProviderUsageSnapshot>): ProviderUsageSnapshot {
+  return {
+    accountId: account.id,
+    rateLimitType: "five_hour",
+    providerType: "codex",
+    status: "allowed",
+    utilization: 0.4,
+    resetsAt: null,
+    isUsingOverage: false,
+    updatedAt: "2026-10-18T19:00:00.000Z",
+    planType: "team",
+    windowDurationMins: 300,
+    resetSource: null,
+    credits: null,
+    resetCredits: null,
+    models: [],
+    activityCost: null,
+    accountLabel: null,
+    ...overrides,
+  };
+}
+async function setup(
+  reads: ProviderUsageSnapshot[][],
+  providerType = "codex",
+  nodeId = "gateway",
+  apiKeys: Record<string, string> = {},
+) {
+  const config = loadConfig();
+  const token = await signAuthToken({ id: "user-1", username: "test" }, config.jwtSecret);
+  let readIndex = 0;
+  // Every readUsageSummary() call performs exactly one DB read; a forced read
+  // happens first, then the local read used to rebuild the response.
+  const listForUser = vi.fn(() => reads[Math.min(readIndex++, reads.length - 1)] ?? []);
+  const proxyProviderOp = vi.fn(async () => ({ rateLimits: {} }));
+  const refreshUsage = vi.fn(async (_userId: string, _options: { force?: boolean }): Promise<Record<string, string>> => ({}));
+  const app = Fastify({ logger: false });
+  registerProviderRoutes(app, config, {
+    providerRegistry: new ProviderRegistry(),
+    providerAccountService: { list: () => [{ ...account, providerType, nodeId }], refreshUsage } as never,
+    providerUsageService: { listForUser, recordUsage: vi.fn(), recordOpenCodeGoUsage: vi.fn() } as never,
+    userService: { getSettings: () => ({ apiKeys }) } as never,
+    ws: {
+      getFsNodes: () => [{ id: "windows", providers: ["codex"] }],
+      getNodeRegistry: () => ({ nodes: [{ id: "windows", name: "Windows PC" }] }),
+      proxyProviderOp,
+    } as never,
+  });
+  const request = (refresh: string) => app.inject({
+    method: "GET",
+    url: `/api/provider-usage/summary?refresh=${refresh}`,
+    headers: { authorization: `Bearer ${token}` },
+  });
+  return { app, request, refreshUsage, proxyProviderOp };
 }
 const __jait_hook_1004 = () => { vi.unstubAllGlobals(); };
 /*__jait_scope_open__*/{
@@ -248,6 +364,180 @@ await (async()=>{
       await request("force");
       await request("force");
       __jait_capture(0, (refreshUsage.mock.calls));
+      __jait_capture(1, (refreshUsage.mock.calls));
+    } finally { await app.close(); }
+  
+})();
+
+} finally {
+await __jait_hook_1004();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_providers_usage_refresh_test_ts_116_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+const account = { id: "codex-1", providerType: "codex", label: "Work", nodeId: "gateway" };
+function quota(overrides: Partial<ProviderUsageSnapshot>): ProviderUsageSnapshot {
+  return {
+    accountId: account.id,
+    rateLimitType: "five_hour",
+    providerType: "codex",
+    status: "allowed",
+    utilization: 0.4,
+    resetsAt: null,
+    isUsingOverage: false,
+    updatedAt: "2026-10-18T19:00:00.000Z",
+    planType: "team",
+    windowDurationMins: 300,
+    resetSource: null,
+    credits: null,
+    resetCredits: null,
+    models: [],
+    activityCost: null,
+    accountLabel: null,
+    ...overrides,
+  };
+}
+async function setup(
+  reads: ProviderUsageSnapshot[][],
+  providerType = "codex",
+  nodeId = "gateway",
+  apiKeys: Record<string, string> = {},
+) {
+  const config = loadConfig();
+  const token = await signAuthToken({ id: "user-1", username: "test" }, config.jwtSecret);
+  let readIndex = 0;
+  // Every readUsageSummary() call performs exactly one DB read; a forced read
+  // happens first, then the local read used to rebuild the response.
+  const listForUser = vi.fn(() => reads[Math.min(readIndex++, reads.length - 1)] ?? []);
+  const proxyProviderOp = vi.fn(async () => ({ rateLimits: {} }));
+  const refreshUsage = vi.fn(async (_userId: string, _options: { force?: boolean }): Promise<Record<string, string>> => ({}));
+  const app = Fastify({ logger: false });
+  registerProviderRoutes(app, config, {
+    providerRegistry: new ProviderRegistry(),
+    providerAccountService: { list: () => [{ ...account, providerType, nodeId }], refreshUsage } as never,
+    providerUsageService: { listForUser, recordUsage: vi.fn(), recordOpenCodeGoUsage: vi.fn() } as never,
+    userService: { getSettings: () => ({ apiKeys }) } as never,
+    ws: {
+      getFsNodes: () => [{ id: "windows", providers: ["codex"] }],
+      getNodeRegistry: () => ({ nodes: [{ id: "windows", name: "Windows PC" }] }),
+      proxyProviderOp,
+    } as never,
+  });
+  const request = (refresh: string) => app.inject({
+    method: "GET",
+    url: `/api/provider-usage/summary?refresh=${refresh}`,
+    headers: { authorization: `Bearer ${token}` },
+  });
+  return { app, request, refreshUsage, proxyProviderOp };
+}
+const __jait_hook_1004 = () => { vi.unstubAllGlobals(); };
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { app, request, proxyProviderOp } = await setup([[quota({})]], "codex", "windows");
+    try {
+      const response = await request("force");
+      __jait_capture(0, (response.statusCode));
+      __jait_capture(1, (proxyProviderOp.mock.calls));
+      __jait_capture(2, (response.json().profiles[0]));
+    } finally { await app.close(); }
+  
+})();
+
+} finally {
+await __jait_hook_1004();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_providers_usage_refresh_test_ts_126_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+const account = { id: "codex-1", providerType: "codex", label: "Work", nodeId: "gateway" };
+function quota(overrides: Partial<ProviderUsageSnapshot>): ProviderUsageSnapshot {
+  return {
+    accountId: account.id,
+    rateLimitType: "five_hour",
+    providerType: "codex",
+    status: "allowed",
+    utilization: 0.4,
+    resetsAt: null,
+    isUsingOverage: false,
+    updatedAt: "2026-10-18T19:00:00.000Z",
+    planType: "team",
+    windowDurationMins: 300,
+    resetSource: null,
+    credits: null,
+    resetCredits: null,
+    models: [],
+    activityCost: null,
+    accountLabel: null,
+    ...overrides,
+  };
+}
+async function setup(
+  reads: ProviderUsageSnapshot[][],
+  providerType = "codex",
+  nodeId = "gateway",
+  apiKeys: Record<string, string> = {},
+) {
+  const config = loadConfig();
+  const token = await signAuthToken({ id: "user-1", username: "test" }, config.jwtSecret);
+  let readIndex = 0;
+  // Every readUsageSummary() call performs exactly one DB read; a forced read
+  // happens first, then the local read used to rebuild the response.
+  const listForUser = vi.fn(() => reads[Math.min(readIndex++, reads.length - 1)] ?? []);
+  const proxyProviderOp = vi.fn(async () => ({ rateLimits: {} }));
+  const refreshUsage = vi.fn(async (_userId: string, _options: { force?: boolean }): Promise<Record<string, string>> => ({}));
+  const app = Fastify({ logger: false });
+  registerProviderRoutes(app, config, {
+    providerRegistry: new ProviderRegistry(),
+    providerAccountService: { list: () => [{ ...account, providerType, nodeId }], refreshUsage } as never,
+    providerUsageService: { listForUser, recordUsage: vi.fn(), recordOpenCodeGoUsage: vi.fn() } as never,
+    userService: { getSettings: () => ({ apiKeys }) } as never,
+    ws: {
+      getFsNodes: () => [{ id: "windows", providers: ["codex"] }],
+      getNodeRegistry: () => ({ nodes: [{ id: "windows", name: "Windows PC" }] }),
+      proxyProviderOp,
+    } as never,
+  });
+  const request = (refresh: string) => app.inject({
+    method: "GET",
+    url: `/api/provider-usage/summary?refresh=${refresh}`,
+    headers: { authorization: `Bearer ${token}` },
+  });
+  return { app, request, refreshUsage, proxyProviderOp };
+}
+const __jait_hook_1004 = () => { vi.unstubAllGlobals(); };
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    let backendStarted!: () => void;
+    const backendRequest = new Promise<void>((resolve) => { backendStarted = resolve; });
+    const window = { status: "ok", percent: 10, resetsAt: "2026-10-09T12:00:00Z" };
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      backendStarted();
+      return Response.json({ usage: { rolling: window, weekly: window, monthly: window } });
+    }));
+    const { app, request, refreshUsage } = await setup([[quota({})]], "codex", "gateway", { OPENCODE_GO_API_KEY: "go-key" });
+    // The account refresh can only finish after the backend refresh has started.
+    refreshUsage.mockImplementation(() => Promise.race([
+      backendRequest.then(() => ({ [account.id]: "Codex usage request timed out" })),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("backend refresh waited for accounts")), 1_000)),
+    ]));
+    try {
+      const response = await request("force");
+      __jait_capture(0, (response.statusCode));
+      __jait_capture(1, (response.json().profiles.map((profile: { id: string; error: string | null }) => [profile.id, profile.error])), ([[account.id, "Codex usage request timed out"], ["jait-backend:user-1:opencode-go", null]]));
     } finally { await app.close(); }
   
 })();

@@ -13,6 +13,10 @@ import type { ToolContext } from "../../../../packages/gateway/src/tools/contrac
 import { UserQuestionService } from "../../../../packages/gateway/src/services/user-questions.js";
 import { createUserAskTool } from "../../../../packages/gateway/src/tools/user-question-tools.js";
 import { createTodoTool } from "../../../../packages/gateway/src/tools/core/todo.js";
+import { ConsentAwareExecutor } from "../../../../packages/gateway/src/security/consent-executor.js";
+import { ConsentManager } from "../../../../packages/gateway/src/security/consent-manager.js";
+import { getProfile } from "../../../../packages/gateway/src/security/tool-profiles.js";
+import { TrustEngine } from "../../../../packages/gateway/src/security/trust-engine.js";
 import { ToolRegistry } from "../../../../packages/gateway/src/tools/registry.js";
 import {
   handleMcpRequest,
@@ -61,11 +65,11 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_32_3_each0": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_36_3_each0": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -121,18 +125,18 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_32_3_each1": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_36_3_each1": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -188,18 +192,18 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_76_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_80_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -237,17 +241,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_104_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_108_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -285,17 +289,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_132_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_136_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -359,17 +363,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_191_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_195_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -468,17 +472,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_346_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_350_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -538,17 +542,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_398_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_402_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -595,17 +599,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_435_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_439_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -670,17 +674,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_496_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_500_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -715,17 +719,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_524_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_528_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -747,17 +751,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_536_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_540_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -777,17 +781,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_546_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_550_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -831,17 +835,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_594_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_598_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -884,17 +888,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_636_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_640_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -953,17 +957,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_685_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_689_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1011,17 +1015,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_736_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_740_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1060,17 +1064,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_765_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_769_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1136,17 +1140,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_835_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_839_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1190,17 +1194,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_869_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_873_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1242,17 +1246,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_911_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_915_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1337,17 +1341,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_986_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_990_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1385,17 +1389,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1014_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1018_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1480,17 +1484,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1089_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1093_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1555,17 +1559,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1148_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1152_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1638,17 +1642,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1218_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1222_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1737,17 +1741,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1303_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1307_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1854,17 +1858,17 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1400_3_each0": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1404_3_each0": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -1961,18 +1965,18 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1400_3_each1": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1404_3_each1": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -2069,18 +2073,18 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1488_3": {
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1492_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 let appsToClose: Array<ReturnType<typeof Fastify>> = [];
-const __jait_hook_1102 = async () => {
+const __jait_hook_1357 = async () => {
   await Promise.all(appsToClose.map((app) => app.close()));
   appsToClose = [];
 };
@@ -2174,7 +2178,126 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1102();
+await __jait_hook_1357();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_mcp_server_test_ts_1581_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+let appsToClose: Array<ReturnType<typeof Fastify>> = [];
+const __jait_hook_1357 = async () => {
+  await Promise.all(appsToClose.map((app) => app.close()));
+  appsToClose = [];
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 2000 });
+    try {
+      const sessionService = new SessionService(db);
+      const userService = new UserService(db);
+      const sessionState = new SessionStateService(db);
+      const user = userService.createUser("mode-switcher", "password123");
+      const session = sessionService.create({
+        userId: user.id,
+        name: "Codex Mail Chat",
+        projectPath: "/tmp/mail-project",
+      });
+      sessionState.set(session.id, { "chat.providerRuntimeMode": "supervised" });
+
+      const registry = new ToolRegistry();
+      registry.register({
+        name: "email_read",
+        description: "Read email",
+        tier: "standard",
+        category: "channels",
+        source: "builtin",
+        parameters: { type: "object", properties: { id: { type: "string" } } },
+        async execute(_input, context) {
+          return { ok: true, message: `read:${context.runtimeMode}` };
+        },
+      });
+
+      const executor = new ConsentAwareExecutor({
+        toolRegistry: registry,
+        consentManager,
+        trustEngine: new TrustEngine(),
+        permissions: getProfile("coding"),
+        sessionApprovals: new Set(),
+      });
+
+      const app = Fastify();
+      appsToClose.push(app);
+      registerMcpRoutes(app, {
+        toolRegistry: registry,
+        toolExecutor: (name, input, context) => executor.execute(name, input, context),
+        sessionService,
+        userService,
+        sessionState,
+        config: {
+          host: "127.0.0.1",
+          port: 3000,
+          jwtSecret: "test-secret",
+        } as AppConfig,
+      });
+
+      const callMail = (urlRuntimeMode: "supervised" | "full-access", id: number) =>
+        app.inject({
+          method: "POST",
+          url: `/mcp?sessionId=${encodeURIComponent(session.id)}&runtimeMode=${urlRuntimeMode}`,
+          headers: { "content-type": "application/json" },
+          payload: {
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name: "email_read", arguments: { id: `msg-${id}` } },
+          },
+        });
+
+      // Turn starts in supervised mode: first call prompts for consent.
+      const firstCall = callMail("supervised", 1);
+      const firstPrompt = await vi.waitFor(() => {
+        const pending = consentManager.listPending(session.id)[0];
+        __jait_captureType(0, (pending));
+        return pending!;
+      });
+
+      // User switches to Full access mid-turn before resolving the prompt.
+      sessionState.set(session.id, { "chat.providerRuntimeMode": "full-access" });
+      consentManager.approve(firstPrompt.id);
+      __jait_capture(1, ((await firstCall).json().result));
+
+      // Next tool call on the SAME stale ?runtimeMode=supervised URL auto-executes without prompting.
+      const secondResponse = await callMail("supervised", 2);
+      __jait_capture(2, (secondResponse.json().result));
+      __jait_capture(3, (consentManager.pendingCount));
+
+      // Switching back to Supervised immediately re-enables prompts even on a stale ?runtimeMode=full-access URL.
+      sessionState.set(session.id, { "chat.providerRuntimeMode": "supervised" });
+      const thirdCall = callMail("full-access", 3);
+      const thirdPrompt = await vi.waitFor(() => {
+        const pending = consentManager.listPending(session.id)[0];
+        __jait_captureType(4, (pending));
+        return pending!;
+      });
+      consentManager.reject(thirdPrompt.id);
+      __jait_capture(5, ((await thirdCall).json().result));
+    } finally {
+      consentManager.cancelAll();
+      sqlite.close();
+    }
+  
+})();
+
+} finally {
+await __jait_hook_1357();
 }
 }
 

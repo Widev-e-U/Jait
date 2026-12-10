@@ -45,7 +45,7 @@ export function nativeMappingIssues(ledger, inventory, currentSourcePaths) {
   const known = new Set(inventory.source_files.map(row => row.path));
   const live = new Set(currentSourcePaths ?? known);
   const mapped = new Set();
-  const statuses = new Set(['absent', 'partial', 'implemented', 'verified']);
+  const statuses = new Set(['unreviewed', 'absent', 'partial', 'implemented', 'verified']);
   if (ledger.components.length !== ledger.inventory_total) {
     issues.push(`Native ledger declares ${ledger.inventory_total} paths but contains ${ledger.components.length} component records`);
   }

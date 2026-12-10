@@ -393,7 +393,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_170_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_193_3": {
 
 
 function context() {
@@ -461,7 +461,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_200_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_223_3": {
 
 
 function context() {
@@ -516,7 +516,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_215_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_238_3": {
 
 
 function context() {
@@ -568,7 +568,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_227_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_250_3": {
 
 
 function context() {
@@ -626,7 +626,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_253_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_276_3": {
 
 
 function context() {
@@ -684,7 +684,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_281_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_304_3": {
 
 
 function context() {
@@ -739,7 +739,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_297_1": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_320_1": {
 
 
 function context() {
@@ -785,7 +785,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_306_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_329_3": {
 
 
 function context() {
@@ -840,7 +840,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_321_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_344_3": {
 
 
 function context() {
@@ -890,7 +890,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_331_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_354_3": {
 
 
 function context() {
@@ -936,7 +936,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_337_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_360_3": {
 
 
 function context() {
@@ -993,7 +993,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_357_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_380_3": {
 
 
 function context() {
@@ -1045,7 +1045,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_registry_test_ts_371_3": {
+case "tailstatic_packages_gateway_src_tools_registry_test_ts_394_3": {
 
 
 function context() {

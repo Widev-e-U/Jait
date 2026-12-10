@@ -219,7 +219,197 @@ await __jait_hook_461();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_33_3": {
+case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_33_3_each0": {
+
+
+const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };
+const fetch = vi.fn();
+const __jait_hook_336 = () => { fetch.mockReset(); vi.stubGlobal("fetch", fetch); vi.stubEnv("WEB_FETCH_IGNORE_TLS_ERRORS", "false"); };
+const __jait_hook_461 = () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); };
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const provider = "brave";
+const key = "BRAVE_API_KEY";
+const status = 502;
+const body = "<html>Bad gateway</html>";
+await __jait_hook_336();
+try {
+await (async()=>{
+
+    vi.stubEnv(key, "test-key");
+    fetch.mockResolvedValue(new Response(body, { status }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory", provider }, context);
+
+    __jait_capture(0, (result), ({
+      ok: false,
+      data: { provider, code: "upstream_http", status, query: "asset inventory", results: [] },
+    }));
+    __jait_capture(1, (result.message), (`HTTP ${status}`));
+  
+})();
+
+} finally {
+await __jait_hook_461();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_33_3_each1": {
+
+
+const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };
+const fetch = vi.fn();
+const __jait_hook_336 = () => { fetch.mockReset(); vi.stubGlobal("fetch", fetch); vi.stubEnv("WEB_FETCH_IGNORE_TLS_ERRORS", "false"); };
+const __jait_hook_461 = () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); };
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const provider = "perplexity";
+const key = "PERPLEXITY_API_KEY";
+const status = 429;
+const body = '{"error":{"message":"Rate limit"}}';
+await __jait_hook_336();
+try {
+await (async()=>{
+
+    vi.stubEnv(key, "test-key");
+    fetch.mockResolvedValue(new Response(body, { status }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory", provider }, context);
+
+    __jait_capture(0, (result), ({
+      ok: false,
+      data: { provider, code: "upstream_http", status, query: "asset inventory", results: [] },
+    }));
+    __jait_capture(1, (result.message), (`HTTP ${status}`));
+  
+})();
+
+} finally {
+await __jait_hook_461();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_33_3_each2": {
+
+
+const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };
+const fetch = vi.fn();
+const __jait_hook_336 = () => { fetch.mockReset(); vi.stubGlobal("fetch", fetch); vi.stubEnv("WEB_FETCH_IGNORE_TLS_ERRORS", "false"); };
+const __jait_hook_461 = () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); };
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const provider = "grok";
+const key = "XAI_API_KEY";
+const status = 503;
+const body = "Service unavailable";
+await __jait_hook_336();
+try {
+await (async()=>{
+
+    vi.stubEnv(key, "test-key");
+    fetch.mockResolvedValue(new Response(body, { status }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory", provider }, context);
+
+    __jait_capture(0, (result), ({
+      ok: false,
+      data: { provider, code: "upstream_http", status, query: "asset inventory", results: [] },
+    }));
+    __jait_capture(1, (result.message), (`HTTP ${status}`));
+  
+})();
+
+} finally {
+await __jait_hook_461();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_33_3_each3": {
+
+
+const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };
+const fetch = vi.fn();
+const __jait_hook_336 = () => { fetch.mockReset(); vi.stubGlobal("fetch", fetch); vi.stubEnv("WEB_FETCH_IGNORE_TLS_ERRORS", "false"); };
+const __jait_hook_461 = () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); };
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const provider = "gemini";
+const key = "GEMINI_API_KEY";
+const status = 403;
+const body = '{"error":{"message":"Forbidden"}}';
+await __jait_hook_336();
+try {
+await (async()=>{
+
+    vi.stubEnv(key, "test-key");
+    fetch.mockResolvedValue(new Response(body, { status }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory", provider }, context);
+
+    __jait_capture(0, (result), ({
+      ok: false,
+      data: { provider, code: "upstream_http", status, query: "asset inventory", results: [] },
+    }));
+    __jait_capture(1, (result.message), (`HTTP ${status}`));
+  
+})();
+
+} finally {
+await __jait_hook_461();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_33_3_each4": {
+
+
+const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };
+const fetch = vi.fn();
+const __jait_hook_336 = () => { fetch.mockReset(); vi.stubGlobal("fetch", fetch); vi.stubEnv("WEB_FETCH_IGNORE_TLS_ERRORS", "false"); };
+const __jait_hook_461 = () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); };
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const provider = "kimi";
+const key = "MOONSHOT_API_KEY";
+const status = 401;
+const body = '{"error":{"message":"Unauthorized"}}';
+await __jait_hook_336();
+try {
+await (async()=>{
+
+    vi.stubEnv(key, "test-key");
+    fetch.mockResolvedValue(new Response(body, { status }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory", provider }, context);
+
+    __jait_capture(0, (result), ({
+      ok: false,
+      data: { provider, code: "upstream_http", status, query: "asset inventory", results: [] },
+    }));
+    __jait_capture(1, (result.message), (`HTTP ${status}`));
+  
+})();
+
+} finally {
+await __jait_hook_461();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_51_3": {
 
 
 const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };
@@ -247,7 +437,7 @@ await __jait_hook_461();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_41_3": {
+case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_59_3": {
 
 
 const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };
@@ -271,7 +461,7 @@ await __jait_hook_461();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_47_3": {
+case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_65_3": {
 
 
 const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };
@@ -295,7 +485,7 @@ await __jait_hook_461();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_51_3": {
+case "tailstatic_packages_gateway_src_tools_web_tools_test_ts_69_3": {
 
 
 const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };

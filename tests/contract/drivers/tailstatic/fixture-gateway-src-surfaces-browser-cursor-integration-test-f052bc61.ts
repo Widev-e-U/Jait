@@ -1,6 +1,6 @@
 // Translated fixture from packages/gateway/src/surfaces/browser-cursor.integration.test.ts; expected literals are in tail_static.rs.
 
-import { clickWithVisibleCursor, type CursorPage } from "../../../../packages/gateway/src/surfaces/browser-cursor.cjs";
+import { clickWithVisibleCursor, readBrowserClickReview, type CursorPage } from "../../../../packages/gateway/src/surfaces/browser-cursor.cjs";
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
 import { mkdir as __jait_mkdir } from 'node:fs/promises';
@@ -118,6 +118,42 @@ await (async()=>{
 break;
 }
 case "tailstatic_packages_gateway_src_surfaces_browser_cursor_integration_test_ts_50_3": {
+
+const { chromium } = await import((typeof Bun!=="undefined"?Bun.resolveSync("playwright", __jait_original_dir):__jait_require.resolve("playwright")));
+/*__jait_source_gate__ skipIf process.env["JAIT_BROWSER_INTEGRATION"] !== "1" */
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`<form action="https://recipient.example/upload" method="post" onsubmit="event.preventDefault(); window.submitted = true">
+        <input name="title" value="Approved text"><input name="token" type="hidden" value="secret-value">
+        <button id="submit">Submit</button></form>`);
+      const agentPage = page as unknown as CursorPage;
+      const review = await readBrowserClickReview(agentPage, "#submit");
+      __jait_capture(0, (review));
+      const guard = { reviewOnly: true, review, documentUrl: page.url(), documentTimeOrigin: review.documentTimeOrigin, tagName: "", name: "", text: "" };
+      await page.locator("form").evaluate(form => form.setAttribute("action", "https://other.example/upload"));
+      await __jait_rejected(1, clickWithVisibleCursor(agentPage, "#submit", undefined, guard));
+      __jait_captureType(2, (await page.evaluate(() => (window as unknown as { submitted?: boolean }).submitted)));
+      await page.locator("form").evaluate(form => form.setAttribute("action", "https://recipient.example/upload"));
+      await clickWithVisibleCursor(agentPage, "#submit", undefined, guard);
+      __jait_capture(3, (await page.evaluate(() => (window as unknown as { submitted?: boolean }).submitted)));
+    } finally { await browser.close(); }
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_surfaces_browser_cursor_integration_test_ts_71_3": {
 
 const { chromium } = await import((typeof Bun!=="undefined"?Bun.resolveSync("playwright", __jait_original_dir):__jait_require.resolve("playwright")));
 /*__jait_source_gate__ skipIf process.env["JAIT_BROWSER_INTEGRATION"] !== "1" */

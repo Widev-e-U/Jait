@@ -1,4 +1,6 @@
 // Translated fixture from packages/gateway/src/providers/acp-terminal.test.ts; expected literals are in tail_static.rs.
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { AcpTerminal } from "../../../../packages/gateway/src/providers/acp-terminal.js";
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
@@ -40,7 +42,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_5_3": {
+case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_7_3": {
 
 
 /*__jait_scope_open__*/{
@@ -48,7 +50,7 @@ case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_5_3": {
 try {
 await (async()=>{
 
-    const terminal = new AcpTerminal({ command: "jait-fixture-missing-acp-executable-7b8d4c" });
+    const terminal = new AcpTerminal({ command: process.execPath, cwd: join(process.cwd(), ".jait", `missing-acp-cwd-${randomUUID()}`) });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const status = await Promise.race([
@@ -74,7 +76,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_26_3_each0": {
+case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_28_3_each0": {
 
 
 /*__jait_scope_open__*/{
@@ -108,7 +110,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_26_3_each1": {
+case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_28_3_each1": {
 
 
 /*__jait_scope_open__*/{
@@ -142,7 +144,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_26_3_each2": {
+case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_28_3_each2": {
 
 
 /*__jait_scope_open__*/{
@@ -176,7 +178,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_26_3_each3": {
+case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_28_3_each3": {
 
 
 /*__jait_scope_open__*/{
@@ -210,7 +212,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_26_3_each4": {
+case "tailstatic_packages_gateway_src_providers_acp_terminal_test_ts_28_3_each4": {
 
 
 /*__jait_scope_open__*/{

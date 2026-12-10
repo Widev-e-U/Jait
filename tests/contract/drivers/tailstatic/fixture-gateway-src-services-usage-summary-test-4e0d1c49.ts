@@ -63,6 +63,13 @@ await (async()=>{
       models: [],
       activityCost: null,
     };
+    const weeklyQuota = {
+      ...codexQuota,
+      rateLimitType: "seven_day",
+      planType: "prolite",
+      windowDurationMins: 10_080,
+      updatedAt: "2026-09-09T12:15:00.000Z",
+    };
     const ollamaQuota = {
       ...codexQuota,
       accountId: "jait-backend:ollama",
@@ -83,11 +90,18 @@ await (async()=>{
           id: "claude-1",
           providerType: "claude-code",
           label: "Work",
-          nodeId: "desktop",
+          nodeId: "laptop",
+        },
+        {
+          id: "antigravity-1",
+          providerType: "antigravity-acp",
+          label: "Privat",
+          nodeId: "gateway",
         },
       ],
-      [codexQuota, ollamaQuota],
+      [codexQuota, weeklyQuota, ollamaQuota],
       {
+        nodeNames: new Map([["laptop", "Windows PC"]]),
         quotaErrors: { "claude-1": "No live snapshot" },
         jaitBackendProfiles: [{
           id: "jait-backend:ollama",
@@ -99,7 +113,7 @@ await (async()=>{
       },
     );
 
-    __jait_capture(0, (result.profiles), ([codexQuota,ollamaQuota]));
+    __jait_capture(0, (result.profiles), ([weeklyQuota,ollamaQuota]));
   
 })();
 

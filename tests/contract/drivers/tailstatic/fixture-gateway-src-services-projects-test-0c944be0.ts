@@ -68,6 +68,115 @@ await __jait_hook_513();
 try {
 await (async()=>{
 
+    const memberId = users.createUser("colleague", "password123").id;
+    const strangerId = users.createUser("stranger", "password123").id;
+    const project = projects.create({ userId, title: "Shared" });
+    __jait_capture(0, (projects.isMember(project.id, memberId)));
+    __jait_capture(1, (projects.addMember(project.id, "unknown")));
+    __jait_capture(2, (projects.addMember(project.id, "colleague")));
+    __jait_capture(3, (projects.isMember(project.id, memberId)));
+    __jait_capture(4, (projects.isMember(project.id, strangerId)));
+    __jait_captureType(5, (projects.getById(project.id, memberId)));
+    __jait_capture(6, (projects.listAccessible("active", memberId).map(row => row.id)), (project.id));
+    __jait_capture(7, (projects.list("active", memberId)));
+    projects.removeMember(project.id, memberId);
+    __jait_capture(8, (projects.isMember(project.id, memberId)));
+    __jait_captureType(9, (projects.getAccessibleById(project.id, memberId)));
+    __jait_capture(10, (projects.listAccessible("active", memberId)));
+  
+})();
+
+} finally {
+await __jait_hook_853();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_projects_test_ts_46_3": {
+
+
+/*__jait_scope_open__*/{
+let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
+let projects: ProjectService;
+let sessions: SessionService;
+let users: UserService;
+let userId: string;
+const __jait_hook_513 = async () => {
+    const opened = await openDatabase(":memory:");
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+    projects = new ProjectService(opened.db);
+    sessions = new SessionService(opened.db);
+    users = new UserService(opened.db);
+    userId = users.createUser("project-owner", "password123").id;
+  };
+const __jait_hook_853 = () => {
+    sqlite.close();
+  };
+await __jait_hook_513();
+try {
+await (async()=>{
+
+    const member = users.createUser("chat-member", "password123").id;
+    const stranger = users.createUser("chat-stranger", "password123").id;
+    const project = projects.create({ userId, title: "Shared" });
+    const other = projects.create({ userId, title: "Other" });
+    const shared = sessions.create({ userId, projectId: project.id, name: "shared needle" });
+    const privateChat = sessions.create({ userId, projectId: project.id, name: "private needle" });
+    projects.addMember(project.id, "chat-member");
+    __jait_capture(0, (projects.canAccessSession(shared.id, member)));
+    __jait_capture(1, (projects.setSessionSharing(shared.id, member, true)));
+    __jait_capture(2, (projects.setSessionSharing(shared.id, userId, true)));
+    __jait_capture(3, (projects.canAccessSession(shared.id, member)));
+    __jait_capture(4, (projects.canAccessSession(shared.id, stranger)));
+    __jait_capture(5, (projects.canAccessSession(privateChat.id, member)));
+    __jait_capture(6, (projects.listVisibleSessions(project.id, member).map(row => row.id)), ([shared.id]));
+    __jait_capture(7, (projects.listWithSessions(member).projects[0]?.sessions.map(row => row.id)), ([shared.id]));
+    __jait_capture(8, (projects.searchWithSessions(member, "needle").projects[0]?.sessions.map(row => row.id)), ([shared.id]));
+    projects.removeMember(project.id, member);
+    __jait_capture(9, (projects.canAccessSession(shared.id, member)));
+    __jait_capture(10, (projects.listVisibleSessions(project.id, member)));
+    __jait_capture(11, (projects.searchWithSessions(member, "needle").projects));
+    projects.addMember(project.id, "chat-member");
+    sessions.moveToProject(shared.id, other.id, null, userId);
+    __jait_capture(12, (projects.canAccessSession(shared.id, member)));
+    __jait_capture(13, (sessions.getById(shared.id)?.sharedWithProject));
+  
+})();
+
+} finally {
+await __jait_hook_853();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_projects_test_ts_73_3": {
+
+
+/*__jait_scope_open__*/{
+let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
+let projects: ProjectService;
+let sessions: SessionService;
+let users: UserService;
+let userId: string;
+const __jait_hook_513 = async () => {
+    const opened = await openDatabase(":memory:");
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+    projects = new ProjectService(opened.db);
+    sessions = new SessionService(opened.db);
+    users = new UserService(opened.db);
+    userId = users.createUser("project-owner", "password123").id;
+  };
+const __jait_hook_853 = () => {
+    sqlite.close();
+  };
+await __jait_hook_513();
+try {
+await (async()=>{
+
     const remote = projects.create({
       userId,
       rootPath: "E:\\TizenAnilabStream",
@@ -93,7 +202,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_46_3": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_91_3": {
 
 
 /*__jait_scope_open__*/{
@@ -133,7 +242,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_54_3": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_99_3": {
 
 
 /*__jait_scope_open__*/{
@@ -186,7 +295,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_76_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_121_5": {
 
 
 /*__jait_scope_open__*/{
@@ -226,7 +335,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_82_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_127_5": {
 
 
 /*__jait_scope_open__*/{
@@ -274,7 +383,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_96_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_141_5": {
 
 
 /*__jait_scope_open__*/{
@@ -314,7 +423,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_102_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_147_5": {
 
 
 /*__jait_scope_open__*/{
@@ -359,7 +468,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_113_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_158_5": {
 
 
 /*__jait_scope_open__*/{
@@ -404,7 +513,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_124_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_169_5": {
 
 
 /*__jait_scope_open__*/{
@@ -444,7 +553,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_130_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_175_5": {
 
 
 /*__jait_scope_open__*/{
@@ -489,7 +598,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_141_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_186_5": {
 
 
 /*__jait_scope_open__*/{
@@ -528,7 +637,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_146_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_191_5": {
 
 
 /*__jait_scope_open__*/{
@@ -569,7 +678,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_153_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_198_5": {
 
 
 /*__jait_scope_open__*/{
@@ -609,7 +718,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_159_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_204_5": {
 
 
 /*__jait_scope_open__*/{
@@ -652,7 +761,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_168_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_213_5": {
 
 
 /*__jait_scope_open__*/{
@@ -695,7 +804,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_177_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_222_5": {
 
 
 /*__jait_scope_open__*/{
@@ -743,7 +852,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_191_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_236_5": {
 
 
 /*__jait_scope_open__*/{
@@ -787,7 +896,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_201_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_246_5": {
 
 
 /*__jait_scope_open__*/{
@@ -827,7 +936,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_207_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_252_5": {
 
 
 /*__jait_scope_open__*/{
@@ -873,7 +982,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_219_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_264_5": {
 
 
 /*__jait_scope_open__*/{
@@ -915,7 +1024,7 @@ await __jait_hook_853();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_projects_test_ts_227_5": {
+case "tailstatic_packages_gateway_src_services_projects_test_ts_272_5": {
 
 
 /*__jait_scope_open__*/{
@@ -945,7 +1054,7 @@ await (async()=>{
       const child = projects.create({ userId, title: "Child", parentId: root.id });
       // Make the child the most recent so a limit of 1 would otherwise cut the
       // parent away and strand the child at the tree root.
-      projects.touch(child.id);
+      sqlite.prepare("UPDATE projects SET last_active_at = ? WHERE id = ?").run("2000-01-01T00:00:00.000Z", root.id);
       const { projects: page } = projects.listWithSessions(userId, "active", 1);
       __jait_capture(0, (page.map((p) => p.id).sort()), ([root.id, child.id].sort()));
     

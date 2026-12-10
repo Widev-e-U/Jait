@@ -47,7 +47,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_26_3": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -59,7 +59,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -67,7 +67,7 @@ const __jait_hook_1331 = () => {
   state.transport.sendMail.mockResolvedValue({ messageId: "sent-id" });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -90,7 +90,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_33_3": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -102,7 +102,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -110,7 +110,7 @@ const __jait_hook_1331 = () => {
   state.transport.sendMail.mockResolvedValue({ messageId: "sent-id" });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -131,7 +131,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_38_3": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -143,7 +143,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -151,7 +151,7 @@ const __jait_hook_1331 = () => {
   state.transport.sendMail.mockResolvedValue({ messageId: "sent-id" });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -175,7 +175,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_46_3": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -187,7 +187,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -195,7 +195,7 @@ const __jait_hook_1331 = () => {
   state.transport.sendMail.mockResolvedValue({ messageId: "sent-id" });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -219,7 +219,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_54_3": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -231,7 +231,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -239,7 +239,7 @@ const __jait_hook_1331 = () => {
   state.transport.sendMail.mockResolvedValue({ messageId: "sent-id" });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -260,7 +260,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_59_3": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -272,7 +272,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -280,7 +280,7 @@ const __jait_hook_1331 = () => {
   state.transport.sendMail.mockResolvedValue({ messageId: "sent-id" });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -303,7 +303,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_66_3_each0": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -315,7 +315,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -325,7 +325,7 @@ const __jait_hook_1331 = () => {
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
 const value = "bad";
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -345,7 +345,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_66_3_each1": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -357,7 +357,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -367,7 +367,7 @@ const __jait_hook_1331 = () => {
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
 const value = encoded(["INBOX\r\nDELETE", "7", 42]);
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -387,7 +387,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_66_3_each2": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -399,7 +399,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -409,7 +409,7 @@ const __jait_hook_1331 = () => {
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
 const value = encoded(["INBOX", "7", -1]);
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -429,7 +429,7 @@ case "tailstatic_packages_gateway_src_services_email_imap_test_ts_66_3_each3": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -441,7 +441,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -451,7 +451,7 @@ const __jait_hook_1331 = () => {
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
 const value = encoded(["INBOX", "7", "42"]);
-await __jait_hook_1331();
+await __jait_hook_1348();
 try {
 await (async()=>{
 
@@ -467,11 +467,11 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_email_imap_test_ts_69_3": {
+case "tailstatic_packages_gateway_src_services_email_imap_test_ts_80_3": {
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -483,7 +483,7 @@ const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resol
 const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const id = encoded(["INBOX", "7", 42]);
-const __jait_hook_1331 = () => {
+const __jait_hook_1348 = () => {
   vi.clearAllMocks();
   state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
   state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
@@ -491,7 +491,49 @@ const __jait_hook_1331 = () => {
   state.transport.sendMail.mockResolvedValue({ messageId: "sent-id" });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_1331();
+await __jait_hook_1348();
+try {
+await (async()=>{
+
+    state.client.list.mockResolvedValueOnce([{ path: "Drafts", specialUse: "\\Drafts", flags: new Set(["\\Noselect"]) }]);
+    await __jait_rejected(0, new ImapMailboxClient(config).createDraft("", { to: "", subject: "Standortangebot", body: "Bitte um Prüfung." }));
+    __jait_capture(1, (state.client.append.mock.calls));
+    __jait_capture(2, (nodemailer.createTransport.mock.calls));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_email_imap_test_ts_86_3": {
+const state = vi.hoisted(() => ({
+  client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
+    getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
+  transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
+}));
+await vi.mock(Bun.resolveSync("imapflow", __jait_original_dir), () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
+await vi.mock(Bun.resolveSync("nodemailer", __jait_original_dir), () => ({ default: { createTransport: vi.fn(() => state.transport) } }));
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/email/connection.ts",import.meta.url)), () => ({ publicMailServer: vi.fn(async config => ({ ...config, host: "1.1.1.1", servername: config.host })) }));
+const { ImapMailboxClient, parseImapMessageId } = await import("../../../../packages/gateway/src/services/email/imap.js");
+const { ImapFlow } = await import((typeof Bun!=="undefined"?Bun.resolveSync("imapflow", __jait_original_dir):__jait_require.resolve("imapflow")));
+const { default: nodemailer } = await import((typeof Bun!=="undefined"?Bun.resolveSync("nodemailer", __jait_original_dir):__jait_require.resolve("nodemailer")));
+const config = { email: "me@example.com", displayName: "Me", imap: { host: "imap.example.com", port: 993, secure: true, user: "me", password: "test-password" }, smtp: { host: "smtp.example.com", port: 587, secure: false, user: "me", password: "test-password" } };
+const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const id = encoded(["INBOX", "7", 42]);
+const __jait_hook_1348 = () => {
+  vi.clearAllMocks();
+  state.client.mailbox = { path: "INBOX", uidValidity: 7n, exists: 2 };
+  state.client.getMailboxLock.mockResolvedValue({ release: vi.fn() });
+  state.client.connect.mockResolvedValue(undefined);
+  state.transport.sendMail.mockResolvedValue({ messageId: "sent-id" });
+};
+/*__jait_scope_open__*/{
+await __jait_hook_1348();
 try {
 await (async()=>{
 

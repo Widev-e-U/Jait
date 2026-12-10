@@ -52,6 +52,41 @@ const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
 try {
 await (async()=>{
 
+    const browser = {
+      id: "browser-1", sessionId: "owner", type: "browser", state: "running",
+      getLiveViewInfo: () => null,
+      getMetrics: vi.fn().mockResolvedValue({ url: "https://example.test/next" }),
+    };
+    const service = new PreviewService({ getSurface: () => browser } as any);
+    service.attachAgentBrowser("owner", browser as any);
+    const changed = vi.fn();
+    service.onSessionChanged(changed);
+
+    await service.refreshBrowserUrls(() => false);
+    __jait_capture(0, (browser.getMetrics.mock.calls));
+    await service.refreshBrowserUrls(id => id === "owner");
+    __jait_capture(1, (changed.mock.calls));
+    await service.refreshBrowserUrls(() => true);
+    __jait_capture(2, (changed.mock.calls));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_preview_test_ts_28_3": {
+
+
+const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     const browser = { id: "browser-1", sessionId: "owner", type: "browser", state: "running", getLiveViewInfo: () => null };
     const service = new PreviewService({ getSurface: () => browser, stopSurface: async () => {} } as any);
     service.attachAgentBrowser("owner", browser as any);
@@ -73,7 +108,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_23_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_42_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -117,7 +152,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_51_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_70_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -157,7 +192,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_75_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_94_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -194,7 +229,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_96_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_115_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -238,7 +273,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_124_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_143_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -278,7 +313,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_148_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_167_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -316,7 +351,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_170_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_189_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -366,7 +401,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_204_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_223_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -408,7 +443,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_230_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_249_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -447,7 +482,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_253_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_272_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -484,7 +519,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_274_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_293_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -546,7 +581,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_327_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_346_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -605,7 +640,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_370_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_389_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -706,7 +741,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_455_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_474_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -789,7 +824,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_525_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_544_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");
@@ -843,7 +878,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_preview_test_ts_567_3": {
+case "tailstatic_packages_gateway_src_services_preview_test_ts_586_3": {
 
 
 const screenshotDir = resolve(__jait_original_dir, "../../../../.jait/shots");

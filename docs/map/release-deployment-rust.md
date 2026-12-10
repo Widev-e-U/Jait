@@ -46,6 +46,10 @@ missing records. The read-only progress audit uses the same mapping checks and
 reports ledger, reference-inventory and filesystem counts separately. Its reference declaration totals
 include retained tests, whose fingerprints follow their archived sources and
 whose original paths must remain absent. None of these checks grants new credit.
+An `unreviewed` native record tracks a newly inventoried source without claiming
+either absence or implementation. Changed verified references lose their credit
+pending a new review; retain their historical reviewed hashes and evidence rather
+than replacing those hashes merely to pass preflight.
 The API inventory check covers route and binary-test mappings separately. Review
 the affected mappings before regenerating the API inventory with `--write`.
 The frozen runner tests the ledger's differential targets by default. Pass

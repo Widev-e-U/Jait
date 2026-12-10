@@ -39,7 +39,7 @@ if (parallelFlag || parallelWorker) {
 }
 // Differential tests depend on Bun's observable URL, SQLite and ICU behavior.
 // An older Bun earlier on PATH can otherwise produce misleading parity failures.
-if (['test', 'translated', 'source-review'].includes(mode)) {
+if (['test', 'translated', 'translated-report', 'source-review'].includes(mode)) {
   const explicit = process.env.JAIT_CONTRACT_BUN;
   const localBun = join(homedir(), '.bun/bin', process.platform === 'win32' ? 'bun.exe' : 'bun');
   const candidates = explicit ? [explicit] : ['bun', localBun];

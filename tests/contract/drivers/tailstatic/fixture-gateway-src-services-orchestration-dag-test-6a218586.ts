@@ -139,7 +139,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_50_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_51_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -168,7 +168,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_56_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_57_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -195,7 +195,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_60_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_61_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -225,7 +225,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_67_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_68_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -255,7 +255,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_74_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_75_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -291,7 +291,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_87_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_88_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -328,7 +328,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_103_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_104_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -357,7 +357,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_109_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_110_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -388,7 +388,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_117_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_118_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -417,7 +417,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_123_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_124_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -449,7 +449,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_132_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_133_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -480,7 +480,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_140_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_141_3": {
 
 
 const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
@@ -500,6 +500,41 @@ await (async()=>{
     __jait_capture(0, (codesOf([task("A", { resources: writes, worker: { kind: "shell" } })])));
     __jait_capture(1, (codesOf([task("A", { resources: writes, worker: { kind: "acp", providerId: "../escape" } })])));
     __jait_capture(2, (codesOf([task("A", { resources: writes, worker: "acp" })])));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_148_3": {
+
+
+const gate = { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
+function task(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { id, title: `Task ${id}`, verification: [gate], ...extra };
+}
+function codesOf(tasks: unknown): PlanGraphIssueCode[] {
+  const result = validatePlanGraph(tasks);
+  return result.ok ? [] : result.issues.map((issue) => issue.code);
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const planned = validatePlanGraph([
+      task("A", { worker: { kind: "jait", backend: "ollama", model: "deepseek-v4.1-flash:cloud" } }),
+      task("B", { worker: { kind: "jait", model: "gpt-fixture" } }),
+    ]);
+    __jait_capture(0, (planned.ok && planned.tasks.map((t) => t.worker)));
+    __jait_capture(1, (codesOf([task("A", { worker: { kind: "jait", backend: "ollama" } })])));
+    __jait_capture(2, (codesOf([task("A", { worker: { kind: "jait", model: "two words" } })])));
+    __jait_capture(3, (codesOf([task("A", { worker: { kind: "jait", model: "" } })])));
+    __jait_capture(4, (codesOf([task("A", { worker: { kind: "jait", backend: "shell", model: "m" } })])));
   
 })();
 

@@ -2,6 +2,9 @@
 import { getVoiceToolSchemas, executeVoiceTool } from "../../../../packages/gateway/src/voice-assistant/tools.js";
 import type { ToolRegistry } from "../../../../packages/gateway/src/tools/registry.js";
 import type { ToolDefinition, ToolResult } from "../../../../packages/gateway/src/tools/contracts.js";
+import { createSurfacesStartTool } from "../../../../packages/gateway/src/tools/surface-tools.js";
+import { validateToolInput } from "../../../../packages/gateway/src/tools/validate.js";
+import type { SurfaceRegistry } from "../../../../packages/gateway/src/surfaces/registry.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
@@ -43,7 +46,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_21_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_24_3": {
 
 
 function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {
@@ -72,7 +75,7 @@ await (async()=>{
     const schemas = getVoiceToolSchemas(registry);
     const names = schemas.map((s) => s.name);
 
-    __jait_capture(0, names.filter((name) => !/^[a-zA-Z0-9_-]+$/.test(name)));
+    __jait_capture(0, (names.filter((name) => !/^[a-zA-Z0-9_-]+$/.test(name))));
 
     // Built-in voice tools present
     __jait_capture(1, (names));
@@ -97,7 +100,43 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_46_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_51_3": {
+
+
+function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {
+  return {
+    name,
+    description: `desc for ${name}`,
+    parameters: { type: "object", properties: {} },
+    tier,
+    execute: async () => ({ ok: true, message: "ok" }),
+  };
+}
+function fakeRegistry(tools: ToolDefinition[]): ToolRegistry {
+  return { list: () => tools } as unknown as ToolRegistry;
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const tool = createSurfacesStartTool({} as SurfaceRegistry);
+    const schema = getVoiceToolSchemas(fakeRegistry([tool])).find(({ name }) => name === "surfaces_start");
+
+    __jait_capture(0, (schema?.parameters));
+    __jait_capture(1, (schema?.parameters));
+    __jait_capture(2, (validateToolInput(tool.parameters, { type: "browser" }).valid));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_60_3": {
 
 
 function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {
@@ -131,7 +170,53 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_53_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_67_3": {
+
+
+function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {
+  return {
+    name,
+    description: `desc for ${name}`,
+    parameters: { type: "object", properties: {} },
+    tier,
+    execute: async () => ({ ok: true, message: "ok" }),
+  };
+}
+function fakeRegistry(tools: ToolDefinition[]): ToolRegistry {
+  return { list: () => tools } as unknown as ToolRegistry;
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const registry = fakeRegistry([
+      fakeTool("file.read", "core"),
+      fakeTool("file/read", "core"),
+      fakeTool("file_read", "core"),
+      fakeTool("stop.voice", "core"),
+      fakeTool("mcp.external", "external"),
+    ]);
+    const canonicalNames = new Map<string, string>();
+    getVoiceToolSchemas(registry, canonicalNames);
+
+    __jait_capture(0, (canonicalNames.get("file_read")));
+    __jait_capture(1, (canonicalNames.get("file_read_2")));
+    __jait_capture(2, (canonicalNames.get("file_read_3")));
+    __jait_capture(3, (canonicalNames.get("stop_voice")));
+    __jait_capture(4, (canonicalNames.get("stop_voice_2")));
+    __jait_capture(5, (canonicalNames.has("mcp_external")));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_86_3": {
 
 
 function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {
@@ -167,7 +252,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_64_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_97_3": {
 
 
 function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {
@@ -217,7 +302,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_91_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_124_3": {
 
 
 function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {
@@ -253,7 +338,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_100_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_133_3": {
 
 
 function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {
@@ -285,7 +370,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_105_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_138_3": {
 
 
 function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {

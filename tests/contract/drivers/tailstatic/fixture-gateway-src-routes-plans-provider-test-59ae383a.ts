@@ -2,7 +2,7 @@
 
 import { loadConfig } from "../../../../packages/gateway/src/config.js";
 import { migrateDatabase, openDatabase } from "../../../../packages/gateway/src/db/index.js";
-import type { ProviderEvent, CliProviderAdapter, ProviderId, ProviderInfo, ProviderSession, RuntimeMode, StartSessionOptions } from "../../../../packages/gateway/src/providers/contracts.js";
+import type { ProviderEvent, CliProviderAdapter, ProviderId, ProviderInfo, ProviderSession, StartSessionOptions } from "../../../../packages/gateway/src/providers/contracts.js";
 import { ProviderRegistry } from "../../../../packages/gateway/src/providers/registry.js";
 import { signAuthToken } from "../../../../packages/gateway/src/security/http-auth.js";
 import { registerPlanRoutes } from "../../../../packages/gateway/src/routes/plans.js";
@@ -119,7 +119,7 @@ async function authHeader(jwtSecret: string, userId = "test-user") {
 }
 /*__jait_scope_open__*/{
 let sqlite: ReturnType<typeof openDatabase>["sqlite"] | null = null;
-const __jait_hook_2595 = () => {
+const __jait_hook_2582 = () => {
     sqlite?.close();
     sqlite = null;
   };
@@ -184,7 +184,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2595();
+await __jait_hook_2582();
 }
 }
 

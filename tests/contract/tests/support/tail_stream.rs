@@ -9,6 +9,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[path = "../../src/bun_cache.rs"]
+mod bun_cache;
+use bun_cache::transpiler_cache;
+
 // Only the explicitly selected scanner corpus may read this fixture cache.
 fn scoped_trivy_cache(root: &Path, cache: &Path) -> std::io::Result<std::path::PathBuf> {
     let cache = cache.canonicalize()?;
@@ -408,6 +412,10 @@ fn run_inner(
             root.join(".jait/artifacts/playwright-browsers"),
         )
         .env("JAIT_ASSERTION_DIR", &directory)
+        .env(
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH",
+            transpiler_cache(root).expect("private reference transpiler cache"),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

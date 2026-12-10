@@ -43,7 +43,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_ws_chat_notifications_test_ts_40_3": {
+case "tailstatic_packages_gateway_src_ws_chat_notifications_test_ts_42_3": {
 
 
 function makeConfig(): AppConfig {
@@ -68,14 +68,16 @@ interface NotificationEvent {
 /*__jait_scope_open__*/{
 let plane: WsControlPlane;
 let close: () => void;
-const __jait_hook_793 = async () => {
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+const __jait_hook_851 = async () => {
     const opened = await openDatabase(":memory:");
     migrateDatabase(opened.sqlite);
     close = () => opened.sqlite.close();
-    plane = new WsControlPlane(makeConfig(), opened.db);
+    db = opened.db;
+    plane = new WsControlPlane(makeConfig(), db);
   };
-const __jait_hook_1012 = () => close();
-await __jait_hook_793();
+const __jait_hook_1083 = () => close();
+await __jait_hook_851();
 try {
 await (async()=>{
 
@@ -99,13 +101,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1012();
+await __jait_hook_1083();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_chat_notifications_test_ts_59_3": {
+case "tailstatic_packages_gateway_src_ws_chat_notifications_test_ts_61_3": {
 
 
 function makeConfig(): AppConfig {
@@ -130,14 +132,16 @@ interface NotificationEvent {
 /*__jait_scope_open__*/{
 let plane: WsControlPlane;
 let close: () => void;
-const __jait_hook_793 = async () => {
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+const __jait_hook_851 = async () => {
     const opened = await openDatabase(":memory:");
     migrateDatabase(opened.sqlite);
     close = () => opened.sqlite.close();
-    plane = new WsControlPlane(makeConfig(), opened.db);
+    db = opened.db;
+    plane = new WsControlPlane(makeConfig(), db);
   };
-const __jait_hook_1012 = () => close();
-await __jait_hook_793();
+const __jait_hook_1083 = () => close();
+await __jait_hook_851();
 try {
 await (async()=>{
 
@@ -148,7 +152,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1012();
+await __jait_hook_1083();
 }
 }
 

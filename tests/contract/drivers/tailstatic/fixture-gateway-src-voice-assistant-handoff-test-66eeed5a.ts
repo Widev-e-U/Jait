@@ -2,6 +2,12 @@
 
 
 
+
+
+
+
+
+
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
@@ -43,7 +49,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_voice_assistant_handoff_test_ts_22_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_handoff_test_ts_28_3": {
 const fakes = vi.hoisted(() => ({ sockets: [] as any[] }));
 await vi.mock(Bun.resolveSync("ws", __jait_original_dir), async () => {
   const { EventEmitter } = await import("node:events");
@@ -51,7 +57,7 @@ await vi.mock(Bun.resolveSync("ws", __jait_original_dir), async () => {
     static OPEN = 1;
     readyState = 1;
     sent: any[] = [];
-    constructor(..._args: any[]) { super(); fakes.sockets.push(this); }
+    constructor(readonly url?: string) { super(); fakes.sockets.push(this); }
     send(data: string) { this.sent.push(JSON.parse(data)); }
     close() { this.readyState = 3; }
   }
@@ -59,8 +65,66 @@ await vi.mock(Bun.resolveSync("ws", __jait_original_dir), async () => {
   return { WebSocket: Socket, WebSocketServer: Server };
 });
 const { WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { VoiceAssistantService } = await import("../../../../packages/gateway/src/voice-assistant/service.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { createHomeAssistantAssistTool } = await import("../../../../packages/gateway/src/tools/homeassistant-tools.js");
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    fakes.sockets.length = 0;
+    const service = new VoiceAssistantService({
+      config: { ...loadConfig(), openaiApiKey: "test-key" },
+      verifyToken: async () => ({ id: "user", username: "Alice" }),
+    });
+    const client = new (WebSocket as any)();
+    await (service as any).handleConnection(client, { url: "/ws/voice-assistant?token=test", headers: { host: "localhost" } });
+    const upstream = fakes.sockets[1];
+    upstream.emit("message", JSON.stringify({ type: "session.updated" }));
+    __jait_capture(0, (upstream.sent));
+    client.emit("message", JSON.stringify({ type: "wake_idle" }));
+    client.emit("message", JSON.stringify({ type: "wake_idle" }));
+    __jait_capture(1, (upstream.sent));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_voice_assistant_handoff_test_ts_47_3": {
+const fakes = vi.hoisted(() => ({ sockets: [] as any[] }));
+await vi.mock(Bun.resolveSync("ws", __jait_original_dir), async () => {
+  const { EventEmitter } = await import("node:events");
+  class Socket extends EventEmitter {
+    static OPEN = 1;
+    readyState = 1;
+    sent: any[] = [];
+    constructor(readonly url?: string) { super(); fakes.sockets.push(this); }
+    send(data: string) { this.sent.push(JSON.parse(data)); }
+    close() { this.readyState = 3; }
+  }
+  class Server extends EventEmitter { handleUpgrade() {} }
+  return { WebSocket: Socket, WebSocketServer: Server };
+});
+const { WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { VoiceAssistantService } = await import("../../../../packages/gateway/src/voice-assistant/service.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { createHomeAssistantAssistTool } = await import("../../../../packages/gateway/src/tools/homeassistant-tools.js");
 /*__jait_scope_open__*/{
 
 try {
@@ -78,10 +142,165 @@ await (async()=>{
     upstream.emit("message", JSON.stringify({ type: "session.updated" }));
     client.emit("message", JSON.stringify({ type: "initial_text", text: "check my network" }));
     client.emit("message", JSON.stringify({ type: "initial_text", text: "duplicate" }));
+    client.emit("message", JSON.stringify({ type: "wake_idle" }));
     const turns = upstream.sent.filter((event: any) => event.type === "conversation.item.create");
     __jait_capture(0, (turns));
     __jait_capture(1, (upstream.sent.filter((event: any) => event.type === "response.create")));
     __jait_capture(2, (client.sent));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_voice_assistant_handoff_test_ts_105_3": {
+const fakes = vi.hoisted(() => ({ sockets: [] as any[] }));
+await vi.mock(Bun.resolveSync("ws", __jait_original_dir), async () => {
+  const { EventEmitter } = await import("node:events");
+  class Socket extends EventEmitter {
+    static OPEN = 1;
+    readyState = 1;
+    sent: any[] = [];
+    constructor(readonly url?: string) { super(); fakes.sockets.push(this); }
+    send(data: string) { this.sent.push(JSON.parse(data)); }
+    close() { this.readyState = 3; }
+  }
+  class Server extends EventEmitter { handleUpgrade() {} }
+  return { WebSocket: Socket, WebSocketServer: Server };
+});
+const { WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { VoiceAssistantService } = await import("../../../../packages/gateway/src/voice-assistant/service.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { createHomeAssistantAssistTool } = await import("../../../../packages/gateway/src/tools/homeassistant-tools.js");
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    fakes.sockets.length = 0;
+    const { db, sqlite } = await openDatabase(":memory:");
+    try {
+      migrateDatabase(sqlite);
+      const user = new UserService(db).createUser("voice-owner", "password123");
+      const sessionService = new SessionService(db);
+      const broadcastToUser = vi.fn();
+      const service = new VoiceAssistantService({
+        config: { ...loadConfig(), openaiApiKey: "test-key" },
+        verifyToken: async () => user,
+        sessionService,
+        ws: { broadcastToUser } as never,
+      });
+      const client = new (WebSocket as any)();
+      await (service as any).handleConnection(client, { url: "/ws/voice-assistant?token=test", headers: { host: "localhost" } });
+      const upstream = fakes.sockets[1];
+      const emit = (event: object) => upstream.emit("message", JSON.stringify(event));
+      emit({ type: "session.updated" });
+      __jait_capture(0, (sessionService.list("active", user.id)));
+      client.emit("message", JSON.stringify({ type: "initial_text", text: "Start here" }));
+      emit({ type: "input_audio_buffer.committed", item_id: "question" });
+      emit({ type: "response.output_audio_transcript.delta", item_id: "answer", delta: "Partial" });
+      emit({ type: "response.output_audio_transcript.done", item_id: "answer", transcript: "Hello there" });
+      emit({ type: "response.audio_transcript.done", item_id: "answer", transcript: "Hello there" });
+      emit({ type: "conversation.item.input_audio_transcription.completed", item_id: "question", transcript: "Hello jade" });
+      const [chat] = sessionService.list("active", user.id);
+      __jait_capture(1, (chat), ({ name: "GPT Live", userId: user.id, projectId: null }));
+      __jait_captureType(2, (sessionService.getById(chat.id, "another-user")));
+      __jait_capture(3, (db.select().from(messages).orderBy(messages.createdAt).all().map(row => [row.sessionId, row.role, row.content])), ([
+        [chat.id, "user", "Start here"],
+        [chat.id, "user", "Hello Jait"],
+        [chat.id, "assistant", "Hello there"],
+      ]));
+      __jait_capture(4, (broadcastToUser.mock.calls.map(([owner, event]) => [owner, event.type])), ([
+        [user.id, "chat.created"], [user.id, "chat.updated"], [user.id, "chat.updated"],
+      ]));
+    } finally {
+      sqlite.close();
+    }
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_voice_assistant_handoff_test_ts_147_3": {
+const fakes = vi.hoisted(() => ({ sockets: [] as any[] }));
+await vi.mock(Bun.resolveSync("ws", __jait_original_dir), async () => {
+  const { EventEmitter } = await import("node:events");
+  class Socket extends EventEmitter {
+    static OPEN = 1;
+    readyState = 1;
+    sent: any[] = [];
+    constructor(readonly url?: string) { super(); fakes.sockets.push(this); }
+    send(data: string) { this.sent.push(JSON.parse(data)); }
+    close() { this.readyState = 3; }
+  }
+  class Server extends EventEmitter { handleUpgrade() {} }
+  return { WebSocket: Socket, WebSocketServer: Server };
+});
+const { WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { VoiceAssistantService } = await import("../../../../packages/gateway/src/voice-assistant/service.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { createHomeAssistantAssistTool } = await import("../../../../packages/gateway/src/tools/homeassistant-tools.js");
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    fakes.sockets.length = 0;
+    const service = new VoiceAssistantService({
+      config: loadConfig(),
+      verifyToken: async () => ({ id: "u1", username: "Alice" }),
+      getUserApiKeys: () => ({
+        OPENAI_API_KEY: "test-key",
+        OPENAI_REALTIME_MODEL: "gpt-realtime-2.1",
+        OPENAI_REALTIME_VOICE: "cedar",
+        OPENAI_REALTIME_TURN_DETECTION: "server_vad",
+      }),
+    });
+    const client = new (WebSocket as any)();
+    await (service as any).handleConnection(client, { url: "/ws/voice-assistant?token=test", headers: { host: "localhost" } });
+    const upstream = fakes.sockets[1];
+    const upstreamEvent = (event: object) => upstream.emit("message", JSON.stringify(event));
+    const clientEvent = (event: object) => client.emit("message", JSON.stringify(event));
+    __jait_capture(0, (new URL(upstream.url).searchParams.get("model")));
+    upstream.emit("open");
+    __jait_capture(1, (upstream.sent[0].session.audio));
+    __jait_capture(2, (client.sent));
+    upstreamEvent({ type: "session.updated" });
+    __jait_capture(3, (client.sent));
+
+    upstreamEvent({ type: "response.created" });
+    upstreamEvent({
+      type: "response.output_audio.delta",
+      item_id: "item1", content_index: 0, delta: Buffer.alloc(48_000).toString("base64"),
+    });
+    upstreamEvent({ type: "response.output_audio.done" });
+    upstreamEvent({ type: "response.done" });
+    upstreamEvent({ type: "input_audio_buffer.speech_started" });
+    __jait_capture(4, (client.sent));
+    __jait_capture(5, (upstream.sent));
+    clientEvent({ type: "audio.truncate", itemId: "item1", contentIndex: 0, audioEndMs: 2000 });
+    __jait_capture(6, (upstream.sent));
+    clientEvent({ type: "audio.truncate", itemId: "item1", contentIndex: 0, audioEndMs: 250 });
+    __jait_capture(7, (upstream.sent.at(-1)));
   
 })();
 

@@ -68,18 +68,30 @@ await (async()=>{
     registerAuthRoutes(app, config, users);
 
     const headers = await authHeader(config.jwtSecret, user.id);
+    const defaults = await app.inject({ method: "GET", url: "/api/auth/settings", headers });
+    __jait_capture(0, (defaults.json().default_chat_runtime_mode));
+
     const patchResponse = await app.inject({
       method: "PATCH",
       url: "/api/auth/settings",
       headers,
       payload: {
+        default_chat_runtime_mode: "full-access",
         project_picker_path: "/tmp/project",
         project_picker_node_id: "gateway",
       },
     });
 
-    __jait_capture(0, (patchResponse.statusCode));
-    __jait_capture(1, (patchResponse.json()));
+    __jait_capture(1, (patchResponse.statusCode));
+    __jait_capture(2, (patchResponse.json()));
+
+    const invalid = await app.inject({
+      method: "PATCH",
+      url: "/api/auth/settings",
+      headers,
+      payload: { default_chat_runtime_mode: "unknown" },
+    });
+    __jait_capture(3, (invalid.json().default_chat_runtime_mode));
 
     const getResponse = await app.inject({
       method: "GET",
@@ -87,8 +99,8 @@ await (async()=>{
       headers,
     });
 
-    __jait_capture(2, (getResponse.statusCode));
-    __jait_capture(3, (getResponse.json()));
+    __jait_capture(4, (getResponse.statusCode));
+    __jait_capture(5, (getResponse.json()));
 
     await app.close();
     sqlite.close();

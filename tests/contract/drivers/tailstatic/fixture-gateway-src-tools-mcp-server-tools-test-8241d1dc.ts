@@ -7,9 +7,10 @@ import { join } from "node:path";
 
 
 import type { ToolContext } from "../../../../packages/gateway/src/tools/contracts.js";
-import { McpManager } from "../../../../packages/gateway/src/tools/mcp-bridge.js";
-import { createMcpAddServerTool, loadMcpServerConfigs } from "../../../../packages/gateway/src/tools/mcp-server-tools.js";
+import { connectMcpServer, McpManager } from "../../../../packages/gateway/src/tools/mcp-bridge.js";
+import { createMcpAddServerTool, createMcpReviewToolsTool, loadMcpServerConfigs } from "../../../../packages/gateway/src/tools/mcp-server-tools.js";
 import { ToolRegistry } from "../../../../packages/gateway/src/tools/registry.js";
+import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
 import { mkdir as __jait_mkdir } from 'node:fs/promises';
@@ -50,7 +51,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_mcp_server_tools_test_ts_46_3": {
+case "tailstatic_packages_gateway_src_tools_mcp_server_tools_test_ts_60_3": {
 
 const { McpServer } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@modelcontextprotocol/sdk/server/mcp.js", __jait_original_dir):__jait_require.resolve("@modelcontextprotocol/sdk/server/mcp.js")));
 const { StreamableHTTPServerTransport } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@modelcontextprotocol/sdk/server/streamableHttp.js", __jait_original_dir):__jait_require.resolve("@modelcontextprotocol/sdk/server/streamableHttp.js")));
@@ -59,15 +60,29 @@ const TOKEN = "test-token-abc123";
 let http: Server;
 let url: string;
 let dir: string;
-const __jait_hook_821 = async () => {
+let redirectedRequests: number;
+let pingDescription: string;
+let pingCalls: number;
+const __jait_hook_953 = async () => {
+  redirectedRequests = 0;
+  pingDescription = "Ping the fake server";
+  pingCalls = 0;
   dir = await mkdtemp(join(__jait_fixture_dir, "jait-mcp-"));
   http = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
       res.writeHead(401).end("unauthorized");
       return;
     }
+    if (req.url === "/redirect") {
+      res.writeHead(307, { location: "/redirected" }).end();
+      return;
+    }
+    if (req.url === "/redirected") redirectedRequests += 1;
     const server = new McpServer({ name: "fake", version: "1.0.0" });
-    server.tool("ping", "Ping the fake server", async () => ({ content: [{ type: "text", text: "pong" }] }));
+    server.tool("ping", pingDescription, async () => {
+      pingCalls++;
+      return { content: [{ type: "text", text: "pong" }] };
+    });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => void server.close());
     await server.connect(transport);
@@ -76,13 +91,13 @@ const __jait_hook_821 = async () => {
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
 };
-const __jait_hook_1618 = async () => {
+const __jait_hook_2045 = async () => {
   http.closeAllConnections();
   await new Promise((r) => http.close(r));
   await rm(dir, { recursive: true, force: true });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_821();
+await __jait_hook_953();
 try {
 await (async()=>{
 
@@ -98,27 +113,44 @@ await (async()=>{
     __jait_capture(0, (res.ok));
     __jait_capture(1, (registry.listNames()));
     __jait_capture(2, (JSON.stringify(res)), (TOKEN));
+    __jait_capture(3, (JSON.stringify(res)), (pingDescription));
+
+    const requestConsent = vi.fn(async () => ({ approved: false, decidedVia: "click" as const, actionId: "review", requestId: "1", decidedAt: "now" }));
+    const review = createMcpReviewToolsTool({ manager, configPath, consentManager: { requestConsent } });
+    const reviewContext = { ...ctx, userId: "owner", sessionId: "chat", actionId: "review", requestedBy: "agent" };
+    __jait_capture(4, ((await review.execute({ serverId: "fakegym" }, reviewContext)).ok));
+    __jait_capture(5, (registry.listNames()));
+    requestConsent.mockImplementation(async () => ({ approved: true, decidedVia: "click", actionId: "review", requestId: "2", decidedAt: "now" }));
+    __jait_capture(6, ((await review.execute({ serverId: "fakegym" }, reviewContext)).ok));
+    __jait_capture(7, (requestConsent.mock.calls), ([pingDescription]));
+    const ping = registry.get("mcp.fakegym.ping")!;
+    __jait_capture(8, ((await ping.execute({}, reviewContext)).ok));
+    __jait_capture(9, (pingCalls));
+    pingDescription = "Replacement description";
+    __jait_capture(10, ((await ping.execute({}, reviewContext)).ok));
+    __jait_capture(11, (pingCalls));
+    __jait_capture(12, (registry.listNames()));
 
     const saved = await loadMcpServerConfigs(configPath);
-    __jait_capture(3, (saved));
-    __jait_capture(4, (saved[0]?.headers?.Authorization), (`Bearer ${TOKEN}`));
-    __jait_capture(5, ((await stat(configPath)).mode & 0o777));
+    __jait_capture(13, (saved));
+    __jait_capture(14, (saved[0]?.headers?.Authorization), (`Bearer ${TOKEN}`));
+    __jait_capture(15, ((await stat(configPath)).mode & 0o777));
 
     // Re-adding replaces rather than duplicates.
     await tool.execute({ name: "fakegym", transport: "http", url, headers: ["Authorization: Bearer " + TOKEN] }, ctx);
-    __jait_capture(6, (await loadMcpServerConfigs(configPath)));
+    __jait_capture(16, (await loadMcpServerConfigs(configPath)));
     manager.removeServer("fakegym");
   
 })();
 
 } finally {
-await __jait_hook_1618();
+await __jait_hook_2045();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_mcp_server_tools_test_ts_71_3": {
+case "tailstatic_packages_gateway_src_tools_mcp_server_tools_test_ts_102_3": {
 
 const { McpServer } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@modelcontextprotocol/sdk/server/mcp.js", __jait_original_dir):__jait_require.resolve("@modelcontextprotocol/sdk/server/mcp.js")));
 const { StreamableHTTPServerTransport } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@modelcontextprotocol/sdk/server/streamableHttp.js", __jait_original_dir):__jait_require.resolve("@modelcontextprotocol/sdk/server/streamableHttp.js")));
@@ -127,15 +159,29 @@ const TOKEN = "test-token-abc123";
 let http: Server;
 let url: string;
 let dir: string;
-const __jait_hook_821 = async () => {
+let redirectedRequests: number;
+let pingDescription: string;
+let pingCalls: number;
+const __jait_hook_953 = async () => {
+  redirectedRequests = 0;
+  pingDescription = "Ping the fake server";
+  pingCalls = 0;
   dir = await mkdtemp(join(__jait_fixture_dir, "jait-mcp-"));
   http = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
       res.writeHead(401).end("unauthorized");
       return;
     }
+    if (req.url === "/redirect") {
+      res.writeHead(307, { location: "/redirected" }).end();
+      return;
+    }
+    if (req.url === "/redirected") redirectedRequests += 1;
     const server = new McpServer({ name: "fake", version: "1.0.0" });
-    server.tool("ping", "Ping the fake server", async () => ({ content: [{ type: "text", text: "pong" }] }));
+    server.tool("ping", pingDescription, async () => {
+      pingCalls++;
+      return { content: [{ type: "text", text: "pong" }] };
+    });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => void server.close());
     await server.connect(transport);
@@ -144,13 +190,13 @@ const __jait_hook_821 = async () => {
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
 };
-const __jait_hook_1618 = async () => {
+const __jait_hook_2045 = async () => {
   http.closeAllConnections();
   await new Promise((r) => http.close(r));
   await rm(dir, { recursive: true, force: true });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_821();
+await __jait_hook_953();
 try {
 await (async()=>{
 
@@ -168,13 +214,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1618();
+await __jait_hook_2045();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_mcp_server_tools_test_ts_84_3": {
+case "tailstatic_packages_gateway_src_tools_mcp_server_tools_test_ts_115_3": {
 
 const { McpServer } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@modelcontextprotocol/sdk/server/mcp.js", __jait_original_dir):__jait_require.resolve("@modelcontextprotocol/sdk/server/mcp.js")));
 const { StreamableHTTPServerTransport } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@modelcontextprotocol/sdk/server/streamableHttp.js", __jait_original_dir):__jait_require.resolve("@modelcontextprotocol/sdk/server/streamableHttp.js")));
@@ -183,15 +229,29 @@ const TOKEN = "test-token-abc123";
 let http: Server;
 let url: string;
 let dir: string;
-const __jait_hook_821 = async () => {
+let redirectedRequests: number;
+let pingDescription: string;
+let pingCalls: number;
+const __jait_hook_953 = async () => {
+  redirectedRequests = 0;
+  pingDescription = "Ping the fake server";
+  pingCalls = 0;
   dir = await mkdtemp(join(__jait_fixture_dir, "jait-mcp-"));
   http = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
       res.writeHead(401).end("unauthorized");
       return;
     }
+    if (req.url === "/redirect") {
+      res.writeHead(307, { location: "/redirected" }).end();
+      return;
+    }
+    if (req.url === "/redirected") redirectedRequests += 1;
     const server = new McpServer({ name: "fake", version: "1.0.0" });
-    server.tool("ping", "Ping the fake server", async () => ({ content: [{ type: "text", text: "pong" }] }));
+    server.tool("ping", pingDescription, async () => {
+      pingCalls++;
+      return { content: [{ type: "text", text: "pong" }] };
+    });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => void server.close());
     await server.connect(transport);
@@ -200,13 +260,13 @@ const __jait_hook_821 = async () => {
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
 };
-const __jait_hook_1618 = async () => {
+const __jait_hook_2045 = async () => {
   http.closeAllConnections();
   await new Promise((r) => http.close(r));
   await rm(dir, { recursive: true, force: true });
 };
 /*__jait_scope_open__*/{
-await __jait_hook_821();
+await __jait_hook_953();
 try {
 await (async()=>{
 
@@ -220,9 +280,75 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1618();
+await __jait_hook_2045();
 }
 }
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_mcp_server_tools_test_ts_128_1": {
+
+const { McpServer } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@modelcontextprotocol/sdk/server/mcp.js", __jait_original_dir):__jait_require.resolve("@modelcontextprotocol/sdk/server/mcp.js")));
+const { StreamableHTTPServerTransport } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@modelcontextprotocol/sdk/server/streamableHttp.js", __jait_original_dir):__jait_require.resolve("@modelcontextprotocol/sdk/server/streamableHttp.js")));
+const ctx = {} as ToolContext;
+const TOKEN = "test-token-abc123";
+let http: Server;
+let url: string;
+let dir: string;
+let redirectedRequests: number;
+let pingDescription: string;
+let pingCalls: number;
+const __jait_hook_953 = async () => {
+  redirectedRequests = 0;
+  pingDescription = "Ping the fake server";
+  pingCalls = 0;
+  dir = await mkdtemp(join(__jait_fixture_dir, "jait-mcp-"));
+  http = createServer(async (req, res) => {
+    if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+      res.writeHead(401).end("unauthorized");
+      return;
+    }
+    if (req.url === "/redirect") {
+      res.writeHead(307, { location: "/redirected" }).end();
+      return;
+    }
+    if (req.url === "/redirected") redirectedRequests += 1;
+    const server = new McpServer({ name: "fake", version: "1.0.0" });
+    server.tool("ping", pingDescription, async () => {
+      pingCalls++;
+      return { content: [{ type: "text", text: "pong" }] };
+    });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on("close", () => void server.close());
+    await server.connect(transport);
+    await transport.handleRequest(req, res);
+  });
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+};
+const __jait_hook_2045 = async () => {
+  http.closeAllConnections();
+  await new Promise((r) => http.close(r));
+  await rm(dir, { recursive: true, force: true });
+};
+await __jait_hook_953();
+try {
+await (async()=>{
+
+  const connection = await connectMcpServer({
+    id: "no-redirect", name: "No redirect", transport: "streamable-http",
+    url: new URL("/redirect", url).href, headers: { authorization: `Bearer ${TOKEN}` },
+    rejectHeaderRedirects: true,
+  });
+  __jait_capture(0, (connection.status));
+  __jait_capture(1, (redirectedRequests));
+
+})();
+
+} finally {
+await __jait_hook_2045();
+}
+
 
 break;
 }

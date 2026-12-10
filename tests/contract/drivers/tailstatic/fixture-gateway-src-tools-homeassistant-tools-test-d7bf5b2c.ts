@@ -1,5 +1,5 @@
 // Translated fixture from packages/gateway/src/tools/homeassistant-tools.test.ts; expected literals are in tail_static.rs.
-import { createHomeAssistantStatesTool } from "../../../../packages/gateway/src/tools/homeassistant-tools.js";
+import { createHomeAssistantAssistTool, createHomeAssistantStatesTool } from "../../../../packages/gateway/src/tools/homeassistant-tools.js";
 import type { ToolContext } from "../../../../packages/gateway/src/tools/contracts.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
@@ -42,7 +42,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_homeassistant_tools_test_ts_23_3": {
+case "tailstatic_packages_gateway_src_tools_homeassistant_tools_test_ts_45_3": {
 
 
 function context(apiKeys: Record<string, string>): ToolContext {
@@ -53,7 +53,7 @@ function context(apiKeys: Record<string, string>): ToolContext {
     signal: new AbortController().signal,
   } as ToolContext;
 }
-const __jait_hook_381 = () => {
+const __jait_hook_412 = () => {
   vi.unstubAllGlobals();
   delete process.env["HA_URL"];
   delete process.env["HA_TOKEN"];
@@ -83,13 +83,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_381();
+await __jait_hook_412();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_homeassistant_tools_test_ts_45_3": {
+case "tailstatic_packages_gateway_src_tools_homeassistant_tools_test_ts_67_3": {
 
 
 function context(apiKeys: Record<string, string>): ToolContext {
@@ -100,7 +100,7 @@ function context(apiKeys: Record<string, string>): ToolContext {
     signal: new AbortController().signal,
   } as ToolContext;
 }
-const __jait_hook_381 = () => {
+const __jait_hook_412 = () => {
   vi.unstubAllGlobals();
   delete process.env["HA_URL"];
   delete process.env["HA_TOKEN"];
@@ -123,13 +123,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_381();
+await __jait_hook_412();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_homeassistant_tools_test_ts_55_3": {
+case "tailstatic_packages_gateway_src_tools_homeassistant_tools_test_ts_77_3": {
 
 
 function context(apiKeys: Record<string, string>): ToolContext {
@@ -140,7 +140,7 @@ function context(apiKeys: Record<string, string>): ToolContext {
     signal: new AbortController().signal,
   } as ToolContext;
 }
-const __jait_hook_381 = () => {
+const __jait_hook_412 = () => {
   vi.unstubAllGlobals();
   delete process.env["HA_URL"];
   delete process.env["HA_TOKEN"];
@@ -158,7 +158,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_381();
+await __jait_hook_412();
 }
 }
 

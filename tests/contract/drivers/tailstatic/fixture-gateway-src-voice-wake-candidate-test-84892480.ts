@@ -86,6 +86,36 @@ await __jait_hook_329();
 try {
 await (async()=>{
 
+    systemOne.evaluate.mockResolvedValue({ answers: { address: { choice: "yes", confidence: 0.95 } } });
+    const transcript = "Hey Jay\u093f";
+    __jait_capture(0, (await isWakeCandidate(transcript, {}, new AbortController().signal)));
+    __jait_capture(1, (systemOne.evaluate.mock.calls[0]?.[1]), (JSON.stringify({ transcript })));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_voice_wake_candidate_test_ts_27_3": {
+const systemOne = vi.hoisted(() => ({ evaluate: vi.fn(), enabled: vi.fn() }));
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/system-one.ts",import.meta.url)), () => ({
+  evaluateDecision: systemOne.evaluate,
+  systemOneEnabled: systemOne.enabled,
+}));
+const { isWakeCandidate } = await import("../../../../packages/gateway/src/voice/wake-candidate.js");
+const __jait_hook_329 = () => {
+  systemOne.evaluate.mockReset();
+  systemOne.enabled.mockReset().mockReturnValue(true);
+};
+/*__jait_scope_open__*/{
+await __jait_hook_329();
+try {
+await (async()=>{
+
     __jait_capture(0, (await isWakeCandidate("the date is tomorrow", {}, new AbortController().signal)));
     __jait_capture(1, (await isWakeCandidate("Hey Jade, help", {}, new AbortController().signal)));
     __jait_capture(2, (systemOne.evaluate.mock.calls));
@@ -99,7 +129,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_voice_wake_candidate_test_ts_26_3": {
+case "tailstatic_packages_gateway_src_voice_wake_candidate_test_ts_32_3": {
 const systemOne = vi.hoisted(() => ({ evaluate: vi.fn(), enabled: vi.fn() }));
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/system-one.ts",import.meta.url)), () => ({
   evaluateDecision: systemOne.evaluate,

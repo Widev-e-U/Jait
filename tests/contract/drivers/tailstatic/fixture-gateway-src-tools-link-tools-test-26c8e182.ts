@@ -435,6 +435,28 @@ const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: 
 try {
 await (async()=>{
 
+    const input = { destination: "email.signature", parameters: { accountId: "work & home" }, label: "View signature" };
+    await __jait_captureResolved(0, (jaitLinkTool.execute(input, context)));
+    await __jait_captureResolved(1, (jaitLinkTool.execute({ ...input, parameters: { accountId: "work", tab: "general" } }, context)));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_48_3": {
+
+
+const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     const registry = new ToolRegistry();
     registry.register(jaitLinkTool);
     const result = await createJaitCatalogTool(registry).execute({ pageId: "settings" }, context);
@@ -450,7 +472,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_47_3_each0": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_55_3_each0": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -473,7 +495,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_47_3_each1": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_55_3_each1": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -496,7 +518,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_47_3_each2": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_55_3_each2": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -519,7 +541,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_47_3_each3": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_55_3_each3": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -542,7 +564,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_47_3_each4": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_55_3_each4": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -565,7 +587,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_47_3_each5": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_55_3_each5": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -588,7 +610,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_47_3_each6": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_55_3_each6": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -611,7 +633,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_50_3_each0": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_58_3_each0": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -634,7 +656,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_50_3_each1": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_58_3_each1": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -657,7 +679,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_50_3_each2": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_58_3_each2": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -680,7 +702,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_50_3_each3": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_58_3_each3": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -703,7 +725,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_53_3": {
+case "tailstatic_packages_gateway_src_tools_link_tools_test_ts_61_3": {
 
 
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
