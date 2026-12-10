@@ -11,6 +11,13 @@ reference copy is used. The driver guards both substitutions and restores timers
 fetch and globals. Successful strings compare UTF-16 code units, including an
 unpaired surrogate produced by JavaScript's 80-unit truncation.
 
+The 2026-12-10 integration source delegates turn collection to
+`providers/collect-turn-text.ts`. The copied title driver resolves that import
+to the real source instead of its artifact directory. Native timeout errors now
+match the collector's exact `Provider turn timed out` message. The 30-second
+deadline and unsubscribe behavior are unchanged; all eleven focused checks pass.
+No new native component credit is granted by this recheck.
+
 Focused contracts compare provider session filtering, streamed tokens, full
 assistant-message replacement, both completion events, event/send errors, thrown
 values, completion-before-send-error ordering, prompts and unsubscription. Native

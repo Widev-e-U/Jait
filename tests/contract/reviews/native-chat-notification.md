@@ -42,6 +42,13 @@ production chat wiring and external completion transport remain unactivated.
 
 ## Live reference recheck
 
+The 2026-12-10 integration recheck exposed instruction drift: the reference now
+explicitly uses only the supplied text and forbids tool use. Native generation
+now sends that exact prompt. Three generation comparisons failed before this
+change; all ten focused checks pass afterward, including the transport guards.
+The 512-token budget, 12-second deadline, UTF-16 slicing and normalization remain
+unchanged. This is a behavioral repair, not new component credit.
+
 On `eb5f1704`, the live reference SHA-256 was
 `56610baca3635d3f1c490487a8872b22225d062f5b20d8ea3ac4915ed61fc78c`.
 The parent of `863fd286` matches the hash credited in the native ledger. The

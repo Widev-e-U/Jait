@@ -322,7 +322,7 @@ async fn caller_drop_unregisters_provider_and_exact_timeout_is_enforced() {
     tokio::time::advance(std::time::Duration::from_millis(1)).await;
     assert_eq!(
         futures_util::poll!(&mut task),
-        std::task::Poll::Ready(Err(HostError::Error("Title turn timed out".into())))
+        std::task::Poll::Ready(Err(HostError::Error("Provider turn timed out".into())))
     );
     assert_eq!(
         provider
