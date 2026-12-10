@@ -94,6 +94,10 @@
             }
           }
         },
+        "completedMilestones": {
+          "type": "integer",
+          "description": "Number of consecutive milestones finished from the start of the list. Omitting it keeps the previous count. The last milestone is completed only after an accepted completion check."
+        },
         "revision": {
           "type": "number"
         },

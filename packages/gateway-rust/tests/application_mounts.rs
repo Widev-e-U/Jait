@@ -1077,15 +1077,20 @@ async fn fake_model_calling(
 
 #[tokio::test]
 async fn settings_chat_dispatches_saved_loop_check_to_the_owners_monitor() {
-    settings_chat_saved_loop_checkpoint("continue").await;
+    settings_chat_saved_loop_checkpoint("continue", 1).await;
 }
 
 #[tokio::test]
 async fn settings_chat_rejects_waiting_without_a_pending_question() {
-    settings_chat_saved_loop_checkpoint("waiting").await;
+    settings_chat_saved_loop_checkpoint("waiting", 1).await;
 }
 
-async fn settings_chat_saved_loop_checkpoint(outcome: &str) {
+#[tokio::test]
+async fn settings_chat_rejects_finishing_the_last_milestone_on_continue() {
+    settings_chat_saved_loop_checkpoint("continue", 2).await;
+}
+
+async fn settings_chat_saved_loop_checkpoint(outcome: &str, completed_milestones: usize) {
     use serde_json::{Value, json};
 
     let (model_base, seen) = fake_model_calling(
@@ -1093,6 +1098,7 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str) {
         json!({
             "revision": 1,
             "outcome": outcome,
+            "completedMilestones": completed_milestones,
             "summary": "Verified progress",
             "nextMessage": "Finish the current task",
         }),
@@ -1136,6 +1142,7 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str) {
     let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
     let metadata = json!({"loop": {
         "id": "saved-goal", "goal": "Verify work", "criteria": ["Pass the check"],
+        "milestones": ["Implement", "Verify"], "completedMilestones": 0,
         "status": "running", "iteration": 1, "revision": 1, "checkedIteration": 0,
         "summary": "", "nextMessage": "", "evidence": [], "updatedAt": "2026-01-01T00:00:00.000Z",
         "checks": [{"id":"hidden", "command":"printf private-check-marker", "hidden":true,"source":"user"}]
@@ -1173,6 +1180,14 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str) {
             .iter()
             .any(|tool| tool["function"]["name"] == "loop_status")
     );
+    let check = tools
+        .iter()
+        .find(|tool| tool["function"]["name"] == "loop_check")
+        .unwrap();
+    assert_eq!(
+        check["function"]["parameters"]["properties"]["completedMilestones"]["type"],
+        "integer"
+    );
     assert!(!json!(calls).to_string().contains("private-check-marker"));
     let saved: String = db
         .query_row(
@@ -1182,11 +1197,13 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str) {
         )
         .unwrap();
     let saved: Value = serde_json::from_str(&saved).unwrap();
-    if outcome == "waiting" {
-        assert!(
-            body.contains("Waiting requires a pending user.ask"),
-            "{body}"
-        );
+    let denial = match (outcome, completed_milestones) {
+        ("waiting", _) => Some("Waiting requires a pending user.ask"),
+        ("continue", 2) => Some("Finishing the last milestone requires outcome=complete"),
+        _ => None,
+    };
+    if let Some(denial) = denial {
+        assert!(body.contains(denial), "{body}");
         assert_eq!(calls.len(), 2);
         assert_eq!(saved["loop"], metadata["loop"]);
     } else {
@@ -1194,6 +1211,8 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str) {
         assert_eq!(calls.len(), 3);
         assert_eq!(calls[1]["model"], "loop-monitor");
         assert_eq!(saved["loop"]["summary"], "Verified progress");
+        assert_eq!(saved["loop"]["completedMilestones"], completed_milestones);
+        assert_eq!(saved["loop"]["milestones"], metadata["loop"]["milestones"]);
         assert_eq!(saved["loop"]["monitor"]["progress"], "progress");
     }
     assert_eq!(saved["loop"]["checks"], metadata["loop"]["checks"]);

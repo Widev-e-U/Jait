@@ -53,6 +53,10 @@ pub struct ChatLoop {
     pub id: Utf16Text,
     pub goal: Utf16Text,
     pub criteria: Vec<Utf16Text>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestones: Option<Vec<Utf16Text>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_milestones: Option<usize>,
     pub status: String,
     pub iteration: f64,
     pub revision: f64,
@@ -74,6 +78,12 @@ pub struct ChatLoop {
     pub monitor: Option<LoopMonitor>,
     pub updated_at: Utf16Text,
 }
+impl ChatLoop {
+    fn milestone_count(&self) -> usize {
+        self.milestones.as_ref().unwrap_or(&self.criteria).len()
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionEvidence {
@@ -192,10 +202,27 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
     if !["running", "paused", "waiting", "completed", "error"].contains(&status.as_str()) {
         return None;
     }
+    let criteria = texts(doc, get("criteria")?, 1, 20, 1, 2000, true)?;
+    let milestones = match get("milestones") {
+        Some(id) => Some(texts(doc, id, 1, 20, 1, 2000, true)?),
+        None => None,
+    };
+    let completed_milestones = match get("completedMilestones") {
+        Some(id) => {
+            let count = integer(doc, id, 0.0)?;
+            if count > milestones.as_ref().unwrap_or(&criteria).len() as f64 {
+                return None;
+            }
+            Some(count as usize)
+        }
+        None => None,
+    };
     Some(ChatLoop {
         id: text(doc, get("id")?, 1, usize::MAX, false)?,
         goal: text(doc, get("goal")?, 1, 8000, true)?,
-        criteria: texts(doc, get("criteria")?, 1, 20, 1, 2000, true)?,
+        criteria,
+        milestones,
+        completed_milestones,
         status,
         iteration: integer(doc, get("iteration")?, 0.0)?,
         revision: integer(doc, get("revision")?, 0.0)?,
@@ -295,8 +322,6 @@ pub(crate) fn owner_loop_view(session: &SessionRecord) -> Option<Value> {
     let loop_id = doc.field(doc.root, "loop")?;
     let mut view = serde_json::to_value(parse_at(&doc, loop_id)?).ok()?;
     for key in [
-        "milestones",
-        "completedMilestones",
         "checks",
         "checkResults",
         "guard",
@@ -642,7 +667,7 @@ enum LoopWrite {
     Update,
     Pause,
     Resume,
-    Checkpoint(LoopVerification),
+    Checkpoint(Box<LoopVerification>),
 }
 
 const CHECKS_UNSUPPORTED: &str =
@@ -660,7 +685,7 @@ fn verification_loop(doc: &JsonDocument) -> Option<usize> {
 // Keep the persisted fields private, including hidden check commands. Use the
 // lossless JSON representation so imported values keep their original UTF-16.
 #[derive(PartialEq, Eq)]
-struct LoopVerification([Option<String>; 8]);
+struct LoopVerification([Option<String>; 10]);
 
 impl LoopVerification {
     fn read(doc: &JsonDocument) -> Self {
@@ -675,6 +700,8 @@ impl LoopVerification {
                 "executionEvidence",
                 "checkResults",
                 "completionRetry",
+                "milestones",
+                "completedMilestones",
             ]
             .map(|field| {
                 loop_id
@@ -687,6 +714,7 @@ impl LoopVerification {
 
 struct ValidatedLoopCheck {
     state: ChatLoop,
+    completed_milestones: Option<usize>,
     evidence: Vec<Utf16Text>,
     verification: LoopVerification,
 }
@@ -788,7 +816,7 @@ impl<'a> ChatLoopService<'a> {
                 .metadata
                 .as_deref()
                 .and_then(|raw| JsonDocument::parse(raw).ok())
-                .is_some_and(|doc| &LoopVerification::read(&doc) == expected)
+                .is_some_and(|doc| &LoopVerification::read(&doc) == expected.as_ref())
         {
             return Err("Loop changed before it could be saved".into());
         }
@@ -869,6 +897,8 @@ impl<'a> ChatLoopService<'a> {
                 id: Utf16Text::from(key),
                 goal,
                 criteria,
+                milestones: None,
+                completed_milestones: None,
                 status: "running".into(),
                 iteration: 0.0,
                 revision: old.as_ref().map_or(0.0, |s| s.revision),
@@ -1044,6 +1074,15 @@ impl<'a> ChatLoopService<'a> {
         {
             return Err("Completion needs one nonblank piece of verification evidence per acceptance criterion, in order".into());
         }
+        let completed_milestones = input.get("completedMilestones").map(|value| {
+            let count = state.milestone_count();
+            value
+                .as_f64()
+                .filter(|value| value.fract() == 0.0 && *value >= 0.0 && *value <= count as f64)
+                .map(|value| value as usize)
+                .filter(|value| *value < count || outcome == "complete")
+                .ok_or("Provide a valid completed milestone count. Finishing the last milestone requires outcome=complete.")
+        }).transpose()?;
         let mut issues = vec![];
         if let Some(value) = input
             .get("nextMessage")
@@ -1119,6 +1158,7 @@ impl<'a> ChatLoopService<'a> {
         }
         Ok(ValidatedLoopCheck {
             state,
+            completed_milestones,
             evidence,
             verification: LoopVerification::read(&parsed),
         })
@@ -1133,6 +1173,7 @@ impl<'a> ChatLoopService<'a> {
     ) -> Result<ChatLoop, String> {
         let ValidatedLoopCheck {
             mut state,
+            completed_milestones,
             evidence,
             verification,
         } = self.validate_check(id, input, user, monitored)?;
@@ -1152,6 +1193,10 @@ impl<'a> ChatLoopService<'a> {
         let outcome = input["outcome"].as_str().unwrap_or_default();
         let summary = crate::text::js_trim(input["summary"].as_str().unwrap_or_default());
         let next = crate::text::js_trim(input["nextMessage"].as_str().unwrap_or_default());
+        if outcome != "complete" && completed_milestones.is_some() {
+            state.completed_milestones = completed_milestones;
+        }
+        let write = LoopWrite::Checkpoint(Box::new(verification));
         if monitored && outcome != "waiting" {
             state.execution_evidence = Some(vec![]);
             let repeated = state.checked_iteration < state.iteration
@@ -1203,7 +1248,7 @@ impl<'a> ChatLoopService<'a> {
                 );
                 state.next_message = Utf16Text::from(reason);
                 state.evidence = evidence;
-                return self.save(id, state, user, LoopWrite::Checkpoint(verification));
+                return self.save(id, state, user, write);
             }
             if rejected {
                 state.status = "running".into();
@@ -1213,8 +1258,11 @@ impl<'a> ChatLoopService<'a> {
                     "System One did not accept completion. Recheck acceptance criteria {missing}. Inspect actual results, obtain missing verification, then call loop.check again."
                 ));
                 state.evidence = evidence;
-                return self.save(id, state, user, LoopWrite::Checkpoint(verification));
+                return self.save(id, state, user, write);
             }
+        }
+        if outcome == "complete" {
+            state.completed_milestones = Some(state.milestone_count());
         }
         state.status = match outcome {
             "complete" => "completed",
@@ -1226,7 +1274,7 @@ impl<'a> ChatLoopService<'a> {
         state.summary = Utf16Text::from(summary);
         state.next_message = Utf16Text::from(next);
         state.evidence = evidence;
-        self.save(id, state, user, LoopWrite::Checkpoint(verification))
+        self.save(id, state, user, write)
     }
     pub fn finish_turn(
         &self,
