@@ -213,8 +213,8 @@
     "coverage_claim_gate": "Not green; no bypass used and active claim changes are archived only"
   },
   "resume": {
-    "same_checkout": "Work remains applied locally. Do not apply this archive again over the current dirty worktree.",
-    "fresh_checkout": "From a clean checkout of base_sha: gzip -dc .jait/artifacts/migration-checkpoint-20261210/pending-work.patch.gz | git apply",
+    "same_checkout": "Only the three pending claim manifests remain modified locally. Do not apply either archive again here. Local settings and desktop bundles remain unrelated and untracked.",
+    "fresh_checkout": "The 155 code/test/doc files are now committed at published_work_sha. From a clean checkout of that commit or this artifact-only follow-up: gzip -dc .jait/artifacts/migration-checkpoint-20261210/pending-claims.patch.gz | git apply. Do not apply pending-work.patch.gz over the published code; it is the historical full checkpoint against base_sha.",
     "first_issue": "ACP cancellation can occur during provider availability/session startup before agent-acp-runner.ts attaches its abort listener. Investigated only; no cancellation implementation edit yet. A pre-aborted startup can miss cancellation until its 5-second timeout. Preserve stop/await-exit behavior and add a focused regression before changing it.",
     "runner_fix": "tests/contract/run.mjs now includes translated-report in the pinned Bun check and PATH setup. Its new mock-Cargo regression passes; this fixes nested bun lookup without skipping tests.",
     "next_checks": [
@@ -228,5 +228,19 @@
       ".claude/",
       "apps/desktop/release/"
     ]
+  },
+  "published_work_sha": "06ae140f2c614d9f5ac48f6748535d6a3b358be0",
+  "published_work_files": 155,
+  "pending_claims": {
+    "files": [
+      "packages/gateway-rust/native-coverage.json",
+      "tests/contract/coverage.json",
+      "tests/contract/source-reviews.json"
+    ],
+    "base_sha": "06ae140f2c614d9f5ac48f6748535d6a3b358be0",
+    "archive": "pending-claims.patch.gz",
+    "sha256": "e03e4cc429a6cf2127cfb8e9a765490c2dfbed06502dcf96b4f82889e88862e4",
+    "patch_applies_to_base_index": true,
+    "reason": "Fresh-evidence gate remains red; no reviewed bypass approval was available. These active manifest edits remain local and are stored here only as an unactivated proposal."
   }
 }
