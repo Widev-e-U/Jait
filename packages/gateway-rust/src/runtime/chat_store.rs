@@ -1045,7 +1045,21 @@ mod tests {
         release_tx.send(()).unwrap();
         // Drain the worker after the in-flight job before checking release.
         auth.with_database(|_| Ok(())).await.unwrap();
-        contender.try_lock().unwrap();
+        // A concurrent test can fork while the lock is held. The child retains
+        // the descriptor until exec closes it, even after the worker drops it.
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                match contender.try_lock() {
+                    Ok(()) => break,
+                    Err(std::fs::TryLockError::WouldBlock) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("failed to acquire released database lock: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("the completed job must release the database lock");
         auth.shutdown().await.unwrap();
     }
 

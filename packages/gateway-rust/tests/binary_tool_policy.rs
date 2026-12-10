@@ -667,6 +667,11 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "file.patch",
             "file.read",
             "file.write",
+            "messenger.connect",
+            "messenger.messages",
+            "messenger.rooms",
+            "messenger.search",
+            "messenger.status",
             "skills.propose",
             "terminal.run"
         ],
