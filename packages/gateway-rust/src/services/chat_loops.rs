@@ -385,6 +385,55 @@ pub(crate) fn configure_user_checks(
     Ok(doc.stringify())
 }
 
+/// Find the saved workspace only when there are checks left to protect.
+pub(crate) fn guard_workspace(metadata: &str) -> Result<Option<String>, String> {
+    let invalid = "Checks need a gateway-local project directory";
+    let doc = JsonDocument::parse(metadata).map_err(|_| invalid)?;
+    let loop_id = doc.field(doc.root, "loop").ok_or(invalid)?;
+    if doc.field(loop_id, "checks").is_none() {
+        return Ok(None);
+    }
+    if let Some(node) = doc.field(loop_id, "executionNodeId")
+        && !matches!(doc.nodes[node], JsonValue::Null)
+        && doc.string(node) != Some(&Utf16Text::from("gateway"))
+    {
+        return Err(invalid.into());
+    }
+    let root = doc
+        .field(loop_id, "workspaceRoot")
+        .and_then(|id| doc.string(id))
+        .ok_or(invalid)?;
+    let root = String::from_utf16(&root.0).map_err(|_| invalid)?;
+    Ok(Some(root))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn attach_guard(
+    metadata: &str,
+    guard: &crate::runtime::chat_loop_guard::LoopGuard,
+) -> Result<String, String> {
+    let invalid = "Could not save the protected-file snapshot";
+    let mut doc = JsonDocument::parse(metadata).map_err(|_| invalid)?;
+    let loop_id = doc.field(doc.root, "loop").ok_or(invalid)?;
+    let current = parse_at(&doc, loop_id).ok_or(invalid)?;
+    let encoded = serde_json::to_string(guard).map_err(|_| invalid)?;
+    let mut guard_doc = JsonDocument::parse(&encoded).map_err(|_| invalid)?;
+    let offset = doc.nodes.len();
+    for node in &mut guard_doc.nodes {
+        if let JsonValue::Object(fields) = node {
+            for (_, id) in fields {
+                *id += offset;
+            }
+        }
+    }
+    doc.nodes.extend(guard_doc.nodes);
+    doc.set_field(loop_id, "guard", offset + guard_doc.root);
+    let revision = doc.nodes.len();
+    doc.nodes.push(JsonValue::Number(current.revision + 1.0));
+    doc.set_field(loop_id, "revision", revision);
+    Ok(doc.stringify())
+}
+
 fn normalize_user_check(
     input: &Value,
     index: usize,

@@ -2568,7 +2568,8 @@ async fn background_services_janitor_reaper_and_recovery_run_through_the_binary(
 
 #[tokio::test]
 async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
-    let gateway = Gateway::start();
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let gateway = Gateway::start_with_env(&[("PATH", &path)]);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
@@ -2587,10 +2588,32 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .as_str()
         .unwrap()
         .to_owned();
+    let workspace = gateway.directory.join("loop-project");
+    std::fs::create_dir_all(workspace.join("tests")).unwrap();
+    std::fs::write(workspace.join("tests/original.txt"), b"baseline\n").unwrap();
+    std::fs::write(workspace.join("jest.config.js"), b"configuration\n").unwrap();
+    std::fs::write(workspace.join("README.md"), b"ordinary project content\n").unwrap();
+    std::fs::create_dir(workspace.join(".aws")).unwrap();
+    std::fs::write(workspace.join(".aws/test_denied.py"), b"denied fixture\n").unwrap();
+    let external = gateway.directory.join("outside.txt");
+    std::fs::write(&external, b"outside project\n").unwrap();
+    std::os::unix::fs::symlink(&external, workspace.join("tests/external.txt")).unwrap();
+    let project = client
+        .post(format!("{}/api/projects", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"title":"Loop test project", "nodeId":"gateway", "rootPath": workspace}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
     let session: Value = client
         .post(format!("{}/api/sessions", gateway.base))
         .bearer_auth(&owner)
-        .json(&json!({}))
+        .json(&json!({"projectId":project["id"], "projectPath":workspace}))
         .send()
         .await
         .unwrap()
@@ -2730,7 +2753,7 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
             .unwrap();
         let mut metadata: Value = serde_json::from_str(&metadata).unwrap();
         let goal = &mut metadata["loop"];
-        goal["workspaceRoot"] = json!(gateway.directory);
+        goal["workspaceRoot"] = json!(workspace);
         goal["checks"] = json!([agent_check, {"id":"user-1", "source":"user", "command":"old"}]);
         goal["checkResults"] = json!({"passed": false});
         goal["completionRetry"] = json!({"paused":true});
@@ -2786,7 +2809,7 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert_eq!(configured["loop"]["revision"].as_f64(), Some(2.0));
+    assert_eq!(configured["loop"]["revision"].as_f64(), Some(3.0));
     assert_eq!(
         configured["loop"]["checks"],
         json!([
@@ -2797,6 +2820,69 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
     );
     assert!(configured["loop"].get("checkResults").is_none());
     assert!(configured["loop"].get("completionRetry").is_none());
+    let guard = &configured["loop"]["guard"];
+    assert_eq!(guard["count"], 2);
+    // Same digest as the TypeScript fallback capture of these two files.
+    assert_eq!(
+        guard["digest"],
+        "047b6b7feae0e9536b70fe06cbf3c2051315768613a8300de634b1185bd2dbd6"
+    );
+    assert!(guard["takenAt"].as_str().is_some());
+    assert!(guard.get("entries").is_none());
+    let snapshot = std::fs::read_dir(gateway.directory.join("loop-guards"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(
+        snapshot
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(&format!("-{}.json", guard["digest"].as_str().unwrap(),))
+    );
+    let entries: Value = serde_json::from_slice(&std::fs::read(snapshot).unwrap()).unwrap();
+    assert_eq!(entries.as_object().unwrap().len(), 2);
+    assert!(entries["tests/original.txt"].as_str().is_some());
+    assert!(entries["jest.config.js"].as_str().is_some());
+    assert!(guard.get("baseCommit").is_none());
+
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&workspace)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(workspace.join(".gitignore"), b"tests/ignored.txt\n").unwrap();
+    std::fs::write(workspace.join("tests/ignored.txt"), b"ignored fixture\n").unwrap();
+    git(&[
+        "add",
+        "--",
+        ".gitignore",
+        "jest.config.js",
+        "tests/original.txt",
+        "tests/external.txt",
+    ]);
+    git(&[
+        "-c",
+        "user.name=Loop Fixture",
+        "-c",
+        "user.email=loop@example.test",
+        "commit",
+        "-qm",
+        "Initial test fixture",
+    ]);
+    let head = git(&["rev-parse", "HEAD"]);
+    std::fs::write(workspace.join("tests/original.txt"), b"new baseline\n").unwrap();
     let cleared: Value = client
         .put(&checks_url)
         .bearer_auth(&owner)
@@ -2809,8 +2895,11 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert_eq!(cleared["loop"]["revision"].as_f64(), Some(3.0));
+    assert_eq!(cleared["loop"]["revision"].as_f64(), Some(5.0));
     assert_eq!(cleared["loop"]["checks"], json!([agent_check]));
+    assert_eq!(cleared["loop"]["guard"]["count"], 2);
+    assert_eq!(cleared["loop"]["guard"]["baseCommit"], head);
+    assert_ne!(cleared["loop"]["guard"]["digest"], guard["digest"]);
     let persisted: String = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite"))
         .unwrap()
         .query_row(

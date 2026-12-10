@@ -1287,6 +1287,12 @@ impl Application {
                     config.project_root.clone(),
                 )
                 .map(|mut chat| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        chat.loop_guards = Some(super::chat_loop_guard::LoopGuardStore::new(
+                            state_dir.clone(),
+                        ));
+                    }
                     chat.project_activity = Some(project_activity.clone());
                     chat.consent = Some(consent.clone());
                     chat.consent_claim = consent_routes

@@ -16,7 +16,7 @@ mod linux {
             fd::{AsRawFd, FromRawFd},
             unix::ffi::OsStrExt,
         },
-        path::{Component, Path},
+        path::{Component, Path, PathBuf},
     };
 
     const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
@@ -41,6 +41,28 @@ mod linux {
                 .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW)
                 .open(root)?;
             Ok(Self { root })
+        }
+        /// Open a previously authorized absolute root without following a link in any ancestor.
+        pub(crate) fn open_canonical(root: &Path) -> io::Result<Self> {
+            let path = root.strip_prefix("/").map_err(io::Error::other)?;
+            let base = Self::open(Path::new("/"))?;
+            if path.as_os_str().is_empty() {
+                return Ok(base);
+            }
+            base.open_directory(path)
+        }
+        pub(crate) fn open_directory(&self, path: &Path) -> io::Result<Self> {
+            Ok(Self {
+                root: self.open_file(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?,
+            })
+        }
+        /// Use only while this handle lives, for a child of this process.
+        pub(crate) fn child_working_directory(&self) -> PathBuf {
+            PathBuf::from(format!(
+                "/proc/{}/fd/{}",
+                std::process::id(),
+                self.root.as_raw_fd()
+            ))
         }
         fn open_file(&self, path: &Path, flags: i32, mode: u64) -> io::Result<File> {
             Self::open_beneath(&self.root, path, flags, mode)
@@ -80,8 +102,7 @@ mod linux {
             // SAFETY: successful openat2 returns a new descriptor owned by us.
             Ok(unsafe { File::from_raw_fd(fd as i32) })
         }
-        pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-            let mut data = Vec::new();
+        pub(crate) fn open_regular(&self, path: &Path) -> io::Result<File> {
             let file = self.open_file(path, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
             use std::os::unix::fs::MetadataExt;
             let metadata = file.metadata()?;
@@ -91,7 +112,13 @@ mod linux {
                     "not a regular file",
                 ));
             }
-            file.take(1024 * 1024 + 1).read_to_end(&mut data)?;
+            Ok(file)
+        }
+        pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            let mut data = Vec::new();
+            self.open_regular(path)?
+                .take(1024 * 1024 + 1)
+                .read_to_end(&mut data)?;
             if data.len() > 1024 * 1024 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -102,21 +129,31 @@ mod linux {
         }
         /// Lists a directory beneath the root (`""` or `"."` is the root). Entries are not followed.
         pub fn list_dir(&self, path: &Path) -> io::Result<Vec<(String, bool)>> {
+            let mut entries = Vec::new();
+            self.visit_dir(path, |entry| {
+                entries.push((
+                    entry.file_name().to_string_lossy().into_owned(),
+                    entry.file_type()?.is_dir(),
+                ));
+                Ok(())
+            })?;
+            entries.sort();
+            Ok(entries)
+        }
+        pub(crate) fn visit_dir(
+            &self,
+            path: &Path,
+            mut visit: impl FnMut(std::fs::DirEntry) -> io::Result<()>,
+        ) -> io::Result<()> {
             let directory = if path.as_os_str().is_empty() || path == Path::new(".") {
                 self.root.try_clone()?
             } else {
                 self.open_file(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?
             };
-            let mut entries = Vec::new();
             for entry in std::fs::read_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))? {
-                let entry = entry?;
-                entries.push((
-                    entry.file_name().to_string_lossy().into_owned(),
-                    entry.file_type()?.is_dir(),
-                ));
+                visit(entry?)?;
             }
-            entries.sort();
-            Ok(entries)
+            Ok(())
         }
         pub fn write_existing(&self, path: &Path, data: &[u8]) -> io::Result<()> {
             use std::os::unix::fs::{MetadataExt, PermissionsExt};

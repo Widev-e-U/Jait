@@ -220,6 +220,8 @@ pub struct ChatRoutes {
     pub(crate) auth: AuthState,
     factory: Arc<dyn ChatFactory>,
     manager: SessionTurnManager,
+    #[cfg(target_os = "linux")]
+    pub(crate) loop_guards: Option<crate::runtime::chat_loop_guard::LoopGuardStore>,
     project_root: PathBuf,
     pub(crate) limits: ChatLimits,
     active: Arc<ActiveState>,
@@ -292,6 +294,8 @@ impl ChatRoutes {
             auth,
             factory,
             manager,
+            #[cfg(target_os = "linux")]
+            loop_guards: None,
             project_root,
             limits: ChatLimits::default(),
             active: Arc::new(ActiveState::default()),
@@ -3804,50 +3808,129 @@ async fn session_loop_checks(
         Ok(value) => value,
         Err(error) => return *error,
     };
-    let owner = user.id.clone();
+    let owner = user.id;
+    let lookup = state
+        .auth
+        .with_database({
+            let session = session.clone();
+            let owner = owner.clone();
+            move |db| Ok(SessionService::new(db).get(&session, Some(&owner))?)
+        })
+        .await;
+    let mut existing = match lookup {
+        Ok(Some(existing)) => existing,
+        Ok(None) => return response(404, json!({"error":"NOT_FOUND"})),
+        Err(_) => return auth::internal_error(),
+    };
+    let Some(checks) = value["checks"].as_array() else {
+        return response(400, json!({"error":"VALIDATION_ERROR"}));
+    };
+    if checks.len() > 20 || checks.iter().any(|c| !c["command"].is_string()) {
+        return response(400, json!({"error":"VALIDATION_ERROR"}));
+    }
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let metadata = match crate::services::chat_loops::configure_user_checks(&existing, checks, &now)
+    {
+        Ok(metadata) => metadata,
+        Err(details) => return loop_checks_conflict(&details),
+    };
+    let metadata = match crate::services::chat_loops::guard_workspace(&metadata) {
+        Ok(Some(root)) => match capture_check_guard(&state, &owner, &session, root, metadata).await
+        {
+            Ok(metadata) => metadata,
+            Err(details) => return loop_checks_conflict(&details),
+        },
+        Ok(None) => metadata,
+        Err(details) => return loop_checks_conflict(&details),
+    };
     let user_events = state.user_events.clone();
     let updated = state
         .auth
         .with_database(move |db| {
-            use crate::services::chat_loops::{configure_user_checks, owner_loop_view};
-
-            let svc = SessionService::new(db);
-            let Some(mut existing) = svc.get(&session, Some(&owner))? else {
-                return Ok(response(404, json!({"error":"NOT_FOUND"})));
-            };
-            let Some(checks) = value["checks"].as_array() else {
-                return Ok(response(400, json!({"error":"VALIDATION_ERROR"})));
-            };
-            if checks.len() > 20 || checks.iter().any(|c| !c["command"].is_string()) {
-                return Ok(response(400, json!({"error":"VALIDATION_ERROR"})));
-            }
-            let conflict = |details: &str| {
-                Ok(response(
-                    409,
-                    json!({"error":"LOOP_CONFLICT","details":details}),
-                ))
-            };
-            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            let metadata = match configure_user_checks(&existing, checks, &now) {
-                Ok(metadata) => metadata,
-                Err(details) => return conflict(&details),
-            };
             let changed = db.execute(
                 "UPDATE sessions SET metadata = ?1 WHERE id = ?2 AND user_id = ?3 \
-                 AND status = 'active' AND metadata IS ?4",
-                rusqlite::params![&metadata, &session, &owner, &existing.metadata],
+             AND status = 'active' AND metadata IS ?4 AND project_id IS ?5 AND project_path IS ?6",
+                rusqlite::params![
+                    &metadata,
+                    &session,
+                    &owner,
+                    &existing.metadata,
+                    &existing.project_id,
+                    &existing.project_path
+                ],
             )?;
             if changed != 1 {
-                return conflict("Loop changed before it could be saved");
+                return Ok(loop_checks_conflict(
+                    "Loop changed before it could be saved",
+                ));
             }
             existing.metadata = Some(metadata);
             if let Some(sink) = user_events {
                 sink(&owner, "chat.updated", json!({"session": &existing}));
             }
-            Ok(response(200, json!({"loop": owner_loop_view(&existing)})))
+            Ok(response(
+                200,
+                json!({"loop": crate::services::chat_loops::owner_loop_view(&existing)}),
+            ))
         })
         .await;
     updated.unwrap_or_else(|_| auth::internal_error())
+}
+
+fn loop_checks_conflict(details: &str) -> Response {
+    response(409, json!({"error":"LOOP_CONFLICT","details":details}))
+}
+
+#[cfg(target_os = "linux")]
+async fn capture_check_guard(
+    state: &ChatRoutes,
+    owner: &str,
+    session: &str,
+    root: String,
+    metadata: String,
+) -> Result<String, String> {
+    let unavailable = "Checks need a gateway-local project directory";
+    let store = state.loop_guards.clone().ok_or(unavailable)?;
+    let authority = crate::runtime::preview_authority::LocalPreviewScope::new(
+        state.auth.clone(),
+        store.filesystem(),
+    );
+    let requested = PathBuf::from(root);
+    let canonical = authority
+        .resolve(
+            owner.to_owned(),
+            session.to_owned(),
+            Some(requested.clone()),
+        )
+        .await
+        .map_err(|_| unavailable)?;
+    // Let bounded capture finish if the request disconnects. The dropped request
+    // cannot commit a snapshot reference or close the shared Git process pool.
+    let session_id = session.to_owned();
+    let capture_root = canonical.clone();
+    let guard = tokio::spawn(async move { store.capture(capture_root, session_id).await })
+        .await
+        .map_err(|_| "Could not save the protected-file snapshot")?
+        .map_err(|error| error.to_string())?;
+    let current = authority
+        .resolve(owner.to_owned(), session.to_owned(), Some(requested))
+        .await
+        .map_err(|_| unavailable)?;
+    if current != canonical {
+        return Err(unavailable.into());
+    }
+    crate::services::chat_loops::attach_guard(&metadata, &guard)
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn capture_check_guard(
+    _: &ChatRoutes,
+    _: &str,
+    _: &str,
+    _: String,
+    _: String,
+) -> Result<String, String> {
+    Err("Checks need a gateway-local project directory".into())
 }
 
 async fn session_plan(
