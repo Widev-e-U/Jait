@@ -15,6 +15,7 @@ describe('agent live-state vocabulary', () => {
     expect(AGENT_LIVE_STATES).toEqual([
       'idle',
       'queued',
+      'halted',
       'running',
       'waiting',
       'blocked',
@@ -26,7 +27,7 @@ describe('agent live-state vocabulary', () => {
 
   it('pins the aggregation order of contract §5', () => {
     expect(AGENT_LIVE_STATE_PRECEDENCE.join(' > ')).toBe(
-      'waiting > running > blocked > queued > failed > interrupted > completed > idle',
+      'waiting > running > blocked > halted > queued > failed > interrupted > completed > idle',
     )
   })
 
@@ -72,11 +73,11 @@ describe('agent live-state vocabulary', () => {
     expect(alarming).toEqual(['waiting', 'blocked', 'failed'])
   })
 
-  it('flags queued, running and waiting as non-terminal, and the rest as terminal', () => {
+  it('flags queued, halted, running and waiting as non-terminal', () => {
     const nonTerminal = AGENT_LIVE_STATES.filter(
       (state) => !agentLiveStatePresentation(state).terminal,
     )
-    expect(nonTerminal).toEqual(['queued', 'running', 'waiting'])
+    expect(nonTerminal).toEqual(['queued', 'halted', 'running', 'waiting'])
   })
 
   it('falls back to idle for an unknown value that crosses the API boundary', () => {
