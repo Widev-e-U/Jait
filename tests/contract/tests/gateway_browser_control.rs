@@ -81,37 +81,19 @@ fn unavailable_visibility_retains_the_adopted_page() {
 }
 
 #[test]
-fn pointer_arrives_before_each_click() {
+fn cursor_is_drawn_before_each_selector_click() {
     let result =
         reference(json!({"op":"browsercontrol.cursor","selectors":["#sign-in","#confirm"]}));
     assert_eq!(result["error"], Value::Null);
-    assert_eq!(clicks(&result), 2);
-    let stream = events(&result);
-    let first_click = stream
-        .iter()
-        .position(|event| event["op"] == "click")
-        .unwrap();
-    let moves: Vec<_> = stream[..first_click]
-        .iter()
-        .filter(|event| event["op"] == "move")
-        .collect();
     assert_eq!(
-        moves.len(),
-        1,
-        "The pointer must reach the target before activation"
+        result["events"],
+        json!([
+            {"op":"cursor", "selector":"#sign-in", "x":100, "y":50},
+            {"op":"click", "selector":"#sign-in"},
+            {"op":"cursor", "selector":"#confirm", "x":100, "y":50},
+            {"op":"click", "selector":"#confirm"},
+        ])
     );
-    assert_eq!(moves.last().unwrap()["x"], 100.0);
-    assert_eq!(moves.last().unwrap()["y"], 50.0);
-    assert_eq!(stream[first_click]["selector"], "#sign-in");
-    let next_move = stream[first_click + 1..]
-        .iter()
-        .find(|event| event["op"] == "move")
-        .unwrap();
-    assert_eq!(
-        next_move["x"], 100.0,
-        "The pointer must reach the next target before activation"
-    );
-    assert_eq!(stream.last().unwrap()["selector"], "#confirm");
 }
 
 #[test]
@@ -119,7 +101,7 @@ fn cancellation_before_or_during_movement_prevents_activation() {
     let before = reference(json!({"op":"browsercontrol.cursor","cancelled":true}));
     assert_eq!(before["error"], "Cancelled");
     assert!(events(&before).is_empty());
-    let during = reference(json!({"op":"browsercontrol.cursor","cancelAfterMoves":1}));
+    let during = reference(json!({"op":"browsercontrol.cursor","cancelDuringMove":true}));
     assert_eq!(during["error"], "Cancelled");
     assert_eq!(clicks(&during), 0);
     assert_eq!(
@@ -163,7 +145,7 @@ fn failed_selector_click_is_reported_without_retrying_activation() {
 #[test]
 fn guarded_click_rejects_ambiguous_and_changed_targets() {
     let ambiguous = reference(json!({"op":"browsercontrol.guard","guardCount":2}));
-    assert!(ambiguous["error"].as_str().unwrap().contains("ambiguous"));
+    assert_eq!(ambiguous["error"], "GUARDED_CLICK_TARGET_COUNT");
     assert!(
         !ambiguous["events"]
             .as_array()
@@ -171,7 +153,7 @@ fn guarded_click_rejects_ambiguous_and_changed_targets() {
             .contains(&json!("click"))
     );
     let changed = reference(json!({"op":"browsercontrol.guard","guardMatches":[true,false]}));
-    assert!(changed["error"].as_str().unwrap().contains("changed"));
+    assert_eq!(changed["error"], "GUARDED_CLICK_IDENTITY_MISMATCH");
     assert_eq!(changed["events"], json!(["check", "check", "dispose"]));
     let stable = reference(json!({"op":"browsercontrol.guard","guardMatches":[true,true]}));
     assert_eq!(stable["error"], Value::Null);
