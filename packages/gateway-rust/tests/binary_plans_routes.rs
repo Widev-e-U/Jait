@@ -1691,21 +1691,27 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
 async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     use axum::{Json, Router, http::HeaderMap, routing::post};
     use reqwest::Method as M;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let (requests, mut received) = tokio::sync::mpsc::channel::<Value>(8);
+    let block_initial_crash_request = std::sync::Arc::new(AtomicBool::new(true));
     let model = Router::new().route(
         "/v1/chat/completions",
         post(move |headers: HeaderMap, Json(body): Json<Value>| {
             let requests = requests.clone();
+            let block_initial_crash_request = block_initial_crash_request.clone();
             async move {
                 assert_eq!(headers["authorization"], "Bearer fixture-workflow-key");
                 assert_eq!(body["model"], "fixture-workflow-model");
                 assert!(body.get("tools").is_none());
                 let task: Value = serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
                 requests.send(task.clone()).await.unwrap();
-                if task["title"] == "Hold" {
+                if task["title"] == "Hold"
+                    || (task["taskId"] == "crash"
+                        && block_initial_crash_request.swap(false, Ordering::SeqCst))
+                {
                     std::future::pending::<()>().await;
                 }
                 let report = json!({
@@ -1718,7 +1724,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         }),
     );
     let model = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
-    let gateway = Gateway::start();
+    let mut gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
@@ -1726,9 +1732,9 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let (owner, other) = gateway.register_users(&client).await;
     let mut owner_socket = WsClient::connect(&gateway.base, &owner).await;
     let mut other_socket = WsClient::connect(&gateway.base, &other).await;
-    let call = |method: M, path: String, token: &str, body: Option<Value>| {
+    let request = |base: &str, method: M, path: String, token: &str, body: Option<Value>| {
         let client = client.clone();
-        let target = format!("{}{path}", gateway.base);
+        let target = format!("{base}{path}");
         let token = token.to_owned();
         async move {
             let request = client.request(method, target).bearer_auth(token);
@@ -1744,6 +1750,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
             )
         }
     };
+    let call = |method, path, token, body| request(&gateway.base, method, path, token, body);
     let (status, settings) = call(
         M::PATCH,
         "/api/auth/settings".into(),
@@ -2222,6 +2229,72 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         assert_eq!(history["attempts"][index]["state"], "interrupted");
     }
 
+    let crash_plan = create_plan(json!({
+        "id":"crash", "title":"Crash recovery", "status":"approved",
+        "resources":{}, "maxAttempts":2,
+    }))
+    .await;
+    let (status, run) = call(M::POST, crash_plan, &owner, Some(json!({}))).await;
+    assert_eq!(status, 201, "{run}");
+    let crash_run = format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap());
+    let attempts = format!("{crash_run}/tasks/crash/attempts");
+    let active = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(active["taskId"], "crash");
+    let (status, history) = call(M::GET, attempts.clone(), &owner, None).await;
+    assert_eq!(status, 200, "{history}");
+    assert_eq!(history["attempts"][0]["id"], active["attemptId"]);
+    assert_eq!(history["attempts"][0]["state"], "running");
+
+    gateway.restart();
+    let call = |method, path, token, body| request(&gateway.base, method, path, token, body);
+    let (status, recovered) = call(M::GET, crash_run.clone(), &owner, None).await;
+    assert_eq!(status, 200, "{recovered}");
+    assert_eq!(recovered["run"]["status"], "interrupted");
+    assert_eq!(recovered["run"]["paused"], true);
+    assert_eq!(recovered["run"]["tasks"][0]["state"], "interrupted");
+    assert_eq!(call(M::GET, crash_run.clone(), &other, None).await.0, 404);
+    let resume = format!("{crash_run}/resume");
+    assert_eq!(
+        call(M::POST, resume.clone(), &owner, Some(json!({})))
+            .await
+            .0,
+        409
+    );
+    assert!(received.try_recv().is_err());
+
+    let (status, resumed) = call(M::POST, resume, &owner, Some(json!({
+        "decisions":[{"taskId":"crash", "decision":"retry", "note":"Reviewed interrupted worker"}],
+    }))).await;
+    assert_eq!(status, 200, "{resumed}");
+    let retried = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retried["taskId"], "crash");
+    assert_ne!(retried["attemptId"], active["attemptId"]);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, run) = call(M::GET, crash_run.clone(), &owner, None).await;
+            assert_eq!(status, 200, "{run}");
+            if run["run"]["status"] != "running" {
+                assert_eq!(run["run"]["status"], "passed", "{run}");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (status, history) = call(M::GET, attempts, &owner, None).await;
+    assert_eq!(status, 200, "{history}");
+    assert_eq!(history["attempts"].as_array().unwrap().len(), 2);
+    assert_eq!(history["attempts"][0]["id"], active["attemptId"]);
+    assert_eq!(history["attempts"][0]["state"], "interrupted");
+    assert_eq!(history["attempts"][1]["id"], retried["attemptId"]);
+    assert_eq!(history["attempts"][1]["state"], "passed");
     assert!(received.try_recv().is_err());
     model.abort();
 }
