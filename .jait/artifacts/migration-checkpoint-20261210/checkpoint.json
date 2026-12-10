@@ -213,7 +213,7 @@
     "coverage_claim_gate": "Not green; no bypass used and active claim changes are archived only"
   },
   "resume": {
-    "same_checkout": "Only the three pending claim manifests remain modified locally. Do not apply either archive again here. Local settings and desktop bundles remain unrelated and untracked.",
+    "same_checkout": "The user requested clearing open changes after the checkpoint. Local manifest edits were restored to the committed versions; they remain preserved in pending-claims.patch.gz. On this now-clean branch, apply that narrow archive once when resuming the ledger repair. The historical full-work archive must not be reapplied over the published WIP code.",
     "fresh_checkout": "The 155 code/test/doc files are now committed at published_work_sha. From a clean checkout of that commit or this artifact-only follow-up: gzip -dc .jait/artifacts/migration-checkpoint-20261210/pending-claims.patch.gz | git apply. Do not apply pending-work.patch.gz over the published code; it is the historical full checkpoint against base_sha.",
     "first_issue": "ACP cancellation can occur during provider availability/session startup before agent-acp-runner.ts attaches its abort listener. Investigated only; no cancellation implementation edit yet. A pre-aborted startup can miss cancellation until its 5-second timeout. Preserve stop/await-exit behavior and add a focused regression before changing it.",
     "runner_fix": "tests/contract/run.mjs now includes translated-report in the pinned Bun check and PATH setup. Its new mock-Cargo regression passes; this fixes nested bun lookup without skipping tests.",
@@ -242,5 +242,11 @@
     "sha256": "e03e4cc429a6cf2127cfb8e9a765490c2dfbed06502dcf96b4f82889e88862e4",
     "patch_applies_to_base_index": true,
     "reason": "Fresh-evidence gate remains red; no reviewed bypass approval was available. These active manifest edits remain local and are stored here only as an unactivated proposal."
+  },
+  "cleanup": {
+    "archived_manifest_edits_cleared": true,
+    "removed_generated_output": "apps/desktop/release/",
+    "local_configuration_preserved": true,
+    "local_git_exclusion": ".claude/settings.local.json"
   }
 }
