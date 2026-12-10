@@ -8,7 +8,7 @@
 //!
 //! A request may name a model, an effort or a registered provider. Each choice is checked against
 //! this owner's configuration, and a choice that cannot be honored is refused, never replaced.
-use super::chat_turn::{TurnConfig, TurnProvider};
+use super::chat_turn::{TurnConfig, TurnProvider, TurnTools};
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
@@ -19,14 +19,24 @@ use crate::{
     },
     routes::auth::AuthState,
     routes::chat::{ChatFactory, PrepareError, PreparedChat, TurnSelection},
-    security::{consent_manager::ConsentManager, http_auth::AuthUser},
+    security::{
+        consent_executor::{ToolExecutionContext, ToolResult},
+        consent_manager::ConsentManager,
+        http_auth::AuthUser,
+    },
     services::{
+        chat_loops::{LoopRuntime, read_chat_loop},
         jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
         jait_models::JaitBackend,
         sessions::SessionRecord,
+        system_one::{Cancellation, HttpDecisionTransport, SystemOne},
         users::UserService,
     },
-    tools::chat_modes::{ask_mode_tools, get_system_prompt_for_mode},
+    tools::{
+        chat_modes::{ask_mode_tools, get_system_prompt_for_mode},
+        loop_tools::{self, LoopContext, MonitoredLoopTools},
+        tool_names::is_tool_disabled,
+    },
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -61,6 +71,78 @@ pub struct SettingsChatFactory {
     acp_definitions: Vec<AcpDefinition>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
     messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
+    loops: Option<Arc<MonitoredLoopTools>>,
+}
+
+struct SavedLoopTools {
+    project: Arc<dyn TurnTools>,
+    loops: Arc<MonitoredLoopTools>,
+    api_keys: HashMap<String, String>,
+    questions: Option<crate::services::input_requests::UserQuestionService>,
+}
+
+// A turn timeout or cancellation can drop the tool future while the final
+// database operation is queued. Signal the worker before it applies the review.
+struct CancelLoopReviewOnDrop(Cancellation);
+
+impl Drop for CancelLoopReviewOnDrop {
+    fn drop(&mut self) {
+        self.0
+            .abort("The chat turn ended during loop verification.");
+    }
+}
+
+impl TurnTools for SavedLoopTools {
+    fn execute<'a>(
+        &'a self,
+        name: &'a str,
+        input: &'a Value,
+        context: &'a ToolExecutionContext,
+    ) -> BoxFuture<'a, Result<ToolResult, String>> {
+        if !matches!(name, "loop.status" | "loop.check") {
+            return self.project.execute(name, input, context);
+        }
+        Box::pin(async move {
+            if name == "loop.check"
+                && input["outcome"] == "waiting"
+                && !self.questions.as_ref().is_some_and(|questions| {
+                    questions
+                        .list_pending(Some(&context.session_id), Some(&context.user_id))
+                        .iter()
+                        .any(|question| {
+                            question.user_id.as_deref() == Some(context.user_id.as_str())
+                        })
+                })
+            {
+                return Ok(ToolResult::message(
+                    false,
+                    "Waiting requires a pending user.ask Q&A request in this chat",
+                ));
+            }
+            let signal = CancelLoopReviewOnDrop(Cancellation::default());
+            let loop_context = LoopContext {
+                session_id: context.session_id.clone(),
+                user_id: Some(context.user_id.clone()),
+                api_keys: Some(self.api_keys.clone()),
+                ..Default::default()
+            };
+            let result = self
+                .loops
+                .execute(name, input, &loop_context, Some(&signal.0));
+            let result = tokio::select! {
+                biased;
+                _ = context.cancellation.wait_cancelled() => {
+                    return Ok(ToolResult::message(false, "The chat turn ended during loop verification."));
+                }
+                result = result => result,
+            };
+            Ok(ToolResult {
+                ok: result.ok,
+                message: result.message,
+                data: result.data.map(|state| json!(state)),
+            })
+        })
+    }
 }
 
 impl SettingsChatFactory {
@@ -86,7 +168,28 @@ impl SettingsChatFactory {
             acp_definitions: Vec::new(),
             terminals: None,
             messenger: None,
+            loops: None,
         }
+    }
+
+    pub(crate) fn with_saved_loops(
+        mut self,
+        events: crate::routes::repositories::RepositoryEventSink,
+    ) -> Self {
+        self.loops = HttpDecisionTransport::new(1 << 20).ok().map(|transport| {
+            Arc::new(MonitoredLoopTools {
+                database: self.auth.worker(),
+                runtime: LoopRuntime {
+                    broadcast: Some(Arc::new(move |owner, event| {
+                        events(owner, "chat.updated", event["payload"].clone());
+                        Ok(())
+                    })),
+                    ..LoopRuntime::default()
+                },
+                engine: Arc::new(SystemOne::new(Arc::new(transport))),
+            })
+        });
+        self
     }
 
     pub(crate) fn with_messenger(
@@ -389,13 +492,13 @@ impl ChatFactory for SettingsChatFactory {
                     PrepareError::from(error)
                 }
             })?;
-            let (tools, mut executor) = super::chat_tools::project_tools_with_terminals(
+            let (mut tools, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user.id,
                 &session.id,
                 self.consent.clone(),
                 super::chat_tools::ProjectToolOptions {
                     questions: self.questions.clone(),
-                    disabled_tools,
+                    disabled_tools: disabled_tools.clone(),
                     terminals: self.terminals.clone(),
                     proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                     messenger: self.messenger.clone(),
@@ -407,6 +510,32 @@ impl ChatFactory for SettingsChatFactory {
                 self.auth.clone(),
                 self.project_root.clone(),
             );
+            let mut turn_tools: Arc<dyn TurnTools> = executor;
+            if let Some(loops) = &self.loops
+                && read_chat_loop(session.metadata.as_deref()).is_some()
+            {
+                tools.extend(
+                    loop_tools::metadata()
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|definition| {
+                            let name = definition["name"].as_str()?;
+                            (matches!(name, "loop.status" | "loop.check")
+                                && allowed_tools
+                                    .as_ref()
+                                    .is_none_or(|allowed| allowed.contains(name))
+                                && !is_tool_disabled(name, &disabled_tools))
+                            .then(|| super::chat_tools::turn_tool(definition, name))
+                        }),
+                );
+                turn_tools = Arc::new(SavedLoopTools {
+                    project: turn_tools,
+                    loops: loops.clone(),
+                    api_keys,
+                    questions: self.questions.clone(),
+                });
+            }
             Ok(PreparedChat {
                 config: TurnConfig {
                     model: resolved.openai_model.clone(),
@@ -429,7 +558,7 @@ impl ChatFactory for SettingsChatFactory {
                         .flatten(),
                     system: system_prompt(selection.response_style.as_deref(), question_branch),
                 }),
-                tools: executor,
+                tools: turn_tools,
                 notification_model: Some(resolved),
             })
         })

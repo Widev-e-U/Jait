@@ -1209,6 +1209,16 @@ impl Application {
         let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
         #[cfg(unix)]
         let terminals = terminals.with_control(local_terminals.clone());
+        let repository_events: crate::routes::repositories::RepositoryEventSink = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, kind, payload| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_to_user(owner, kind, payload);
+                }
+            })
+        };
         // The settings factory needs the opened auth state, so it is built here on request.
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
@@ -1222,6 +1232,7 @@ impl Application {
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                 .with_questions(questions.clone())
                 .with_messenger(messenger_bridge.clone())
+                .with_saved_loops(repository_events.clone())
                 // Only Unix builds attach a local terminal runtime to the routes.
                 .with_terminals(cfg!(unix).then(|| {
                     super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
@@ -1229,16 +1240,6 @@ impl Application {
                 })),
             ) as Arc<dyn ChatFactory>),
             (None, false) => None,
-        };
-        let repository_events: crate::routes::repositories::RepositoryEventSink = {
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, kind, payload| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_to_user(owner, kind, payload);
-                }
-            })
         };
         let thread_events: crate::routes::threads::ThreadEventSink = {
             let hub = ws_hub.clone();

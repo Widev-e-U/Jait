@@ -337,7 +337,7 @@ fn terminal_port(terminals: Option<super::chat_terminal::ChatTerminals>) -> Jait
     })
 }
 
-fn turn_tool(definition: &Value, fallback: &str) -> TurnTool {
+pub(super) fn turn_tool(definition: &Value, fallback: &str) -> TurnTool {
     TurnTool {
         name: definition["name"].as_str().unwrap_or(fallback).into(),
         description: definition["description"]

@@ -1040,6 +1040,12 @@ async fn fake_model_calling(
             let log = log.clone();
             let arguments = arguments.clone();
             async move {
+                if body.0["model"] == "loop-monitor" {
+                    log.lock().unwrap().push(body.0);
+                    return Json(serde_json::json!({"choices":[{"message":{"content":{
+                        "answers":{"progress":{"type":"choice","choice":"progress","confidence":0.95}}
+                    }}}]})).into_response();
+                }
                 if body.0["stream"] == false {
                     return Json(serde_json::json!({"choices":[{"message":{"content":"Tool completed"}}]}))
                         .into_response();
@@ -1067,6 +1073,136 @@ async fn fake_model_calling(
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (base, seen)
+}
+
+#[tokio::test]
+async fn settings_chat_dispatches_saved_loop_check_to_the_owners_monitor() {
+    settings_chat_saved_loop_checkpoint("continue").await;
+}
+
+#[tokio::test]
+async fn settings_chat_rejects_waiting_without_a_pending_question() {
+    settings_chat_saved_loop_checkpoint("waiting").await;
+}
+
+async fn settings_chat_saved_loop_checkpoint(outcome: &str) {
+    use serde_json::{Value, json};
+
+    let (model_base, seen) = fake_model_calling(
+        "loop_check",
+        json!({
+            "revision": 1,
+            "outcome": outcome,
+            "summary": "Verified progress",
+            "nextMessage": "Finish the current task",
+        }),
+    )
+    .await;
+    let (base, stop, task, dir) = start().await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let token = token(&client, &base).await;
+    client
+        .patch(format!("{base}/api/auth/settings"))
+        .bearer_auth(&token)
+        .json(&json!({
+            "api_keys": {
+                "OPENAI_BASE_URL": model_base, "OPENAI_API_KEY": "model-fixture-key",
+                "SYSTEM_ONE_BASE_URL": model_base, "SYSTEM_ONE_MODEL": "loop-monitor"
+            },
+            "selected_model": "chat-model",
+            "disabled_tools": ["loop.status"]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let session: Value = client
+        .post(format!("{base}/api/sessions"))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap();
+    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let metadata = json!({"loop": {
+        "id": "saved-goal", "goal": "Verify work", "criteria": ["Pass the check"],
+        "status": "running", "iteration": 1, "revision": 1, "checkedIteration": 0,
+        "summary": "", "nextMessage": "", "evidence": [], "updatedAt": "2026-01-01T00:00:00.000Z",
+        "checks": [{"id":"hidden", "command":"printf private-check-marker", "hidden":true,"source":"user"}]
+    }});
+    assert_eq!(
+        db.execute(
+            "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+            rusqlite::params![metadata.to_string(), session_id],
+        )
+        .unwrap(),
+        1
+    );
+    let body = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&token)
+        .json(&json!({"sessionId": session_id, "content": "Check the saved loop"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!body.contains("private-check-marker"));
+    let calls = seen.lock().unwrap().clone();
+    let tools = calls[0]["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "loop_check")
+    );
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "loop_status")
+    );
+    assert!(!json!(calls).to_string().contains("private-check-marker"));
+    let saved: String = db
+        .query_row(
+            "SELECT metadata FROM sessions WHERE id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    if outcome == "waiting" {
+        assert!(
+            body.contains("Waiting requires a pending user.ask"),
+            "{body}"
+        );
+        assert_eq!(calls.len(), 2);
+        assert_eq!(saved["loop"], metadata["loop"]);
+    } else {
+        assert!(body.contains("Loop checked"), "{body}");
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1]["model"], "loop-monitor");
+        assert_eq!(saved["loop"]["summary"], "Verified progress");
+        assert_eq!(saved["loop"]["monitor"]["progress"], "progress");
+    }
+    assert_eq!(saved["loop"]["checks"], metadata["loop"]["checks"]);
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
