@@ -1790,6 +1790,220 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(access_cmd["ok"], true);
     assert_messenger_event(&mut owner_socket, event).await;
 
+    let listed: Value = client
+        .get(format!("{}/api/tools", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        listed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "messenger.status")
+    );
+    let settings_url = format!("{}/api/auth/settings/tools", gateway.base);
+    let disabled: Value = client
+        .patch(&settings_url)
+        .bearer_auth(&owner)
+        .json(&json!({"disabled_tools":["messenger.rooms"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(disabled["disabled_tools"], json!(["messenger.rooms"]));
+    let mcp_url = format!("{}/mcp", gateway.base);
+    let mcp_list: Value = client
+        .post(&mcp_url)
+        .bearer_auth(&owner)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mcp_tools = mcp_list["result"]["tools"].as_array().unwrap();
+    assert!(mcp_tools.iter().any(|tool| {
+        tool["name"] == "messenger_status" && tool["annotations"]["readOnlyHint"] == true
+    }));
+    assert!(
+        !mcp_tools
+            .iter()
+            .any(|tool| tool["name"] == "messenger_rooms")
+    );
+
+    for (caller, enabled, mcp) in [
+        (&owner, true, false),
+        (&other, false, false),
+        (&owner, true, true),
+        (&other, false, true),
+    ] {
+        let session: Value = client
+            .post(format!("{}/api/sessions", gateway.base))
+            .bearer_auth(caller)
+            .json(&json!({"name":"Messenger status test"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(session["id"].is_string(), "{session}");
+        let request = if mcp {
+            client
+                .post(&mcp_url)
+                .bearer_auth(caller)
+                .header("x-jait-session-id", session["id"].as_str().unwrap())
+                .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+                    "params":{"name":"messenger_status","arguments":{}}}))
+        } else {
+            client.post(format!("{}/api/tools/execute", gateway.base))
+                .bearer_auth(caller).json(&json!({
+                    "tool":"messenger.status", "sessionId":session["id"], "input":{}, "consentTimeoutMs":8000,
+                }))
+        };
+        let running = tokio::spawn(async move { request.send().await.unwrap() });
+        let consent_id = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let pending: Value = client
+                    .get(format!("{}/api/consent/pending", gateway.base))
+                    .bearer_auth(caller)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if let Some(id) = pending["requests"]
+                    .as_array()
+                    .and_then(|requests| requests.first())
+                    .and_then(|request| request["id"].as_str())
+                {
+                    break id.to_owned();
+                }
+                assert!(
+                    !running.is_finished(),
+                    "Messenger status returned before requesting consent"
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("Messenger status must request consent");
+        client
+            .post(format!("{}/api/consent/{consent_id}/approve", gateway.base))
+            .bearer_auth(caller)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let result: Value = running
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let result = if mcp {
+            assert_eq!(result["result"]["isError"], !enabled, "{result}");
+            serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+        } else {
+            result
+        };
+        assert_eq!(result["ok"], enabled, "{result}");
+        if enabled {
+            assert_eq!(result["data"]["status"], "ready");
+            assert_eq!(result["data"]["userId"], "@alice:local");
+            assert!(result["data"].get("accessToken").is_none());
+            assert!(!result.to_string().contains("syt_mock_matrix_token"));
+        } else {
+            assert_eq!(
+                result["data"],
+                json!({"pageLinks":[{"pageId":"messenger","title":"Messenger","href":"/messenger"}]}),
+                "{result}"
+            );
+        }
+    }
+
+    for (caller, command, status, error) in [
+        (&owner, "messenger.status", "completed", None),
+        (
+            &other,
+            "messenger.status",
+            "failed",
+            Some("Enable Allow assistant access in Messenger Connections."),
+        ),
+        (
+            &owner,
+            "messenger.rooms",
+            "failed",
+            Some("Tool is disabled in user settings"),
+        ),
+    ] {
+        let job: Value = client
+            .post(format!("{}/api/jobs", gateway.base))
+            .bearer_auth(caller)
+            .json(
+                &json!({"name":"Scheduled Messenger test","cron_expression":"0 3 * * *",
+                "enabled":false,"payload":{"command":command,"args":{}}}),
+            )
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(job.get("execution_review").is_none(), "{job}");
+        let run: Value = client
+            .post(format!(
+                "{}/api/jobs/{}/trigger",
+                gateway.base,
+                job["id"].as_str().unwrap(),
+            ))
+            .bearer_auth(caller)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(run["status"], status, "{run}");
+        assert_eq!(run["error"], json!(error), "{run}");
+        if error.is_none() {
+            let result: Value = serde_json::from_str(run["result"].as_str().unwrap()).unwrap();
+            assert_eq!(result["status"], "ready", "{run}");
+            assert_eq!(result["userId"], "@alice:local", "{run}");
+        } else {
+            assert!(run["result"].is_null(), "{run}");
+        }
+        assert!(!run.to_string().contains("syt_mock_matrix_token"));
+    }
+
     let send_cmd: Value = client
         .post(format!("{}/api/messenger/command", gateway.base))
         .bearer_auth(&owner)

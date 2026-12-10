@@ -1,5 +1,6 @@
 //! Native HTTP routes and lifecycle services for Matrix Messenger, presence,
 //! Teams bridge status, and Teams re-authentication (`packages/gateway/src/routes/messenger.ts`).
+mod assistant;
 mod attachment;
 mod collage;
 mod room_state;
@@ -1817,12 +1818,19 @@ impl NativeMessengerService {
         Ok(())
     }
 
-    async fn load_earlier(&self, owner: &str, room_id: &str) -> Result<(), ()> {
+    async fn load_earlier(
+        &self,
+        owner: &str,
+        room_id: &str,
+        authorized: impl Fn(&PersistedSession) -> bool,
+    ) -> Result<(), ()> {
         let (generation, endpoint, access_token, count) = {
             let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = guard
                 .get(owner)
-                .filter(|session| session.sync_readiness == SyncReadiness::Ready)
+                .filter(|session| {
+                    session.sync_readiness == SyncReadiness::Ready && authorized(session)
+                })
                 .ok_or(())?;
             let room = session
                 .rooms
@@ -1846,7 +1854,7 @@ impl NativeMessengerService {
                 let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                 let session = guard
                     .get(owner)
-                    .filter(|session| session.generation == generation)
+                    .filter(|session| session.generation == generation && authorized(session))
                     .ok_or(())?;
                 let room = session
                     .rooms
@@ -1896,7 +1904,7 @@ impl NativeMessengerService {
             let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = guard
                 .get_mut(owner)
-                .filter(|session| session.generation == generation)
+                .filter(|session| session.generation == generation && authorized(session))
                 .ok_or(())?;
             let room = session
                 .rooms
@@ -4177,7 +4185,11 @@ async fn run_command(
             else {
                 return no_store_json(400, json!({"error": "Invalid Messenger action."}));
             };
-            match state.service.load_earlier(&user.id, room_id).await {
+            match state
+                .service
+                .load_earlier(&user.id, room_id, |_| true)
+                .await
+            {
                 Ok(()) => {
                     state.service.notify_owner(&user.id, MESSENGER_CHANGED);
                     no_store_json(200, json!({"ok": true}))

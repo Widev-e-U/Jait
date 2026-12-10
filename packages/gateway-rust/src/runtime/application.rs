@@ -1032,6 +1032,13 @@ impl Application {
             gateway_node_platform(),
         ));
         let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
+        let messenger_bridge =
+            Arc::new(crate::services::messenger_bridge::MessengerBridge::default());
+        let messenger = Arc::new(crate::routes::messenger::NativeMessengerService::new(
+            state_dir.clone(),
+            Arc::downgrade(&ws_hub),
+        ));
+        messenger_bridge.set_gateway_handler(Some(messenger.gateway_assistant()));
         let owner_events: crate::routes::threads::ThreadLifecycleSink = {
             let hub = ws_hub.clone();
             Arc::new(move |owner, kind, payload| {
@@ -1057,6 +1064,7 @@ impl Application {
                 consent.clone(),
                 config.project_root.clone(),
                 scheduler_stop.clone(),
+                messenger_bridge.clone(),
             ),
         );
         scheduler_options.on_executed = Some({
@@ -1213,6 +1221,7 @@ impl Application {
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                 .with_questions(questions.clone())
+                .with_messenger(messenger_bridge.clone())
                 // Only Unix builds attach a local terminal runtime to the routes.
                 .with_terminals(cfg!(unix).then(|| {
                     super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
@@ -1498,6 +1507,7 @@ impl Application {
                 consent.clone(),
                 config.project_root.clone(),
                 ws_hub.clone(),
+                messenger_bridge.clone(),
             ))
             .merge(projects.router())
             .merge(project_collection.router())
@@ -1841,6 +1851,7 @@ impl Application {
                     &auth,
                     consent.clone(),
                     config.project_root.clone(),
+                    messenger_bridge.clone(),
                 )
                 .map_err(std::io::Error::other)?,
             );
@@ -2016,12 +2027,6 @@ impl Application {
             consent_decisions = Some(Arc::new(routes.clone()));
             router = router.merge(routes.router());
         }
-        let messenger_bridge =
-            Arc::new(crate::services::messenger_bridge::MessengerBridge::default());
-        let messenger = Arc::new(crate::routes::messenger::NativeMessengerService::new(
-            state_dir.clone(),
-            Arc::downgrade(&ws_hub),
-        ));
         router = router.merge(
             crate::routes::messenger::MessengerRoutes {
                 auth: auth.clone(),

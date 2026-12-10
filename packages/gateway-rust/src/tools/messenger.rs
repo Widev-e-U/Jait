@@ -14,6 +14,25 @@ pub fn metadata() -> &'static Value {
     });
     &DATA
 }
+pub(crate) fn read_definitions() -> impl Iterator<Item = &'static Value> {
+    metadata()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|definition| {
+            matches!(
+                definition["name"].as_str(),
+                Some(
+                    "messenger.connect"
+                        | "messenger.status"
+                        | "messenger.rooms"
+                        | "messenger.messages"
+                        | "messenger.search"
+                )
+            )
+        })
+}
+
 fn fail(message: impl Into<String>) -> Value {
     json!({"ok":false,"message":message.into()})
 }

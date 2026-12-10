@@ -21,6 +21,7 @@ use crate::{
         project_tool_batch,
         tool_permissions::{ConsentLevel, ToolPermission},
     },
+    services::messenger_bridge::{MessengerAbortSignal, MessengerBridge},
     tools::{
         core_io::{HostError, HostPort},
         core_jait::JaitPort,
@@ -28,6 +29,7 @@ use crate::{
             FileTool, create_file_list_tool, create_file_patch_tool, create_file_read_tool,
             create_file_write_tool, metadata,
         },
+        messenger::{MessengerTools, read_definitions as messenger_read_definitions},
         project_skill_proposals,
         registry::{ExecutePort, RegistryContext, RegistryResult, ToolRegistry},
         registry_authority::RegistryAuthority,
@@ -300,7 +302,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     let patch = metadata("patch")
         .ok_or("file.patch definition missing")?
         .clone();
-    Ok(vec![
+    Ok([
         read,
         write,
         terminal,
@@ -308,7 +310,10 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
         patch,
         project_tool_batch::definition(),
         project_skill_proposals::definition(),
-    ])
+    ]
+    .into_iter()
+    .chain(messenger_read_definitions().cloned())
+    .collect())
 }
 
 /// Recheck session and project authority after consent, immediately before dispatch.
@@ -403,6 +408,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub disabled_tools: HashSet<String>,
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
+    pub messenger: Option<Arc<MessengerBridge>>,
     pub allowed_tools: Option<&'a HashSet<String>>,
 }
 
@@ -418,6 +424,7 @@ pub(crate) fn project_tools_with_terminals(
         mut disabled_tools,
         terminals,
         proposal_db,
+        messenger,
         allowed_tools,
     } = options;
     let read_definition = metadata("read")
@@ -459,6 +466,15 @@ pub(crate) fn project_tools_with_terminals(
     if let Some(definition) = &proposal_definition {
         turn_tools.push(turn_tool(definition, project_skill_proposals::NAME));
     }
+    let messenger_definitions: Vec<_> = messenger
+        .iter()
+        .flat_map(|_| messenger_read_definitions())
+        .collect();
+    turn_tools.extend(
+        messenger_definitions
+            .iter()
+            .map(|definition| turn_tool(definition, "")),
+    );
     if let Some(allowed) = allowed_tools {
         disabled_tools.extend(
             turn_tools
@@ -469,6 +485,7 @@ pub(crate) fn project_tools_with_terminals(
     }
     turn_tools
         .retain(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled_tools));
+    let messenger_registry_definitions = messenger_definitions.clone();
     let terminal_definition_for_registry = terminal_definition.clone();
     let (handle_tx, handle_rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
@@ -520,6 +537,41 @@ pub(crate) fn project_tools_with_terminals(
                         })
                     }),
                 );
+                if let Some(bridge) = messenger {
+                    let tools = Rc::new(MessengerTools::from_bridge(bridge));
+                    for definition in messenger_registry_definitions {
+                        registry.register(definition.clone(), Rc::new({
+                            let tools = Rc::clone(&tools);
+                            move |definition, input, ctx| {
+                                let tools = Rc::clone(&tools);
+                                let name = definition["name"].as_str().unwrap_or_default().to_owned();
+                                let execution = ctx.capabilities.execution();
+                                let identity = json!({"userId": execution.user_id});
+                                let cancellation = execution.cancellation.clone();
+                                let input = input.value();
+                                Box::pin(async move {
+                                    let signal = MessengerAbortSignal::default();
+                                    let request_signal = Some(signal.clone());
+                                    let result = tokio::select! {
+                                        biased;
+                                        _ = cancellation.wait_cancelled() => {
+                                            signal.abort();
+                                            json!({"ok":false,"message":"Cancelled."})
+                                        }
+                                        result = tools.execute(&name, &input, &identity, &request_signal) => {
+                                            result.unwrap_or_else(|_| json!({"ok":false,"message":"Messenger request failed."}))
+                                        }
+                                    };
+                                    Ok(RegistryResult {
+                                        ok: json!(result["ok"].as_bool().unwrap_or(false)),
+                                        message: Utf16Text::from(result["message"].as_str().unwrap_or_default().to_owned()),
+                                        data: result.get("data").cloned(),
+                                    })
+                                })
+                            }
+                        }));
+                    }
+                }
                 if let (Some(db), Some(definition)) = (proposal_db, proposal_definition) {
                     registry.register(
                         definition,
@@ -598,60 +650,75 @@ pub(crate) fn project_tools_with_terminals(
             },
         )
     };
+    let mut permissions = HashMap::from([
+        permission(
+            project_tool_batch::NAME,
+            ConsentLevel::None,
+            Risk::Medium,
+            "Execute a declared batch with each step checked independently",
+        ),
+        permission(
+            project_skill_proposals::NAME,
+            ConsentLevel::None,
+            Risk::Low,
+            "Read an existing project skill or stage a change for owner review",
+        ),
+        permission(
+            "user.ask",
+            ConsentLevel::None,
+            Risk::Low,
+            "Ask the user a question",
+        ),
+        permission(
+            "file.read",
+            ConsentLevel::None,
+            Risk::Low,
+            "Read-only access to files inside the project",
+        ),
+        permission(
+            "terminal.run",
+            ConsentLevel::Once,
+            Risk::High,
+            "Run a shell command in the project root",
+        ),
+        permission(
+            "file.list",
+            ConsentLevel::None,
+            Risk::Low,
+            "List a directory inside the project",
+        ),
+        permission(
+            "file.patch",
+            ConsentLevel::Once,
+            Risk::Medium,
+            "Replace the first match of a string in an existing project file",
+        ),
+        permission(
+            "file.write",
+            ConsentLevel::Once,
+            Risk::Medium,
+            "Create or overwrite a file inside the project",
+        ),
+    ]);
+    permissions.extend(messenger_definitions.into_iter().map(|definition| {
+        let name = definition["name"].as_str().unwrap_or_default();
+        let level = if name == "messenger.connect" {
+            ConsentLevel::None
+        } else {
+            ConsentLevel::Once
+        };
+        permission(
+            name,
+            level,
+            Risk::Low,
+            definition["description"].as_str().unwrap_or_default(),
+        )
+    }));
     let executor = ConsentAwareExecutor::new(
         ConsentExecutorOptions {
             user_id: user_id.into(),
             session_id: session_id.into(),
-            permissions: HashMap::from([
-                permission(
-                    project_tool_batch::NAME,
-                    ConsentLevel::None,
-                    Risk::Medium,
-                    "Execute a declared batch with each step checked independently",
-                ),
-                permission(
-                    project_skill_proposals::NAME,
-                    ConsentLevel::None,
-                    Risk::Low,
-                    "Read an existing project skill or stage a change for owner review",
-                ),
-                permission(
-                    "user.ask",
-                    ConsentLevel::None,
-                    Risk::Low,
-                    "Ask the user a question",
-                ),
-                permission(
-                    "file.read",
-                    ConsentLevel::None,
-                    Risk::Low,
-                    "Read-only access to files inside the project",
-                ),
-                permission(
-                    "terminal.run",
-                    ConsentLevel::Once,
-                    Risk::High,
-                    "Run a shell command in the project root",
-                ),
-                permission(
-                    "file.list",
-                    ConsentLevel::None,
-                    Risk::Low,
-                    "List a directory inside the project",
-                ),
-                permission(
-                    "file.patch",
-                    ConsentLevel::Once,
-                    Risk::Medium,
-                    "Replace the first match of a string in an existing project file",
-                ),
-                permission(
-                    "file.write",
-                    ConsentLevel::Once,
-                    Risk::Medium,
-                    "Create or overwrite a file inside the project",
-                ),
-            ]),
+            permissions,
             session_approvals: Default::default(),
             profile_name: None,
             max_concurrent: NonZeroU16::new(4).unwrap(),

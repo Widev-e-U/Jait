@@ -60,6 +60,7 @@ pub struct SettingsChatFactory {
     providers: Option<ProviderRegistry>,
     acp_definitions: Vec<AcpDefinition>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
+    messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
 }
 
 impl SettingsChatFactory {
@@ -84,7 +85,16 @@ impl SettingsChatFactory {
             providers: None,
             acp_definitions: Vec::new(),
             terminals: None,
+            messenger: None,
         }
+    }
+
+    pub(crate) fn with_messenger(
+        mut self,
+        messenger: Arc<crate::services::messenger_bridge::MessengerBridge>,
+    ) -> Self {
+        self.messenger = Some(messenger);
+        self
     }
 
     pub fn with_questions(
@@ -156,6 +166,7 @@ impl SettingsChatFactory {
                 disabled_tools,
                 terminals: self.terminals.clone(),
                 proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
+                messenger: self.messenger.clone(),
                 allowed_tools: None,
             },
         )?;
@@ -387,6 +398,7 @@ impl ChatFactory for SettingsChatFactory {
                     disabled_tools,
                     terminals: self.terminals.clone(),
                     proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
+                    messenger: self.messenger.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                 },
             )?;

@@ -4,6 +4,7 @@
 //! confinement and cancellation are unchanged. Unlike the Node route, the caller cannot pick the
 //! project root or run on the shared "default" session: the session must be owned by the caller and
 //! its stored project path (or the gateway project root) is the only root. Remote nodes are refused.
+use crate::services::messenger_bridge::MessengerBridge;
 use crate::{
     execution::process_runner::ProcessCancellation,
     routes::auth::{self, AuthState},
@@ -23,7 +24,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
 struct ToolsState {
@@ -31,6 +32,7 @@ struct ToolsState {
     consent: ConsentManager,
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+    messenger: Arc<MessengerBridge>,
 }
 
 pub fn tools_routes(
@@ -38,6 +40,7 @@ pub fn tools_routes(
     consent: ConsentManager,
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+    messenger: Arc<MessengerBridge>,
 ) -> Router {
     Router::new()
         .route("/api/tools", get(list_tools))
@@ -47,6 +50,7 @@ pub fn tools_routes(
             consent,
             project_root,
             ws_hub,
+            messenger,
         })
 }
 
@@ -64,10 +68,12 @@ pub fn scheduled_tool_executor(
     consent: ConsentManager,
     project_root: PathBuf,
     cancellation: ProcessCancellation,
+    messenger: Arc<MessengerBridge>,
 ) -> crate::scheduler::service::ExecuteTool {
     std::sync::Arc::new(move |execution: Value| {
         let (auth, consent, gateway_root) = (auth.clone(), consent.clone(), project_root.clone());
         let cancellation = cancellation.clone();
+        let messenger = messenger.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Ok(json!({"ok":false,"message":"Cancelled"}));
@@ -173,12 +179,15 @@ pub fn scheduled_tool_executor(
             if !root.is_absolute() {
                 return Err("Scheduled session project root is invalid".into());
             }
-            let (_, mut executor) = chat_tools::project_tools_with_policy(
+            let (_, mut executor) = chat_tools::project_tools_with_terminals(
                 &user_id,
                 &session_id,
                 consent,
-                None,
-                disabled.into_iter().collect(),
+                chat_tools::ProjectToolOptions {
+                    disabled_tools: disabled.into_iter().collect(),
+                    messenger: Some(messenger),
+                    ..Default::default()
+                },
             )?;
             chat_tools::enforce_session_authority(&mut executor, auth, gateway_root);
             let context = ToolExecutionContext {
@@ -378,6 +387,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         chat_tools::ProjectToolOptions {
             disabled_tools,
             proposal_db: session.project_id.as_ref().map(|_| state.auth.worker()),
+            messenger: Some(state.messenger.clone()),
             ..Default::default()
         },
     ) {
@@ -438,6 +448,7 @@ mod scheduler_owner_tests {
             ConsentManager::default(),
             root.clone(),
             ProcessCancellation::default(),
+            Arc::new(MessengerBridge::default()),
         );
         let result = execute(json!({
             "userId":"removed-owner","sessionId":"orphan","toolName":"file.write",
