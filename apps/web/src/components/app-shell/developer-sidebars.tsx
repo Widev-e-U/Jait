@@ -199,7 +199,7 @@ export function DeveloperSidebars({
           ref={sidebarRef}
           tabIndex={-1}
           onBlur={onBlur}
-          className="relative shrink-0 overflow-hidden border-r outline-none"
+          className="relative shrink-0 overflow-hidden border-r border-border/60 bg-background outline-none"
           style={{ width: sidebarWidth }}
         >
           <ErrorBoundary name="Project sidebar" variant="section" className="h-full" resetKeys={[activeProjectId, activeSessionId, projects.length, personalSessions.length]}>

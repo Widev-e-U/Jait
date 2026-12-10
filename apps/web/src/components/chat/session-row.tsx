@@ -172,7 +172,7 @@ export function SessionRow({
   return (
     <div
       className={`group flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-sm transition-colors select-none [-webkit-touch-callout:none] ${
-        isActive ? 'bg-secondary/70 cursor-default' : 'cursor-pointer hover:bg-muted/40'
+        isActive ? 'bg-primary/15 cursor-default' : 'cursor-pointer hover:bg-muted/40'
       }${branchDepth > 0 ? ' relative' : ''}`}
       onClick={onRowClick}
       onContextMenu={onRowContextMenu}

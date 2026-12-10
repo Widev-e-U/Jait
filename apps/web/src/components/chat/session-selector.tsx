@@ -939,21 +939,23 @@ export function SessionSelector({
           {touchDrag.active.source.label}
         </div>
       )}
-      <div className={`flex ${isMobile ? 'h-11' : SIDEBAR_HEADER_HEIGHT} shrink-0 items-center gap-1.5 border-b bg-muted/60 px-2`}>
-        {searchLoading && normalizedSearchQuery
-          ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
-          : <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(event) => {
-            setProjectChatFilter(null)
-            setSearchQuery(event.target.value)
-          }}
-          placeholder="Search"
-          aria-label={searchLabel}
-          className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-xs leading-normal outline-none placeholder:text-muted-foreground"
-        />
+      <div className={`flex ${isMobile ? 'h-11' : SIDEBAR_HEADER_HEIGHT} shrink-0 items-center gap-1.5 px-2`}>
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring">
+          {searchLoading && normalizedSearchQuery
+            ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+            : <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => {
+              setProjectChatFilter(null)
+              setSearchQuery(event.target.value)
+            }}
+            placeholder="Search"
+            aria-label={searchLabel}
+            className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-xs leading-normal outline-none placeholder:text-muted-foreground"
+          />
+        </div>
         <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Filter chats by status">
           {([
             ['all', 'All chats', ListFilter],
@@ -1128,7 +1130,7 @@ export function SessionSelector({
                     <div
                       data-dnd-key={`project:${project.id}`}
                       style={orderTarget?.kind === 'project' && orderTarget.id === project.id ? { boxShadow: `inset 0 ${orderTarget.after ? '-2px' : '2px'} 0 hsl(var(--primary))` } : undefined}
-                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] cursor-pointer rounded-md hover:bg-muted/40 ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject && !isExpanded ? 'bg-secondary/70' : ''}`}
+                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] cursor-pointer rounded-md hover:bg-muted/40 ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject || isExpanded ? 'bg-muted/55' : ''}`}
                       // Workspaces stay draggable as a project *reference* (the
                       // existing prompt-attachment gesture). Every row is also
                       // draggable as a move within the sidebar.
@@ -1663,7 +1665,7 @@ export function SessionSelector({
                   }}
                 >
                   <div
-                    className={`absolute inset-x-0 top-1/2 h-px -translate-y-1/2 transition-colors ${
+                    className={`absolute left-1/2 top-1/2 h-0.5 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full transition-colors ${
                       isDraggingSplit ? 'bg-primary' : 'bg-border group-hover:bg-primary/60'
                     }`}
                   />

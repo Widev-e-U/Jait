@@ -47,7 +47,7 @@ export function OverflowSidebarNavigation({ label, moreLabel, items, collapsed, 
   return (
     <nav
       aria-label={label}
-      className={separated ? 'flex flex-col border-b pb-2' : 'flex flex-col py-2'}
+      className={separated ? 'flex flex-col pb-2' : 'flex flex-col py-2'}
     >
       <div className="flex min-h-0 flex-col gap-1 overflow-hidden">
         {shownItems.map(renderItem)}
