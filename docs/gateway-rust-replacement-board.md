@@ -284,6 +284,17 @@ preserved the staged patch and working files
 [Reference capture](../packages/gateway/src/services/loop-checks.ts) ·
 [Rust capture](../packages/gateway-rust/src/runtime/chat_loop_guard.rs).
 
+Commit `80cabaa1` preserves verification metadata across owner pause, resume
+and progress checkpoints. Controls return the owner view, including milestones
+and saved checks. Clearing the final check retains the selected workspace and
+baseline. A non-owner still receives 404, and model-facing results omit hidden
+check commands. On tree `12e3410f`, all 14 composed session-route tests passed,
+along with formatting, API inventory freshness, strict Clippy for the library
+and session test target, and the final frozen source hash check
+(`01a25eb6-0a61-7dd9-8d3e-91322539b21f`). Integrating the three verified blobs
+preserved the unrelated staged patch and working files
+(`01a25eba-49dd-760a-a44c-68ae4d599c10`).
+
 The Rust loop service and tool module have differential evidence at the
 component boundary. The composed Rust chat registry has no caller for the
 loop tool module. The HTTP pause/resume path wires owner broadcasts and leaves
