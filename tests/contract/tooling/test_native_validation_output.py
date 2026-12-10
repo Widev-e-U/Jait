@@ -33,6 +33,24 @@ class ValidationOutputTests(unittest.TestCase):
         copy(source, target, config['digest'](source))
         self.assertEqual(target.stat().st_mtime_ns, before)
 
+    @unittest.skipIf(os.name == 'nt', 'POSIX execute permissions')
+    def test_snapshot_preserves_execute_bits_on_copy_and_mode_only_changes(self):
+        config = configuration('source-execute-mode-test')
+        directory = ROOT / '.jait/artifacts/native-validation-output-tests' / str(uuid.uuid4())
+        directory.mkdir(parents=True)
+        source, target = directory / 'source.sh', directory / 'snapshot.sh'
+        source.write_text('#!/bin/sh\n')
+        source.chmod(0o754)
+        digest = config['digest'](source)
+        copy = config['copy_changed_source']
+        copy(source, target, digest)
+        self.assertEqual(target.stat().st_mode & 0o111, 0o110)
+        before = target.stat().st_mtime_ns
+        source.chmod(0o644)
+        copy(source, target, digest)
+        self.assertEqual(target.stat().st_mode & 0o111, 0)
+        self.assertEqual(target.stat().st_mtime_ns, before)
+
     def test_generated_artifacts_are_excluded_at_every_depth(self):
         include = configuration('source-filter-test')['is_source_path']
         for path in ['.jait/artifacts/report.json', 'packages/gateway-rust/src/execution/.jait/artifacts/report.json', '.aws/config', 'packages/gateway/.env']:
