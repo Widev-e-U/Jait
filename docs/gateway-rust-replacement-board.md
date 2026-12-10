@@ -1646,6 +1646,22 @@ evidence. The governed coverage gate needs a frozen source revision.
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger Matrix bridge labels
+
+Commit `7c086f46` projects the service and network labels from Matrix bridge
+state into standalone Messenger snapshots. The reference label selection uses
+bridge state ordering and known protocol names, including case-insensitive
+WhatsApp IDs. The network label uses bridge metadata. The composed test checks
+both fields, and the unit test checks state precedence and UTF-16 truncation.
+
+Formatting, the composed Messenger regression, the bridge label unit test and
+strict all-target Clippy passed on the frozen candidate
+(`01a25d2f-2e2b-7a95-84a7-f1cbe4190740`). The four committed blobs matched the
+candidate hashes (`01a25d41-4017-7bff-9d6b-da64f165fac2`).
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust bridge state](../packages/gateway-rust/src/routes/messenger/room_state.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,
