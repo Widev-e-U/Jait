@@ -1,5 +1,11 @@
 # Native prompt family and registry migration
 
+The 2026-12-10 integration recheck found stale embedded prose in thirteen asset
+fields. The existing extractor refreshed those fields from the actual source
+exports; resolver order and assembly logic are unchanged. Seven differential
+checks failed before the refresh; all twelve target checks and twenty original
+TypeScript registry tests pass afterward. No native coverage label is promoted.
+
 The native prompts module replaces all thirteen built-in resolver files, shared
 sections, registry behavior and registration barrel. Immutable prose is embedded
 in assets.json. The migration-time extractor expands shared prose constants into
