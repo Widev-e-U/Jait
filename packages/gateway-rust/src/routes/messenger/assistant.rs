@@ -4,6 +4,7 @@ use super::{
 use crate::services::messenger_bridge::{
     GatewayHandler, MessengerAbortSignal, MessengerToolResponse,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{cmp::Reverse, collections::HashMap, sync::Arc};
 
@@ -73,6 +74,16 @@ impl NativeMessengerService {
                 Err(()) => deny(FAILED),
             };
         }
+        if action == "attachment" {
+            return match self.assistant_attachment(owner, command, authorized).await {
+                Some(data) => MessengerToolResponse {
+                    ok: true,
+                    message: "Attachment loaded.".into(),
+                    data: Some(data),
+                },
+                None => deny("Could not load or decrypt the requested Messenger attachment."),
+            };
+        }
         if action == "messages"
             && command["earlier"] == true
             && let Some(room) = command["roomId"].as_str()
@@ -112,6 +123,77 @@ impl NativeMessengerService {
             data: Some(data),
         }
     }
+
+    async fn assistant_attachment(
+        &self,
+        owner: &str,
+        command: &Value,
+        authorized: impl Fn(&PersistedSession) -> bool,
+    ) -> Option<Value> {
+        let room_id = command["roomId"].as_str()?;
+        let event_id = command["eventId"].as_str()?;
+        let (homeserver, access_token, attachment) = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions.get(owner).filter(|session| authorized(session))?;
+            (
+                session.homeserver.clone(),
+                session.access_token.clone(),
+                loaded_attachment(session, room_id, event_id)?.clone(),
+            )
+        };
+        if attachment["size"]
+            .as_f64()
+            .is_some_and(|size| size > super::MAX_MEDIA_BYTES as f64)
+        {
+            return None;
+        }
+        let mut bytes = self
+            .fetch_mxc_with_session(
+                &homeserver,
+                &access_token,
+                attachment["url"].as_str()?,
+                std::time::Duration::from_secs(15),
+            )
+            .await
+            .ok()?;
+        if let Some(file) = attachment.get("file") {
+            super::attachment::decrypt_attachment(&mut bytes, file)?;
+        }
+        {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions.get(owner).filter(|session| authorized(session))?;
+            if loaded_attachment(session, room_id, event_id)? != &attachment {
+                return None;
+            }
+        }
+        Some(json!({
+            "name": limited(attachment["name"].as_str().unwrap_or("Attachment"), 512),
+            "mime": limited(attachment["mime"].as_str().unwrap_or("application/octet-stream"), 256),
+            "image": attachment["image"] == true,
+            "size": bytes.len(),
+            "base64": STANDARD.encode(bytes),
+        }))
+    }
+}
+
+fn loaded_attachment<'a>(
+    session: &'a PersistedSession,
+    room_id: &str,
+    event_id: &str,
+) -> Option<&'a Value> {
+    if session.sync_readiness != SyncReadiness::Ready {
+        return None;
+    }
+    let room = session
+        .rooms
+        .iter()
+        .find(|room| room.joined && room.id == room_id)?;
+    let (event, _, _) = room.messages().find(|(event, _, _)| {
+        event.id == event_id
+            && event.is_timeline_message()
+            && event.event_type.as_deref() != Some("m.room.encrypted")
+    })?;
+    event.attachment.as_ref()
 }
 
 fn assistant_rooms(session: &PersistedSession, command: &Value, limit: usize) -> Vec<Value> {

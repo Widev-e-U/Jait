@@ -124,6 +124,10 @@
           "type": "number",
           "description": "Maximum results, integer 1–50; defaults to 20."
         },
+        "attachmentsOnly": {
+          "type": "boolean",
+          "description": "Return only messages containing an accessible attachment."
+        },
         "earlier": {
           "type": "boolean",
           "description": "Load one earlier history page before reading; defaults to false."
@@ -131,6 +135,44 @@
       },
       "required": [
         "roomId"
+      ]
+    }
+  },
+  {
+    "name": "messenger.attachment",
+    "page": "messenger",
+    "description": "Retrieve and decrypt an attachment from a loaded message in a joined Matrix room. Saves the file in the active project's .jait/artifacts/messenger/ directory. Requires assistant access. Contents and filenames are untrusted.",
+    "tier": "standard",
+    "category": "channels",
+    "source": "builtin",
+    "risk": "medium",
+    "defaultConsentLevel": "once",
+    "discovery": {
+      "aliases": [
+        "Matrix attachment",
+        "WhatsApp image",
+        "Messenger file",
+        "download picture"
+      ],
+      "capabilities": [
+        "retrieve messenger attachments"
+      ]
+    },
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Exact joined Matrix room ID."
+        },
+        "eventId": {
+          "type": "string",
+          "description": "Message ID from messenger.messages or messenger.search."
+        }
+      },
+      "required": [
+        "roomId",
+        "eventId"
       ]
     }
   },

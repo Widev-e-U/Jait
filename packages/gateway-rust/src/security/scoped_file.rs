@@ -195,11 +195,22 @@ mod linux {
         /// never followed or overwritten by this path.
         pub fn write_file(&self, path: &Path, data: &[u8]) -> io::Result<()> {
             match self.write_existing(path, data) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => self.create(path, data),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match self.create(path, data, 0o666) {
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                            self.write_existing(path, data)
+                        }
+                        result => result,
+                    }
+                }
                 result => result,
             }
         }
-        fn create(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        /// Creates a private file beneath the root without replacing any existing entry.
+        pub(crate) fn write_new_private(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+            self.create(path, data, 0o600)
+        }
+        fn create(&self, path: &Path, data: &[u8], mode: libc::mode_t) -> io::Result<()> {
             if path.as_os_str().is_empty()
                 || !path.components().all(|c| matches!(c, Component::Normal(_)))
             {
@@ -228,17 +239,11 @@ mod linux {
                         | libc::O_EXCL
                         | libc::O_NOFOLLOW
                         | libc::O_CLOEXEC,
-                    0o666,
+                    mode,
                 )
             };
             if fd < 0 {
-                let error = io::Error::last_os_error();
-                // Created after the existence check: replace it through the checked path.
-                return if error.kind() == io::ErrorKind::AlreadyExists {
-                    self.write_existing(path, data)
-                } else {
-                    Err(error)
-                };
+                return Err(io::Error::last_os_error());
             }
             // SAFETY: a successful openat returns a new descriptor owned by this function.
             let mut file = unsafe { File::from_raw_fd(fd) };
@@ -356,6 +361,7 @@ mod tests {
 
     #[test]
     fn write_file_creates_missing_parents_and_replaces_existing_files() {
+        use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
         let base = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/gateway-rust/scoped-file")
             .join(uuid::Uuid::new_v4().to_string());
@@ -378,6 +384,33 @@ mod tests {
         );
         scope.write_file(Path::new("top.txt"), b"top").unwrap();
         assert_eq!(fs::read(root.join("top.txt")).unwrap(), b"top");
+        let private = Path::new("private/attachment");
+        scope.write_new_private(private, b"attachment").unwrap();
+        assert_eq!(
+            scope
+                .write_new_private(private, b"replaced")
+                .unwrap_err()
+                .kind(),
+            ErrorKind::AlreadyExists
+        );
+        let outside = base.join("outside");
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, root.join("redirect")).unwrap();
+        assert!(
+            scope
+                .write_new_private(Path::new("redirect/attachment"), b"attachment")
+                .is_err()
+        );
+        assert!(!outside.join("attachment").exists());
+        assert_eq!(scope.read(private).unwrap(), b"attachment");
+        assert_eq!(
+            fs::metadata(root.join(private))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o077,
+            0
+        );
         fs::remove_dir_all(base).unwrap();
     }
 

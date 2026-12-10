@@ -22,7 +22,9 @@ impl Gateway {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        let binary = std::env::var_os("SMOKE_GATEWAY_BIN")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_jait-gateway").into());
+        let mut child = Command::new(binary)
             .env_clear()
             .env("HOME", &directory)
             .env("JAIT_RUST_APPLICATION", "1")
@@ -667,6 +669,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "file.patch",
             "file.read",
             "file.write",
+            "messenger.attachment",
             "messenger.connect",
             "messenger.messages",
             "messenger.open",

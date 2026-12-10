@@ -52,7 +52,7 @@ use tokio::{
 const MAX_TIMELINE_EVENTS: usize = 10_000;
 const PEER_PRESENCE_TTL: Duration = Duration::from_secs(30);
 const INCOMING_MAX_AGE_MS: i64 = 10 * 60_000;
-const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
+pub(crate) const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
 const MAX_NOTIFICATION_PIXELS: u32 = 16_000_000;
 const MAX_NOTIFICATION_JPEG_BYTES: usize = 256 * 1024;
 static NOTIFICATION_ARTWORK_SLOTS: Semaphore = Semaphore::const_new(2);

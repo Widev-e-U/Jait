@@ -27,6 +27,7 @@ pub(crate) fn runnable_definitions() -> impl Iterator<Item = &'static Value> {
                         | "messenger.status"
                         | "messenger.rooms"
                         | "messenger.messages"
+                        | "messenger.attachment"
                         | "messenger.open"
                         | "messenger.search"
                 )
@@ -173,7 +174,13 @@ fn command_errors(action: &str, input: &Value) -> Vec<String> {
             room(input, false, &mut errors);
             limit(input, &mut errors);
             expected(input, "earlier", "boolean", true, &mut errors);
-            &["action", "roomId", "limit", "earlier"]
+            expected(input, "attachmentsOnly", "boolean", true, &mut errors);
+            &["action", "roomId", "limit", "earlier", "attachmentsOnly"]
+        }
+        "attachment" => {
+            room(input, false, &mut errors);
+            string(input, "eventId", false, 1, 512, false, &mut errors);
+            &["action", "roomId", "eventId"]
         }
         "search" => {
             string(input, "query", false, 1, 200, true, &mut errors);
@@ -284,7 +291,7 @@ impl<C: Send + Sync> MessengerTools<C> {
         }
         if !matches!(
             action,
-            "status" | "rooms" | "messages" | "search" | "send" | "open"
+            "status" | "rooms" | "messages" | "attachment" | "search" | "send" | "open"
         ) {
             return Ok(fail("Unknown Messenger tool."));
         }

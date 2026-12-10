@@ -1845,13 +1845,38 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             .any(|tool| tool["name"] == "messenger_rooms")
     );
 
-    for (caller, enabled, mcp, tool, input) in [
-        (&owner, true, false, "messenger.status", json!({})),
-        (&other, false, false, "messenger.status", json!({})),
-        (&owner, true, true, "messenger.status", json!({})),
-        (&other, false, true, "messenger.status", json!({})),
+    for (caller, enabled, mcp, corrupt_media, tool, input) in [
+        (&owner, true, false, false, "messenger.status", json!({})),
+        (&other, false, false, false, "messenger.status", json!({})),
+        (&owner, true, true, false, "messenger.status", json!({})),
+        (&other, false, true, false, "messenger.status", json!({})),
         (
             &other,
+            false,
+            false,
+            false,
+            "messenger.attachment",
+            json!({"roomId":"!room1:local", "eventId":"$ev1"}),
+        ),
+        (
+            &owner,
+            true,
+            false,
+            true,
+            "messenger.attachment",
+            json!({"roomId":"!room1:local", "eventId":"$ev1"}),
+        ),
+        (
+            &owner,
+            true,
+            false,
+            false,
+            "messenger.attachment",
+            json!({"roomId":"!room1:local", "eventId":"$ev1"}),
+        ),
+        (
+            &other,
+            false,
             false,
             false,
             "messenger.open",
@@ -1861,10 +1886,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             &owner,
             true,
             false,
+            false,
             "messenger.open",
             json!({"userId":"@carol:local"}),
         ),
     ] {
+        malformed_image.store(corrupt_media, Ordering::SeqCst);
         let creates_before = create_room_calls.load(Ordering::SeqCst);
         let session: Value = client
             .post(format!("{}/api/sessions", gateway.base))
@@ -1947,13 +1974,36 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         } else {
             result
         };
-        assert_eq!(result["ok"], enabled, "{result}");
+        assert_eq!(result["ok"], enabled && !corrupt_media, "{result}");
         let page_links = json!([{"pageId":"messenger","title":"Messenger","href":"/messenger"}]);
         assert_eq!(result["data"]["pageLinks"], page_links, "{result}");
-        if enabled && tool == "messenger.open" {
+        if corrupt_media {
+            assert_eq!(result["data"], json!({"pageLinks":page_links}), "{result}");
+            assert!(!gateway.directory.join(".jait/artifacts/messenger").exists());
+        } else if enabled && tool == "messenger.open" {
             assert_eq!(result["data"]["roomId"], "!server-generated:local");
             assert_eq!(create_room_calls.load(Ordering::SeqCst), creates_before + 1);
             assert_messenger_event(&mut owner_socket, event).await;
+        } else if enabled && tool == "messenger.attachment" {
+            let path = Path::new(result["data"]["path"].as_str().unwrap());
+            assert_eq!(
+                path.parent(),
+                Some(
+                    gateway
+                        .directory
+                        .join(".jait/artifacts/messenger")
+                        .as_path()
+                )
+            );
+            assert_eq!(path.extension().unwrap(), "jpg");
+            assert_eq!(std::fs::read(path).unwrap(), artwork[3]);
+            assert_eq!(result["data"]["name"], "Hello matrix deploy photo");
+            assert_eq!(result["data"]["mime"], "image/jpeg");
+            assert_eq!(result["data"]["image"], true);
+            assert_eq!(result["data"]["size"], artwork[3].len());
+            for private_field in ["base64", "url", "file"] {
+                assert!(result["data"].get(private_field).is_none());
+            }
         } else if enabled {
             assert_eq!(result["data"]["status"], "ready");
             assert_eq!(result["data"]["userId"], "@alice:local");
@@ -1962,6 +2012,9 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         } else {
             assert_eq!(create_room_calls.load(Ordering::SeqCst), creates_before);
             assert_eq!(result["data"], json!({"pageLinks":page_links}), "{result}");
+            if tool == "messenger.attachment" {
+                assert!(!gateway.directory.join(".jait/artifacts/messenger").exists());
+            }
         }
     }
 

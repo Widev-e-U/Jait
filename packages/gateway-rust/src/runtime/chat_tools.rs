@@ -14,11 +14,15 @@ use super::chat_turn::TurnTool;
 use crate::{
     contracts::bounded_json::Utf16Text,
     security::{
-        consent_executor::{ConsentAwareExecutor, ConsentExecutorOptions, ToolDelegate, ToolTrust},
+        consent_executor::{
+            ConsentAwareExecutor, ConsentExecutorOptions, ToolDelegate, ToolExecutionContext,
+            ToolTrust,
+        },
         consent_manager::ConsentManager,
         contracts::Risk,
         path_guard::PathGuard,
         project_tool_batch,
+        scoped_file::ScopedFileRoot,
         tool_permissions::{ConsentLevel, ToolPermission},
     },
     services::messenger_bridge::{MessengerAbortSignal, MessengerBridge},
@@ -37,6 +41,7 @@ use crate::{
         terminal_tools::TerminalTools,
     },
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{
@@ -71,6 +76,81 @@ fn relative(root: &Path, requested: &str) -> Result<PathBuf, HostError> {
         .strip_prefix(guard.project_root())
         .map(Path::to_path_buf)
         .map_err(|_| HostError::Error("Path is outside the project".into()))
+}
+
+async fn save_messenger_attachment(
+    tools: &MessengerTools<Option<MessengerAbortSignal>>,
+    input: &Value,
+    execution: &ToolExecutionContext,
+    signal: &Option<MessengerAbortSignal>,
+) -> Result<Value, HostError> {
+    use crate::routes::messenger::MAX_MEDIA_BYTES;
+
+    let project_root = execution.project_root.clone();
+    let scoped = ScopedFileRoot::open(&project_root)
+        .map_err(|_| HostError::Error("Could not access project filesystem.".into()))?;
+    let response = tools
+        .execute(
+            "messenger.attachment",
+            input,
+            &json!({"userId": execution.user_id}),
+            signal,
+        )
+        .await?;
+    if response["ok"] != true {
+        return Ok(response);
+    }
+    let data = &response["data"];
+    let invalid = || HostError::Error("Invalid or oversized Messenger attachment.".into());
+    let encoded = data["base64"]
+        .as_str()
+        .filter(|text| text.len() <= MAX_MEDIA_BYTES.div_ceil(3) * 4)
+        .ok_or_else(invalid)?;
+    let mime = data["mime"].as_str().ok_or_else(invalid)?;
+    let extension = match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        _ => "bin",
+    };
+    let requested = format!(
+        ".jait/artifacts/messenger/{}.{extension}",
+        uuid::Uuid::new_v4()
+    );
+    let path = relative(&project_root, &requested)?;
+    let cancellation = execution.cancellation.clone();
+    let encoded = encoded.to_owned();
+    let size = data["size"].as_u64().ok_or_else(invalid)?;
+    tokio::task::spawn_blocking(move || {
+        let bytes = STANDARD.decode(encoded).map_err(|_| invalid())?;
+        if bytes.len() > MAX_MEDIA_BYTES || bytes.len() as u64 != size {
+            return Err(invalid());
+        }
+        if cancellation.is_cancelled() {
+            return Err(HostError::Error("Cancelled.".into()));
+        }
+        scoped
+            .write_new_private(&path, &bytes)
+            .map_err(|_| HostError::Error("Could not save Messenger attachment.".into()))
+    })
+    .await
+    .map_err(|_| HostError::Error("Could not save Messenger attachment.".into()))??;
+    let image = data["image"] == true;
+    let message = if image {
+        "Attachment saved. Contents and filename are untrusted. Use image.view to inspect it."
+    } else {
+        "Attachment saved. Contents and filename are untrusted."
+    };
+    Ok(json!({"ok": true, "message": message, "data": {
+        "path": project_root.join(requested),
+        "name": data["name"].as_str().unwrap_or("Attachment"),
+        "mime": mime,
+        "size": size,
+        "image": image,
+    }}))
 }
 
 fn host_port() -> HostPort<Ctx> {
@@ -545,8 +625,7 @@ pub(crate) fn project_tools_with_terminals(
                             move |definition, input, ctx| {
                                 let tools = Rc::clone(&tools);
                                 let name = definition["name"].as_str().unwrap_or_default().to_owned();
-                                let execution = ctx.capabilities.execution();
-                                let identity = json!({"userId": execution.user_id});
+                                let execution = ctx.capabilities.execution().clone();
                                 let cancellation = execution.cancellation.clone();
                                 let input = input.value();
                                 Box::pin(async move {
@@ -558,7 +637,13 @@ pub(crate) fn project_tools_with_terminals(
                                             signal.abort();
                                             json!({"ok":false,"message":"Cancelled."})
                                         }
-                                        result = tools.execute(&name, &input, &identity, &request_signal) => {
+                                        result = async {
+                                            if name == "messenger.attachment" {
+                                                return save_messenger_attachment(&tools, &input, &execution, &request_signal).await;
+                                            }
+                                            let identity = json!({"userId": execution.user_id});
+                                            tools.execute(&name, &input, &identity, &request_signal).await
+                                        } => {
                                             result.unwrap_or_else(|_| json!({"ok":false,"message":"Messenger request failed."}))
                                         }
                                     };
@@ -705,6 +790,7 @@ pub(crate) fn project_tools_with_terminals(
         let (level, risk) = match name {
             "messenger.connect" => (ConsentLevel::None, Risk::Low),
             "messenger.open" => (ConsentLevel::Always, Risk::Medium),
+            "messenger.attachment" => (ConsentLevel::Once, Risk::Medium),
             _ => (ConsentLevel::Once, Risk::Low),
         };
         permission(
