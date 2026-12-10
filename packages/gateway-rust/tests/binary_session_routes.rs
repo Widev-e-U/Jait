@@ -2643,13 +2643,70 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .unwrap();
     }
 
-    // PUT /api/sessions/:sessionId/loop/checks
-    let loop_resp: Value = client
-        .put(format!("{}/api/sessions/{sid}/loop/checks", gateway.base))
+    let invitation = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
         .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let stranger = client
+        .post(format!("{}/api/auth/register", gateway.base))
         .json(&json!({
-            "checks": [{"command": "bun run test", "criterion": 0, "timeoutSeconds": 60}]
+            "username": "chat-plan-stranger",
+            "password": "chat-plan-pass-123",
+            "invitation": invitation["invitation"],
         }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let stranger_token = stranger["access_token"].as_str().unwrap();
+    let checks_url = format!("{}/api/sessions/{sid}/loop/checks", gateway.base);
+    let valid_checks = json!({"checks": [{"command": "bun run test", "hidden": true}]});
+    let malformed_checks = json!({"checks": [{"hidden": true}]});
+    for payload in [&valid_checks, &malformed_checks] {
+        let denied = client
+            .put(&checks_url)
+            .bearer_auth(stranger_token)
+            .json(payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 404);
+    }
+    let malformed = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&malformed_checks)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(malformed.status(), 400);
+    let conflict = client
+        .put(&checks_url)
+        .bearer_auth(&owner)
+        .json(&valid_checks)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), 409);
+    assert_eq!(
+        conflict.json::<Value>().await.unwrap(),
+        json!({"error":"LOOP_CONFLICT","details":"This goal has no project directory for checks"})
+    );
+    let saved: Value = client
+        .get(format!("{}/api/sessions/{sid}/loop", gateway.base))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -2658,7 +2715,8 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert!(loop_resp["loop"].is_object(), "{loop_resp}");
+    assert_eq!(saved["loop"]["revision"], 1);
+    assert!(saved["loop"].get("checks").is_none());
 
     // GET /api/sessions/:sessionId/plan
     let got_plan: Value = client
