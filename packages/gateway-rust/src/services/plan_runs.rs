@@ -1054,12 +1054,24 @@ impl PlanRunStore<'_> {
     pub(super) fn claim_text_attempt(&self) -> rusqlite::Result<Option<TextAttempt>> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let mut stmt = tx.prepare(
-            "SELECT r.id, r.user_id, r.repo_id, r.max_workers, r.definition, t.attempt_count, t.task_id
-             FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
-             WHERE r.status = 'running' AND r.paused = 0 AND t.state = 'ready'
-               AND json_valid(r.definition) AND json_extract(r.definition, '$.rustQueue') = ?1
-               AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
-             ORDER BY t.updated_at, r.id, t.task_id LIMIT 64",
+            "WITH ready AS (
+                 SELECT r.id, r.user_id, r.repo_id, r.max_workers, r.definition,
+                        t.attempt_count, t.task_id,
+                        min(t.updated_at) OVER (PARTITION BY r.id) AS ready_since
+                 FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
+                 WHERE r.status = 'running' AND r.paused = 0 AND t.state = 'ready'
+                   AND json_valid(r.definition) AND json_extract(r.definition, '$.rustQueue') = ?1
+                   AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
+             )
+             SELECT ready.id, ready.user_id, ready.repo_id, ready.max_workers,
+                    ready.definition, ready.attempt_count, ready.task_id
+             FROM ready
+             JOIN json_each(ready.definition, '$.tasks') task
+               ON json_extract(task.value, '$.id') = ready.task_id
+             JOIN json_each(ready.definition, '$.order') position ON position.value = ready.task_id
+             ORDER BY ready.ready_since, ready.id,
+                      coalesce(json_extract(task.value, '$.priority'), 0) DESC, position.key
+             LIMIT 64",
         )?;
         type TaskCandidate = (String, String, Option<String>, i64, String, u32, String);
         let candidates: Vec<TaskCandidate> = stmt
