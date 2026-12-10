@@ -75,35 +75,44 @@ impl Gateway {
     }
 
     async fn register_users(&self, client: &reqwest::Client) -> (String, String) {
-        let register = |name: &'static str, invitation: Option<Value>| {
-            let client = client.clone();
-            let target = format!("{}/api/auth/register", self.base);
-            async move {
-                let mut body = json!({"username":name, "password":"owner-pass-123"});
-                if let Some(invitation) = invitation {
-                    body["invitation"] = invitation;
-                }
-                let response = client.post(target).json(&body).send().await.unwrap();
-                assert_eq!(response.status(), 200);
-                response.json::<Value>().await.unwrap()["access_token"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            }
-        };
-        let owner = register("owner", None).await;
-        let invite = client
-            .post(format!("{}/api/auth/invitations", self.base))
-            .bearer_auth(&owner)
-            .json(&json!({}))
+        let owner = self.register_user(client, "owner", None).await;
+        let other = self.register_user(client, "other", Some(&owner)).await;
+        (owner, other)
+    }
+
+    async fn register_user(
+        &self,
+        client: &reqwest::Client,
+        name: &str,
+        invited_by: Option<&str>,
+    ) -> String {
+        let mut body = json!({"username":name, "password":"owner-pass-123"});
+        if let Some(inviter) = invited_by {
+            let invite = client
+                .post(format!("{}/api/auth/invitations", self.base))
+                .bearer_auth(inviter)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            body["invitation"] = invite["invitation"].clone();
+        }
+        let response = client
+            .post(format!("{}/api/auth/register", self.base))
+            .json(&body)
             .send()
             .await
-            .unwrap()
-            .json::<Value>()
-            .await
             .unwrap();
-        let other = register("other", Some(invite["invitation"].clone())).await;
-        (owner, other)
+        assert_eq!(response.status(), 200);
+        response.json::<Value>().await.unwrap()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 }
 
@@ -1751,18 +1760,21 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         }
     };
     let call = |method, path, token, body| request(&gateway.base, method, path, token, body);
-    let (status, settings) = call(
-        M::PATCH,
-        "/api/auth/settings".into(),
-        &owner,
-        Some(json!({
-            "chat_provider":"jait", "jait_backend":"openai", "selected_model":"fixture-workflow-model",
-            "api_keys":{"OPENAI_API_KEY":"fixture-workflow-key", "OPENAI_BASE_URL":endpoint},
-        })),
-    )
-    .await;
-    assert_eq!(status, 200, "{settings}");
-    assert_eq!(settings["selected_model"], "fixture-workflow-model");
+    let third_owner = gateway.register_user(&client, "third", Some(&owner)).await;
+    for token in [&owner, &other, &third_owner] {
+        let (status, settings) = call(
+            M::PATCH,
+            "/api/auth/settings".into(),
+            token,
+            Some(json!({
+                "chat_provider":"jait", "jait_backend":"openai", "selected_model":"fixture-workflow-model",
+                "api_keys":{"OPENAI_API_KEY":"fixture-workflow-key", "OPENAI_BASE_URL":endpoint},
+            })),
+        )
+        .await;
+        assert_eq!(status, 200, "{settings}");
+        assert_eq!(settings["selected_model"], "fixture-workflow-model");
+    }
     let repository_root = gateway.directory.join("workflow-repo");
     std::fs::create_dir(&repository_root).unwrap();
     let (status, repository) = call(
@@ -2432,6 +2444,75 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
             .await
             .is_err()
     );
+    let start_owned_run = async |token: &str, name: &str, tasks: Value| {
+        let root = gateway.directory.join(name);
+        std::fs::create_dir(&root).unwrap();
+        let (status, repo) = request(
+            &gateway.base,
+            M::POST,
+            "/api/repos".into(),
+            token,
+            Some(json!({"name":name, "localPath":root})),
+        )
+        .await;
+        assert_eq!(status, 200, "{repo}");
+        let repo_id = repo["repo"]["id"].as_str().unwrap();
+        let (status, plan) = request(
+            &gateway.base,
+            M::POST,
+            format!("/api/repos/{repo_id}/plans"),
+            token,
+            Some(json!({"title":"Capacity fixture", "tasks":tasks})),
+        )
+        .await;
+        assert_eq!(status, 201, "{plan}");
+        let plan_id = plan["plan"]["id"].as_str().unwrap();
+        let (status, run) = request(
+            &gateway.base,
+            M::POST,
+            format!("/api/plans/{plan_id}/runs"),
+            token,
+            Some(json!({"maxWorkers":2})),
+        )
+        .await;
+        assert_eq!(status, 201, "{run}");
+        format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap())
+    };
+    let other_run = start_owned_run(
+        &other,
+        "other-workflow",
+        json!([
+            {"id":"other-first", "title":"Hold", "status":"approved"},
+            {"id":"other-second", "title":"Hold", "status":"approved"},
+        ]),
+    )
+    .await;
+    let mut other_started = tokio::time::timeout(Duration::from_secs(5), async {
+        [
+            received.recv().await.unwrap(),
+            received.recv().await.unwrap(),
+        ]
+    })
+    .await
+    .unwrap()
+    .map(|task| task["taskId"].as_str().unwrap().to_owned());
+    other_started.sort_unstable();
+    assert_eq!(other_started, ["other-first", "other-second"]);
+
+    let global_wait = start_owned_run(
+        &third_owner,
+        "third-workflow",
+        json!([{"id":"global-wait", "title":"Wait for global capacity", "status":"approved"}]),
+    )
+    .await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), received.recv())
+            .await
+            .is_err()
+    );
+    let (status, run) = call(M::GET, global_wait, &third_owner, None).await;
+    assert_eq!(status, 200, "{run}");
+    assert_eq!(run["run"]["tasks"][0]["state"], "ready", "{run}");
     assert_eq!(agent_control("halt").await.0, 200);
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -2450,5 +2531,27 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     })
     .await
     .unwrap();
+    let admitted = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admitted["taskId"], "global-wait");
+    let (status, run) = call(M::GET, other_run.clone(), &other, None).await;
+    assert_eq!(status, 200, "{run}");
+    assert_eq!(run["run"]["status"], "running", "{run}");
+    for task in run["run"]["tasks"].as_array().unwrap() {
+        assert_eq!(task["state"], "running", "{run}");
+    }
+    assert_eq!(
+        call(
+            M::POST,
+            format!("{other_run}/cancel"),
+            &other,
+            Some(json!({}))
+        )
+        .await
+        .0,
+        200
+    );
     model.abort();
 }
