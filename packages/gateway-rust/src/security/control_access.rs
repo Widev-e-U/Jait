@@ -172,17 +172,32 @@ impl ConsentOwnershipLease for SqliteConsentOwnership<'_> {
         let tx =
             rusqlite::Transaction::new_unchecked(self.db, rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| e.to_string())?;
-        let owned = if session.starts_with("workflow:") {
-            self.allow_workflows
-                && owns_workflow_consent_session(&tx, session, user).map_err(|e| e.to_string())?
-        } else {
-            tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2) OR EXISTS(SELECT 1 FROM agent_threads WHERE id=?1 AND user_id=?2)",
-                rusqlite::params![session, user], |row| row.get(0),
-            ).map_err(|e| e.to_string())?
-        };
+        let owned = owns_sqlite_consent_session(&tx, session, user, self.allow_workflows)
+            .map_err(|error| error.to_string())?;
         if owned { Ok(Some(tx)) } else { Ok(None) }
     }
+}
+
+/// Read consent-specific ownership. Decision callers must still hold the lease.
+pub(crate) fn owns_sqlite_consent_session(
+    db: &rusqlite::Connection,
+    session: &str,
+    user: &str,
+    allow_workflows: bool,
+) -> rusqlite::Result<bool> {
+    if session.starts_with("workflow:") {
+        return if allow_workflows {
+            owns_workflow_consent_session(db, session, user)
+        } else {
+            Ok(false)
+        };
+    }
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2)
+             OR EXISTS(SELECT 1 FROM agent_threads WHERE id=?1 AND user_id=?2)",
+        rusqlite::params![session, user],
+        |row| row.get(0),
+    )
 }
 
 /// Claim only while the host confirms the authenticated user's ownership under

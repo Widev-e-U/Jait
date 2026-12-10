@@ -1991,20 +1991,37 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         .expect("an approved plan must still request command consent");
     let proof = repository_root.join("gate-proof.txt");
     assert!(!proof.exists());
-    let approve = format!("/api/consent/{approval_id}/approve");
-    let (status, denied) = call(M::POST, approve.clone(), &other, Some(json!({}))).await;
+    let mobile_pending = "/api/mobile/consent/pending".to_owned();
+    for (token, visible) in [(&owner, true), (&other, false)] {
+        let (status, pending) = call(M::GET, mobile_pending.clone(), token, None).await;
+        assert_eq!(status, 200, "{pending}");
+        assert_eq!(
+            pending["requests"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|request| {
+                    request["id"] == approval_id && request["sessionId"] == workflow_session
+                }),
+            visible,
+            "{pending}"
+        );
+    }
+    let approve = format!("/api/mobile/consent/{approval_id}/approve");
+    let (status, denied) = call(M::POST, approve.clone(), &other, None).await;
     assert_eq!(status, 404, "{denied}");
     assert!(!proof.exists());
-    let (status, approved) = call(M::POST, approve, &owner, Some(json!({}))).await;
+    let (status, approved) = call(M::POST, approve, &owner, None).await;
+    assert_eq!(approved, json!({"ok":true}));
     assert_eq!(status, 200, "{approved}");
     let optional_id = wait_for_approval(Some(approval_id))
         .await
         .expect("an optional gate still requests command consent");
     let (status, rejected) = call(
         M::POST,
-        format!("/api/consent/{optional_id}/reject"),
+        format!("/api/mobile/consent/{optional_id}/reject"),
         &owner,
-        Some(json!({"reason":"skip optional gate"})),
+        None,
     )
     .await;
     assert_eq!(status, 200, "{rejected}");
