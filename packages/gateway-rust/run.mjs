@@ -67,10 +67,17 @@ const run = tracked ? startRun(root, 'cargo-runs', { mode, args }) : null;
 const invocation = mode === 'snapshot'
   ? [process.execPath, [fileURLToPath(new URL('./tooling/snapshot-binary.mjs', import.meta.url)), cargo, manifest, run.directory]]
   : [cargo, cargoArgs];
+const previewTestEnv = {};
+if (mode === 'test' && !process.env.JAIT_PREVIEW_TEST_ARTIFACTS) {
+  // Frozen source roots and their TMPDIR can exceed Unix socket path limits.
+  const artifacts = join(process.env.JAIT_RUST_BUILD_QUEUE_ROOT || root, '.jait/artifacts/disposable');
+  mkdirSync(artifacts, { recursive: true });
+  previewTestEnv.JAIT_PREVIEW_TEST_ARTIFACTS = artifacts;
+}
 const started = performance.now();
 const child = spawnRustCommand(root, ...invocation, {
   cwd: root, stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-  env: { ...process.env, ...incrementalOverride(process.env, cgroupGiB), CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: jobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
+  env: { ...process.env, ...previewTestEnv, ...incrementalOverride(process.env, cgroupGiB), CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: jobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
 }, ['check', 'clippy'].includes(mode) ? 'compile-only' : tracked);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
 if (run) {

@@ -943,8 +943,9 @@ async fn managed_preview_live_view_works_through_the_binary() {
     let artifact_root = std::env::var_os("JAIT_PREVIEW_TEST_ARTIFACTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts"));
+    let id = uuid::Uuid::new_v4().simple().to_string();
     let gateway = Gateway::start_in(
-        artifact_root.join(format!("pv-{}", uuid::Uuid::new_v4().simple())),
+        artifact_root.join(format!("pv-{}", &id[..16])),
         &[
             ("PATH", &path),
             ("JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE", fixture),
