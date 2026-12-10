@@ -2296,5 +2296,79 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(history["attempts"][1]["id"], retried["attemptId"]);
     assert_eq!(history["attempts"][1]["state"], "passed");
     assert!(received.try_recv().is_err());
+
+    let (status, plan) = call(
+        M::POST,
+        plans,
+        &owner,
+        Some(json!({
+            "title":"Halt with ready work",
+            "tasks":[
+                {"id":"first", "title":"Hold", "status":"approved"},
+                {"id":"next", "title":"Next", "status":"approved"},
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, 201, "{plan}");
+    let plan_id = plan["plan"]["id"].as_str().unwrap();
+    let (status, run) = call(
+        M::POST,
+        format!("/api/plans/{plan_id}/runs"),
+        &owner,
+        Some(json!({"maxWorkers":1})),
+    )
+    .await;
+    assert_eq!(status, 201, "{run}");
+    let run_id = run["run"]["id"].as_str().unwrap();
+    let run_path = format!("/api/plan-runs/{run_id}");
+    let first = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first["taskId"], "first");
+    let agent_control = |action| {
+        call(
+            M::POST,
+            format!("/api/agent-control/{action}"),
+            &owner,
+            Some(json!({})),
+        )
+    };
+    assert_eq!(agent_control("halt").await.0, 200);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, run) = call(M::GET, run_path.clone(), &owner, None).await;
+            assert_eq!(status, 200, "{run}");
+            if run["run"]["tasks"][0]["state"] == "interrupted" {
+                assert_eq!(run["run"]["status"], "interrupted", "{run}");
+                assert_eq!(run["run"]["paused"], true, "{run}");
+                assert_eq!(run["run"]["tasks"][1]["state"], "ready", "{run}");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(agent_control("resume").await.0, 200);
+    let resume_path = format!("{run_path}/resume");
+    assert_eq!(
+        call(M::POST, resume_path.clone(), &owner, Some(json!({})))
+            .await
+            .0,
+        409
+    );
+    assert!(received.try_recv().is_err());
+    let (status, run) = call(M::POST, resume_path, &owner, Some(json!({
+        "decisions":[{"taskId":"first", "decision":"fail", "note":"Reviewed interrupted worker"}],
+    }))).await;
+    assert_eq!(status, 200, "{run}");
+    assert_eq!(run["run"]["paused"], false, "{run}");
+    let next = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next["taskId"], "next");
     model.abort();
 }

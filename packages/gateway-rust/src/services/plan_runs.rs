@@ -802,33 +802,31 @@ fn propagate_blocked(
     Ok(())
 }
 
-fn recompute_run_status(
-    tx: &Transaction<'_>,
-    run: &str,
-    now: &str,
-) -> rusqlite::Result<(&'static str, bool)> {
+fn recompute_run_status(tx: &Transaction<'_>, run: &str, now: &str) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare("SELECT state FROM orchestration_task_runs WHERE run_id = ?1")?;
     let states: Vec<String> = stmt
         .query_map([run], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let any_active = states.iter().any(|s| s == "running" || s == "ready");
-    let any_interrupted = states.iter().any(|s| s == "interrupted");
-    let all_passed = !states.is_empty() && states.iter().all(|s| s == "passed");
-    let (run_state, paused, finished) = if any_active {
-        ("running", false, None)
-    } else if any_interrupted {
-        ("interrupted", true, None)
-    } else if all_passed {
-        ("passed", false, Some(now))
+    let has_state = |state: &str| states.iter().any(|value| value == state);
+    let (run_state, finished) = if has_state("running") || has_state("verifying") {
+        ("running", None)
+    } else if has_state("interrupted") {
+        ("interrupted", None)
+    } else if has_state("ready") || has_state("pending") {
+        ("running", None)
+    } else if !states.is_empty() && states.iter().all(|state| state == "passed") {
+        ("passed", Some(now))
+    } else if has_state("failed") || has_state("blocked") {
+        ("failed", Some(now))
     } else {
-        ("failed", false, Some(now))
+        ("cancelled", None)
     };
     tx.execute(
-        "UPDATE orchestration_runs SET status = ?2, paused = ?3, error = NULL, updated_at = ?4, finished_at = ?5
+        "UPDATE orchestration_runs SET status = ?2, error = NULL, updated_at = ?3, finished_at = ?4
          WHERE id = ?1 AND status IN ('running', 'interrupted')",
-        params![run, run_state, paused, now, finished],
+        params![run, run_state, now, finished],
     )?;
-    Ok((run_state, paused))
+    Ok(())
 }
 
 pub enum AttemptHistory {
@@ -1047,7 +1045,8 @@ impl PlanRunStore<'_> {
         }
         let will_run = inspections.values().any(|(retry, _)| *retry)
             || rows.values().any(|(state, _)| state == "ready");
-        if paused && will_run && text_queue_full(&tx, owner)? {
+        // Interrupted runs are outside the dispatch queue even without an explicit pause.
+        if (paused || status == "interrupted") && will_run && text_queue_full(&tx, owner)? {
             return Ok(ResumeRun::Full);
         }
         for (task_id, (retry, note)) in &inspections {
@@ -1067,6 +1066,10 @@ impl PlanRunStore<'_> {
         }
         if paused || !inspections.is_empty() {
             recompute_run_status(&tx, run, &now)?;
+            tx.execute(
+                "UPDATE orchestration_runs SET paused = 0 WHERE id = ?1",
+                [run],
+            )?;
         }
         let view = PlanRunStore(&tx)
             .get(owner, run)?
