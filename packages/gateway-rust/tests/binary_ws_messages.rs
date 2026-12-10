@@ -2860,10 +2860,18 @@ async fn device_socket(base: &str, token: &str, device: &str) -> WsClient {
     let mut ws = WsClient::connect(base, token).await;
     ws.send(json!({"type": "subscribe", "deviceId": device}))
         .await;
-    ws.until("session.created", WAIT)
-        .await
-        .expect("subscribe is acknowledged");
+    wait_for_screen_share_subscription(&mut ws, "").await;
     ws
+}
+
+async fn wait_for_screen_share_subscription(ws: &mut WsClient, session: &str) {
+    ws.until_where(WAIT, |message| {
+        message["type"] == "session.created"
+            && message["sessionId"] == session
+            && message["payload"]["subscribed"] == true
+    })
+    .await
+    .expect("screen-share device subscription is acknowledged");
 }
 
 #[tokio::test]
@@ -2945,8 +2953,7 @@ async fn screen_share_lifecycle_and_signaling_reach_only_share_members_through_t
     viewer
         .send(json!({"type": "subscribe", "sessionId": chat, "deviceId": "phone"}))
         .await;
-    let bound = viewer.until("session.created", WAIT).await.unwrap();
-    assert_eq!(bound["sessionId"], chat);
+    wait_for_screen_share_subscription(&mut viewer, &chat).await;
     assert!(viewer.until("ui.full-state", WAIT).await.is_some());
     let mut bystander = device_socket(base, &owner, "tablet").await;
     // Another account announcing the viewer's device id still cannot reach the owner's chat.
@@ -3058,8 +3065,7 @@ async fn screen_share_lifecycle_and_signaling_reach_only_share_members_through_t
     viewer
         .send(json!({"type": "subscribe", "deviceId": "phone"}))
         .await;
-    let unbound = viewer.until("session.created", WAIT).await.unwrap();
-    assert_eq!(unbound["sessionId"], "");
+    wait_for_screen_share_subscription(&mut viewer, "").await;
     viewer.send(json!({"type": "nodes.list"})).await;
     let permissions = viewer.until("nodes.permissions", WAIT).await.unwrap();
     assert_eq!(permissions["sessionId"], "", "old chat binding survived");
@@ -3078,8 +3084,7 @@ async fn screen_share_lifecycle_and_signaling_reach_only_share_members_through_t
     viewer
         .send(json!({"type": "subscribe", "sessionId": chat, "deviceId": "phone"}))
         .await;
-    let bound = viewer.until("session.created", WAIT).await.unwrap();
-    assert_eq!(bound["sessionId"], chat);
+    wait_for_screen_share_subscription(&mut viewer, &chat).await;
     assert!(viewer.until("ui.full-state", WAIT).await.is_some());
     // A forged sender is dropped; the genuine candidate follows it.
     viewer

@@ -1015,8 +1015,8 @@ async fn chat_turn_runs_on_the_users_saved_openai_compatible_settings() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Fake model: the first request asks for `file.read`, later requests answer with whatever the
-/// tool message carried, so the test proves the tool result reached the model.
+/// Fake model: the first streaming request asks for `file.read`; later streaming requests
+/// echo the tool result. The request log records the streaming turn.
 async fn fake_tool_model() -> (
     String,
     std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
@@ -1031,7 +1031,7 @@ async fn fake_model_calling(
     String,
     std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
 ) {
-    use axum::{Router, routing::post};
+    use axum::{Json, Router, response::IntoResponse, routing::post};
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = seen.clone();
     let app = Router::new().route(
@@ -1040,6 +1040,10 @@ async fn fake_model_calling(
             let log = log.clone();
             let arguments = arguments.clone();
             async move {
+                if body.0["stream"] == false {
+                    return Json(serde_json::json!({"choices":[{"message":{"content":"Tool completed"}}]}))
+                        .into_response();
+                }
                 let tool_text = body.0["messages"]
                     .as_array()
                     .and_then(|m| m.iter().rev().find(|m| m["role"] == "tool"))
@@ -1055,7 +1059,7 @@ async fn fake_model_calling(
                         serde_json::json!({"choices":[{"delta":{"content":format!("tool said: {t}")},"finish_reason":"stop"}]})
                     ),
                 };
-                ([("content-type", "text/event-stream")], sse)
+                ([("content-type", "text/event-stream")], sse).into_response()
             }
         }),
     );
@@ -1126,7 +1130,7 @@ async fn disabled_tool_is_not_advertised_or_executed_by_settings_chat() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn chat_turn_reads_a_project_file_through_the_consent_executor() {
     let (model_base, seen) = fake_tool_model().await;
     let (base, stop, task, dir) = start_seeded(false, |d| {
