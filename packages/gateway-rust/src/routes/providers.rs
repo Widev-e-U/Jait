@@ -1192,17 +1192,11 @@ async fn ollama_api_key(
 /// nodes over the control-plane WebSocket and a snapshot cache that keeps
 /// provider metadata warm. The native gateway has neither, so this handler
 /// reports local providers only and returns an empty `remoteProviders` array.
-async fn list_providers(
-    State(state): State<ProviderRoutes>,
-    headers: HeaderMap,
-    uri: axum::http::Uri,
-) -> Response {
+async fn list_providers(State(state): State<ProviderRoutes>, headers: HeaderMap) -> Response {
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let query = query_params(&uri);
-    let force = parse_fresh(query.get("fresh").map(String::as_str));
     let runtime = match state.runtime() {
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
@@ -1229,19 +1223,12 @@ async fn list_providers(
             .get("providerType")
             .and_then(Value::as_str)
             .unwrap_or(&id);
-        if let Some(updates) = updates.as_ref()
-            && updates.supports(provider_type)
+        if let Some(update) = updates
+            .as_ref()
+            .and_then(|updates| updates.cached_status(provider_type))
+            && let Value::Object(map) = &mut item
         {
-            let update = if force {
-                updates.get_status(provider_type, true).await.ok().flatten()
-            } else {
-                updates.cached_status(provider_type)
-            };
-            if let Some(update) = update
-                && let Value::Object(map) = &mut item
-            {
-                map.insert("update".into(), json!(update));
-            }
+            map.insert("update".into(), json!(update));
         }
         providers.push(item);
     }

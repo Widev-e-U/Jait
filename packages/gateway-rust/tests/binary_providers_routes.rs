@@ -577,12 +577,15 @@ printf '%s' "$3" > "$HOME/installed-package""#,
         r#"[ "$1" = --version ] && [ -f "$HOME/installed-package" ] || exit 9
 printf 'codex-cli 1.2.3\n'"#,
     );
+    let latest_version = std::sync::Arc::new(std::sync::Mutex::new("1.2.3"));
+    let registry_version = latest_version.clone();
     let registry = axum::Router::new().route(
         "/{package}/latest",
         axum::routing::get(
-            |axum::extract::Path(package): axum::extract::Path<String>| async move {
+            move |axum::extract::Path(package): axum::extract::Path<String>| {
                 assert_eq!(package, "@openai/codex");
-                axum::Json(json!({"version":"1.2.3"}))
+                let version = *registry_version.lock().unwrap();
+                async move { axum::Json(json!({"version":version})) }
             },
         ),
     );
@@ -636,6 +639,28 @@ printf 'codex-cli 1.2.3\n'"#,
         std::fs::read_to_string(gateway.directory.join("installed-package")).unwrap(),
         "@openai/codex@latest"
     );
+
+    *latest_version.lock().unwrap() = "2.0.0";
+    for query in ["", "?fresh=1", "?fresh=true"] {
+        let body: Value = client
+            .get(format!("{}/api/providers{query}", gateway.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let codex = body["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|provider| provider["id"] == "codex-test")
+            .unwrap();
+        assert_eq!(codex["update"]["latestVersion"], "1.2.3", "{query}");
+    }
     registry.abort();
     std::fs::remove_dir_all(root).unwrap();
 }
