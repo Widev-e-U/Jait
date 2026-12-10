@@ -120,7 +120,7 @@ describe('SessionRow', () => {
       isActive: true,
       session: { id: 'chat-1', name: 'Deploy fix', viewedAt: null, lastActiveAt: '2026-08-01T00:00:00.000Z' },
     })
-    expect(html).toContain('bg-secondary/70')
+    expect(html).toContain('aria-current="page"')
     expect(html).toContain('font-bold text-foreground">Deploy fix</div>')
   })
 

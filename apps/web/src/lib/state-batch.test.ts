@@ -36,6 +36,7 @@ describe('fetchStateBatched', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:8000/api/sessions/session-1/state?keys=alpha%2Cbeta',
       {
+        signal: expect.any(AbortSignal),
         headers: {
           'Content-Type': 'application/json',
           Authorization: 'Bearer token-a',
@@ -69,6 +70,7 @@ describe('fetchStateBatched', () => {
       [
         'http://localhost:8000/api/sessions/session-1/state?keys=alpha',
         {
+          signal: expect.any(AbortSignal),
           headers: {
             'Content-Type': 'application/json',
             Authorization: 'Bearer token-a',
@@ -78,6 +80,7 @@ describe('fetchStateBatched', () => {
       [
         'http://localhost:8000/api/sessions/session-1/state?keys=alpha',
         {
+          signal: expect.any(AbortSignal),
           headers: {
             'Content-Type': 'application/json',
             Authorization: 'Bearer token-b',

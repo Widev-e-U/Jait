@@ -1,7 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MobileNavDrawer } from './mobile-nav-drawer'
+import { useIntegrationConnections } from '@/hooks/useIntegrationConnections'
 import { UnreadChatCountContext } from '@/hooks/useUnreadChatCount'
+
+vi.mock('@/hooks/useIntegrationConnections', () => ({
+  useIntegrationConnections: vi.fn(() => ({})),
+}))
 
 describe('MobileNavDrawer', () => {
   it('shows the chat count in mobile navigation', () => {
@@ -32,7 +37,8 @@ describe('MobileNavDrawer', () => {
     expect(markup).not.toContain('aria-label="Terminal"')
   })
 
-  it('lists Agents after Chat and Threads after Messenger in one navigation', () => {
+  it('lists Agents after Chat and Threads after connected Messenger in one navigation', () => {
+    vi.mocked(useIntegrationConnections).mockReturnValueOnce({ messenger: true })
     const markup = renderToStaticMarkup(
       <MobileNavDrawer open onClose={() => {}} currentView="agents" onNavigate={() => {}} sessionSelector={<div>Session list</div>} />,
     )
