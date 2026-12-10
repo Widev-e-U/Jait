@@ -18,6 +18,12 @@ import { signAuthToken } from "../security/http-auth.js";
 import { personaAgentProfileSchema } from "@jait/shared";
 import type { CliProviderAdapter, ProviderEvent, ProviderSession, StartSessionOptions } from "../providers/contracts.js";
 
+// Keep notification summaries out of the provider calls used to verify persona sessions.
+vi.mock(import("../services/chat-notification.js"), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
+
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
