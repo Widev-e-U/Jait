@@ -242,6 +242,37 @@ only pay for the staged diff check. `SKIP_COVERAGE_GATE=1 git commit ...` is the
 reviewed exception. The [contract workflow](../.github/workflows/contract.yml)
 runs the same gate on push.
 
+## Chat goal loop execution
+
+The inventory maps `PUT /api/sessions/:sessionId/loop/checks` to the composed
+session fixture. That fixture stores a check on a saved goal without a project
+root and asserts that the response contains a loop. The TypeScript route
+requires an owned session and returns a conflict if the goal has no project
+directory. When a project is present, the reference validates and labels user
+checks, preserves existing agent checks, clears prior results and snapshots
+protected files. Rust currently stores the submitted list on the owner’s
+session. This fixture establishes route reachability and persistence, with
+configuration behavior still open.
+[TypeScript route fixture](../packages/gateway/src/routes/chat-loops.test.ts#L382) ·
+[TypeScript check configuration](../packages/gateway/src/services/chat-loops.ts#L155) ·
+[Rust route](../packages/gateway-rust/src/routes/chat.rs#L3793) ·
+[Rust route fixture](../packages/gateway-rust/tests/binary_session_routes.rs#L2646).
+
+The Rust loop service and tool module have differential evidence at the
+component boundary. The composed Rust chat registry has no caller for the
+loop tool module. The HTTP pause/resume path wires owner broadcasts and leaves
+the wake callback unset. TypeScript resumes eligible loops on gateway startup,
+when blocking waits clear and after each continuation settles. Configured
+verification checks run through the terminal executor using the chat’s runtime
+and node scope. The Rust service currently rejects evaluation of goals with
+configured checks. The replacement needs composed evidence for owner-scoped
+continuation, tracked waits, protected-file enforcement, hidden result
+redaction, cancellation and revision changes during verification.
+[Native component review](../tests/contract/reviews/native-chat-loops.md) ·
+[Rust pause and resume](../packages/gateway-rust/src/routes/chat.rs#L3618) ·
+[Reference wake and shutdown hooks](../packages/gateway/src/routes/chat.ts#L3072) ·
+[Reference terminal checks](../packages/gateway/src/services/loop-checks.ts).
+
 ## Chat creation runtime posture
 
 Both gateways accept `supervised` and `full-access` on personal and project
