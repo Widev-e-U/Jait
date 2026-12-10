@@ -1771,15 +1771,25 @@ WebSocket hub directly. The production TypeScript route installs the gateway
 Matrix handler on the same bridge as the registered assistant tools. The
 bridge gives that handler priority over browser RPC. The production web
 provider uses the HTTP store and has no caller for the legacy browser binding.
-Keep `messenger.register`, `messenger.request` and `messenger.result` as
-legacy candidates with hub-level evidence. A composed test should verify the
-supported assistant path dispatches through the authenticated owner's gateway
-connection. The standalone Rust runtime constructs the bridge but has no
-assistant tool caller or gateway dispatch handler bound to it.
-[Reference route registration](../packages/gateway/src/server.ts#L325) ·
+The Rust application now installs the gateway handler on the same bridge
+used by the assistant tool registry. The web provider constructs the HTTP
+store, and the legacy browser binding has only test callers. Keep
+`messenger.register`, `messenger.request` and `messenger.result` as legacy
+candidates with hub-level evidence.
+
+The Rust hub regression and the composed HTTP inbox-search regression both
+passed on `23398715` (`01a25e38-7029-70da-97c6-32a81851e23e`). The hub fixture
+checks positive browser RPC and revocation when the gateway handler is absent.
+The composed fixture registers a browser socket and checks that HTTP search
+finishes through the gateway without sending `messenger.request`. The
+TypeScript hub regression covers the same owner, forged reply and revocation
+cases (`01a25e1f-5aec-7365-99b0-6c4a92714206`). Composed assistant-tool dispatch
+through an authenticated Matrix connection still needs a positive fixture.
 [Reference dispatch priority](../packages/gateway/src/services/messenger-bridge.ts) ·
-[Reference tool registration](../packages/gateway/src/index.ts#L1242) ·
-[Rust hub fixture](../packages/gateway-rust/tests/binary_ws_messages.rs).
+[Rust application wiring](../packages/gateway-rust/src/runtime/application.rs#L1035) ·
+[Rust tool registry](../packages/gateway-rust/src/runtime/chat_tools.rs#L540) ·
+[Rust hub fixture](../packages/gateway-rust/tests/binary_ws_messages.rs#L1271) ·
+[Composed HTTP fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs#L3118).
 
 The web Messenger store consumes `snapshot.session`, `snapshot.status`, the
 selected room's top-level `snapshot.messages`, and room membership and numeric
