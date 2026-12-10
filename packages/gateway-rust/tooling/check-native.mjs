@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { validationCommands } from './validation-commands.mjs';
-import { validationRuntimePaths } from './progress.mjs';
+import { gatewaySourcePaths, nativeMappingIssues, validationRuntimePaths } from './progress.mjs';
 import { evidenceDirectory, recordChild, startRun, writeEvidence } from './run-evidence.mjs';
 
 const flags = process.argv.slice(2);
@@ -31,8 +31,9 @@ function preflight() {
   const manifest = JSON.parse(manifestBytes);
   const inventory = JSON.parse(inventoryBytes);
   const known = new Set(inventory.source_files.map(file => file.path));
+  const live = gatewaySourcePaths(root);
   const credited = manifest.components.filter(component => component.status === 'verified');
-  const issues = [];
+  const issues = nativeMappingIssues(manifest, inventory, live);
   if (known.size !== inventory.source_files.length) issues.push('Duplicate reference inventory paths');
   if (known.size !== manifest.inventory_total) {
     issues.push(`Reference inventory has ${known.size} paths; native ledger denominator is ${manifest.inventory_total}. Review new and removed entries.`);
@@ -41,7 +42,6 @@ function preflight() {
     issues.push('Duplicate native component credit');
   }
   for (const component of manifest.components) {
-    if (!known.has(component.reference)) issues.push(`Unknown component: ${component.reference}`);
     if (component.status === 'verified' && (!component.native?.length || !component.contracts?.length || !component.targets?.length || !component.review)) {
       issues.push(`Missing component evidence: ${component.reference}`);
     }
@@ -58,12 +58,12 @@ function preflight() {
       issues.push(`Reference changed; review native parity: ${component.reference}`);
     }
   }
-  return { issues, sources, credited, inventoryTotal: manifest.inventory_total, liveInventoryTotal: known.size, known };
+  return { issues, sources, credited, inventoryTotal: manifest.inventory_total, liveInventoryTotal: live.length, known };
 }
 
 function fingerprint(known, credited) {
   const paths = [...new Set([
-    ...known, ...validationRuntimePaths(root), 'packages/gateway-rust/run.mjs', 'packages/gateway/package.json',
+    ...known, ...gatewaySourcePaths(root), ...validationRuntimePaths(root), 'packages/gateway-rust/run.mjs', 'packages/gateway/package.json',
     coveragePath, inventoryPath, 'packages/gateway-rust/Cargo.toml', 'packages/gateway-rust/Cargo.lock',
     'packages/gateway-rust/build.rs', 'packages/gateway-rust/tooling/validate-frozen.py',
     'packages/gateway-rust/tooling/check-native.mjs', 'packages/gateway-rust/tooling/run-evidence.mjs',
@@ -85,7 +85,7 @@ function fingerprint(known, credited) {
 
 const started = performance.now();
 const { issues, sources, credited, inventoryTotal, liveInventoryTotal, known } = preflight();
-const preflightSummary = { passed: issues.length === 0, inventory_total: inventoryTotal, live_inventory_total: liveInventoryTotal, duration_ms: Math.round(performance.now() - started), issues };
+const preflightSummary = { passed: issues.length === 0, inventory_total: inventoryTotal, reference_inventory_total: known.size, live_inventory_total: liveInventoryTotal, duration_ms: Math.round(performance.now() - started), issues };
 console[preflightSummary.passed ? 'log' : 'error'](JSON.stringify({ preflight: preflightSummary }, null, issues.length ? 2 : 0));
 if (!preflightSummary.passed) process.exitCode = 1;
 if (!preflightOnly) {

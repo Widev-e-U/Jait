@@ -36,8 +36,16 @@ node packages/gateway-rust/tooling/api-inventory.mjs --check
 python3 packages/gateway-rust/tooling/validate-frozen.py
 ```
 
-The native preflight lists denominator, missing-input, and reference-drift
+The native preflight lists denominator, component-record count, missing or
+duplicate mappings, unsupported statuses, missing-input, and reference-drift
 issues before the frozen runner copies the checkout or builds dependencies.
+Every inventoried source needs a ledger record, including unported sources;
+the reference inventory must also match source names on disk, including gateway
+entrypoints outside `src`. Correcting either denominator alone cannot conceal
+missing records. The read-only progress audit uses the same mapping checks and
+reports ledger, reference-inventory and filesystem counts separately. Its reference declaration totals
+include retained tests, whose fingerprints follow their archived sources and
+whose original paths must remain absent. None of these checks grants new credit.
 The API inventory check covers route and binary-test mappings separately. Review
 the affected mappings before regenerating the API inventory with `--write`.
 The frozen runner tests the ledger's differential targets by default. Pass

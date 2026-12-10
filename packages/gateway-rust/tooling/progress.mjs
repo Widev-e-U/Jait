@@ -40,13 +40,43 @@ export function artifactOutputPath(root, value) {
   return path;
 }
 
+export function nativeMappingIssues(ledger, inventory, currentSourcePaths) {
+  const issues = [];
+  const known = new Set(inventory.source_files.map(row => row.path));
+  const live = new Set(currentSourcePaths ?? known);
+  const mapped = new Set();
+  const statuses = new Set(['absent', 'partial', 'implemented', 'verified']);
+  if (ledger.components.length !== ledger.inventory_total) {
+    issues.push(`Native ledger declares ${ledger.inventory_total} paths but contains ${ledger.components.length} component records`);
+  }
+  for (const component of ledger.components) {
+    if (mapped.has(component.reference)) issues.push('Duplicate native component mapping: ' + component.reference);
+    mapped.add(component.reference);
+    if (!known.has(component.reference)) issues.push('Unknown native component mapping: ' + component.reference);
+    if (!statuses.has(component.status)) {
+      issues.push(`Unknown native component status: ${component.reference} (${component.status})`);
+    }
+  }
+  for (const path of new Set([...known, ...live])) {
+    if (!mapped.has(path)) issues.push('Missing native component mapping: ' + path);
+  }
+  for (const path of live) {
+    if (!known.has(path)) issues.push('Gateway source missing from reference inventory: ' + path);
+  }
+  for (const path of known) {
+    if (!live.has(path)) issues.push('Reference inventory source is missing: ' + path);
+  }
+  return issues;
+}
+
 /** Ledger claims, frozen evidence and source drift are separate measurements. */
-export function summarizeProgress({ ledger, inventory, checkpoints = [], currentRuntimePaths = [], readBytes }) {
+export function summarizeProgress({ ledger, inventory, checkpoints = [], currentRuntimePaths = [], currentSourcePaths, readBytes }) {
   if (!Array.isArray(ledger?.components) || !Array.isArray(inventory?.source_files) || !Array.isArray(inventory?.test_files)) {
     throw new Error('Invalid native ledger or reference inventory');
   }
-  const issues = [];
   const sourcePaths = new Set(inventory.source_files.map(row => row.path));
+  const live = new Set(currentSourcePaths ?? sourcePaths);
+  const issues = nativeMappingIssues(ledger, inventory, live);
   if (sourcePaths.size !== inventory.source_files.length) issues.push('Duplicate reference source inventory paths');
   if (sourcePaths.size !== ledger.inventory_total) issues.push('Native denominator differs from current source inventory');
   const verified = ledger.components.filter(row => row.status === 'verified');
@@ -66,24 +96,31 @@ export function summarizeProgress({ ledger, inventory, checkpoints = [], current
     .filter(row => drift(row.reference, row.reference_sha256, sha256))
     .map(row => row.reference);
   const implemented = new Set(verified.map(row => row.reference));
-  const remaining = inventory.source_files.filter(row => !implemented.has(row.path));
+  const remaining = [...live].filter(path => !implemented.has(path));
+  const lanes = new Map(inventory.source_files.map(row => [row.path, row.lane ?? 'unassigned']));
   const laneCounts = {};
-  for (const row of remaining) laneCounts[row.lane ?? 'unassigned'] = (laneCounts[row.lane ?? 'unassigned'] ?? 0) + 1;
+  for (const path of remaining) {
+    const lane = lanes.get(path) ?? 'unassigned';
+    laneCounts[lane] = (laneCounts[lane] ?? 0) + 1;
+  }
 
   const inventoryDrift = {};
   for (const group of ['test_files', 'source_files', 'retained_test_files']) {
     inventoryDrift[group] = (inventory[group] ?? [])
-      .filter(row => drift(row.path, row.fingerprint, fingerprint))
+      .filter(row => group === 'retained_test_files'
+        ? bytes(row.path) !== null || drift(row.retained_source, row.fingerprint, fingerprint)
+        : drift(row.path, row.fingerprint, fingerprint))
       .map(row => ({
         path: row.path,
         recorded_verified_declarations: (row.cases ?? []).filter(row => row.status === 'verified').length,
       }));
   }
-  const declarations = inventory.test_files.flatMap(row => row.cases ?? []);
+  const declarations = [...inventory.test_files, ...(inventory.retained_test_files ?? [])].flatMap(row => row.cases ?? []);
   const statuses = {};
   for (const row of declarations) statuses[row.status] = (statuses[row.status] ?? 0) + 1;
   const verifiedDeclarations = statuses.verified ?? 0;
-  const affectedDeclarations = inventoryDrift.test_files.reduce((n, row) => n + row.recorded_verified_declarations, 0);
+  const affectedDeclarations = [...inventoryDrift.test_files, ...inventoryDrift.retained_test_files]
+    .reduce((n, row) => n + row.recorded_verified_declarations, 0);
   const valid = checkpoints.filter(({ report }) =>
     report?.passed === true && report.sources_unchanged === true &&
     Number.isInteger(report.verified_components) && Number.isInteger(report.inventory_total) &&
@@ -98,7 +135,8 @@ export function summarizeProgress({ ledger, inventory, checkpoints = [], current
     const { path, report } = valid[0];
     const changed = Object.entries(report.sources)
       .filter(([path, hash]) => drift(path, hash, sha256)).map(([path]) => path).sort();
-    const unrecorded = currentRuntimePaths.filter(path => !Object.hasOwn(report.sources, path)).sort();
+    const unrecorded = [...new Set([...currentRuntimePaths, ...live])]
+      .filter(path => !Object.hasOwn(report.sources, path)).sort();
     checkpoint = {
       path,
       generated_at: report.generated_at,
@@ -128,6 +166,11 @@ export function summarizeProgress({ ledger, inventory, checkpoints = [], current
     native_ledger: {
       recorded_verified: verified.length,
       total: ledger.inventory_total,
+      ledger_entries: ledger.components.length,
+      reference_inventory_total: sourcePaths.size,
+      live_inventory_total: live.size,
+      unmapped_references: [...live].filter(path => !ledger.components.some(component => component.reference === path)),
+      uninventoried_references: [...live].filter(path => !sourcePaths.has(path)),
       percent: percent(verified.length, ledger.inventory_total),
       credited_reference_drift: referenceDrift,
       remaining: remaining.length,
@@ -164,6 +207,21 @@ export function runtimePaths(root, directory) {
     if (entry.isDirectory()) return entry.name === '.jait' ? [] : runtimePaths(root, child);
     return entry.isFile() && (!directory.startsWith('packages/gateway/src') || isGatewayRuntimePath(child)) ? [child] : [];
   });
+}
+
+export function gatewaySourcePaths(root) {
+  const excluded = new Set(['node_modules', 'dist', 'build', 'web-dist', 'target', '.git']);
+  const walk = directory => {
+    const path = resolve(root, directory);
+    if (!existsSync(path)) return [];
+    return readdirSync(path, { withFileTypes: true }).flatMap(entry => {
+      if (excluded.has(entry.name)) return [];
+      const child = directory + '/' + entry.name;
+      if (entry.isDirectory()) return walk(child);
+      return entry.isFile() && isGatewayRuntimePath(child) ? [child] : [];
+    });
+  };
+  return walk('packages/gateway').sort();
 }
 
 function checkpointPaths(root) {
@@ -206,6 +264,7 @@ export function collectProgress(root = ROOT) {
     inventory: readJson('tests/contract/coverage.json'),
     checkpoints,
     currentRuntimePaths: validationRuntimePaths(root),
+    currentSourcePaths: gatewaySourcePaths(root),
     readBytes,
   });
 }

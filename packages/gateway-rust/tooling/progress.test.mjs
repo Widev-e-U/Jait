@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { resolve } from 'node:path';
-import { artifactOutputPath, fingerprint, isGatewayRuntimePath, summarizeProgress, runtimePaths } from './progress.mjs';
+import { artifactOutputPath, fingerprint, gatewaySourcePaths, isGatewayRuntimePath, summarizeProgress, runtimePaths } from './progress.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 
@@ -34,7 +34,13 @@ function fixture() {
       cases: [{ status: 'verified' }, { status: 'verified' }, { status: 'pending' }],
     }],
   };
-  const ledger = { inventory_total: 3, components: [component('src/a.ts'), component('src/b.ts')] };
+  const ledger = {
+    inventory_total: 3,
+    components: [
+      component('src/a.ts'), component('src/b.ts'),
+      { reference: 'src/c.ts', reference_sha256: sha(files['src/c.ts']), status: 'absent', native: [], contracts: [], targets: [], review: 'Absent in this fixture' },
+    ],
+  };
   const checkpoints = [{
     path: 'checkpoints/1-report.json',
     report: {
@@ -63,6 +69,118 @@ test('ledger, frozen verification and reference-test reconstruction remain disti
   assert.equal(report.tests_executed, false);
   assert.equal(report.replacement_ready, false);
   assert.deepEqual(report.issues, []);
+});
+
+test('a corrected denominator cannot hide missing native component records', () => {
+  const input = fixture();
+  input.ledger.components.pop();
+  const report = summarizeProgress(input);
+  assert(report.issues.includes('Native ledger declares 3 paths but contains 2 component records'));
+  assert(report.issues.includes('Missing native component mapping: src/c.ts'));
+  assert.equal(report.native_ledger.recorded_verified, 2);
+  assert.equal(report.native_ledger.ledger_entries, 2);
+  assert.equal(report.native_ledger.live_inventory_total, 3);
+  assert.deepEqual(report.native_ledger.unmapped_references, ['src/c.ts']);
+  assert.equal(report.replacement_ready, false);
+});
+
+test('uncredited duplicate, unknown and invalid-status mappings are not silently accepted', () => {
+  const input = fixture();
+  input.ledger.components.push({ ...input.ledger.components[2] });
+  input.ledger.components.push({ ...input.ledger.components[2], reference: 'src/unlisted.ts', status: 'complete' });
+  const report = summarizeProgress(input);
+  assert(report.issues.includes('Duplicate native component mapping: src/c.ts'));
+  assert(report.issues.includes('Unknown native component mapping: src/unlisted.ts'));
+  assert(report.issues.includes('Unknown native component status: src/unlisted.ts (complete)'));
+  assert.equal(report.native_ledger.recorded_verified, 2);
+});
+
+test('live source additions and removals cannot hide behind an unchanged reference inventory', () => {
+  const input = fixture();
+  input.currentSourcePaths = ['src/a.ts', 'src/b.ts', 'src/new.ts'];
+  input.files['src/new.ts'] = Buffer.from('new runtime');
+  const report = summarizeProgress(input);
+  assert(report.issues.includes('Gateway source missing from reference inventory: src/new.ts'));
+  assert(report.issues.includes('Reference inventory source is missing: src/c.ts'));
+  assert(report.issues.includes('Missing native component mapping: src/new.ts'));
+  assert.equal(report.native_ledger.reference_inventory_total, 3);
+  assert.equal(report.native_ledger.live_inventory_total, 3);
+  assert.deepEqual(report.native_ledger.uninventoried_references, ['src/new.ts']);
+  assert.deepEqual(report.native_ledger.unmapped_references, ['src/new.ts']);
+  assert.deepEqual(report.native_ledger.remaining_by_lane, { unassigned: 1 });
+  assert.equal(report.latest_frozen_checkpoint.current_inputs_match, false);
+  assert.deepEqual(report.latest_frozen_checkpoint.runtime_paths_not_recorded, ['src/new.ts']);
+});
+
+test('native preflight rejects incomplete mappings even with a matching live denominator', async () => {
+  const { copyFileSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const root = fileURLToPath(new URL('../../../.jait/artifacts/gateway-rust/progress-fixtures/' + crypto.randomUUID() + '/', import.meta.url));
+  const tooling = resolve(root, 'packages/gateway-rust/tooling');
+  mkdirSync(tooling, { recursive: true });
+  try {
+    for (const name of ['check-native.mjs', 'progress.mjs', 'validation-commands.mjs', 'run-evidence.mjs']) {
+      copyFileSync(new URL(name, import.meta.url), resolve(tooling, name));
+    }
+    const input = fixture();
+    input.ledger.components.pop();
+    const relocate = path => path === 'src/test.ts' ? 'packages/gateway/src/example.test.ts'
+      : path.startsWith('src/') ? 'packages/gateway/' + path : path;
+    for (const row of [...input.inventory.source_files, ...input.inventory.test_files]) row.path = relocate(row.path);
+    input.ledger.components.forEach(row => { row.status = 'absent'; row.reference = relocate(row.reference); });
+    for (const [path, value] of Object.entries({
+      ...Object.fromEntries(Object.entries(input.files).map(([path, value]) => [relocate(path), value])),
+      'packages/gateway-rust/native-coverage.json': JSON.stringify(input.ledger),
+      'tests/contract/coverage.json': JSON.stringify(input.inventory),
+    })) {
+      mkdirSync(resolve(root, path, '..'), { recursive: true });
+      writeFileSync(resolve(root, path), value);
+    }
+    const result = spawnSync(process.execPath, [resolve(tooling, 'check-native.mjs'), '--preflight'], {
+      cwd: root, encoding: 'utf8', timeout: 10_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr);
+    const { preflight } = JSON.parse(result.stderr);
+    assert.equal(preflight.inventory_total, preflight.live_inventory_total);
+    assert(preflight.issues.includes('Native ledger declares 3 paths but contains 2 component records'));
+    assert(preflight.issues.includes('Missing native component mapping: packages/gateway/src/c.ts'));
+    writeFileSync(resolve(root, 'packages/gateway/src/new.ts'), 'new source');
+    const stale = spawnSync(process.execPath, [resolve(tooling, 'check-native.mjs'), '--preflight'], {
+      cwd: root, encoding: 'utf8', timeout: 10_000,
+    });
+    assert.ifError(stale.error);
+    assert.equal(stale.status, 1, stale.stderr);
+    const next = JSON.parse(stale.stderr).preflight;
+    assert.equal(next.live_inventory_total, 4);
+    assert.equal(next.reference_inventory_total, 3);
+    assert(next.issues.includes('Gateway source missing from reference inventory: packages/gateway/src/new.ts'));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('retained declaration accounting follows archive bytes and rejects reappearing originals', () => {
+  const input = fixture();
+  const archive = 'tests/contract/tooling/sources/retained.test.ts.txt';
+  input.files[archive] = Buffer.from('retained assertions');
+  input.inventory.retained_test_files = [{
+    path: 'src/removed.test.ts', retained_source: archive,
+    fingerprint: fingerprint(input.files[archive]),
+    cases: [{ status: 'verified' }, { status: 'pending' }],
+  }];
+  const matching = summarizeProgress(input);
+  assert.equal(matching.reference_test_parity.declarations, 5);
+  assert.equal(matching.reference_test_parity.status_counts.verified, 3);
+  assert.equal(matching.reference_test_parity.recorded_verified_percent, 60);
+  assert.deepEqual(matching.reference_test_parity.inventory_drift.retained_test_files, []);
+  input.files[archive] = Buffer.from('changed retained assertions');
+  const changed = summarizeProgress(input);
+  assert.deepEqual(changed.reference_test_parity.inventory_drift.retained_test_files.map(row => row.path), ['src/removed.test.ts']);
+  assert.equal(changed.reference_test_parity.verified_declarations_in_changed_test_files, 1);
+  assert.equal(changed.reference_test_parity.recorded_verified_in_unchanged_test_files, 2);
+  input.files[archive] = Buffer.from('retained assertions');
+  input.files['src/removed.test.ts'] = Buffer.from('restored original');
+  assert.deepEqual(summarizeProgress(input).reference_test_parity.inventory_drift.retained_test_files.map(row => row.path), ['src/removed.test.ts']);
 });
 
 test('changed reference, native runtime and test files invalidate matching evidence without deleting ledger claims', () => {
@@ -149,6 +267,22 @@ test('unrecorded gateway paths use the same source/test extensions as the covera
   for (const path of ['packages/gateway/src/chat.test.ts', 'packages/gateway/src/util.spec.mjs', 'packages/gateway/src/types.d.ts', 'packages/gateway/src/fixture.json']) {
     assert.equal(isGatewayRuntimePath(path), false);
   }
+});
+
+test('live gateway discovery includes entrypoints and excludes generated dependencies and test declarations', async () => {
+  const { mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const root = fileURLToPath(new URL('../../../.jait/artifacts/gateway-rust/progress-fixtures/' + crypto.randomUUID() + '/', import.meta.url));
+  const wanted = ['packages/gateway/bin/node-connect.mjs', 'packages/gateway/src/new.ts', 'packages/gateway/scripts/setup.cjs'];
+  const excluded = ['packages/gateway/node_modules/dependency/index.js', 'packages/gateway/dist/generated.js',
+    'packages/gateway/src/new.test.ts', 'packages/gateway/src/other.spec.tsx', 'packages/gateway/src/types.d.ts'];
+  try {
+    for (const path of [...wanted, ...excluded]) {
+      mkdirSync(resolve(root, path, '..'), { recursive: true });
+      writeFileSync(resolve(root, path), 'fixture');
+    }
+    assert.deepEqual(gatewaySourcePaths(root), wanted.sort());
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 

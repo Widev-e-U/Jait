@@ -19,6 +19,29 @@ in `gateway-rust-migration.md` pass and activation is separately authorized.
   guide is not evidence for the current source snapshot. The incomplete,
   heuristic API inventory cannot yield a reliable tested API percentage.
 
+## Source-integrity audit on `62301b42`
+
+This later audit is not a replacement checkpoint or new coverage credit:
+
+- The native ledger declares 405 source paths but contains 393 component records.
+  The reference inventory has 430 paths, of which 37 lack a ledger record.
+  Filesystem discovery finds 451 source paths: another 21 are absent from both
+  inventories, making 58 current sources without native component records.
+  The 263 verified labels include 59 changed reference hashes; there is no
+  current passing frozen checkpoint in the local evidence.
+- The reference inventory has 3,741 declarations, including two retained ones.
+  Of its 1,441 recorded verified declarations, 152 are in changed test files.
+  Counting the retained declaration previously omitted by the progress audit
+  does not add a reviewed mapping. Drift affects 60 active test files and 109
+  source files; both retained archive fingerprints match.
+- Native preflight fails before compilation. Missing records, live source-name
+  drift and unsupported statuses now fail validation, even when declared
+  denominators match.
+
+The ledgers and their hashes remain unchanged. Review source drift and missing
+mappings before repairing claims, then capture current reference evidence and
+pass frozen validation. Static API/test mappings do not satisfy these gates.
+
 ## Coverage claim gate
 
 Before selecting a port or reporting progress, reconcile the
