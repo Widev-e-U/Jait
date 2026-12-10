@@ -251,6 +251,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let history_calls = Arc::new(AtomicUsize::new(0));
     let history_fixture = history_calls.clone();
     let presence_calls = Arc::new(AtomicUsize::new(0));
+    let peer_presence_calls = Arc::new(AtomicUsize::new(0));
+    let peer_presence_fixture = peer_presence_calls.clone();
+    let pause_peer_presence = Arc::new(tokio::sync::Notify::new());
+    let pause_peer_presence_fixture = pause_peer_presence.clone();
     let sync_phase = Arc::new(AtomicUsize::new(0));
     let sync_phase_fixture = sync_phase.clone();
     let publish_typing = Arc::new(AtomicBool::new(false));
@@ -711,6 +715,18 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         }
                     }
                     if typing_fixture.swap(false, Ordering::SeqCst) {
+                        response["rooms"]["join"]["!presence-probe:local"] = json!({
+                            "state": {"events": [
+                                {"type": "m.room.member", "state_key": "@presence-peer:local", "content": {
+                                    "membership": "join", "displayname": "Presence Peer"
+                                }}
+                            ]},
+                            "timeline": {"events": [{
+                                "event_id": "$presence-message", "type": "m.room.message",
+                                "sender": "@presence-peer:local", "origin_server_ts": 9000,
+                                "content": {"msgtype": "m.text", "body": "Direct Matrix message"}
+                            }]}
+                        });
                         response["presence"] = json!({"events": [
                             {"type": "m.presence", "sender": "@bob:local", "content": {
                                 "presence": "offline", "last_active_ago": 42
@@ -926,6 +942,18 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 async move {
                     c.fetch_add(1, Ordering::SeqCst);
                     axum::Json(json!({}))
+                }
+            }).get(move |AxumPath(uid): AxumPath<String>, headers: axum::http::HeaderMap| {
+                let peer_presence_fixture = peer_presence_fixture.clone();
+                let pause_peer_presence_fixture = pause_peer_presence_fixture.clone();
+                async move {
+                    if uid != "@presence-peer:local" {
+                        return axum::http::StatusCode::NOT_FOUND.into_response();
+                    }
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    peer_presence_fixture.fetch_add(1, Ordering::SeqCst);
+                    pause_peer_presence_fixture.notified().await;
+                    axum::Json(json!({"presence": "online", "last_active_ago": 17})).into_response()
                 }
             }),
         )
@@ -1304,6 +1332,9 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(&attachment_snapshot["snapshot"]["messages"][1], profile);
+    // This selected Matrix room primes Bob's presence. The mock returns 404,
+    // so the initial unknown result still emits the reference refresh event.
+    assert_messenger_event(&mut owner_socket, event).await;
     assert!(
         attachment_snapshot["snapshot"]["messages"][0]
             .get("formattedBody")
@@ -2682,6 +2713,66 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let matrix_message = &matrix_snapshot["snapshot"]["messages"][0];
     assert_eq!(matrix_message["id"], "$matrix-presence-message");
     assert_eq!(matrix_message["senderPresence"], "offline");
+    let peer_url = format!("{messenger_url}?roomId=%21presence-probe%3Alocal");
+    let read_peer = async |token: &str| -> Value {
+        client
+            .get(&peer_url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["snapshot"]
+            .clone()
+    };
+    let other_peer_snapshot = read_peer(&other).await;
+    assert_eq!(other_peer_snapshot["status"], "disconnected");
+    assert_eq!(other_peer_snapshot["messages"], json!([]));
+    let owner_peer_snapshot = read_peer(&owner).await;
+    assert_eq!(
+        owner_peer_snapshot["messages"][0]["id"],
+        "$presence-message"
+    );
+    assert!(
+        owner_peer_snapshot["messages"][0]
+            .get("senderPresence")
+            .is_none()
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while peer_presence_calls.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("the owner's selected room should start a presence probe");
+    assert!(
+        read_peer(&owner).await["messages"][0]
+            .get("senderPresence")
+            .is_none()
+    );
+    pause_peer_presence.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let snapshot = read_peer(&owner).await;
+            if snapshot["messages"][0]["senderPresence"] == "online" {
+                let room = snapshot["rooms"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|room| room["id"] == "!presence-probe:local")
+                    .unwrap();
+                assert_eq!(room["peer"]["lastActiveAgo"].as_f64(), Some(17.0));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("the direct Matrix presence probe should update the selected timeline");
+    assert_eq!(peer_presence_calls.load(Ordering::SeqCst), 1);
     assert!(
         tokio::time::timeout(
             Duration::from_millis(150),

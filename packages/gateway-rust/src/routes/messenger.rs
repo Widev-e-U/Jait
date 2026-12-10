@@ -17,7 +17,7 @@ use crate::{
     services::messenger_service::{
         MessageAttachment, PresenceEntry, encode_uri_component, matrix_display_presence,
         matrix_presence_entries, matrix_relation_hidden, matrix_reply_target,
-        matrix_thread_root_id, messenger_homeserver, route_validation,
+        matrix_thread_root_id, messenger_homeserver, now_ms, route_validation,
     },
     text::{js_trim, js_whitespace},
     ws::WsHub,
@@ -49,6 +49,7 @@ use tokio::{
 };
 
 const MAX_TIMELINE_EVENTS: usize = 10_000;
+const PEER_PRESENCE_TTL: Duration = Duration::from_secs(30);
 const INCOMING_MAX_AGE_MS: i64 = 10 * 60_000;
 const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
 const MAX_NOTIFICATION_PIXELS: u32 = 16_000_000;
@@ -478,6 +479,8 @@ struct PersistedSession {
     presence_pings: u64,
     #[serde(skip)]
     peer_presence: HashMap<String, PresenceEntry>,
+    #[serde(skip)]
+    peer_presence_probes: HashMap<String, Instant>,
     #[serde(default)]
     sync_ticks: u64,
     #[serde(default)]
@@ -850,6 +853,116 @@ impl NativeMessengerService {
         restored
     }
 
+    fn probe_selected_peer(self: &Arc<Self>, owner_id: &str, room_id: &str) -> Option<()> {
+        let (generation, homeserver, access_token, peer_id, requested_at) = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let session = sessions.get_mut(owner_id)?;
+            if session.sync_readiness != SyncReadiness::Ready {
+                return None;
+            }
+            let room = session.rooms.iter().find(|room| room.id == room_id)?;
+            let service = room.artwork.bridge_labels().0;
+            if !service.0.iter().copied().eq("Matrix".encode_utf16()) {
+                return None;
+            }
+            let counterpart = session.direct_rooms.get(room_id).map(String::as_str);
+            let peer = room.artwork.peer(&session.user_id, counterpart)?;
+            if !route_validation::valid_matrix_user_id(&peer.id) {
+                return None;
+            }
+            let cached = session.peer_presence.get(&peer.id);
+            let requested_at = Instant::now();
+            if cached
+                .is_some_and(|entry| now_ms() - entry.at < PEER_PRESENCE_TTL.as_millis() as f64)
+                || session
+                    .peer_presence_probes
+                    .get(&peer.id)
+                    .is_some_and(|last| requested_at.duration_since(*last) < PEER_PRESENCE_TTL)
+            {
+                return None;
+            }
+            session
+                .peer_presence_probes
+                .retain(|_, last| requested_at.duration_since(*last) < PEER_PRESENCE_TTL);
+            session
+                .peer_presence_probes
+                .insert(peer.id.clone(), requested_at);
+            (
+                session.generation,
+                session.homeserver.clone(),
+                session.access_token.clone(),
+                peer.id.clone(),
+                requested_at,
+            )
+        };
+        let service = self.clone();
+        let owner_id = owner_id.to_owned();
+        tokio::spawn(async move {
+            let payload = service
+                .fetch_peer_presence(&homeserver, &access_token, &peer_id)
+                .await;
+            let presence = payload["presence"]
+                .as_str()
+                .filter(|value| matches!(*value, "online" | "unavailable" | "offline"))
+                .unwrap_or("unknown");
+            let last_active_ago = payload["last_active_ago"]
+                .as_f64()
+                .filter(|value| *value >= 0.0);
+            let changed = {
+                let mut sessions = service.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(session) = sessions.get_mut(&owner_id).filter(|session| {
+                    // A newer sync update removes this probe's marker.
+                    session.generation == generation
+                        && session.peer_presence_probes.get(&peer_id) == Some(&requested_at)
+                }) else {
+                    return;
+                };
+                let previous = session.peer_presence.insert(
+                    peer_id,
+                    PresenceEntry {
+                        presence: presence.to_owned(),
+                        at: now_ms(),
+                        last_active_ago,
+                    },
+                );
+                previous.is_none_or(|entry| {
+                    entry.presence != presence || entry.last_active_ago != last_active_ago
+                })
+            };
+            if changed {
+                service.notify_owner(&owner_id, MESSENGER_CHANGED);
+            }
+        });
+        Some(())
+    }
+
+    async fn fetch_peer_presence(&self, homeserver: &str, token: &str, peer_id: &str) -> Value {
+        let url = format!(
+            "{homeserver}/_matrix/client/v3/presence/{}/status",
+            encode_uri_component(peer_id)
+        );
+        let Ok(response) = self
+            .http
+            .get(url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+        else {
+            return Value::Null;
+        };
+        let mut bytes = Vec::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let Ok(chunk) = chunk else { return Value::Null };
+            if bytes.len().saturating_add(chunk.len()) > 64 * 1024 {
+                return Value::Null;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).unwrap_or_default()
+    }
+
     /// Background sync tick for `messengerConnection`.
     pub async fn sync_all_once(&self) {
         let snapshot: Vec<_> = {
@@ -908,6 +1021,7 @@ impl NativeMessengerService {
             let baselined = session.sync_ticks > 0;
             let mut changed = merge_rooms(&mut session.rooms, update.rooms, baselined);
             for (sender, presence) in update.peer_presence {
+                session.peer_presence_probes.remove(&sender);
                 changed |= session.peer_presence.get(&sender).is_none_or(|old| {
                     old.presence != presence.presence
                         || old.last_active_ago != presence.last_active_ago
@@ -2521,6 +2635,9 @@ async fn get_snapshot(
             .unwrap_or_else(|e| e.into_inner());
         messenger_snapshot(guard.get(&user.id), room_id.as_deref())
     };
+    if let Some(room_id) = room_id.as_deref() {
+        let _ = state.service.probe_selected_peer(&user.id, room_id);
+    }
     no_store_json(200, SnapshotResponse { snapshot })
 }
 
@@ -2709,6 +2826,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         presence_keep: false,
         presence_pings: 0,
         peer_presence: update.peer_presence,
+        peer_presence_probes: HashMap::new(),
         sync_ticks,
         rooms: update.rooms,
         direct_rooms: update.direct_rooms.unwrap_or_default(),
