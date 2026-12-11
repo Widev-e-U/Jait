@@ -3392,6 +3392,16 @@
       ]
     },
     {
+      "method": "DELETE",
+      "path": "/api/team-rooms/:id",
+      "tests": [
+        {
+          "file": "tests/application_mounts.rs",
+          "name": "team_rooms_are_stored_per_user_and_authenticated"
+        }
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/threads/:id/resume",
       "tests": [

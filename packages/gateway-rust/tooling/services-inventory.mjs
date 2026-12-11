@@ -47,6 +47,7 @@ const COMPOSITION_LIFECYCLE_CALL = /^(connectAll|syncAndLoad|ensureGraphifyRunti
 const DELEGATED_STARTS = new Map([
   ['index.ts', new Set(['browserSandboxManager.cleanupBrowserSandboxes'])],
   ['routes/messenger.ts', new Set(['messenger.restore'])],
+  ['routes/threads.ts', new Set(['threadService.queueRestartRecovery'])],
   ['channels/msteams/connector.ts', new Set(['server.listen'])],
   ['channels/whatsapp/connector.ts', new Set(['this.buildSocket'])],
 ]);
@@ -117,7 +118,6 @@ export function walkGatewaySource(root) {
 // Composition-root and readiness-hook starts: callee text, expected sites, and the service started.
 const COMPOSITION_STARTS = [
   ['primaryLink.start', 2, 'primaryLink'],
-  ['threadService.queueRestartRecovery', 1, 'threadRestartRecovery'],
   ['emailService.startInboxRefresh', 1, 'emailInboxRefresh'],
   ['projectWatcher.watch', 1, 'projectWatcher'],
   ['scheduler.start', 1, 'scheduler'],
@@ -148,7 +148,7 @@ const TIMER_SITES = [
   { key: 'providers/jait-provider.ts|JaitProvider.startSandboxMaintenance', services: ['sandboxMaintenance'] },
   { key: 'providers/session-idle.ts|CliSessionIdleTracker.watch', services: ['cliSessionIdleReaper'] },
   { key: 'routes/browser-devtools.ts|registerBrowserDevToolsRoutes', services: ['browserDevtoolsGrantCleanup'] },
-  { key: 'routes/threads.ts|registerThreadRoutes', services: ['threadRecoverySweep'] },
+  { key: 'services/execution-sessions.ts|ExecutionSessions', services: ['threadRecoverySweep'] },
   { key: 'scheduler/service.ts|SchedulerService.start', services: ['scheduler'] },
   { key: 'services/bridge-reauth.ts|TeamsReauthService.start', services: ['teamsReauthFlowPoll'] },
   { key: 'services/database-retention.ts|DatabaseRetentionService.schedule', services: ['databaseRetention'] },
@@ -177,6 +177,7 @@ const LIFECYCLE_SITES = [
   { key: 'channels/msteams/connector.ts|MSTeamsConnector.start', kind: 'delegated-start', services: ['teamsWebhookListener'] },
   { key: 'channels/whatsapp/connector.ts|WhatsAppConnector.connect', kind: 'delegated-start', services: ['whatsappConnection'] },
   { key: 'routes/messenger.ts|registerMessengerRoutes', kind: 'delegated-start', services: ['messengerConnection'] },
+  { key: 'routes/threads.ts|registerThreadRoutes', kind: 'delegated-start', services: ['threadRestartRecovery'] },
 ];
 
 const LOOP_SITES = [
@@ -184,7 +185,7 @@ const LOOP_SITES = [
   { key: 'channels/telegram/connector.ts|TelegramConnector.pollLoop', kind: 'lifecycle-loop', services: ['telegramLongPolling'] },
   { key: 'evaluation/agent-eval.ts|runEvaluation', kind: 'lifecycle-loop', reason: 'isolated evaluation runner cancelled by the evaluation job' },
   { key: 'routes/chat.ts|registerChatRoutes', kind: 'lifecycle-loop', reason: 'bridge for one SSE response, cancelled on disconnect' },
-  { key: 'routes/team-chat.ts|registerTeamChatRoutes', kind: 'lifecycle-loop', reason: 'SSE loop scoped to one request and closed with the connection' },
+  { key: 'routes/team-chat.ts|registerTeamChatRoutes', kind: 'lifecycle-loop', count: 2, reason: 'team delivery dispatch retries (bounded) and completion wait, scoped to one delivery and closed with the service' },
   { key: 'tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion', kind: 'lifecycle-loop', reason: 'waits for one thread tool call, bounded by deadline and cancellation' },
   { key: 'index.ts|listenWithRetryOnConflict', reason: 'startup bind retry, bounded by maxWaitMs' },
   { key: 'routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages', reason: 'drains one session queue until it is empty' },
@@ -195,6 +196,11 @@ const LOOP_SITES = [
   { key: 'services/messenger-service.ts|SafeMatrixClient.doRequest', reason: 'reads one HTTP response body' },
   { key: 'services/preview-runner.ts|detectPackageManager', reason: 'walks up to the filesystem root' },
   { key: 'services/subscription-usage-fetchers.ts|fetchOllamaSettingsUsage', reason: 'reads one HTTP response body' },
+  { key: 'providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia', reason: 'skips whitespace and comments in one literal input, advancing the index' },
+  { key: 'providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString', reason: 'parses one string literal in one input, failing at end of input' },
+  { key: 'providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate', reason: 'parses one template literal in one input, failing at end of input' },
+  { key: 'providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject', reason: 'parses one object literal in one input, failing on unexpected input' },
+  { key: 'providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray', reason: 'parses one array literal in one input, failing on unexpected input' },
   { key: 'tools/agent-loop.ts|parseOllamaStream', reason: 'parses one provider stream' },
   { key: 'tools/agent-loop.ts|parseOpenAIStream', reason: 'parses one provider stream' },
 ];
