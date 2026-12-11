@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { compare, fromSummary, output, validateMeasurement } from './component-coverage-gate.mjs';
+import { compare, coverageProviderVersion, fromSummary, instrumentationLabel, output, validateMeasurement, vitestVersion } from './component-coverage-gate.mjs';
 import { isolatedEnvironment } from './component-coverage-env.mjs';
 const file = 'packages/gateway/src/example.ts';
 const values = (covered = 7, total = 10) => Object.fromEntries(['branches', 'statements', 'functions', 'lines'].map(m => [m, { covered, total }]));
@@ -105,7 +105,7 @@ test('versioned baseline decrease is denied by the CI compare command', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('provider migrations cannot silently compare incomparable percentages', () => {
-  assert.throws(() => compare({ ...snapshot(), instrumentation: 'v8' }, { ...snapshot(), instrumentation: 'istanbul@3.2.7' }), /Incomparable/);
+  assert.throws(() => compare({ ...snapshot(), instrumentation: 'v8' }, { ...snapshot(), instrumentation: instrumentationLabel }), /Incomparable/);
 });
 test('CI measurement rejects failures, changed reports, changed tests and new sources', () => {
   mkdirSync(output, { recursive: true });
@@ -118,7 +118,7 @@ test('CI measurement rejects failures, changed reports, changed tests and new so
     writeFileSync(join(dir, file), source);
     writeFileSync(join(dir, 'tests.json'), '{}');
     writeFileSync(join(dir, 'coverage/coverage-summary.json'), '{}');
-    const measurement = { exitCode: 0, isolation: 'allowlisted-env-tcp-guard-v2', instrumentation: 'istanbul', coverageProvider: '3.2.7', vitest: '3.2.7', summarySha256: hash('{}'), testsSha256: hash('{}'), sourceHashes: { [file]: hash(source) } };
+    const measurement = { exitCode: 0, isolation: 'allowlisted-env-tcp-guard-v2', instrumentation: 'istanbul', coverageProvider: coverageProviderVersion, vitest: vitestVersion, summarySha256: hash('{}'), testsSha256: hash('{}'), sourceHashes: { [file]: hash(source) } };
     const tests = { success: true, numFailedTests: 0, numPassedTests: 1 };
     validateMeasurement(measurement, tests, dir, dir);
     assert.throws(() => validateMeasurement({ ...measurement, exitCode: 1 }, tests, dir, dir), /Unsuccessful/);

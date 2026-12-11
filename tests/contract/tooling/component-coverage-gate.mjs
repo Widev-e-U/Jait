@@ -10,6 +10,14 @@ export const baselinePath = fileURLToPath(new URL('./component-coverage-baseline
 const components = ['gateway', 'shared', 'api-client'];
 const metrics = ['branches', 'statements', 'functions', 'lines'];
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
+// The measurement is only comparable to a baseline recorded with the same
+// toolchain, so the expectation has to come from the installed packages. Pinning
+// a literal here goes stale the next time vitest is upgraded and rejects every
+// measurement from then on.
+const installedVersion = name => read(resolve(root, 'node_modules', name, 'package.json')).version;
+export const coverageProviderVersion = installedVersion('@vitest/coverage-istanbul');
+export const vitestVersion = installedVersion('vitest');
+export const instrumentationLabel = `istanbul@${coverageProviderVersion}`;
 export function inventory(repo = root) {
   const files = [];
   function walk(dir) {
@@ -86,7 +94,7 @@ function aggregate(sources) {
 }
 export function validateMeasurement(measurement, tests, repo = root, reports = output) {
   if (measurement.exitCode !== 0 || measurement.signal || measurement.error || tests.success !== true || tests.numFailedTests !== 0 || tests.numPassedTests < 1) throw new Error('Unsuccessful test measurement');
-  if (measurement.isolation !== 'allowlisted-env-tcp-guard-v2' || measurement.instrumentation !== 'istanbul' || measurement.coverageProvider !== '3.2.7' || measurement.vitest !== '3.2.7') throw new Error('Incompatible measurement provider or isolation');
+  if (measurement.isolation !== 'allowlisted-env-tcp-guard-v2' || measurement.instrumentation !== 'istanbul' || measurement.coverageProvider !== coverageProviderVersion || measurement.vitest !== vitestVersion) throw new Error('Incompatible measurement provider or isolation');
   for (const [file, expectedHash] of [['coverage/coverage-summary.json', measurement.summarySha256], ['tests.json', measurement.testsSha256]]) {
     const actual = createHash('sha256').update(readFileSync(resolve(reports, file))).digest('hex');
     if (actual !== expectedHash) throw new Error(`Measurement digest mismatch: ${file}`);
@@ -132,7 +140,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const measurement = read(`${output}/measurement.json`);
       const tests = read(`${output}/tests.json`);
       validateMeasurement(measurement, tests);
-      current.instrumentation = 'istanbul@3.2.7';
+      current.instrumentation = instrumentationLabel;
       if (command === 'snapshot') {
         current.measurement = measurement;
         current.tests = Object.fromEntries(['success', 'numTotalTests', 'numPassedTests', 'numFailedTests', 'numPendingTests', 'numTodoTests'].map(key => [key, tests[key]]));
