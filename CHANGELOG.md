@@ -4,6 +4,349 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.997](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.997) — 2026-12-11
+
+- fix(release): drop --minWorkers, which vitest 5 rejects — 19a8a1c67
+- feat(web): resizable side panels, panel-width persistence, and queue steering polish — 5c3649314
+- Verify owner stream snapshot and live continuation — ef32ba0ad
+- fix(gateway-rust): stop terminal surfaces before scheduler shutdown — de0e7e2ce
+- feat: interactive provider login terminal, retries, and thread tooling — a6fc7ac53
+- Make chat message rail markers closer and longer — 37140893d
+- fix(gateway-rust): align binary tests with Node ask-mode and goal behaviour — 40ee92458
+- docs(gateway-rust): correct scheduler terminal note and ledger status in README — e30c03a87
+- docs(gateway-rust): reconcile native-coverage ledger to 462 reference paths — 7c4b88fa7
+- feat(gateway-rust): share session terminals with MCP and scheduler — 7537381de
+- style(gateway-rust): rustfmt chat cancel frame and thread router contract — 2fe7b13a7
+- feat(gateway-rust): share session terminals and mirror execute shape — 82e30d7ed
+- feat(gateway-rust): wire saved-loop checks through settings chat gate — 76338a52a
+- fix(gateway-rust): use enumerate in record_interrupted_tools — fb2e78d0e
+- test(gateway-rust): drop dead session.closed inventory candidate — cb564cf04
+- feat: messenger-style threads/persona UI, gateway steering and loop work, wear updates — e474460d3
+- feat(gateway-rust): run saved loop checks through the consent gate — ae682e1f0
+- test(gateway-rust): map messenger WS bridge frames to black-box tests — aef786792
+- fix(gateway-rust): model execution-session recovery starts and regenerate API inventory — 7166887e4
+- fix(gateway-rust): review executionSessionsFor mounts and drifted client counts in inventory tooling — 9092475c7
+- feat(gateway-rust): native DELETE /api/team-rooms/{id} with queued-delivery refusal — c6841af17
+- fix(gateway-rust): make team-room writes fail closed instead of swallowing errors — 89a25fbe2
+- fix(gateway-rust): make team-room delete transactional and fail-closed — 775fcfe05
+- feat: agent active threads, durable thread recovery, execution sessions, meeting and wear updates — a5318544f
+- fix(web): preserve #max/#xhigh reasoning effort in selector and settings — 7e6b452bb
+- fix(gateway): carry reasoning effort from #variant through Messages, threads, and sub-agents — 87e067977
+- fix(web): preserve #max/#xhigh reasoning effort in selector and settings — cc0105879
+- feat: direct-chat agent notifications, solo-talk team guards, team-chat drag/delete, liveliness fixes — 587cc96b5
+- Current gateway, UI and provider work; JavaScript local-deploy controller — 0382a1426
+- fix(gateway): continue unfinished turns and surface halted agent deliveries — 17a6047b7
+- fix(gateway): continue unfinished turns and surface halted agent deliveries — a7235d1aa
+- Remove duplicate provider registry import after merge — 852ed5377
+- Isolate notification summaries in persona session tests — 9da2f4916
+- Verify parent chat icon spacing around the expand button — 484a847bd
+- Save open web, mobile, and gateway changes — 03f5d37ca
+- fix(gateway-rust): enforce source-complete migration audits — ad962c355
+- feat(gateway-rust): port Messenger sender artwork metadata — 62301b428
+- refactor(gateway-rust): revalidate captured commands after admission — 794721c1b
+- refactor(gateway-rust): admit host effects through tool consent — feaa79d47
+- fix(gateway-rust): persist saved loop milestone checkpoints — 57d0bd4d8
+- fix(gateway-rust): dispatch saved loop checkpoints through monitored chat tools — 38a78264f
+- fix(gateway-rust): bind loop reviews to saved verification — 7e9cd794f
+- fix(gateway-rust): pin the workspace for protected-file capture — d01dd2213
+- fix(gateway-rust): validate and bind monitored loop checkpoints — 0b92ddf0c
+- docs(gateway-rust): record checked loop control evidence — 02b9aec1a
+- fix(gateway-rust): preserve owner state across loop controls — 80cabaa13
+- feat(gateway-rust): load installed skills for composed chat turns — 242d4fba5
+- docs(gateway-rust): record protected test file capture evidence — 910d8b9ff
+- feat(gateway-rust): capture protected files for checked goals — 4f032c98f
+- docs(gateway-rust): record loop check configuration parity evidence — f9ef42350
+- docs(gateway-rust): refresh public auth method inventory evidence — ce4bed29d
+- fix(gateway-rust): normalize saved loop check configuration — d569e13fd
+- fix(gateway-rust): serve cached metadata in provider listings — 0e9b6c93f
+- test(gateway-rust): cover public auth method endpoints — f44e32596
+- feat(gateway-rust): handle Messenger attachments in assistant tools — c877b32ad
+- fix(gateway-rust): enforce owner and project binding for loop checks — 3c0e1fb20
+- test(gateway-rust): cover global plan worker slots and owner halt — da2ebef7a
+- docs(gateway-rust): record composed chat goal loop gaps — 8f50d64d0
+- docs(gateway-rust): reconcile Messenger WebSocket evidence — 66795c993
+- fix(gateway-rust): enforce plan worker concurrency limits — 233987152
+- feat(gateway-rust): open Messenger conversations from assistant tools — 997e47f23
+- fix(gateway-rust): authorize mobile workflow consent for its owner — 2cb05a12f
+- fix(gateway-rust): preserve halted plan runs with ready tasks — c78209055
+- fix(gateway-rust): report plan dependency cycle paths — 1b544c987
+- test(gateway-rust): stabilize lock and tool catalogue checks — 975882445
+- fix(gateway-rust): match reference plan topological order — 3c373495c
+- fix(gateway-rust): honor priority and plan order in task dispatch — 7b45bcd8e
+- test(contract): align browser controls with the reference — ef480ccb5
+- Fix Messenger assistant search by display name — 968e572a4
+- test(gateway-rust): cover abrupt plan worker recovery — 732f5eadb
+- feat(gateway-rust): wire owner-scoped Messenger assistant reads — 96e199bed
+- docs(gateway-rust): record Messenger room metadata verification — f91b0c39f
+- fix(gateway-rust): preserve Matrix room metadata across syncs — 0a0e39326
+- docs(gateway-rust): classify test-only reference candidates — 738ca3732
+- fix(gateway-rust): fetch presence for the selected Matrix peer — a12aafa00
+- test(gateway-rust): keep preview fixture socket paths short — 6dcbbac03
+- fix(gateway-rust): preserve executable fixtures in frozen validation — 7743788cc
+- test(gateway-rust): include thread schema in workflow consent fixture — e5ceede6c
+- docs(gateway-rust): record frozen Messenger sync presence verification — 9973f30a0
+- fix(gateway-rust): project Messenger sync presence and cached edits — f7c05d7c8
+- Align chat and screen-share tests with gateway runtime behavior — 0df4cec0e
+- Fence workflow consent by live ownership and repair gateway regressions — 1b6218e1d
+- Record composed Messenger bridge label verification — c7cab86a0
+- Project Matrix bridge labels in standalone Messenger snapshots — 7c086f46d
+- fix(gateway-rust): recover scheduler before retaining database ownership — 8f3a42e2a
+- Project Matrix typing in the standalone Messenger gateway — 126846e21
+- test(gateway-rust): align preview and provider fixtures with runtime requests — dc26606b0
+- fix(gateway-rust): preserve previews when replying to Matrix edits — 24499a006
+- Update Rust schema and provider route inventory tests — 910aae2c1
+- Track Matrix sync readiness in the Rust Messenger gateway — a54b5d225
+- feat(gateway-rust): compose paired provider operations — 845fababb
+- Preserve UTF-16 Matrix reply preview boundaries — 4abed15ba
+- Match Matrix relation visibility in Rust Messenger timelines — 694b121b7
+- Match Matrix reply previews in Rust Messenger responses — 6da318ba5
+- Preserve Matrix thread roots in Rust Messenger responses — 0479e4533
+- Scope Rust remote provider event subscriptions to sessions — 27ca0093c
+- Authorize Rust session execution device selection — c9ab29768
+- Lock Messenger image dependencies in gateway contract harness — aa559a3cc
+- Match Matrix formatted messages in Rust Messenger responses — 3ad260557
+- Include Matrix sender profiles in Rust Messenger responses — d1e88f03a
+- Match Matrix room previews in the Rust gateway — 448f4c9d4
+- Accept gateway stop-session requests in desktop provider bridge — d5f5e5547
+- Record live Meeting Notes and Workspace parity evidence — 53d4b5ab2
+- Queue Teams bridge invitations in the Rust gateway — 20eebeb85
+- fix(gateway-rust): preserve pending Messenger invitations — fd6129792
+- fix(gateway-rust): send plaintext Messenger attachments — 06272c1bf
+- Authorize browser-bound Rust provider events — 557017dc3
+- Send Matrix membership commands from the Rust gateway — 0c5e874f0
+- Match Matrix read markers and unread counts in Rust — ab511b72c
+- fix(gateway-rust): persist supervised mode on turn admission — ca3f7dda9
+- Sync Matrix hidden room account data in Rust — 830ec37f1
+- Match Matrix direct-room commands in the Rust gateway — 8222f63b1
+- Persist provider todo updates in Rust chat — 37a3f9d31
+- Record Meeting Notes composed regression and strict checks — 86da66362
+- Record Matrix history and workspace contract verification — cfa2da8c4
+- Paginate Messenger room history through Matrix — 03917c403
+- Record inbox search and archived inventory verification — eabe4ad03
+- Keep Messenger inbox search on the Matrix connection — 2cccfb720
+- Record Meeting Notes inventory and workspace frame candidates — b1034d6bc
+- Record direct Messenger WebSocket contract evidence — 7a85ff393
+- Verify Messenger browser RPC ownership through WebSocket — 45fd41467
+- Record Messenger snapshot verification and command gaps — bac34c5c0
+- Match the Messenger snapshot envelope and selected timeline — 45acd57c4
+- Record Messenger composition and meeting note inventory findings — 2796aca9b
+- Record Messenger search verification and remaining snapshot gaps — a1823e5c9
+- Match the direct Messenger search response contract — 56ad98b46
+- Cover the Messenger search response contract in TypeScript — 5862908cc
+- Record Matrix replacement verification — 0aed6e5f8
+- Preserve Matrix Messenger edits across sync and redaction — c30445391
+- Track Messenger client response parity gaps — 76653eead
+- Record Messenger redaction parity evidence — ad59fda66
+- Preserve Rust Messenger redactions across sync and send — cb22f1ff1
+- docs(gateway): record Teams avatar parity verification — 20ba395ec
+- fix(gateway-rust): compose Teams Messenger room avatars — f220ccf8a
+- docs(gateway): record encrypted Messenger media verification — d21a67162
+- fix(gateway-rust): handle encrypted Messenger notification media — 60f8f709d
+- Track terminal commands from ACP turn tools — 12e322dd7
+- docs(gateway): record bounded Messenger artwork evidence — 18b401db1
+- Render Messenger notification artwork as bounded JPEG in Rust — de8899583
+- Record composed Messenger sender avatar evidence — 9c3a1edcd
+- Resolve Messenger notification sender avatars in Rust — 2d62327c9
+- Record notification access evidence and native inventory fixture dispositions — 317f243f0
+- Require visible joined rooms for Rust Messenger notification images — 0cd3f8903
+- Scope Rust ACP gateway MCP credentials to active turns — 0646cc40c
+- Select Messenger room notification avatars in Rust — 5077816c7
+- Record isolated meeting note route evidence — a799cde3b
+- Record composed voice workspace parity evidence — 2702b134a
+- Support workspace context on the Rust voice socket — 576a1eb5b
+- Wire resumable session questions into Rust MCP tools — 2ae48d653
+- Cover configured Whisper requests through the Rust binary — 0ceddb36d
+- Cover composed voice wake request behavior — 7baea6cfb
+- Match reference wake rate-limit eviction — f8c79bb52
+- test(gateway-rust): wait for WebSocket authentication before control requests — d85d0f124
+- Include the Rust build queue in the deployment workflow assertion — 974f1345b
+- Match bounded voice wake request parsing — 28f45e376
+- Update state batching and mobile navigation test fixtures — 51c6fd8b8
+- Verify reference wake request and Unicode boundaries — 852bbe629
+- Integrate the Tauri desktop header with page sidebars — 18313c8f4
+- Document four client-only gateway route contracts — 8f461d0a2
+- Record composed meeting and voice route verification — b2c394adc
+- Record gateway chat usage and WebSocket verification — 4038257f7
+- Track inbound voice WebSocket handlers in gateway inventory — fa4fb275f
+- Verify Rust OIDC discovery and RS256 sign-in support — c7fea3578
+- fix(gateway-rust): recheck chat persona before provider preparation — 9b5e8602b
+- docs: map sign-in, chat usage and meeting parity evidence — 850115587
+- Validate optional OIDC token response fields — ecc8a4a35
+- Record sign-in parity and current coverage audit evidence — 095d674d1
+- Match sign-in method route guards across gateways — 4dee2dd6c
+- fix(gateway-rust): preserve persona identity in chat queue claims — 84029649e
+- fix(contract): lock gateway passkey and OIDC dependencies — 684713739
+- feat(gateway-rust): support configured OpenID Connect sign-in — af627cf43
+- fix(gateway-rust): validate chat personas before provider preparation — 8823f8539
+- fix(gateway-rust): remove redundant chat trace iterator conversion — 64563a80e
+- feat(gateway-rust): support passkey enrollment and sign-in — 6c136f99a
+- fix(gateway-rust): guard persona chat admission and queue replay — 83050a86b
+- docs(gateway-rust): refresh API source inventory — 3ccacee97
+- feat(gateway-rust): remove owned passkeys with password confirmation — eab51040e
+- test(gateway-rust): stabilize migration and runtime fixtures — e00732ebf
+- Mount Rust sign-in method discovery and account summaries — 7022ff1d2
+- fix(gateway-rust): secure session cookies for HTTPS auth origins — 449e31e2c
+- docs(gateway-rust): record sign-in storage and transport gaps — 24469a2b4
+- docs(gateway-rust): record disposition for session.closed candidate — d7c30aa61
+- chore(gateway-rust): refresh sign-in migration source digest — 6ddd23695
+- feat(gateway-rust): list owner-scoped agent chats — 7e9e30046
+- docs(gateway-rust): record post-integration source reconciliation — b74ae20eb
+- style(gateway-rust): restore formatting after main integration — e0061f112
+- Preserve sidebar provider icon alignment — 452302fce
+- docs(gateway-rust): reconcile committed sign-in and agent chat routes — 971542f1b
+- docs(gateway-rust): record artifact gate verification — 94204e336
+- Integrate pending Jait app and gateway updates — d9f645eb8
+- feat(gateway-rust): verify plan artifact gates — bcff61bc0
+- docs(gateway-rust): track plan verifier gaps and serial suite — cfa79bea2
+- docs(gateway-rust): record workflow consent delivery evidence — 9429159b3
+- fix(gateway-rust): deliver workflow consent and attention to owners — caf0f9f96
+- docs(gateway-rust): record command gate and auth inventory evidence — 702ecdcf5
+- fix(gateway-rust): accept nested plan command gates — 01931863e
+- docs(gateway-rust): record verified workflow consent increments — 6dccf2bc0
+- fix(gateway-rust): show workflow approvals in their originating chat — 0a298fc10
+- fix(gateway-rust): require consent for plan verification commands — 28d3b9812
+- docs(gateway-rust): correct workflow verification evidence — 51640ab13
+- fix(gateway-rust): authorize workflow consent by run owner — 199d97212
+- Match plan-run worker admission to the reference HTTP contract — fd0f282f9
+- Snapshot meeting settings for each gateway job run — 600c7d9ef
+- Require transcript evidence for named meeting speakers — acde8b4a4
+- Match session deletion WebSocket events to the reference — 2fb530f46
+- Persist GPT Live transcripts in the Rust gateway — 0af6feacb
+- Persist runtime preference on native session creation — 6ec00b3f8
+- Include Ask context in ACP question turns — e502c457d
+- Restrict native question branches to Ask tools — ced3fc198
+- Replay copied branch transcript in Rust chat turns — 706a8cd99
+- Freeze live Rust chat progress when forking — 3ba545427
+- Match session fork routing and owner events — 58bd1a0b9
+- Offer Continue after a local chat tool timeout — c10bf84d0
+- fix(gateway-rust): let local chats continue after the round cap — d45e2f6bd
+- Summarize ACP completions with the owner Jait backend — 6ef936437
+- Record live notification summary contract evidence — b757ef922
+- Match goal-loop completion notification guards in Rust — eb5f17042
+- Align translated Claude Code usage refresh contract — a2ea5a98c
+- Summarize Rust API chat completion notifications — 90f8729ed
+- Match native chat completion notification titles — 640eafb7a
+- test(contract): align translated completion notifications with Jait main — af44701da
+- fix(gateway-rust): match exact job run visibility and errors — 39e349015
+- fix(gateway-rust): retain paired assistant checkpoints across turn start — 33f71bb15
+- Track live Messenger bridge hooks in the reference fixture — 1f98a16e0
+- Persist paired assistant checkpoints in the Rust gateway — 12c6aa5a4
+- Record paired provider todo activity — c9290aea8
+- Honor paired provider completion acknowledgements — 61654d558
+- Prevent overlapping provider turns from paired steering — bfbc36249
+- Require a provider binding for paired thread turns — 73f84b8ff
+- Stop paired thread workers during owner emergency halt — 32e90ffe0
+- Persist paired provider failures in the Rust gateway — 55dae24f9
+- Persist paired thread follow-up before dispatch — 09249f004
+- Persist paired provider completion events — 1d8200b5b
+- Relay remote thread interruption to the paired provider — 1c3dbaa91
+- Guard Rust thread routing for owned remote repositories — a01f258a4
+- Document test-only gateway inventory candidates — 29151b921
+- Fence Rust thread execution with stored handoff authority — c9c8cf71e
+- Align remote provider startup deadline and reasoning effort — bf9079e4d
+- Accept remote provider stop requests in the desktop bridge — 2ca60e947
+- Persist remote provider activity for running Rust threads — e37f695dd
+- Stop recovered remote thread sessions on their original node — bcbae72c1
+- Stop persisted remote thread sessions through the Rust gateway — a0953eef5
+- Align Rust paired-node chat send with provider session contract — 88b2e86b6
+- Persist Rust thread completion notifications — b1eddde72
+- Deliver Rust session attention to mobile devices — 0e1e32780
+- fix(gateway-rust): preserve Cargo binary paths through the Rust queue — 8a46bb63e
+- Normalize native terminal syntax across gateway entry points — c707c0d30
+- Create source-review scratch directory for internal contracts — 593be2854
+- Preserve scoped Rust chat runtime preferences — 78962abd1
+- Record incomplete Rust chat runtime mode parity — cd947e117
+- Wire native calendar tools into Rust gateway runtimes — 956784e40
+- Track incomplete runtime mode switch in consent inventory — ab90bfc8d
+- Apply Rust tool search policy to runtime discovery — 06e6b68f0
+- Preserve ACP event ordering and compose tools.list — c937683ad
+- Stabilize Rust gateway startup and composed route coverage — 5831c940d
+- fix(gateway-rust): preserve ACP command history on chat reload — 96318304d
+- fix(gateway-rust): validate ACP session approval actions — a32eb76fe
+- Resume Rust session trajectory after the client cursor — 3b2775736
+- Require an explicit boolean for pending ACP consent — 300596aca
+- Route browser ACP decisions through composed Rust consent — 31f40464f
+- Fix Rust gateway startup with composed trajectory routes — 8dcb25348
+- feat(gateway-rust): compose catalog and link agent tools — 9883f8bb0
+- docs(gateway-rust): clarify browser and file-tool evidence — caf56a76b
+- feat(gateway-rust): execute scoped file stat in production — 349b6ca96
+- test(gateway-rust): verify file patch through the composed binary — 4e80ddf12
+- docs(gateway-rust): include agent tools in the parity inventory — 64c16cb1d
+- test(e2e): wait for the account menu instead of the removed View mode tablist — 4aded8261
+- fix(gateway-rust): use run_blocking in channels_host and align preview_reopen and binary_repos with native mounts — 2c1b7cdb5
+- feat(gateway-rust): compose native Microsoft Teams channel and webhook listener — cf9aa9b1c
+- docs(gateway-rust): regenerate route source inventory — cf5001309
+- fix(gateway-rust): restore session streaming and terminal client contracts — 64c5e9f8c
+- test(gateway-rust): align repository assertions with composed routes — 9b612bfa1
+- fix(gateway-rust): support scheduler provider discovery on current-thread runtimes — 5b0e0a685
+- style(gateway-rust): apply rustfmt to composed gateway — 7423b89bf
+- fix(gateway-rust): simplify sandbox expiry cleanup condition — fa08471e7
+- fix(gateway-rust): clear ACP isolation lint and format failures — fe5cc514f
+- fix(gateway-rust): clear ACP isolation lint and format failures — 5fcaa5b31
+- fix(gateway-rust): classify Outlook attachment reader in inventory — 48f18d4da
+- workflow 01a231c3-5c3a-7fae-9d5f-8b91f1df1112: write-b — 377601063
+- wip: earlier attempt of slow-a — 209d7f707
+- workflow 01a231ae-b172-75fa-9820-e1ceb3a61246: write-b — 4096c092c
+- wip: earlier attempt of slow-a — d612fba85
+- workflow 01a2313e-6cab-77d0-8564-f4f562c86566: write-b — f3d17f1f7
+- workflow 01a2313e-6cab-77d0-8564-f4f562c86566: write-a — 4023b271e
+- fix(android): retain sender avatars across messenger notifications — 70dbb0a18
+- chore: commit pending orchestration, catalogue and inventory changes — 4b4214a59
+- fix(gateway): preserve chat-scoped Codex MCP bindings — 44e1b9ca4
+- fix(gateway-rust): mirror Bun's URL parse errors for the Jait MCP server ref — 88f434f39
+- fix(web): coalesce repeated question waits into one card — 196945037
+- test(web): pin mention avatar structure and per-member identity in team chat (#264) — 73331a0c5
+- feat(web): show agent avatar beside recognized @mention names in team chat (#264) — 7aa85fee2
+- test(web): pin mention avatar structure and per-member identity in team chat (#264) — d82ada6a8
+- feat(web): show agent avatar beside recognized @mention names in team chat (#264) — 450d244a5
+- fix(gateway): resolve an existing base when creating delivery worktrees (#260) — 0784489b9
+- fix(web): preserve agent identity fallback for completion notifications — 839672091
+- fix(e2e): write team-avatar screenshots into the project .jait/shots — 4c6f7afea
+- fix(gateway): invert advertised OpenAI tool names from the registry, not a heuristic — ff1f63a17
+- feat(notifications): carry answering agent identity into completion notifications (ticket 2) — fbbc25882
+- fix(gateway): share one tool dependency set so the executing registry matches the advertised one — 9f19d3b7d
+- fix(gateway): permit discovery and owned thread approvals — 4dd779a8c
+- fix(gateway): recover stale native thread sessions and persist send failures — f4408865b
+- test(e2e): cover editor panel, terminal cards, and subscription usage — b44da8d3d
+- feat(gateway): serve project images, project-local artifacts, and subscription usage — d9b604e80
+- feat(web): add editor image viewer and fix panel restore — f25e6555e
+- feat(web): ship team chat avatars and collapsible goals — ce466ba85
+- feat(web): composite team avatar with per-member working state (#240) — 599fd74ac
+- fix(gateway): preserve DeepSeek reasoning and unblock interrupted team work — d2c069e16
+- fix(gateway): gate Telegram behind OpenClaw extension — f27b7d99a
+- fix(gateway): reset moved chats to Jait when provider is unavailable — 9f9ff98ad
+- feat(gateway): clear spent one-off schedules away instead of leaving them — d0484af5d
+- feat(gateway): make the messenger channel a self-managing Jait assistant — 09d2c2ef9
+- feat(gateway): show the messenger's typing indicator while a turn runs — 645728ffb
+- feat(gateway): show tool calls in the chat while the agent works — 9577c9393
+- fix(gateway): actually apply auto-approve to channel tool calls — c55497338
+- feat(gateway): let the channel agent decide about tools by default — 5064706f5
+- perf(gateway): keep a cold CLI probe from stalling the /model picker — b5aeb8086
+- fix(gateway): stop swallowing /model default as a reset — 3ea78e8ff
+- perf(gateway): stop re-probing providers on every /model step — 57558de64
+- feat(gateway): let channels answer through Claude Code and Codex — 050158cb9
+- feat(gateway): pick a provider before a model in the channel /model dialog — 4661dc35c
+- feat(gateway): make Telegram a built-in, scan-to-link connector — 6b7e71046
+- feat(gateway): let notifications fan out to extra delivery sinks — 4919f2cf8
+- feat(web): add a Connectors tab to settings — 803cb4b70
+- feat(gateway): clear spent one-off schedules away instead of leaving them — bf6b19790
+- feat(gateway): make the messenger channel a self-managing Jait assistant — c489782ba
+- feat(gateway): show the messenger's typing indicator while a turn runs — 610b5ef33
+- feat(gateway): show tool calls in the chat while the agent works — f157a9388
+- fix(gateway): actually apply auto-approve to channel tool calls — 65f68e651
+- feat(gateway): let the channel agent decide about tools by default — 763741a68
+- perf(gateway): keep a cold CLI probe from stalling the /model picker — fffb9ba77
+- fix(gateway): stop swallowing /model default as a reset — a77116c18
+- perf(gateway): stop re-probing providers on every /model step — 6ca4dc7a0
+- feat(gateway): let channels answer through Claude Code and Codex — f7c24484c
+- feat(gateway): pick a provider before a model in the channel /model dialog — 354f31da1
+- feat(gateway): make Telegram a built-in, scan-to-link connector — 2a88938b0
+- feat(gateway): let notifications fan out to extra delivery sinks — 7080a1dd3
+- feat(web): add a Connectors tab to settings — 7c8499341
+- fix(gateway): reject prose phrases as device codes in auth output parser — 2849449f0
+
+Resizable side panels with remembered widths, model favourites, and queue steers that read as steering rather than queued work.
+
 ## [v0.1.996](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.996) — 2026-12-10
 
 - test(deploy): expect the Rust build queue validation — 202ec079
