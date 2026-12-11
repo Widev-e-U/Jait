@@ -177,10 +177,87 @@ fn route_table_matches_typescript_registration() {
             ("GET", "/api/team-rooms"),
             ("POST", "/api/team-rooms"),
             ("GET", "/api/team-rooms/:id"),
+            ("DELETE", "/api/team-rooms/:id"),
             ("POST", "/api/team-rooms/:id/messages"),
         ],
         "route table differs from TS"
     );
+}
+
+/// CHECK route-1b: `DELETE /api/team-rooms/:id` mirrors TS owner-scoped
+/// semantics — missing/foreign room is 404, queued delivery refuses with 400,
+/// otherwise 204 empty and the room's deliveries cascade away.
+#[test]
+fn route_delete_room_refuses_pending_then_deletes_cascade() {
+    use jait_gateway::services::team_chat::{TeamChatStore, TeamDelivery, TeamRoom};
+    fn room(id: &str) -> TeamRoom {
+        TeamRoom {
+            id: id.into(),
+            name: "Team".into(),
+            member_ids: Some(vec!["root".into()]),
+            root_agent_id: "root".into(),
+            project_id: None,
+            project_path: None,
+            goal: None,
+        }
+    }
+    fn delivery(room_id: &str, status: &str) -> TeamDelivery {
+        TeamDelivery {
+            id: format!("d-{room_id}"),
+            room_id: room_id.into(),
+            message_id: format!("m-{room_id}"),
+            agent_id: "root".into(),
+            session_id: "s1".into(),
+            status: status.into(),
+            error: None,
+            thread_id: None,
+            thread_status: None,
+        }
+    }
+    let mut harness = Harness::new();
+    harness.store.insert_room("u1", &room("r-pending"));
+    harness
+        .store
+        .insert_delivery(&delivery("r-pending", "queued"));
+    harness.store.insert_room("u1", &room("r-done"));
+    harness
+        .store
+        .insert_delivery(&delivery("r-done", "completed"));
+    harness.store.insert_room("u1", &room("r-running"));
+    harness
+        .store
+        .insert_delivery(&delivery("r-running", "running"));
+    let mut service = harness.service();
+
+    let missing = routes::delete_room(&mut service, &user(), "absent");
+    assert_eq!(missing.status, 404);
+    assert_eq!(missing.body, json!({"error": "Team room not found."}));
+    let foreign_user = AuthUser {
+        id: "other".into(),
+        username: "other".into(),
+    };
+    let foreign = routes::delete_room(&mut service, &foreign_user, "r-pending");
+    assert_eq!(foreign.status, 404);
+    assert_eq!(foreign.body, json!({"error": "Team room not found."}));
+
+    for pending_room in ["r-pending", "r-running"] {
+        let pending = routes::delete_room(&mut service, &user(), pending_room);
+        assert_eq!(pending.status, 400, "{pending_room}");
+        assert_eq!(
+            pending.body,
+            json!({"error": "This team chat still has queued or running work. Stop those threads first, then delete it."}),
+            "{pending_room}"
+        );
+        assert!(service.get("u1", pending_room).is_ok(), "{pending_room}");
+    }
+
+    let deleted = routes::delete_room(&mut service, &user(), "r-done");
+    assert_eq!(deleted.status, 204);
+    assert_eq!(deleted.body, Value::Null);
+    assert!(service.get("u1", "r-done").is_err());
+    drop(service);
+    assert!(harness.store.deliveries("r-done").is_empty());
+    assert_eq!(harness.store.deliveries("r-pending").len(), 1);
 }
 
 /// CHECK route-2: `GET /api/team-rooms/:id` on an unknown room -> TS 404 payload

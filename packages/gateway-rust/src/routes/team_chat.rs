@@ -1,6 +1,6 @@
 //! Native port of the HTTP surface in `packages/gateway/src/routes/team-chat.ts`.
 //!
-//! The TypeScript handler registers four Fastify routes plus a per-delivery
+//! The TypeScript handler registers five Fastify routes plus a per-delivery
 //! dispatcher. The dispatcher drives the model turn (`/api/threads/:id/start`
 //! injection, worktree preparation, halt assertions) and therefore belongs to
 //! the execution runtime, not to the transport layer; it is intentionally not
@@ -262,11 +262,34 @@ pub fn post_message(
     }
 }
 
+/// `DELETE /api/team-rooms/:id` — 204 empty on success (Node sends no body);
+/// hosts must not serialize a body for 204. Missing/foreign room is 404.
+/// A durable-store failure is 500 (generic message, matching the mount's
+/// other DB failures) — it must never be reported as success or as a
+/// client error, since nothing was deleted.
+pub fn delete_room(
+    service: &mut TeamChatService<'_>,
+    user: &AuthUser,
+    room_id: &str,
+) -> RouteResponse {
+    use crate::services::team_chat::TeamChatError;
+    match service.delete(&user.id, room_id) {
+        Ok(()) => RouteResponse {
+            status: 204,
+            body: Value::Null,
+        },
+        Err(TeamChatError::RoomNotFound) => RouteResponse::error(404, "Team room not found."),
+        Err(TeamChatError::StorageFailed) => RouteResponse::error(500, "Database operation failed"),
+        Err(error) => RouteResponse::error(400, error.message()),
+    }
+}
+
 /// Route table, mirroring the Fastify registrations, for hosts that want to
 /// wire the handlers generically.
-pub const ROUTES: [(&str, &str); 4] = [
+pub const ROUTES: [(&str, &str); 5] = [
     ("GET", "/api/team-rooms"),
     ("POST", "/api/team-rooms"),
     ("GET", "/api/team-rooms/:id"),
+    ("DELETE", "/api/team-rooms/:id"),
     ("POST", "/api/team-rooms/:id/messages"),
 ];
