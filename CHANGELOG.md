@@ -4,6 +4,14 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.998](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.998) — 2026-12-11
+
+- fix(ci): sign-check Android APKs with the installed build-tools version — 93a576fa8
+- chore: drop stray terminal artifact committed under the chat source tree — f599d15c7
+- feat: land pending team chat, floor plan, and terminal work — 0e7191d11
+- Add floor plans to every project, replacing the architecture page — a19f11468
+- gateway-rust: correct stale coverage tallies and preflight claim in README — 6f6eb637d
+
 ## [v0.1.997](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.997) — 2026-12-11
 
 - fix(release): drop --minWorkers, which vitest 5 rejects — 19a8a1c67
