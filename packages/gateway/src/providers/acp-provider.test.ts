@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -1301,6 +1301,59 @@ describe("AcpProvider auth", () => {
       logout: false,
       deviceCode: false,
     });
+  });
+
+  it.skipIf(process.platform === "win32").each(["muse", "muse-code"])("uses device login and isolated credentials for %s", async (providerType) => {
+    const home = mkdtempSync(join(tmpdir(), "jait-muse-account-"));
+    const command = join(home, "muse cli");
+    const credentialDir = join(home, "config", "muse");
+    const credentialFile = join(credentialDir, "auth.json");
+    mkdirSync(credentialDir, { recursive: true });
+    writeFileSync(command, `#!/bin/sh
+case "$1" in
+  login)
+    printf 'Open https://example.com/device\\nEnter this one-time code:\\nMUSE-1234\\n'
+    printf '{"test":true}' > "$XDG_CONFIG_HOME/muse/auth.json"
+    sleep 0.1
+    ;;
+  logout) rm "$XDG_CONFIG_HOME/muse/auth.json" ;;
+esac
+`, { mode: 0o700 });
+    const registry = providerType === "muse-code";
+    const launcher = join(home, "acp-binary-launcher.mjs");
+    writeFileSync(launcher, `
+      import { spawnSync } from "node:child_process";
+      const spec = JSON.parse(Buffer.from(process.argv[2], "base64url").toString("utf8"));
+      if (spec.version !== "1.4.28" || spec.args[0] === "acp") process.exit(1);
+      process.exit(spawnSync(${JSON.stringify(command)}, spec.args, { stdio: "inherit" }).status ?? 1);
+    `);
+    const binarySpec = Buffer.from(JSON.stringify({ version: "1.4.28", args: ["acp"] })).toString("base64url");
+    const provider = new AcpProvider({
+      id: "muse-account", providerType, ownerUserId: "owner", name: "Muse Code: Work",
+      description: "Muse via ACP", command: process.execPath,
+      args: registry ? [launcher, binarySpec] : ["-e", "process.exit(1)"],
+      ...(registry ? { registry: { id: "muse-code", version: "1.4.28", distribution: "binary" } } : {}),
+      env: {
+        HOME: home, XDG_CONFIG_HOME: join(home, "config"), META_API_KEY: "",
+        ...(registry ? { PATH: "/usr/bin:/bin", MUSE_CODE_EXECUTABLE: "" } : { MUSE_CODE_EXECUTABLE: command }),
+      },
+    });
+
+    try {
+      await expect(provider.getAuthStatus()).resolves.toMatchObject({
+        login: true, deviceCode: true, authenticated: false,
+        ...(!registry ? { detail: expect.stringContaining("Unable to start") } : {}),
+      });
+      await expect(provider.startLogin()).resolves.toMatchObject({
+        ok: true, verificationUri: "https://example.com/device", userCode: "MUSE-1234",
+      });
+      await expect(provider.getAuthStatus()).resolves.toMatchObject({ authenticated: true, logout: true });
+      expect(existsSync(credentialFile)).toBe(true);
+      await expect(provider.logout()).resolves.toMatchObject({ ok: true });
+      await expect(provider.getAuthStatus()).resolves.toMatchObject({ authenticated: false, logout: false });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("rechecks authentication while a login process is active", async () => {

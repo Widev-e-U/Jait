@@ -71,7 +71,11 @@ describe("JaitProvider reasoning effort", () => {
     await provider.sendTurn(session.id, "test");
 
     expect(runAgentLoopMock).toHaveBeenCalledOnce();
-    expect(runAgentLoopMock.mock.calls[0]?.[0].auth.reasoningEffort).toBe("high");
+    expect(runAgentLoopMock.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: session.id,
+      toolSessionId: "thread-1",
+      auth: { reasoningEffort: "high" },
+    });
   });
 });
 

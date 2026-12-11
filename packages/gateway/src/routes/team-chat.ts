@@ -37,7 +37,7 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
     let thread = service.threadById(user.id, delivery.sessionId);
     if (thread) {
       try {
-        if ((agent.requiresApproval || authority?.runtimeMode === "supervised") && thread.runtimeMode !== "supervised") {
+        if (authority?.runtimeMode === "supervised" && thread.runtimeMode !== "supervised") {
           if (message.targetSessionId || thread.providerSessionId) {
             throw new Error("Execution blocked: This handoff requires a supervised work thread. Start a new handoff or ask the user to send directly to the target.");
           }
@@ -110,7 +110,7 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
     const session = await app.inject({
       method: "POST", url: "/api/chat", headers,
       payload: { sessionId: delivery.sessionId, content: prompt, mode: "agent", provider: agent.providerId, model: agent.model ?? undefined,
-        attachments: message.attachments, runtimeMode: agent.requiresApproval || authority?.runtimeMode === "supervised" ? "supervised" : "full-access", queuedMessageId: delivery.id },
+        attachments: message.attachments, runtimeMode: authority?.runtimeMode === "supervised" ? "supervised" : "full-access", queuedMessageId: delivery.id },
     });
     if (session.statusCode >= 400) throw new Error("Work chat failed (" + session.statusCode + "): " + session.body.slice(0, 500));
     if (session.statusCode === 202) return { content: "", delivered: true };

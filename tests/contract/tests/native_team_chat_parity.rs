@@ -105,7 +105,6 @@ fn agent(
         avatar: None,
         provider_id: String::new(),
         model: None,
-        requires_approval: false,
         uses_all_skills: false,
     }
 }

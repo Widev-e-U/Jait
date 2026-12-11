@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'node:net';
 import { promises as fs, createWriteStream, lstatSync, readdirSync } from 'node:fs';
-import { homedir, release } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validatePackage, waitForVersion } from '../packages/gateway/bin/safe-update.mjs';
@@ -32,7 +32,8 @@ export function verificationSteps(skipE2e = false, skipTests = false) {
   return VERIFY_STEPS.filter(([id]) => (!skipE2e || !['web-e2e', 'web-ui'].includes(id)) && (!skipTests || !TEST_STEP_IDS.includes(id)));
 }
 
-// JavaScript reference retained for differential contracts; production uses the native controller.
+// JavaScript production controller for local deploys. The Rust implementation in
+// packages/gateway-rust is retained for differential contracts; local deploys do not build it.
 export async function verifyAndActivate({ runStep, fingerprint, activate, skipE2e = false, skipTests = false }) {
   const before = await fingerprint();
   const checks = [];
@@ -43,40 +44,6 @@ export async function verifyAndActivate({ runStep, fingerprint, activate, skipE2
   if (await fingerprint() !== before) throw new Error('Verified source/build changed during checks; refusing deployment');
   await activate({ fingerprint: before, checks });
   return checks;
-}
-
-// Normalize only the fresh state directory supplied by this launcher. Every
-// other environment value participates, but only its digest is persisted.
-export function verificationContextKey(environment, tools, stateDirectory) {
-  const env = Object.entries(environment).filter(([, value]) => value !== undefined)
-    .map(([key, value]) => [key, key === 'JAIT_STATE_DIR' && value === stateDirectory ? '<isolated-test-state>' : value])
-    .sort(([a], [b]) => a.localeCompare(b));
-  return createHash('sha256').update(JSON.stringify({ version: 1, platform: process.platform,
-    arch: process.arch, kernel: release(), env, tools })).digest('hex');
-}
-export async function verificationContext(environment, workspace, stateDirectory) {
-  const cargo = environment.CARGO || join(homedir(), '.cargo/bin/cargo');
-  const rustc = environment.RUSTC || join(homedir(), '.cargo/bin/rustc');
-  const rustfmt = environment.RUSTFMT || join(homedir(), '.cargo/bin/rustfmt');
-  const tools = [];
-  for (const [program, args] of [['bun', ['--version']], ['node', ['--version']], ['npm', ['--version']],
-    [cargo, ['--version']], [cargo, ['clippy', '--version']], [rustc, ['--version', '--verbose']], [rustfmt, ['--version']]]) {
-    const executable = isAbsolute(program) ? program : execFileSync('which', [program], { env: environment, encoding: 'utf8', timeout: 5000 }).trim();
-    const version = execFileSync(executable, args, { cwd: workspace, env: environment, encoding: 'utf8', timeout: 10_000 }).trim();
-    tools.push([executable, version, createHash('sha256').update(await fs.readFile(executable)).digest('hex')]);
-  }
-  const configs = new Set([join(environment.CARGO_HOME || join(homedir(), '.cargo'), 'config'),
-    join(environment.CARGO_HOME || join(homedir(), '.cargo'), 'config.toml'), join(homedir(), '.bunfig.toml')]);
-  // Cargo and rustfmt also discover configuration above the frozen workspace.
-  for (let directory = workspace; ; directory = dirname(directory)) {
-    for (const name of ['.cargo/config', '.cargo/config.toml', 'rustfmt.toml', '.rustfmt.toml']) configs.add(join(directory, name));
-    if (dirname(directory) === directory) break;
-  }
-  for (const path of [...configs].sort()) {
-    try { tools.push([path, createHash('sha256').update(await fs.readFile(path)).digest('hex')]); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-  }
-  return verificationContextKey(environment, tools, stateDirectory);
 }
 
 export function systemdQuote(value) {
@@ -224,7 +191,7 @@ export function runLogged(command, args, { cwd = ROOT, log, env = process.env, t
   });
 }
 
-// Reference activation adapter for cross-language regression tests.
+// Production activation adapter; also exercised directly by cross-language regression tests.
 export async function activateLocal(plan, { command, health, read = fs.readFile, write = fs.writeFile, remove = fs.rm, backup } = {}) {
   // Ports are injected in tests; production activation uses only this user's service.
   command ??= async (program, args) => execFileSync(program, args, { timeout: 30_000, stdio: 'pipe' });
@@ -314,8 +281,21 @@ async function canary(runtime, runDir, version) {
   }
 }
 
+// The user manager loads overrides from its own config home, which may differ from
+// this process's $HOME (for example under an agent shell). Ask the manager, and
+// fall back to the passwd home, so staging and activation always agree on the path.
+export function userSystemdConfigDir() {
+  try {
+    const environment = Object.fromEntries(execFileSync('systemctl', ['--user', 'show-environment'], { encoding: 'utf8', timeout: 5_000 })
+      .split('\n').filter(Boolean).map(line => { const index = line.indexOf('='); return [line.slice(0, index), line.slice(index + 1)]; }));
+    return join(environment.XDG_CONFIG_HOME || join(environment.HOME || userInfo().homedir, '.config'), 'systemd/user');
+  } catch {
+    return join(userInfo().homedir, '.config/systemd/user');
+  }
+}
+
 function validatePlanTarget(plan) {
-  if (plan.unit !== 'jait-gateway.service' || plan.override !== join(homedir(),'.config/systemd/user/jait-gateway.service.d/90-jait-local.conf')) throw new Error('Unexpected local deployment service target');
+  if (plan.unit !== 'jait-gateway.service' || plan.override !== join(userSystemdConfigDir(),'jait-gateway.service.d/90-jait-local.conf')) throw new Error('Unexpected local deployment service target');
   if (plan.unitText !== overrideUnit(plan.previousArgv,join(plan.runtime,'packages/gateway/bin/jait.mjs'))) throw new Error('Unexpected local service override');
 }
 
@@ -323,23 +303,74 @@ export async function main(argv = process.argv.slice(2)) {
   if (argv.includes('--e2e') && argv.includes('--skip-e2e')) throw new Error('Choose either --e2e or --skip-e2e');
   const skipE2e = !argv.includes('--e2e');
   const skipTests = !argv.includes('--tests');
-  const fresh = argv.includes('--fresh');
   argv = argv.filter(arg => !['--e2e', '--skip-e2e', '--tests', '--fresh'].includes(arg));
   if (!(argv.length === 0 || (argv.length === 1 && ['--plan','--prepare'].includes(argv[0])) || (argv.length === 2 && ['--activate','--rollback','--restore'].includes(argv[0])))) throw new Error('Usage: bun run deploy:local [--plan | --prepare] [--tests] [--e2e | --skip-e2e] [--fresh]');
   if (['--activate','--rollback','--restore'].includes(argv[0])) {
+    const mode = argv[0];
     const planPath = resolve(argv[1]);
+    const runDir = dirname(planPath);
     const plan = JSON.parse(await fs.readFile(planPath, 'utf8'));
     const required = verificationSteps(plan.skipE2e === true, plan.skipTests === true);
     if (plan.proof?.checks?.length !== required.length || required.some(([id],i) => plan.proof?.checks?.[i]?.id !== id || plan.proof.checks[i].passed !== true || JSON.stringify([plan.proof.checks[i].command,plan.proof.checks[i].args]) !== JSON.stringify(required[i].slice(1)))) throw new Error('Missing mandatory verification evidence');
-    if (plan.artifactRoot !== resolve(dirname(planPath), '../..')) throw new Error('Invalid activation plan location');
+    if (!/^[0-9a-f]{64}$/.test(plan.proof.fingerprint ?? '') || plan.runtimeHash !== plan.proof.fingerprint) throw new Error('Runtime is not bound to verification evidence');
+    if (plan.artifactRoot !== resolve(runDir, '../..')) throw new Error('Invalid activation plan location');
     contained(plan.artifactRoot, plan.runtime);
     validatePlanTarget(plan);
-    const controller = join(plan.runtime, 'packages/gateway-rust/bin/jait-local-deploy');
-    await runLogged(controller, [argv[0], planPath], {cwd: plan.runtime, log: join(dirname(planPath), 'native-controller.log')});
+    if (!plan.port) throw new Error('Unexpected local deployment service target');
+    const lock = join(plan.artifactRoot, 'lock');
+    if (mode === '--rollback') {
+      const activation = JSON.parse(await fs.readFile(join(runDir, 'activation.json'), 'utf8'));
+      if (activation.passed !== true) throw new Error('Only a completed local deployment can be rolled back');
+      await fs.mkdir(lock); // atomic: refuse when another deployment is active
+      try {
+        await runLogged('systemd-run', ['--user', '--collect', `--unit=jait-local-rollback-${randomUUID()}`, '--property=Type=exec',
+          process.execPath, join(plan.runtime, 'scripts/local-deploy.mjs'), '--restore', planPath],
+          { cwd: runDir, log: join(runDir, 'rollback-handoff.log'), timeoutMs: 30_000 });
+      } catch (error) {
+        await fs.rm(lock, { recursive: true, force: true });
+        throw error;
+      }
+      return;
+    }
+    let resultError;
+    try {
+      await fs.mkdir(dirname(plan.override), { recursive: true });
+      if (mode === '--restore') {
+        let current;
+        try { current = await fs.readFile(plan.override, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        if (current !== plan.unitText) throw new Error('Local override changed; refusing to replace a newer deployment');
+        const backup = JSON.parse(await fs.readFile(join(runDir, 'rollback.json'), 'utf8'));
+        if (!(backup?.override === null || typeof backup?.override === 'string')) throw new Error('Malformed local deployment backup');
+        if (backup.override === null) await fs.rm(plan.override, { force: true });
+        else await fs.writeFile(plan.override, backup.override, { mode: 0o600 });
+        execFileSync('systemctl', ['--user', 'daemon-reload'], { timeout: 30_000, stdio: 'pipe' });
+        execFileSync('systemctl', ['--user', 'restart', plan.unit], { timeout: 30_000, stdio: 'pipe' });
+        await waitForVersion(plan.port, plan.previousVersion);
+      } else {
+        const current = await serviceInfo(plan.unit);
+        if (JSON.stringify(current.argv) !== JSON.stringify(plan.previousArgv) || current.previousVersion !== plan.previousVersion) {
+          throw new Error('Service configuration changed during verification');
+        }
+        if (await treeDigest(plan.runtime) !== plan.runtimeHash) throw new Error('Staged runtime changed after verification');
+        await activateLocal(plan, {
+          backup: async previous => fs.writeFile(join(runDir, 'rollback.json'),
+            JSON.stringify({ override: previous ?? null }), { mode: 0o600 }),
+        });
+      }
+    } catch (error) {
+      resultError = error;
+    }
+    try {
+      await fs.writeFile(join(runDir, mode === '--restore' ? 'rollback-result.json' : 'activation.json'),
+        JSON.stringify({ passed: !resultError, buildId: plan.buildId, error: resultError?.message ?? null }, null, 2), { mode: 0o600 });
+    } finally {
+      await fs.rm(lock, { recursive: true, force: true });
+    }
+    if (resultError) throw resultError;
     return;
   }
   if (argv.includes('--plan')) {
-    console.log(JSON.stringify({ publicVersion: 'unchanged', publish: false, push: false, testsAlwaysRun: fresh && !skipE2e && !skipTests, skipE2e, skipTests, verificationReuse: !fresh,
+    console.log(JSON.stringify({ publicVersion: 'unchanged', publish: false, push: false, testsAlwaysRun: true, skipE2e, skipTests, verificationReuse: false,
       preparation: ['frozen source snapshot', 'frozen dependencies', 'production build'], checks: verificationSteps(skipE2e, skipTests).map(([id, command, args]) => ({ id, command, args })),
       activation: 'validated staged runtime, isolated canary, systemd handoff with health rollback', artifacts: BASE }, null, 2)); return;
   }
@@ -352,14 +383,14 @@ export async function main(argv = process.argv.slice(2)) {
   await fs.mkdir(runDir, { recursive: true, mode: 0o700 });
   const workspace = join(BASE, 'workspace');
   const stepEnvironment = (extraEnv = {}) => ({
-    ...process.env, ...extraEnv, CI: '1', NODE_OPTIONS: '--max-old-space-size=6144', CARGO_BUILD_JOBS: '2',
+    ...process.env, ...extraEnv, CI: '1', NODE_OPTIONS: '--max-old-space-size=6144',
     JAIT_STATE_DIR: join(runDir, 'test-state'), PLAYWRIGHT_BROWSERS_PATH: join(BASE, 'browser-cache'),
     FRONTEND_URL: '', API_URL: '', UI_FRONTEND_URL: '', PLAYWRIGHT_WORKERS: '1', JAIT_LOCAL_VERIFY_FAIL_FAST: '1',
   });
   const runStep = async (id, program, args, extraEnv = {}) => {
     console.log(`[local-deploy] ${id}; log: ${join(runDir, `${id}.log`)}`);
     await runLogged(program, args, { cwd: workspace, log: join(runDir, `${id}.log`), env: stepEnvironment(extraEnv),
-      timeoutMs: id === 'native-verification' ? 2 * 60 * 60_000 : 30 * 60_000 });
+      timeoutMs: ['web-e2e', 'web-ui'].includes(id) ? 60 * 60_000 : 30 * 60_000 });
   };
   try {
     if (skipE2e) console.log('[local-deploy] E2E and UI fixture suites skipped by default; use --e2e to include them. Build, static checks and activation health checks remain required.');
@@ -377,30 +408,18 @@ export async function main(argv = process.argv.slice(2)) {
     await runStep('browser-runtime', 'node', ['tests/e2e/node_modules/playwright/cli.js', 'install', 'chromium']);
     }
     if (!skipTests) await runStep('browser-tools-runtime', 'node', ['packages/gateway/node_modules/playwright/cli.js', 'install', 'chromium']);
-    // Build once, then test and deploy the exact native controller with the staged runtime.
-    const cargo = process.env.CARGO || join(homedir(), '.cargo/bin/cargo');
-    const nativeTarget = join(workspace, '.jait/native-local-deploy');
-    // The staged build (node/tsc only) and the native controller build (cargo, own target
-    // directory) share no inputs or outputs, so run them together. Each keeps its own log
-    // and both must succeed before the fingerprinting and gate steps that depend on them.
-    await Promise.all([
-      runStep('build', 'bun', ['run', 'build']),
-      runStep('native-controller-build', cargo, ['build', '--locked', '--manifest-path', 'packages/gateway-rust/Cargo.toml', '--bin', 'jait-local-deploy', '--target-dir', nativeTarget]),
-    ]);
-    const controller = join(workspace, 'packages/gateway-rust/bin/jait-local-deploy');
-    await fs.mkdir(dirname(controller), {recursive:true});
-    await fs.copyFile(join(nativeTarget, 'debug/jait-local-deploy'), controller);
-    await fs.chmod(controller, 0o700);
-    const contextPath = join(workspace, '.jait/verification-context.json');
-    await fs.rm(contextPath, { force: true }); // never inherit context from a previous attempt
-    try {
-      const key = await verificationContext(stepEnvironment(), workspace, join(runDir, 'test-state'));
-      await fs.writeFile(contextPath, JSON.stringify({ key, fresh }));
-    } catch (error) {
-      console.warn(`[local-deploy] Verification reuse unavailable; running all gates: ${error.message}`);
-    }
-    await runStep('native-verification', controller, ['--verify', workspace, runDir, ...(skipE2e ? ['--skip-e2e'] : []), ...(skipTests ? ['--skip-tests'] : [])]);
-    const proof = JSON.parse(await fs.readFile(join(runDir, 'proof.json'), 'utf8'));
+    await runStep('build', 'bun', ['run', 'build']);
+    // The JavaScript controller runs the selected gates against the frozen snapshot and
+    // binds the staged runtime to that evidence by fingerprint. Local deploys never build
+    // the Rust gateway or a Rust deploy binary; Rust suites run only under --tests.
+    let proof;
+    await verifyAndActivate({
+      fingerprint: () => treeDigest(workspace),
+      runStep: async (id, command, args) => runStep(id, command, args),
+      activate: async verified => { proof = verified; },
+      skipE2e, skipTests,
+    });
+    await fs.writeFile(join(runDir, 'proof.json'), JSON.stringify(proof, null, 2), { mode: 0o600 });
     await (async proof => {
       const buildId = `${proof.fingerprint.slice(0, 16)}-${Date.now()}`;
       const runtime = join(BASE, 'releases', buildId); await fs.mkdir(dirname(runtime), { recursive: true });
@@ -420,7 +439,7 @@ export async function main(argv = process.argv.slice(2)) {
       }
       await validatePackage(gateway);
       await canary(runtime, runDir, pkg.version);
-      const override = join(homedir(), '.config/systemd/user', `${unit}.d`, '90-jait-local.conf');
+      const override = join(userSystemdConfigDir(), `${unit}.d`, '90-jait-local.conf');
       const plan = { skipE2e, skipTests, artifactRoot: BASE, previousArgv: service.argv, unit, port: service.port, previousVersion: service.previousVersion, version: pkg.version,
         buildId, runtime, runtimeHash: await treeDigest(runtime), override,
         unitText: overrideUnit(service.argv, join(runtime, 'packages/gateway/bin/jait.mjs')), provenance, proof };
@@ -428,16 +447,17 @@ export async function main(argv = process.argv.slice(2)) {
       console.log(`[local-deploy] All gates passed. Local build ${buildId}; evidence: ${runDir}`);
       if (argv.includes('--prepare')) return;
       await fs.mkdir(dirname(override), { recursive: true });
-      // This controller must survive the service restart that ends the current agent connection.
+      // Activation must survive the service restart that ends the current agent connection,
+      // so hand it to a transient systemd unit running this script from the staged runtime.
       execFileSync('systemd-run', ['--user', '--collect', `--unit=jait-local-deploy-${buildId}`, '--property=Type=exec',
-        join(runtime, 'packages/gateway-rust/bin/jait-local-deploy'), '--activate', planPath], { timeout: 30_000 });
+        process.execPath, join(runtime, 'scripts/local-deploy.mjs'), '--activate', planPath], { timeout: 30_000 });
       handedOff = true;
       console.log(`[local-deploy] Activation handed to systemd; result: ${join(runDir, 'activation.json')}`);
     })(proof);
   } catch (error) {
     await fs.writeFile(join(runDir, 'failure.json'), JSON.stringify({ passed: false, error: error.message }, null, 2)); throw error;
   } finally {
-    // Failed runs retain compiler caches and input-bound partial verification passes.
+    // Failed runs retain compiler caches in the verification cache.
     try { await fs.rename(join(workspace,'.jait'),join(BASE,'verification-cache')); } catch(e) { if(!['ENOENT','EEXIST','ENOTEMPTY'].includes(e.code))console.error(`[local-deploy] Cache cleanup: ${e.message}`); }
     if (!handedOff) await fs.rm(join(BASE, 'lock'), { recursive: true, force: true });
   }

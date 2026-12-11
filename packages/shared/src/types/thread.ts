@@ -83,6 +83,8 @@ const KNOWN_PROVIDER_LABELS: Record<string, string> = {
   pi: "Pi",
   "pi-gemini": "Pi Gemini",
   deepagents: "DeepAgents",
+  muse: "Muse Code",
+  "muse-code": "Muse Code",
   cline: "Cline",
   goose: "Goose",
   auggie: "Auggie",

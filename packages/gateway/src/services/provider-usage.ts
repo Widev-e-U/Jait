@@ -22,6 +22,7 @@ import type {
   AntigravityUsageResponse,
   CodexRateLimitResetCredits,
   CodexRateLimitsResponse,
+  MuseUsageResponse,
   OllamaUsageResponse,
 } from "./provider-quota-fetchers.js";
 import { isOllamaQuotaUsageResponse } from "./provider-quota-fetchers.js";
@@ -374,6 +375,43 @@ export class ProviderUsageService {
           .where(and(eq(providerUsage.accountId, accountId), eq(providerUsage.rateLimitType, row.rateLimitType)))
           .run();
       }
+    }
+  }
+
+  recordMuseUsage(accountId: string, response: MuseUsageResponse): void {
+    // A successful read describes the complete allowance as one set, so
+    // replace it as a unit (a window Muse stops reporting must not survive).
+    const windows = [
+      ["window", response.window, "Session window", null],
+      ["seven_day", response.weekly, "Weekly limit", 10_080],
+    ] as const;
+    const activeTypes: string[] = [];
+    for (const [rateLimitType, window, label, windowDurationMins] of windows) {
+      if (!window) continue;
+      activeTypes.push(rateLimitType);
+      const utilization = Math.min(1, Math.max(0, window.usedPercent / 100));
+      this.recordSnapshot({
+        accountId,
+        rateLimitType,
+        providerType: "muse-code",
+        status: utilization >= 1 ? "rejected" : utilization >= WARNING_THRESHOLD ? "allowed_warning" : "allowed",
+        utilization,
+        resetsAt: window.resetsAtMs != null ? new Date(window.resetsAtMs).toISOString() : null,
+        isUsingOverage: false,
+        raw: {
+          planType: response.tier,
+          windowDurationMins,
+          resetSource: window.resetsAtMs != null ? "provider-reported" : null,
+          label,
+        },
+      });
+    }
+    if (activeTypes.length > 0) {
+      this.db.delete(providerUsage).where(and(
+        eq(providerUsage.accountId, accountId),
+        eq(providerUsage.providerType, "muse-code"),
+        notInArray(providerUsage.rateLimitType, activeTypes),
+      )).run();
     }
   }
 

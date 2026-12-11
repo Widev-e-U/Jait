@@ -177,7 +177,12 @@ impl ProviderSteeringDispatcher {
             let Some(message) = self.queue.peek() else {
                 break;
             };
-            let accepted = match (self.deliver)(format!("[STEERING] {}", message.message)).await {
+            let prompt = if message.metadata.get("hidden").and_then(Value::as_bool) == Some(true) {
+                message.message.clone()
+            } else {
+                format!("[STEERING] {}", message.message)
+            };
+            let accepted = match (self.deliver)(prompt).await {
                 Ok(value) => value,
                 Err(error) => {
                     (self.failed)(error)?;

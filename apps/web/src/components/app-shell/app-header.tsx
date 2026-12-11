@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 
 import { ManagerActiveThreadsMenu } from '@/components/manager/manager-thread-ui'
-import { JaitIcon } from '@/components/icons/model-icons'
+import { JaitIcon } from '@/components/icons/provider-icons'
 import { LinuxWindowControls } from '@/components/desktop/linux-window-controls'
 import { WinCaptionButtons } from '@/components/desktop/win-caption-buttons'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'

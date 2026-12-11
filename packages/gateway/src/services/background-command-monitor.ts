@@ -209,6 +209,27 @@ class BackgroundCommandMonitor {
     return this.history.get(JSON.stringify([sessionId, terminalId, executionId]))?.snapshot ?? null;
   }
 
+  /**
+   * Every execution this session can still act on: live snapshots for
+   * running commands, remembered snapshots for settled ones. The agent
+   * loop's work ledger reads this each round so its view of blocked work
+   * comes from ground truth instead of model polling.
+   */
+  listExecutions(sessionId: string): TerminalExecutionSnapshot[] {
+    const byKey = new Map<string, TerminalExecutionSnapshot>();
+    for (const entry of this.history.values()) {
+      if (entry.sessionId === sessionId) {
+        byKey.set(JSON.stringify([entry.snapshot.terminalId, entry.snapshot.executionId]), entry.snapshot);
+      }
+    }
+    for (const entry of this.active) {
+      if (entry.sessionId !== sessionId) continue;
+      const snapshot = entry.snapshot?.();
+      if (snapshot) byKey.set(JSON.stringify([snapshot.terminalId, snapshot.executionId]), snapshot);
+    }
+    return [...byKey.values()];
+  }
+
   cancelExecution(sessionId: string, terminalId: string, executionId: string): TerminalExecutionSnapshot | null {
     for (const entry of this.active) {
       if (entry.sessionId !== sessionId || entry.terminalId !== terminalId) continue;

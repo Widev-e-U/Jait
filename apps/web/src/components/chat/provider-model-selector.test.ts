@@ -13,7 +13,7 @@ import {
   resolveInitialModelScroll,
   resolveProviderModelReconciliation,
 } from './provider-model-selector'
-import { CodexIcon } from '@/components/icons/provider-icons'
+import { AmpIcon, ClaudeCodeIcon, ClineIcon, CodexIcon, CursorIcon, DeepAgentsIcon, DroidIcon, GeminiIcon, GithubCopilotIcon, GooseIcon, JaitIcon, KiroIcon, MuseIcon, OmniRouteIcon, PiIcon, VllmIcon } from '@/components/icons/provider-icons'
 
 describe('provider model transitions', () => {
   it('does not assign the previous provider default while the new catalogue loads', () => {
@@ -78,6 +78,38 @@ describe('provider selector icons', () => {
   it('still resolves dynamic ACP agent ids to brand icons', () => {
     expect(providerBrandIconOrNull(undefined, 'claude-code-acp')).not.toBeNull()
     expect(providerRemoteIconUrl(undefined, 'claude-code-acp', remote)).toBeUndefined()
+  })
+
+  it('resolves Muse Code from type, registry type and account id alike', () => {
+    const accountId = 'muse-code-01a26032-2c10-727e-a35a-4aa0d78f0e21'
+    expect(providerBrandIconOrNull('muse', 'muse')).toBe(MuseIcon)
+    expect(providerBrandIconOrNull('muse-code', accountId)).toBe(MuseIcon)
+    expect(providerBrandIconOrNull(undefined, accountId)).toBe(MuseIcon)
+    expect(providerIconFor(undefined, accountId)).toBe(MuseIcon)
+    // The bundled glyph wins over the registry logo on every surface.
+    expect(providerRemoteIconUrl('muse-code', accountId, remote)).toBeUndefined()
+  })
+
+  it('resolves registry agents and Jait backends that used to show the generic glyph', () => {
+    expect(providerIconFor('cline', 'cline')).toBe(ClineIcon)
+    expect(providerIconFor('goose', 'goose')).toBe(GooseIcon)
+    expect(providerIconFor('amp', 'amp')).toBe(AmpIcon)
+    expect(providerIconFor('kiro', 'kiro')).toBe(KiroIcon)
+    expect(providerIconFor('factory-droid', 'factory-droid')).toBe(DroidIcon)
+    expect(providerIconFor('vllm', 'vllm')).toBe(VllmIcon)
+    expect(providerIconFor('omniroute', 'omniroute')).toBe(OmniRouteIcon)
+    expect(providerRemoteIconUrl('cline', 'cline', remote)).toBeUndefined()
+    expect(providerRemoteIconUrl('vllm', 'vllm', remote)).toBeUndefined()
+  })
+
+  it('resolves curated provider defs through the shared mapping, not a local icon list', () => {
+    expect(providerIconFor('jait', 'jait')).toBe(JaitIcon)
+    expect(providerIconFor('claude-code', 'claude-code')).toBe(ClaudeCodeIcon)
+    expect(providerIconFor('cursor', 'cursor')).toBe(CursorIcon)
+    expect(providerIconFor('github-copilot-cli', 'github-copilot-cli')).toBe(GithubCopilotIcon)
+    expect(providerIconFor('pi', 'pi')).toBe(PiIcon)
+    expect(providerIconFor('pi-gemini', 'pi-gemini')).toBe(GeminiIcon)
+    expect(providerIconFor('deepagents', 'deepagents')).toBe(DeepAgentsIcon)
   })
 
   it('keeps the remote logo only for providers without a brand icon', () => {

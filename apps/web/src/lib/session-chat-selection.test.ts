@@ -70,6 +70,20 @@ describe('session chat selection', () => {
       reasoningEffort: null,
     })).toBe('OpenCode')
   })
+
+  it('renders the Muse glyph (not the generic network icon) for Muse Code account chats', () => {
+    const metadata = JSON.stringify({
+      chat: {
+        provider: 'muse-code-01a26032-2c10-727e-a35a-4aa0d78f0e21',
+        model: 'muse-spark',
+        reasoningEffort: null,
+      },
+    })
+    const markup = renderToStaticMarkup(createElement(SessionChatIcon, { metadata }))
+    // MuseIcon's registry sparkle path — present only when the Muse matcher hits.
+    expect(markup).toContain('M9.12 5.39')
+    expect(markup).not.toContain('lucide-network')
+  })
 })
 
 describe('session chat error', () => {

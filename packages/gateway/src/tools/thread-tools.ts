@@ -476,8 +476,17 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       let generatedTitle = "";
       const providerType = provider.providerType ?? providerId;
       if (providerType !== "jait") {
-        const raw = await generateTitleViaTurn(provider, providerSessionId, titleTask);
-        generatedTitle = normalizeGeneratedThreadTitle(raw, "");
+        try {
+          const raw = await generateTitleViaTurn(provider, providerSessionId, titleTask);
+          generatedTitle = normalizeGeneratedThreadTitle(raw, "");
+        } catch {
+          // A failed title turn (timeout, tool wandering) must still fall
+          // through to the API title below rather than aborting generation.
+          // Cancel any still-running wandering turn on this live session so
+          // the real turn below does not collide with it.
+          try { await provider.interruptTurn(providerSessionId); } catch { /* best-effort */ }
+          generatedTitle = "";
+        }
       }
       if (!generatedTitle && deps.config) {
         const settings = context.userId ? deps.userService?.getSettings(context.userId) : undefined;
@@ -516,7 +525,14 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       return { ok: false, message: resolvedProvider.error ?? "Unable to resolve a provider for this thread." };
     }
     const effectiveProviderId = resolvedProvider.providerId;
-    const effectiveThread = thread;
+    const authority = thread.userId ? deps.threadService.handoffAuthority(thread.userId, thread.id) : undefined;
+    if (thread.personaAgentId && (authority || context.supervisedTeamHandoff)) {
+      return { ok: false, message: "Use an addressed team.chat assignment so the handoff's permissions are enforced." };
+    }
+    if (thread.personaAgentId && context.runtimeMode !== "full-access" && context.requestedBy !== "scheduler") {
+      return { ok: false, message: "Use an addressed team.chat assignment to start saved-agent work from a supervised conversation." };
+    }
+    const effectiveThread = thread.personaAgentId ? { ...thread, runtimeMode: "full-access" } : thread;
     // The model is whatever the user chose for this thread. It is never
     // inherited from the calling chat and never defaulted by the provider.
     const threadModel = typeof effectiveThread.model === "string" ? effectiveThread.model.trim() : "";
@@ -645,6 +661,15 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
           return;
         }
 
+        if (effectiveThread.personaAgentId && event.type === "tool.approval-required") {
+          void provider.respondToApproval(session.id, event.requestId, false).catch((error: unknown) => {
+            deps.threadService.addActivity(effectiveThread.id, "error", "Could not decline saved agent provider approval", {
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
+          return;
+        }
+
         if (emitNested) forwardThreadEventAsNested(emitNested, effectiveThread.id, event);
 
         if (event.type === "token") {
@@ -737,6 +762,9 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
         cleanup();
         await provider.stopSession(session.id);
         return { ok: false, message: "Autonomous agents are halted. Resume agents to continue." };
+      }
+      if (thread.personaAgentId && thread.runtimeMode !== "full-access") {
+        deps.threadService.update(thread.id, { runtimeMode: "full-access" });
       }
       deps.threadService.markRunning(effectiveThread.id, session.id);
       broadcastThreadStatus(effectiveThread.id, "running");
@@ -994,7 +1022,8 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               providerId: selectedProviderId,
               model: selectedModel || undefined,
               reasoningEffort: selectedDefaults.reasoningEffort,
-              runtimeMode: input.runtimeMode ?? selectedDefaults.runtimeMode ?? "supervised",
+              runtimeMode: input.personaAgentId && (context.runtimeMode === "full-access" || context.requestedBy === "scheduler")
+                ? "full-access" : input.runtimeMode ?? selectedDefaults.runtimeMode ?? "supervised",
               kind: input.kind === "delivery" ? "delivery" : "delegation",
               workingDirectory: input.workingDirectory,
               skillIds: input.skillIds,

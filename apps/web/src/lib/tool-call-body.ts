@@ -14,6 +14,7 @@ export interface ToolCallBodyInput {
 export type ToolCallBodyKind =
   | 'pending'
   | 'terminal'
+  | 'codeMode'
   | 'browserActivity'
   | 'browserSnapshot'
   | 'browserScreenshot'
@@ -609,6 +610,152 @@ export function normalizeToolArgs(
   return merged
 }
 
+/**
+ * Code Mode `execute` tools (Codex/OpenCode ACP) share the name `execute` with
+ * Jait's builtin shell tool, but carry JavaScript in `args.code` instead of a
+ * shell `args.command`. Treating them as terminal calls left their cards with
+ * an empty `$` header and a blank terminal body, so detect them explicitly.
+ */
+export function getCodeModeExecuteCode(args: Record<string, unknown>): string | null {
+  const nested = getInvocationObject(args)
+  return firstNonEmptyString(args.code, args.Code, nested?.code, nested?.Code) ?? null
+}
+
+export function isCodeModeExecute(tool: string, args: Record<string, unknown>): boolean {
+  if (normalizeToolName(tool) !== 'execute') return false
+  if (!getCodeModeExecuteCode(args)) return false
+  const command = firstNonEmptyString(normalizeToolArgs('execute', args).command)
+  return !command
+}
+
+interface CodeModeInnerCall {
+  tool: string
+  input?: Record<string, unknown>
+}
+
+function codeModeInnerCallsFromValue(value: unknown, depth = 0): CodeModeInnerCall[] {
+  if (depth > 4 || value == null) return []
+  const record = typeof value === 'string'
+    ? parseJsonObject(value)
+    : value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : undefined
+  if (!record) return []
+
+  const calls: CodeModeInnerCall[] = []
+  const rawCalls = record.toolCalls ?? (record.metadata && typeof record.metadata === 'object' && !Array.isArray(record.metadata)
+    ? (record.metadata as Record<string, unknown>).toolCalls
+    : undefined)
+  if (Array.isArray(rawCalls)) {
+    for (const entry of rawCalls) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+      const entryRecord = entry as Record<string, unknown>
+      const tool = firstNonEmptyString(entryRecord.tool, entryRecord.name, entryRecord.toolName)
+      if (!tool) continue
+      const inputRaw = entryRecord.input ?? entryRecord.args ?? entryRecord.arguments
+      const input = firstObject(inputRaw) ?? parseJsonObject(inputRaw)
+      calls.push({ tool, input })
+    }
+  }
+  if (calls.length > 0) return calls
+  return [
+    ...codeModeInnerCallsFromValue(record.result, depth + 1),
+    ...codeModeInnerCallsFromValue(record.data, depth + 1),
+    ...codeModeInnerCallsFromValue(record.metadata, depth + 1),
+  ]
+}
+
+function shortCodeModeToolName(tool: string): string {
+  const stripped = tool
+    .replace(/^(?:tools|jait_core|jait|mcp_core|core)\./i, '')
+    .replace(/^jait_/i, '')
+  const last = stripped.split('.').pop() ?? stripped
+  return last.replace(/[_-]+/g, ' ').trim() || 'tool'
+}
+
+function codeModeInnerCallDetail(input: Record<string, unknown> | undefined): { detail: string; isCommand: boolean } {
+  if (!input) return { detail: '', isCommand: false }
+  const command = firstNonEmptyString(input.command, input.CommandLine, input.cmd)
+  if (command) return { detail: command, isCommand: true }
+  const detail = firstNonEmptyString(input.query, input.path, input.file_path, input.pattern, input.url, input.action, input.title)
+  return { detail: detail ?? '', isCommand: false }
+}
+
+function unescapeCodeLiteral(value: string): string {
+  return value
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t')
+    .replace(/\\r/g, '\r')
+    .replace(/\\(["'`\\])/g, '$1')
+}
+
+function extractCodeModeCommands(code: string): string[] {
+  const commands: string[] = []
+  const pattern = /\bcommand\s*:\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/g
+  for (const match of code.matchAll(pattern)) {
+    const command = unescapeCodeLiteral(match[2] ?? '').trim()
+    if (command && !commands.includes(command)) commands.push(command)
+  }
+  return commands
+}
+
+const CODE_MODE_NON_TOOL_CALLS = new Set([
+  'all', 'any', 'await', 'catch', 'for', 'if', 'parse', 'push', 'race', 'stringify', 'switch', 'while',
+])
+
+function extractCodeModeInvocationNames(code: string): string[] {
+  const names: string[] = []
+  const pattern = /(?:^|[^\w$.])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g
+  for (const match of code.matchAll(pattern)) {
+    const last = (match[1] ?? '').split('.').pop() ?? ''
+    if (!last || CODE_MODE_NON_TOOL_CALLS.has(last)) continue
+    const short = shortCodeModeToolName(last)
+    if (short && !names.includes(short)) names.push(short)
+  }
+  return names
+}
+
+export function summarizeCodeModeExecuteCode(code: string): string {
+  const commands = extractCodeModeCommands(code)
+  if (commands.length > 0) return truncate(commands.join(' • '), 160)
+  const names = extractCodeModeInvocationNames(code)
+  if (names.length > 0) return truncate(names.join(' • '), 160)
+  const firstLine = code.split('\n').map((line) => line.trim()).find(Boolean)?.replace(/\s+/g, ' ') ?? ''
+  return truncate(firstLine, 120)
+}
+
+/**
+ * One-line summary for a Code Mode `execute` call: the inner tool calls it ran
+ * (from the result `metadata.toolCalls` envelope when available, otherwise
+ * recovered from the JS source), e.g. `todo • bun run deploy:local --plan`.
+ */
+export function summarizeCodeModeExecute(
+  args: Record<string, unknown>,
+  resultData?: unknown,
+  resultMessage?: string | null,
+): string {
+  // Providers persist the same envelope in both `data.metadata.toolCalls` and
+  // the JSON `message`, so dedupe identical inner calls before summarizing.
+  const seen = new Set<string>()
+  const innerCalls = [...codeModeInnerCallsFromValue(resultData), ...codeModeInnerCallsFromValue(resultMessage)]
+    .filter((call) => {
+      const key = `${call.tool}:${JSON.stringify(call.input ?? {})}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  if (innerCalls.length > 0) {
+    const parts = innerCalls.map((call) => {
+      const { detail, isCommand } = codeModeInnerCallDetail(call.input)
+      if (!detail) return shortCodeModeToolName(call.tool)
+      return isCommand ? detail : `${shortCodeModeToolName(call.tool)}: ${detail}`
+    })
+    return truncate(parts.join(' • '), 200)
+  }
+  const code = getCodeModeExecuteCode(args)
+  return code ? summarizeCodeModeExecuteCode(code) : ''
+}
+
 export function canRenderEditDiff(tool: string, args: Record<string, unknown>): boolean {
   const normalizedTool = normalizeToolName(tool)
   const normalizedArgs = normalizeToolArgs(normalizedTool, args)
@@ -635,6 +782,9 @@ export function getToolCallBodyKind(input: ToolCallBodyInput): ToolCallBodyKind 
 
   if (normalizedTool === 'user.ask') return 'questionAnswers'
   if (input.status === 'pending') return 'pending'
+  // Code Mode `execute` carries JS in `args.code`, not a shell command: it must
+  // not borrow the terminal body (which rendered a blank xterm replay).
+  if (isCodeModeExecute(normalizedTool, input.args)) return 'codeMode'
   if (isTerminal) return 'terminal'
   if (input.status === 'success' && (normalizedTool === 'email.read' || (normalizedTool === 'email.view' && input.args.action === 'open'))) return 'emailView'
   if (normalizedTool === 'diagram.render' && input.status === 'success') return 'mermaidDiagram'

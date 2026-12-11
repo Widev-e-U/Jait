@@ -28,6 +28,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -38,6 +39,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -46,7 +50,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -188,11 +192,11 @@ describe("team room routes and work chat integration", () => {
   it("selects an owned persona per ordinary-chat turn and snapshots attribution across edits and switches", async () => {
     const session = sessions.create({ userId: user.id, name: "Mixed identities" });
     const send = (id: string) => app.inject({ method: "POST", url: "/api/chat", headers,
-      payload: { sessionId: session.id, content: "Check this", personaAgentId: id, provider: "jait", model: "wrong-model", runtimeMode: "full-access" } });
+      payload: { sessionId: session.id, content: "Check this", personaAgentId: id, provider: "jait", model: "wrong-model", runtimeMode: "supervised" } });
     const response = await send("Developer");
     expect(response.statusCode).toBe(200);
     expect(response.body).toContain('"persona":{"id":"Developer"');
-    expect(provider.startSession.mock.calls[0]?.[0]).toMatchObject({ model: "saved-model", mode: "supervised" });
+    expect(provider.startSession.mock.calls[0]?.[0]).toMatchObject({ model: "saved-model", mode: "full-access" });
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Persona for Developer");
     await send("Developer");
     expect(provider.startSession).toHaveBeenCalledTimes(1);
@@ -216,6 +220,18 @@ describe("team room routes and work chat integration", () => {
     expect(provider.startSession).toHaveBeenCalledTimes(4);
     expect(provider.sendTurn.mock.calls[4]?.[1]).not.toContain("New QA instructions");
     expect(JSON.parse(sessions.getById(session.id, user.id)!.metadata!).chatPersonaAgentId).toBeNull();
+  });
+
+  it("runs a saved persona autonomously and declines provider approvals without a chat card", async () => {
+    const session = sessions.create({ userId: user.id, name: "Agent approval" });
+    provider.approvalForPrompt = "Check approval handling";
+    const response = await app.inject({ method: "POST", url: "/api/chat", headers,
+      payload: { sessionId: session.id, content: provider.approvalForPrompt, personaAgentId: "Developer", runtimeMode: "supervised" } });
+
+    expect(response.statusCode).toBe(200);
+    expect(provider.startSession.mock.calls[0]?.[0]).toMatchObject({ mode: "full-access" });
+    expect(provider.respondToApproval).toHaveBeenCalledWith("provider-" + session.id, "provider-approval", false);
+    expect(response.body).not.toContain('"type":"approval_required"');
   });
 
   it("rejects foreign, missing and paused personas before starting execution", async () => {
@@ -256,7 +272,7 @@ describe("team room routes and work chat integration", () => {
     const state = new SessionStateService(opened.db);
     state.set(session.id, { "chat.activeTurn": {
       turnId: "persona-turn-before-outage", startedAt: new Date().toISOString(), mode: "agent", responseStyle: "normal",
-      personaAgentId: "QA", provider: "codex", runtimeMode: "full-access", model: "wrong-model",
+      personaAgentId: "QA", provider: "codex", runtimeMode: "supervised", model: "wrong-model",
     } });
     provider.beforeSend = () => {
       expect(getPersonaChatRuntime(user.id, "QA")).toEqual({ count: 1, state: "running" });
@@ -267,17 +283,17 @@ describe("team room routes and work chat integration", () => {
     await expect((app as typeof app & { recoverInterruptedChatTurns: () => Promise<number> }).recoverInterruptedChatTurns()).resolves.toBe(1);
     await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(getPersonaChatRuntime(user.id, "QA")).toEqual({ count: 0, state: "idle" }));
-    expect(provider.startSession.mock.calls[0]?.[0]).toMatchObject({ model: "saved-model", mode: "supervised" });
+    expect(provider.startSession.mock.calls[0]?.[0]).toMatchObject({ model: "saved-model", mode: "full-access" });
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Persona for QA");
     expect(opened.db.select().from(messages).where(eq(messages.sessionId, session.id)).all().filter(row => row.role === "assistant" && row.persona).map(row => JSON.parse(row.persona!).id)).toEqual(["QA"]);
   });
 
-  it("dispatches through thread routes with identity and supervised settings without creating empty chats", async () => {
+  it("dispatches through thread routes with identity and autonomous execution without creating empty chats", async () => {
     const response = await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
       payload: { content: "Check this ticket", recipientIds: ["Developer"], clientKey: "ticket" } });
     expect(response.statusCode).toBe(201);
     await vi.waitFor(async () => expect((await snapshot()).deliveries[0]?.status).toBe("completed"), { timeout: 10_000 });
-    expect(provider.startSession.mock.calls[0]?.[0]).toMatchObject({ model: "saved-model", mode: "supervised" });
+    expect(provider.startSession.mock.calls[0]?.[0]).toMatchObject({ model: "saved-model", mode: "full-access" });
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Persona for Developer");
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("team.chat");
     const state = await snapshot();
@@ -312,7 +328,7 @@ describe("team room routes and work chat integration", () => {
     const tool = registry.get("team.chat")!;
     const result = await tool.execute({ action: "send", roomId, content: "What remains?", kind: "question",
       recipientIds: ["Developer"], targetSessionId: threadId },
-    { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), actionId: "ask" });
+    { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), actionId: "ask", runtimeMode: "full-access" });
     expect(result.ok).toBe(true);
     await vi.waitFor(async () => {
       const history = await app.inject({ method: "GET", url: `/api/sessions/${source.id}/messages`, headers });

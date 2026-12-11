@@ -85,6 +85,22 @@ function createExecutor() {
 }
 
 describe("ConsentAwareExecutor consent-sensitive tools", () => {
+  it("blocks an autonomous agent at the consent boundary without asking the user", async () => {
+    const { consentManager, executor, executions } = createExecutor();
+    const tool = consentSensitiveTools[1];
+    const options = { suppressApprovalPrompt: true };
+
+    const blocked = await executor.execute(tool.name, tool.input, { ...context, runtimeMode: "supervised" }, options);
+    expect(blocked).toMatchObject({ ok: false, message: expect.stringContaining("execution authority") });
+    expect(consentManager.pendingCount).toBe(0);
+    expect(executions.get(tool.name)).not.toHaveBeenCalled();
+
+    const allowed = await executor.execute(tool.name, tool.input, { ...context, runtimeMode: "full-access" }, options);
+    expect(allowed.ok).toBe(true);
+    expect(consentManager.pendingCount).toBe(0);
+    expect(executions.get(tool.name)).toHaveBeenCalledOnce();
+  });
+
   it.each(consentSensitiveTools)(
     "requires approval before executing $name",
     async (tool) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summarizeProviderUsage } from "./usage-summary.js";
+import { humanizeProviderType, summarizeProviderUsage } from "./usage-summary.js";
 
 describe("summarizeProviderUsage", () => {
   it("groups subscription limits by provider profile and puts Ollama under Jait backend", () => {
@@ -105,5 +105,51 @@ describe("summarizeProviderUsage", () => {
         quotas: [ollamaQuota],
       }),
     ]);
+  });
+
+  it("labels and icons every provider type from definitions, with honest support flags", () => {
+    const result = summarizeProviderUsage(
+      [
+        { id: "muse-1", providerType: "muse-code", label: "Privat", nodeId: "gateway" },
+        { id: "future-1", providerType: "future-acp", label: "Work", nodeId: "gateway" },
+        { id: "bare-1", providerType: "bare-agent", label: "Solo", nodeId: "gateway" },
+      ],
+      [],
+      {
+        providerTypeLabels: new Map([["future-acp", "Future Agent"]]),
+        providerTypeIcons: new Map([["muse-code", "https://cdn.example.com/muse-code.svg"]]),
+        usageSupportedTypes: new Set(["muse-code", "muse"]),
+      },
+    );
+
+    expect(result.profiles).toEqual([
+      expect.objectContaining({
+        id: "muse-1",
+        providerLabel: "Muse Code",
+        iconUrl: "https://cdn.example.com/muse-code.svg",
+        usageSupported: true,
+        quotas: [],
+      }),
+      expect.objectContaining({
+        id: "future-1",
+        providerLabel: "Future Agent",
+        iconUrl: null,
+        usageSupported: false,
+        quotas: [],
+      }),
+      expect.objectContaining({
+        id: "bare-1",
+        providerLabel: "Bare Agent",
+        iconUrl: null,
+        usageSupported: false,
+        quotas: [],
+      }),
+    ]);
+  });
+
+  it("humanizes unknown provider types instead of leaking raw ids", () => {
+    expect(humanizeProviderType("muse-code")).toBe("Muse Code");
+    expect(humanizeProviderType("junie")).toBe("Junie");
+    expect(humanizeProviderType("some_new-agent-acp")).toBe("Some New Agent");
   });
 });

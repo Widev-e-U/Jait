@@ -43,7 +43,7 @@ export function createPersonaAgentTool(deps: {
         reportsToId: { type: ["string", "null"] },
         providerId: { type: "string" }, model: { type: ["string", "null"] },
         repositoryIds: strings, skillIds: strings, usesAllSkills: { type: "boolean" }, allowedTools: strings,
-        requiresApproval: { type: "boolean" }, paused: { type: "boolean" },
+        paused: { type: "boolean" },
         schedule: { type: "object", properties: { kind: { type: "string", enum: ["adaptive", "cron"] }, rules: { type: "string" }, cron: { type: "string" } }, required: ["kind"] },
         notificationChannels: strings, notificationEvents: strings,
         tasks: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" },
@@ -66,7 +66,7 @@ export function createPersonaAgentTool(deps: {
       if (!input.profile || Array.isArray(input.profile)) return { ok: false, message: "Profile fields are required." };
       const id = input.action === "create" ? uuidv7() : input.id!;
       const defaults = { persona: "", avatar: "Nova", role: "", reportsToId: null, repositoryIds: [], skillIds: [],
-        allowedTools: [], requiresApproval: true, paused: false, schedule: { kind: "adaptive", rules: "" },
+        allowedTools: [], paused: false, schedule: { kind: "adaptive", rules: "" },
         notificationChannels: [], notificationEvents: ["task_done", "blocked", "question"] };
       const parsed = personaAgentProfileSchema.safeParse({ ...defaults, ...existing, ...input.profile, id });
       if (!parsed.success) return { ok: false, message: "Invalid agent profile: " + parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ") };

@@ -659,10 +659,12 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
   const createSession = useCallback(async (
     projectIdOverride?: string | null,
     name?: string,
-    { activate = true, beforeActivate, runtimeMode }: {
+    { activate = true, beforeActivate, runtimeMode, nodeId }: {
       activate?: boolean
       beforeActivate?: (sessionId: string) => void
       runtimeMode?: RuntimeMode
+      /** Execution device chosen for a new personal chat; project chats inherit theirs. */
+      nodeId?: string
     } = {},
   ) => {
     if (!token) {
@@ -679,7 +681,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       const res = await fetch(url, {
         method: 'POST',
         headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, runtimeMode }),
+        body: JSON.stringify({ name, runtimeMode, ...(!targetProjectId && nodeId ? { nodeId } : {}) }),
       })
       if (res.status === 401) {
         onLoginRequired?.()

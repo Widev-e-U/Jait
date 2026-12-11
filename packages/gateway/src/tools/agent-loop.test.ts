@@ -24,8 +24,8 @@ import {
   type AgentMessage,
   type ExecutedToolCall,
   type LlmContextFlowRound,
-  type OpenAIToolCall,
   type ToolExecutor,
+  type OpenAIToolCall,
 } from "./agent-loop.js";
 import { ToolRegistry } from "./registry.js";
 import { clearSessionTodos, createTodoTool } from "./core/todo.js";
@@ -1608,8 +1608,9 @@ describe("runAgentLoop provider completion", () => {
   }
 
   const sessionId = "session-provider-completion";
+  const toolSessionId = "persistent-delivery-thread";
   const todoTool = createTodoTool();
-  afterEach(() => clearSessionTodos(sessionId));
+  afterEach(() => clearSessionTodos(toolSessionId));
 
   function runCompletionTest(
     responses: Response[],
@@ -1640,6 +1641,7 @@ describe("runAgentLoop provider completion", () => {
       }))]),
       hasTools: true,
       sessionId,
+      toolSessionId,
       abort: new AbortController(),
       maxRounds: 8,
       mode: "agent",
@@ -1649,10 +1651,14 @@ describe("runAgentLoop provider completion", () => {
     return { result, execute, events, rounds, fetch, history };
   }
 
-  it("continues after a clean stop that only promises the next tool step", async () => {
+  it.each([
+    "Building now. I will edit the file next.",
+    "Now building it. Adding a spinning ring + stronger hop to the creature avatar, then feeding it the agent's live running state from the sidebar lists.",
+    "Confirmed in live code: `POST /api/agent-control/resume` lifts the halt and restarts the pump. First checking whether there's a tool for it, else I'll call the API directly.",
+  ])("continues after a clean stop with a progress update: %s", async (progress) => {
     const run = runCompletionTest([
       sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
-      sse([{ content: "Building now. I will edit the file next." }], "stop"),
+      sse([{ content: progress }], "stop"),
       sse([{ tool_calls: [toolCall("write-call", "file_write")] }], "tool_calls"),
       sse([{ content: "Updated example.txt." }], "stop"),
     ]);
@@ -1707,12 +1713,12 @@ describe("runAgentLoop provider completion", () => {
     const run = runCompletionTest([
       sse([{ tool_calls: [planCall("plan", "in-progress")] }], "tool_calls"),
       ...(blocked ? [] : [
-        sse([{ content: "The file is ready for editing." }], "stop"),
+        sse([{ content: "Phase 2 weiter: Ich lese jetzt die nächsten Dateien." }], "stop"),
         sse([{ tool_calls: [toolCall("write-call", "file_write"), planCall("done", "completed")] }], "tool_calls"),
       ]),
       sse([{ content: finalText }], "stop"),
-    ], async (tool, args, sid) => tool === "todo"
-      ? todoTool.execute(args as Parameters<typeof todoTool.execute>[0], { sessionId: sid, actionId: "test", requestedBy: "agent" })
+    ], async (tool, args) => tool === "todo"
+      ? todoTool.execute(args as Parameters<typeof todoTool.execute>[0], { sessionId: toolSessionId, actionId: "test", requestedBy: "agent" })
       : { ok: true, message: "Updated" });
 
     expect((await run.result).content).toBe(finalText);
@@ -1994,7 +2000,8 @@ describe("runAgentLoop persistence", () => {
 
     expect(requests).toHaveLength(timing === "before model call" ? 1 : 2);
     expect(requests.at(-1)).toContain("private command output");
-    expect(history.some(message => String(message.content).includes(notification))).toBe(true);
+    expect(requests.at(-1)).not.toContain("[STEERING]");
+    expect(history).toContainEqual({ role: "system", content: notification });
     expect(result.segments?.some(segment => segment.type === "steering")).toBe(false);
     expect(JSON.stringify(result)).not.toContain("private command output");
     expect(JSON.stringify(persisted.mock.calls)).not.toContain("private command output");
@@ -4529,6 +4536,115 @@ describe("provider alias identity precedence", () => {
   });
 });
 
+
+describe("runAgentLoop work ledger scheduling", () => {
+  function sseResponse(chunks: string[]): Response {
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        },
+      }),
+      { status: 200 },
+    );
+  }
+  function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
+    const payload = JSON.stringify({
+      choices: [{ delta: { tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: JSON.stringify(args) } }] } }],
+    });
+    const finish = JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] });
+    return sseResponse([`data: ${payload}\n\n`, `data: ${finish}\n\n`, "data: [DONE]\n\n"]);
+  }
+  function textResponse(text: string): Response {
+    return sseResponse([
+      `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`,
+      "data: [DONE]\n\n",
+    ]);
+  }
+  const schemas = ["todo", "execute", "file_write", "terminal_execution"].map((name) => ({
+    type: "function" as const,
+    function: { name, description: name, parameters: { type: "object", properties: {} } },
+  }));
+  const llm = { openaiApiKey: "test-key", openaiBaseUrl: "https://llm.test", openaiModel: "test-model", contextWindow: 100_000 };
+
+  it("defers a final answer while a background execution runs and READY work remains", async () => {
+    const sessionId = "session-ledger-gate";
+    const todoTool = createTodoTool();
+    let fetchCalls = 0;
+    const events: AgentLoopEvent[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const round = fetchCalls++;
+      if (round === 0) return toolCallSSE("c-todo", "todo", { todoList: [
+        { id: 1, title: "Write the code", status: "in-progress" },
+        { id: 2, title: "Verify the result", status: "not-started" },
+      ] });
+      if (round === 1) return toolCallSSE("c-exec", "execute", { command: "bun run build" });
+      if (round === 2) return textResponse("Waiting for the build to finish.");
+      if (round === 3) return toolCallSSE("c-write", "file_write", { path: "src/app.ts", content: "code" });
+      if (round === 4) return toolCallSSE("c-todo-done", "todo", { todoList: [
+        { id: 1, title: "Write the code", status: "completed" },
+        { id: 2, title: "Verify the result", status: "completed" },
+      ] });
+      return textResponse("All ready work is done; the build is still running.");
+    });
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Build the app and write the code." },
+    ];
+    const executed: string[] = [];
+    const result = await runAgentLoop(
+      { llm, history, toolSchemas: schemas, hasTools: true, sessionId, abort: new AbortController(), maxRounds: 20, mode: "agent", onEvent: (event) => events.push(event) },
+      async (name, args) => {
+        executed.push(name);
+        if (name === "todo") return todoTool.execute(args as never, { sessionId } as never);
+        if (name === "execute") {
+          return { ok: true, message: "still running", data: { yielded: true, isBackground: true, watched: true, exitCode: null, terminalId: "t1", executionId: "e1", output: "building" } };
+        }
+        return { ok: true, message: `${name} ok` };
+      },
+    );
+    expect(fetchCalls).toBe(6);
+    expect(executed).toContain("file.write");
+    expect(events.some((event) => event.type === "steering" && /Deferred the final answer/.test(event.message ?? ""))).toBe(true);
+    expect(history.some((message) => message.content.includes("[WORK LEDGER"))).toBe(true);
+    expect(result.content).toBe("All ready work is done; the build is still running.");
+    expect(result.hitMaxRounds).toBe(false);
+  });
+
+  it("answers repeated unchanged terminal polls locally instead of executing or quarantining them", async () => {
+    const sessionId = "session-ledger-poll";
+    let fetchCalls = 0;
+    let pollExecutions = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const round = fetchCalls++;
+      if (round === 0) return toolCallSSE("c-exec", "execute", { command: "bun run build" });
+      if (round <= 3) return toolCallSSE(`c-poll-${round}`, "terminal_execution", { action: "inspect", terminalId: "t1", executionId: "e1" });
+      return textResponse("Build still running; no other work remains.");
+    });
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Run the build." },
+    ];
+    const result = await runAgentLoop(
+      { llm, history, toolSchemas: schemas, hasTools: true, sessionId, abort: new AbortController(), maxRounds: 20, mode: "agent" },
+      async (name) => {
+        if (name === "execute") {
+          return { ok: true, message: "still running", data: { yielded: true, isBackground: true, watched: true, exitCode: null, terminalId: "t1", executionId: "e1", output: "building" } };
+        }
+        pollExecutions++;
+        return { ok: true, message: "Command running", data: { terminalId: "t1", executionId: "e1", status: "running", output: "building", exitCode: null } };
+      },
+    );
+    // Two real polls (both unchanged), the third is served by the ledger.
+    expect(pollExecutions).toBe(2);
+    expect(history.some((message) => message.content.includes("no new output since the last check"))).toBe(true);
+    expect(result.content).toBe("Build still running; no other work remains.");
+    expect(result.hitMaxRounds).toBe(false);
+  });
+});
 
 it("preserves queued steering metadata when draining a tool-round boundary", () => {
   const steering = new SteeringController();

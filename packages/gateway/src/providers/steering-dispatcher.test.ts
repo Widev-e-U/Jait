@@ -21,14 +21,16 @@ describe("provider steering delivery", () => {
     expect(deliver).not.toHaveBeenCalled();
     dispatcher.start();
     await flush();
+    const notification = "[system-notification: background command finished]\nChecks passed.";
+    queue.steer(notification, { hidden: true });
     queue.steer("second", { queuedMessageId: "q2" });
     expect(deliver).toHaveBeenCalledTimes(1);
     expect(consumed).not.toHaveBeenCalled();
     expect(queue.hasPending).toBe(true);
     first.resolve(true);
     await flush();
-    expect(deliver.mock.calls.map(call => call[0])).toEqual(["[STEERING] first", "[STEERING] second"]);
-    expect(consumed.mock.calls.map(call => call[0].queuedMessageId)).toEqual(["q1", "q2"]);
+    expect(deliver.mock.calls.map(call => call[0])).toEqual(["[STEERING] first", notification, "[STEERING] second"]);
+    expect(consumed.mock.calls.map(call => call[0].queuedMessageId)).toEqual(["q1", undefined, "q2"]);
     expect(queue.hasPending).toBe(false);
     dispatcher.dispose();
   });

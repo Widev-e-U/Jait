@@ -392,7 +392,7 @@ fn profile_chat(
     })?;
     SessionStateService::new(&tx).set(
         &session.id,
-        &[("chat.providerRuntimeMode".into(), json!("supervised"))]
+        &[("chat.providerRuntimeMode".into(), json!("full-access"))]
             .into_iter()
             .collect(),
     )?;

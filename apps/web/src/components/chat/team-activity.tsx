@@ -103,7 +103,7 @@ export function TeamActivity({ entries, members }: {
         }}
       >
         <span aria-hidden="true"><TeamAvatar members={orderedMembers} memberStates={memberStates} layout="stack" size={16} /></span>
-        <span>{summary}</span>
+        <span className="hidden md:inline">{summary}</span>
       </PopoverTrigger>
       <PopoverContent
         ref={panel}

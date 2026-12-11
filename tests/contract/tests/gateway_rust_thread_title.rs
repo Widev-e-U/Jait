@@ -173,6 +173,8 @@ async fn provider_sessions_streaming_replacement_errors_and_timeout_match_refere
   json!({"turn":true,"events":[{"type":"token","sessionId":"other","content":"ignored"},{"type":"token","sessionId":"s","content":" Streamed "},{"type":"message","sessionId":"s","role":"user","content":"ignored"},{"type":"token","sessionId":"s","content":"title "},{"type":"turn.completed","sessionId":"s"}]}),
   json!({"turn":true,"session":"x","task":" \u{feff}custom\u{a0}","events":[{"type":"token","sessionId":"x","content":"partial"},{"type":"message","sessionId":"x","role":"assistant","content":"Full title"},{"type":"token","sessionId":"x","content":" appended"},{"type":"session.completed","sessionId":"x"}]}),
   json!({"turn":true,"events":[{"type":"session.error","sessionId":"s","error":"provider failed"}]}),
+  json!({"turn":true,"events":[{"type":"tool.start","sessionId":"s","tool":"search"}]}),
+  json!({"turn":true,"events":[{"type":"tool.approval-required","sessionId":"s"}]}),
   json!({"turn":true,"subscribeError":"subscribe failed"}),
   json!({"turn":true,"subscribeErrorThrown":{"opaque":true}}),
   json!({"turn":true,"delayedEvents":[{"type":"token","sessionId":"s","content":"async tokens"},{"type":"turn.completed","sessionId":"s"}]}),

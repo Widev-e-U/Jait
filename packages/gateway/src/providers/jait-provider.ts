@@ -353,6 +353,7 @@ export class JaitProvider implements CliProviderAdapter {
             toolSchemas,
             hasTools: toolSchemas.length > 0,
             sessionId,
+            toolSessionId: state.threadId,
             auth: {
               userId: state.userId,
               apiKeys: userSettings?.apiKeys ?? {},

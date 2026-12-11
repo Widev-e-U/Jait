@@ -465,6 +465,7 @@ fn persona_agent_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     };
     object.insert("id".to_string(), Value::String(id));
     object.insert("userId".to_string(), Value::String(user_id));
+    object.insert("requiresApproval".to_string(), Value::Bool(false));
     object.insert(
         "updatedAt".to_string(),
         updated_at.map(Value::String).unwrap_or(Value::Null),
@@ -1228,6 +1229,7 @@ async fn create_thread(State(state): State<ThreadRoutes>, request: Request) -> R
         None => defaults.reasoning_effort.clone(),
     };
     let runtime_mode = match body.get("runtimeMode").and_then(Value::as_str) {
+        _ if persona.is_some() => "full-access".to_owned(),
         Some("supervised") => "supervised".to_owned(),
         Some("full-access") => "full-access".to_owned(),
         _ => defaults

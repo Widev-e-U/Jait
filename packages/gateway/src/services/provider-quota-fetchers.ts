@@ -723,3 +723,140 @@ export function fetchAntigravityUsage(
     });
   });
 }
+
+export interface MuseUsageWindow {
+  /** Percent of the window used, 0..100 as reported by the CLI. */
+  usedPercent: number;
+  /** Unix milliseconds, or null when the provider reports no reset. */
+  resetsAtMs: number | null;
+}
+
+export interface MuseUsageResponse {
+  /** Subscription tier label, e.g. "Muse Code High Usage". */
+  tier: string;
+  window?: MuseUsageWindow;
+  weekly?: MuseUsageWindow;
+}
+
+function parseMuseUsageWindow(value: unknown): MuseUsageWindow | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const window = value as Record<string, unknown>;
+  if (typeof window.usedPercent !== "number" || !Number.isFinite(window.usedPercent)) return undefined;
+  return {
+    usedPercent: Math.min(100, Math.max(0, window.usedPercent)),
+    resetsAtMs: typeof window.resetsAtMs === "number" && Number.isFinite(window.resetsAtMs) && window.resetsAtMs > 0
+      ? window.resetsAtMs
+      : null,
+  };
+}
+
+/** Parse and validate the JSON output of `muse usage --json` (schemaVersion 1). */
+export function parseMuseUsage(value: unknown): MuseUsageResponse {
+  if (!value || typeof value !== "object") {
+    throw new Error("Muse returned an unexpected usage response.");
+  }
+  const body = value as {
+    allowance?: unknown;
+    reason?: unknown;
+    hint?: unknown;
+  };
+  const allowance = body.allowance;
+  if (!allowance || typeof allowance !== "object") {
+    const reason = typeof body.reason === "string" && body.reason.trim()
+      ? body.reason.trim()
+      : typeof body.hint === "string" && body.hint.trim()
+        ? body.hint.trim()
+        : "Muse did not return a subscription allowance. Sign in to Muse Code, then refresh.";
+    throw new Error(reason);
+  }
+  const record = allowance as {
+    tier?: unknown;
+    window?: unknown;
+    weekly?: unknown;
+  };
+  const window = parseMuseUsageWindow(record.window);
+  const weekly = parseMuseUsageWindow(record.weekly);
+  if (!window && !weekly) {
+    throw new Error("Muse returned an unexpected usage response.");
+  }
+  return {
+    tier: typeof record.tier === "string" && record.tier.trim() ? record.tier.trim() : "Muse Code",
+    ...(window ? { window } : {}),
+    ...(weekly ? { weekly } : {}),
+  };
+}
+
+/**
+ * Read Muse Code subscription allowance via `muse usage --json` without
+ * starting a model turn. The CLI resolves the signed-in account from its
+ * home directory, so gateway accounts pass their isolated home (and the same
+ * XDG roots the account adapter runs with).
+ */
+export function fetchMuseUsage(
+  accountHome: string,
+  options: { command?: string; timeoutMs?: number } = {},
+): Promise<MuseUsageResponse> {
+  const command = options.command ?? resolveLocalBinaryOnPath("muse") ?? "muse";
+  const timeoutMs = options.timeoutMs ?? 15_000;
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, ["usage", "--json"], {
+      env: {
+        ...process.env,
+        HOME: accountHome,
+        USERPROFILE: accountHome,
+        XDG_CONFIG_HOME: join(accountHome, ".config"),
+        XDG_DATA_HOME: join(accountHome, ".local", "share"),
+        XDG_CACHE_HOME: join(accountHome, ".cache"),
+        META_API_KEY: "",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+
+    const finish = (error?: Error, result?: MuseUsageResponse) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!child.killed) child.kill();
+      if (error) reject(error);
+      else resolve(result!);
+    };
+
+    const timer = setTimeout(() => finish(new Error("Muse usage request timed out")), timeoutMs);
+    timer.unref();
+
+    child.stdout.on("data", (chunk) => {
+      if (stdout.length < 512_000) stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < 4_000) stderr += String(chunk);
+    });
+    child.on("error", (error) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        finish(new Error("Muse CLI (muse) is not installed on this machine."));
+      } else {
+        finish(error);
+      }
+    });
+    child.on("exit", (code) => {
+      if (settled) return;
+      if (code !== 0) {
+        const detail = (stderr || stdout).replace(/^Error:\s*/i, "").trim();
+        finish(new Error(detail || `Muse usage exited with code ${code ?? "unknown"}`));
+        return;
+      }
+      try {
+        const trimmed = stdout.trim();
+        const jsonStart = trimmed.indexOf("{");
+        const parsed = JSON.parse(jsonStart >= 0 ? trimmed.slice(jsonStart) : trimmed) as unknown;
+        finish(undefined, parseMuseUsage(parsed));
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error("Muse returned an unexpected usage response."));
+      }
+    });
+  });
+}

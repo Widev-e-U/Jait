@@ -11,7 +11,8 @@ import { getAuthToken } from '@/lib/auth-token'
 import { getApiUrl } from '@/lib/gateway-url'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
-import { providerIcon } from '@/components/icons/provider-icons'
+import { resolveProviderIcon } from '@/components/icons/provider-icons'
+import { RemoteProviderLogo } from '@/components/chat/provider-model-selector'
 import { describeResetCredits, describeUsageReset, quotaLabel, type UsageResetCredits } from '@/lib/usage-resets'
 
 import { getUsageSummary, subscribeUsageSummary, refreshUsageSummary } from '@/lib/usage-summary-store'
@@ -59,6 +60,14 @@ interface UsageProfile {
   accountLabel?: string | null
   /** Subscription plan reported by the provider (e.g. Codex "plus"). */
   planType?: string | null
+  /** Registry-advertised logo for this provider type, when known. */
+  iconUrl?: string | null
+  /**
+   * Whether the gateway can read subscription quota for this provider type.
+   * False means the provider exposes no quota to Jait, so empty quotas are
+   * final — not a missing or failed refresh.
+   */
+  usageSupported?: boolean
   ollamaSetup?: OllamaUsageSetup
   quotas: UsageQuotaSnapshot[]
   error: string | null
@@ -299,9 +308,11 @@ function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retr
       ) : (
         <div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
           {profile.error ?? (
-            profile.providerType === 'claude-code'
-              ? 'Claude has not reported subscription limits for this profile yet. Start a Claude chat once, then refresh.'
-              : 'This provider did not return subscription usage.'
+            profile.usageSupported === false
+              ? `${profile.providerLabel} does not report subscription usage to Jait, so there are no limits to show for this profile.`
+              : profile.providerType === 'claude-code'
+                ? 'Claude has not reported subscription limits for this profile yet. Start a Claude chat once, then refresh.'
+                : 'This provider has not reported subscription usage for this profile yet. Start a chat with it once, then refresh.'
           )}
         </div>
       )}
@@ -501,7 +512,10 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
                   )}
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                     {device.profiles.map((profile) => {
-                      const Icon = providerIcon(profile.providerType)
+                      // Same resolution as the provider selector: bundled brand
+                      // glyph first, then the registry logo, then the generic
+                      // fallback — so future providers icon correctly here too.
+                      const { icon: Icon, remoteIconUrl } = resolveProviderIcon(profile.providerType, profile.iconUrl)
                       const active = profile.id === selected.id
                       const bestPercent = Math.max(
                         -1,
@@ -523,7 +537,11 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
                             active ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
                           }`}
                         >
-                          <span aria-hidden="true"><Icon size={17} className="shrink-0" /></span>
+                          <span aria-hidden="true">
+                            {remoteIconUrl
+                              ? <RemoteProviderLogo url={remoteIconUrl} className="size-[17px] shrink-0" />
+                              : <Icon size={17} className="shrink-0" />}
+                          </span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-medium">{profile.providerLabel}</span>
                             <span className="block truncate text-xs text-muted-foreground">{profile.profileLabel}</span>

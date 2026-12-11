@@ -5,14 +5,6 @@ import { toast } from 'sonner'
 import { ProviderActionsMenu } from './provider-actions-menu'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
-  ClaudeCodeIcon,
-  CodexIcon,
-  CursorIcon,
-  DeepAgentsIcon,
-  GeminiIcon,
-  GithubCopilotIcon,
-  JaitIcon,
-  PiIcon,
   providerBrandIcon,
   providerIcon,
   providerIconUrl,
@@ -25,7 +17,7 @@ import { cn } from '@/lib/utils'
 import { agentsApi, type ProviderId } from '@/lib/agents-api'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import type { RepositoryRuntimeInfo } from '@/lib/automation-repositories'
-import { decodeJaitModelId, formatProviderLabel } from '@jait/shared'
+import { decodeJaitModelId, formatProviderLabel, providerTypeFromId } from '@jait/shared'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useAuth, type JaitBackend, type ReasoningEffort } from '@/hooks/useAuth'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
@@ -78,7 +70,6 @@ function isNativeReasoningEffort(value: string): value is ReasoningEffort {
 interface ProviderDef {
   value: ProviderId
   label: string
-  icon: ComponentType<{ className?: string }>
   description: string
 }
 
@@ -122,27 +113,40 @@ interface ProviderModelSelectorProps {
   separateEffortControl?: boolean
 }
 
+// Labels/descriptions for curated providers. Icons deliberately do not live
+// here: every surface resolves them through the shared brand library in
+// `provider-icons.tsx` (`providerBrandIcon`), so a glyph can never drift
+// between the selector, usage modal, session rows and settings.
 const PROVIDER_DEFS: ProviderDef[] = [
-  { value: 'jait', label: 'Jait', icon: JaitIcon, description: 'Native Jait agent loop. The System Two Model handles reasoning + tools; the System One Model handles bounded decisions' },
-  { value: 'codex', label: 'Codex', icon: CodexIcon, description: 'OpenAI Codex CLI — coding agent with MCP tools' },
-  { value: 'claude-code', label: 'Claude Code', icon: ClaudeCodeIcon, description: 'Anthropic Claude Code CLI — coding agent with MCP tools' },
-  { value: 'cursor', label: 'Cursor', icon: CursorIcon, description: 'Cursor agent via Agent Client Protocol' },
-  { value: 'github-copilot-cli', label: 'GitHub Copilot CLI', icon: GithubCopilotIcon, description: 'GitHub Copilot CLI agent via Agent Client Protocol' },
-  { value: 'pi', label: 'Pi', icon: PiIcon, description: 'Pi coding agent via Agent Client Protocol' },
-  { value: 'pi-gemini', label: 'Pi Gemini', icon: GeminiIcon, description: 'Gemini-backed Pi ACP provider' },
-  { value: 'deepagents', label: 'DeepAgents', icon: DeepAgentsIcon, description: 'DeepAgents multi-agent framework via Agent Client Protocol' },
+  { value: 'jait', label: 'Jait', description: 'Native Jait agent loop. The System Two Model handles reasoning + tools; the System One Model handles bounded decisions' },
+  { value: 'codex', label: 'Codex', description: 'OpenAI Codex CLI — coding agent with MCP tools' },
+  { value: 'claude-code', label: 'Claude Code', description: 'Anthropic Claude Code CLI — coding agent with MCP tools' },
+  { value: 'muse', label: 'Muse Code', description: 'Meta Muse Code via Agent Client Protocol' },
+  { value: 'cursor', label: 'Cursor', description: 'Cursor agent via Agent Client Protocol' },
+  { value: 'github-copilot-cli', label: 'GitHub Copilot CLI', description: 'GitHub Copilot CLI agent via Agent Client Protocol' },
+  { value: 'pi', label: 'Pi', description: 'Pi coding agent via Agent Client Protocol' },
+  { value: 'pi-gemini', label: 'Pi Gemini', description: 'Gemini-backed Pi ACP provider' },
+  { value: 'deepagents', label: 'DeepAgents', description: 'DeepAgents multi-agent framework via Agent Client Protocol' },
 ]
 
 export const PROVIDER_DEF_BY_ID = new Map(PROVIDER_DEFS.map((item) => [item.value, item]))
 
 /**
- * Curated/brand icon for a provider, or null when the provider has no known
- * logo. Prefers the curated provider definition, then the shared brand library
- * so dynamic ACP agents (e.g. `github-copilot-cli`) still resolve.
+ * Brand icon for a provider, or null when the provider has no known logo.
+ * Resolves exclusively through the shared brand library, trying the provider
+ * type, the type stripped from the (possibly account) id, then the raw id —
+ * so curated providers and dynamic ACP agents (e.g. `github-copilot-cli`)
+ * share the one mapping with every other surface.
  */
 export function providerBrandIconOrNull(providerType: string | undefined, id: string): ComponentType<{ className?: string }> | null {
-  const key = providerType ?? id
-  return PROVIDER_DEF_BY_ID.get(key)?.icon ?? providerBrandIcon(key) ?? providerBrandIcon(id) ?? null
+  // Account ids carry the type plus a uuid suffix (`muse-code-<uuid>`);
+  // retry with the stripped type so token-anchored brand matchers hit
+  // regardless of which form the caller resolved.
+  const typeFromId = providerTypeFromId(id)
+  return providerBrandIcon(providerType)
+    ?? providerBrandIcon(typeFromId)
+    ?? providerBrandIcon(id)
+    ?? null
 }
 
 export function providerIconFor(providerType: string | undefined, id: string): ComponentType<{ className?: string }> {
@@ -187,7 +191,9 @@ export function RemoteProviderLogo({ url, className }: { url: string; className?
 }
 
 export function providerLabelFor(providerType: string | undefined, id: string): string {
-  return PROVIDER_DEF_BY_ID.get(providerType ?? id)?.label ?? formatProviderLabel(providerType ?? id)
+  return PROVIDER_DEF_BY_ID.get(providerType ?? id)?.label
+    ?? PROVIDER_DEF_BY_ID.get(providerTypeFromId(id))?.label
+    ?? formatProviderLabel(providerType ?? id)
 }
 
 // Row shapes for the flat, virtualized model list: an optional favorites

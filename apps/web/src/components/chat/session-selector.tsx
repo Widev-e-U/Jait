@@ -37,6 +37,9 @@ import { formatAgo } from '@/lib/relative-time'
 import { sessionSidebarBranches } from '@/lib/session-sidebar-branches'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useTouchSidebarDrag } from '@/hooks/useTouchSidebarDrag'
+import { moveSidebarItem, orderSidebarItems, orderSidebarProjects, readSidebarOrder, writeSidebarOrder, type SidebarOrder } from '@/lib/sidebar-order'
+
+export { moveSidebarItem, orderSidebarItems, orderSidebarProjects } from '@/lib/sidebar-order'
 
 export type SessionSelectorView = 'combined' | 'projects' | 'chats'
 
@@ -111,9 +114,6 @@ interface SessionSelectorProps {
   repositories?: AutomationRepository[]
 }
 
-const SIDEBAR_ORDER_KEY = 'jait.sidebar.manualOrder.v1'
-type SidebarOrder = Record<string, string[]>
-
 const PROJECT_CHAT_STATUSES = [
   ['waiting', 'Waiting', 'text-amber-500 bg-amber-500/15', 'border-solid', 'motion-safe:animate-pulse'],
   ['running', 'Running', 'text-primary', 'border-r-transparent', 'motion-safe:animate-spin'],
@@ -123,29 +123,6 @@ const PROJECT_CHAT_STATUSES = [
 
 type ProjectChatStatus = (typeof PROJECT_CHAT_STATUSES)[number][0]
 
-export function orderSidebarItems<T extends { id: string }>(items: T[], order?: string[]): T[] {
-  if (!order?.length) return items
-  const ranks = new Map(order.map((id, index) => [id, index]))
-  return [...items].sort((a, b) => (ranks.get(a.id) ?? -1) - (ranks.get(b.id) ?? -1))
-}
-
-/**
- * `orderSidebarItems` for the project list, which the server pages newest
- * first. Projects missing from the saved order sort first there so a project
- * created after the user arranged the list lands on top. But the ones that come
- * after every arranged project are older, not new: they were just paged in by
- * "Show more projects" (a saved order only covers the projects loaded when it
- * was made). They stay below the user's order, in the server's order, instead
- * of jumping above it.
- */
-export function orderSidebarProjects<T extends { id: string }>(projects: T[], order?: string[]): T[] {
-  if (!order?.length) return projects
-  const arranged = new Set(order)
-  let olderStart = projects.length
-  while (olderStart > 0 && !arranged.has(projects[olderStart - 1]!.id)) olderStart--
-  return [...orderSidebarItems(projects.slice(0, olderStart), order), ...projects.slice(olderStart)]
-}
-
 /** Order chats by their most recent activity. */
 export function sortSessionsByActivity<T extends { createdAt: string; lastActiveAt: string }>(sessions: T[]): T[] {
   return [...sessions].sort((a, b) => Date.parse(b.lastActiveAt || b.createdAt) - Date.parse(a.lastActiveAt || a.createdAt))
@@ -153,13 +130,6 @@ export function sortSessionsByActivity<T extends { createdAt: string; lastActive
 
 function newestChatFirst(a: ProjectSession, b: ProjectSession): number {
   return Date.parse(b.createdAt) - Date.parse(a.createdAt)
-}
-
-export function moveSidebarItem(ids: string[], source: string, target: string, after: boolean): string[] {
-  if (source === target || !ids.includes(source) || !ids.includes(target)) return ids
-  const next = ids.filter((id) => id !== source)
-  next.splice(next.indexOf(target) + (after ? 1 : 0), 0, source)
-  return next
 }
 
 function getProjectReorderPosition(
@@ -174,14 +144,6 @@ function getProjectReorderPosition(
   // Leave the center of a folder available for moving projects into it.
   if (isFolder && fraction >= 0.25 && fraction <= 0.75) return null
   return fraction >= 0.5
-}
-
-function readSidebarOrder(): SidebarOrder {
-  try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(SIDEBAR_ORDER_KEY) || '{}')
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-    return Object.fromEntries(Object.entries(value).filter(([, ids]) => Array.isArray(ids) && ids.every((id) => typeof id === 'string')))
-  } catch { return {} }
 }
 
 /** An open project lists its 10 newest chats; each "Show older" adds 10 more. */
@@ -366,7 +328,7 @@ export function SessionSelector({
     const current = { ...manualOrder, ...readSidebarOrder() }
     const unloaded = (current[key] ?? []).filter((id) => !ids.includes(id))
     const next = { ...current, [key]: [...reordered, ...unloaded] }
-    try { window.localStorage.setItem(SIDEBAR_ORDER_KEY, JSON.stringify(next)) } catch { /* storage unavailable */ }
+    writeSidebarOrder(next)
     setManualOrder(next)
   }
   const sessionOrderIdsRef = useRef(new Map<string, string[]>())
@@ -902,8 +864,8 @@ export function SessionSelector({
         </div>
       )}
       <div data-desktop-no-drag className="shrink-0 px-2 py-2">
-        <div className="flex items-center gap-1.5">
-          <label className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? 'h-11' : 'h-8'}`}>
+        <div className={`flex items-center gap-1.5 ${isMobile ? 'flex-wrap' : ''}`}>
+          <label className={`flex flex-1 items-center gap-1.5 rounded-lg bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? 'h-11 min-w-20' : 'h-8 min-w-0'}`}>
             {searchLoading && normalizedSearchQuery
               ? <Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin text-muted-foreground" />
               : <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />}
@@ -919,7 +881,7 @@ export function SessionSelector({
               className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-xs leading-normal outline-none placeholder:text-muted-foreground"
             />
           </label>
-          <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Filter chats by status">
+          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-0.5" role="group" aria-label="Filter chats by status">
             {([
               ['all', 'All chats', ListFilter],
               ['unread', 'Unread', CircleDot],
@@ -1107,7 +1069,7 @@ export function SessionSelector({
                     <div
                       data-dnd-key={`project:${project.id}`}
                       style={orderTarget?.kind === 'project' && orderTarget.id === project.id ? { boxShadow: `inset 0 ${orderTarget.after ? '-2px' : '2px'} 0 hsl(var(--primary))` } : undefined}
-                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] cursor-pointer rounded-md ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject && !isExpanded ? 'bg-secondary/70 hover:bg-secondary' : 'bg-muted/45 hover:bg-muted/70'}`}
+                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] cursor-pointer rounded-md hover:bg-muted/40 ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject || isExpanded ? 'bg-muted/55' : ''}`}
                       // Workspaces stay draggable as a project *reference* (the
                       // existing prompt-attachment gesture). Every row is also
                       // draggable as a move within the sidebar.

@@ -122,8 +122,6 @@ pub struct PersonaAgentProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default)]
-    pub requires_approval: bool,
-    #[serde(default)]
     pub uses_all_skills: bool,
 }
 
@@ -1263,7 +1261,7 @@ impl<'a> TeamChatService<'a> {
                         model: agent.model.clone(),
                         title,
                         working_directory,
-                        runtime_mode: if agent.requires_approval {
+                        runtime_mode: if input.sender.kind != "user" && input.sender.source_session_id.is_some() {
                             "supervised".to_string()
                         } else {
                             "full-access".to_string()

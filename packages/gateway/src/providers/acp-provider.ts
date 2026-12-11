@@ -500,6 +500,11 @@ function resolveBundledAdapter(config: AcpProviderConfig, providerType: string):
     }
     return null;
   }
+  if (providerType === "muse" && config.command === "npx" && config.args?.[0] === "-y"
+    && config.args[1] === "@bex-co/muse-code-acp" && process.platform !== "win32") {
+    const localMuseAdapter = resolveLocalBinaryOnPath("muse-code-acp", { ...process.env, ...config.env });
+    if (localMuseAdapter) return { command: localMuseAdapter, args: config.args.slice(2) };
+  }
   const packageName = providerType === "codex"
     ? "@agentclientprotocol/codex-acp"
     : providerType === "claude-code"
@@ -612,7 +617,9 @@ export class AcpProvider implements CliProviderAdapter {
       this.info.unavailableReason = `Available only on device ${this.executionNodeId}`;
       return false;
     }
-    const command = this.config.availabilityCommand ?? this.config.command;
+    const command = this.isMuse && !this.usesBinaryLauncher()
+      ? this.museCommand()
+      : this.config.availabilityCommand ?? this.config.command;
     // Async probe so we never block the event loop (this runs for every
     // provider on each /api/providers refresh). A non-zero exit still counts
     // as "available" — only a failure to spawn the required binary (ENOENT)
@@ -789,6 +796,22 @@ export class AcpProvider implements CliProviderAdapter {
       return status;
     }
 
+    // Registry Muse publishes its CLI through the binary launcher. Auth status
+    // is local and can be reported before the ACP binary has been installed.
+    if (this.isMuse && this.usesBinaryLauncher()) {
+      const authenticated = this.hasLocalProviderCredential();
+      const logout = this.hasMuseAuthFile();
+      const status = {
+        login: true,
+        logout,
+        deviceCode: true,
+        authenticated,
+        detail: formatCliAuthDetail(this.info.name, authenticated, logout),
+      };
+      this.cachedAuthStatus = { status, expiresAt: Date.now() + AUTH_STATUS_TTL_MS };
+      return status;
+    }
+
     const providerCliAuthenticated = await this.getProviderCliAuthenticated();
     this.acpStartupError = undefined;
     const probe = await this.probeAcpAuth().catch((error) => {
@@ -797,18 +820,22 @@ export class AcpProvider implements CliProviderAdapter {
     });
     this.info.available = Boolean(probe);
     this.info.unavailableReason = this.acpStartupError;
-    const login = (probe?.authMethods.length ?? 0) > 0;
+    const login = this.isMuse || (probe?.authMethods.length ?? 0) > 0;
     const acpLogout = Boolean(probe?.initialized.agentCapabilities?.auth?.logout);
     probe?.child.kill();
     const authenticated = this.providerType === "codex"
       ? await this.checkProviderAuthenticated()
       : providerCliAuthenticated ?? await this.checkProviderAuthenticated() ?? this.authenticatedHint;
     // Only offer logout when authenticated via a revocable credential.
-    const logout = this.providerType === "codex" ? (providerCliAuthenticated === true || this.hasCodexAuthFile()) : authenticated === true && (acpLogout || this.hasProviderCliLogout());
+    const logout = this.providerType === "codex"
+      ? (providerCliAuthenticated === true || this.hasCodexAuthFile())
+      : this.isMuse
+        ? this.hasMuseAuthFile()
+        : authenticated === true && (acpLogout || this.hasProviderCliLogout());
     const result: ProviderAuthStatus = {
       login,
       logout,
-      deviceCode: false,
+      deviceCode: this.isMuse,
       authenticated,
       detail: this.acpStartupError ?? (probe
         ? formatAcpAuthDetail(this.info.name, authenticated)
@@ -829,7 +856,15 @@ export class AcpProvider implements CliProviderAdapter {
     }
 
     if (this.providerType === "codex") {
-      return this.startCodexDeviceLogin("ChatGPT");
+      return this.startCliDeviceLogin(
+        "ChatGPT",
+        this.config.env?.JAIT_CODEX_LOGIN_COMMAND ?? process.env.JAIT_CODEX_LOGIN_COMMAND ?? "codex",
+        ["login", "--device-auth"],
+      );
+    }
+    if (this.isMuse) {
+      const { command, args } = this.museAuthInvocation("login");
+      return this.startCliDeviceLogin("Muse Code", JSON.stringify(command), args);
     }
 
     const probe = await this.probeAcpAuth();
@@ -893,14 +928,15 @@ export class AcpProvider implements CliProviderAdapter {
     };
   }
 
-  private async startCodexDeviceLogin(label: string): Promise<ProviderLoginResult> {
+  private async startCliDeviceLogin(label: string, commandLine: string, args: string[]): Promise<ProviderLoginResult> {
     const { result, child } = await startDeviceLoginCommand({
       providerId: this.id,
       label,
-      commandLine: this.config.env?.JAIT_CODEX_LOGIN_COMMAND ?? process.env.JAIT_CODEX_LOGIN_COMMAND ?? "codex",
-      args: ["login", "--device-auth"],
+      commandLine,
+      args,
       env: this.config.env,
       unsetEnv: this.inheritedEnvToStrip(),
+      timeoutMs: this.isMuse && this.usesBinaryLauncher() ? ACP_BINARY_INSTALL_PROBE_TIMEOUT_MS : undefined,
     });
     if (child) {
       this.authLoginProcess = child;
@@ -918,7 +954,48 @@ export class AcpProvider implements CliProviderAdapter {
     return result;
   }
 
+  private get isMuse(): boolean {
+    return this.providerType === "muse" || this.providerType === "muse-code";
+  }
+
+  private museAuthInvocation(action: "login" | "logout"): { command: string; args: string[] } {
+    const cli = this.museCommand();
+    if (!this.usesBinaryLauncher() || this.museExecutableOverride()) {
+      return { command: cli, args: [action] };
+    }
+    const localCli = resolveLocalBinaryOnPath(cli, this.childEnv());
+    if (localCli) return { command: localCli, args: [action] };
+    const [launcher, encodedSpec] = this.config.args;
+    if (!launcher || !encodedSpec) return { command: cli, args: [action] };
+    // Reuse the registry's version and installation cache with a CLI subcommand
+    // in place of `acp`. The binary launcher still validates the archive spec.
+    const spec = JSON.parse(Buffer.from(encodedSpec, "base64url").toString("utf8")) as Record<string, unknown>;
+    const authSpec = Buffer.from(JSON.stringify({ ...spec, args: [action] })).toString("base64url");
+    return { command: this.config.command, args: [launcher, authSpec] };
+  }
+
+  private museExecutableOverride(): string | undefined {
+    return this.config.env?.MUSE_CODE_EXECUTABLE?.trim() || process.env.MUSE_CODE_EXECUTABLE?.trim();
+  }
+
+  private museCommand(): string {
+    return this.museExecutableOverride() || this.config.availabilityCommand || "muse";
+  }
+
+  private hasMuseAuthFile(): boolean {
+    const env = this.childEnv();
+    const configHome = env.XDG_CONFIG_HOME || join(env.HOME ?? homedir(), ".config");
+    try {
+      return statSync(join(configHome, "muse", "auth.json")).size > 2;
+    } catch {
+      return false;
+    }
+  }
+
   private async checkProviderAuthenticated(): Promise<boolean | null> {
+    if (this.isMuse) {
+      return this.hasEnvironmentCredential("META_API_KEY") || this.hasMuseAuthFile();
+    }
     if (this.providerType === "codex") {
       const cliAuthenticated = await this.getProviderCliAuthenticated();
       return cliAuthenticated === true || checkCodexAuthFile(this.config.env);
@@ -962,6 +1039,7 @@ export class AcpProvider implements CliProviderAdapter {
   }
 
   private hasLocalProviderCredential(): boolean {
+    if (this.isMuse) return this.hasEnvironmentCredential("META_API_KEY") || this.hasMuseAuthFile();
     if (this.providerType === "codex") return checkCodexAuthFile(this.config.env);
     if (this.providerType === "claude-code") return this.hasEnvironmentCredential("ANTHROPIC_API_KEY");
     if (this.providerType === "antigravity-acp") {
@@ -998,6 +1076,15 @@ export class AcpProvider implements CliProviderAdapter {
 
     if (!this.authKind) {
       return unsupportedLogout(this.id, "Auth is managed by the ACP agent.");
+    }
+
+    if (this.isMuse) {
+      const { command, args } = this.museAuthInvocation("logout");
+      const result = await runAuthCommand(this.id, JSON.stringify(command), args, 20_000,
+        this.config.env, this.inheritedEnvToStrip());
+      this.cachedModels = null;
+      this.cachedAuthStatus = null;
+      return result;
     }
 
     const probe = await this.probeAcpAuth().catch(() => null);

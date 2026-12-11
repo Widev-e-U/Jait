@@ -7,6 +7,7 @@ export function collectProviderTurnText(
   prompt: string,
   timeoutMs: number,
   signal?: AbortSignal,
+  options?: { rejectOnToolUse?: boolean },
 ): Promise<string> {
   signal?.throwIfAborted();
   return new Promise<string>((resolve, reject) => {
@@ -41,9 +42,13 @@ export function collectProviderTurnText(
         } else if (event.type === "turn.completed") {
           cleanup();
           resolve(text.trim());
-        } else if (signal && (event.type === "tool.start" || event.type === "tool.approval-required")) {
+        } else if ((signal || options?.rejectOnToolUse) && (event.type === "tool.start" || event.type === "tool.approval-required")) {
+          // Text-only micro-turns (titles, notification summaries) must never
+          // spend the whole timeout wandering through tools — or worse, hang
+          // forever on a tool approval nobody will answer. Fail fast so the
+          // caller can fall back to a direct API completion.
           cleanup();
-          reject(new Error("Unexpected tool use in notification summary"));
+          reject(new Error("Unexpected tool use in provider turn"));
         } else if (event.type === "session.error") {
           cleanup();
           reject(new Error(event.error));

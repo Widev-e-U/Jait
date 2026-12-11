@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canRenderEditDiff, getMcpToolLabel, getToolCallBodyKind, getToolFilePath, getToolFilePaths, getToolImageDataUri, getToolImagePath, isMcpToolName, normalizeToolArgs, normalizeToolName, summarizeToolArguments } from './tool-call-body'
+import { canRenderEditDiff, getMcpToolLabel, getToolCallBodyKind, getToolFilePath, getToolFilePaths, getToolImageDataUri, getToolImagePath, isCodeModeExecute, isMcpToolName, normalizeToolArgs, normalizeToolName, summarizeCodeModeExecute, summarizeToolArguments } from './tool-call-body'
 
 describe('tool call body helpers', () => {
   it('normalizes multi-segment tool names used by tool cards', () => {
@@ -439,6 +439,60 @@ describe('tool call body helpers', () => {
         mimeType: 'image/png',
       }),
     ).toBeNull()
+  })
+
+  it('detects OpenCode Code Mode execute calls (args.code) instead of treating them as shell commands', () => {
+    // Shape persisted by OpenCode ACP: tool `execute`, kind `other`, JS in
+    // `code` that calls inner Jait tools. These cards used to render as a
+    // blank `$` terminal header with no text.
+    const args = {
+      code: 'await tools.jait_core.todo({todoList:[{id:1,title:"Run deploy",status:"completed"}]});\nconst term = await tools.jait_core.jait_terminal({command:"bun run deploy:local --plan", yieldTimeMs:30000});\nreturn term;',
+      locations: [],
+      title: 'execute',
+      kind: 'other',
+    }
+    expect(isCodeModeExecute('execute', args)).toBe(true)
+    expect(isCodeModeExecute('execute', { command: 'bun run deploy:local --plan' })).toBe(false)
+    expect(isCodeModeExecute('execute', { ...args, command: 'git status' })).toBe(false)
+    expect(isCodeModeExecute('jait.terminal', args)).toBe(false)
+
+    expect(getToolCallBodyKind({
+      tool: 'execute',
+      args,
+      status: 'success',
+      displayOutput: '{"metadata":{"toolCalls":[]}}',
+      snapshotText: null,
+      screenshotPath: null,
+    })).toBe('codeMode')
+    expect(getToolCallBodyKind({
+      tool: 'execute',
+      args: { command: 'bun run deploy:local --plan' },
+      status: 'running',
+      displayOutput: '',
+      snapshotText: null,
+      screenshotPath: null,
+    })).toBe('terminal')
+  })
+
+  it('summarizes Code Mode execute calls from their inner tool calls or code', () => {
+    const args = {
+      code: 'await tools.jait_core.todo({todoList:[{id:1,title:"Run deploy",status:"completed"}]});\nconst term = await tools.jait_core.jait_terminal({command:"bun run deploy:local --plan"});\nreturn term;',
+    }
+    const resultData = {
+      metadata: {
+        toolCalls: [
+          { tool: 'jait_core.todo', status: 'completed', input: { todoList: [{ id: 1, title: 'Run deploy', status: 'completed' }] } },
+          { tool: 'jait_core.jait_terminal', status: 'completed', input: { command: 'bun run deploy:local --plan', yieldTimeMs: 30000 } },
+        ],
+      },
+    }
+    expect(summarizeCodeModeExecute(args, resultData)).toBe('todo • bun run deploy:local --plan')
+    // While running (no result envelope yet) the command is recovered from code.
+    expect(summarizeCodeModeExecute(args)).toBe('bun run deploy:local --plan')
+    expect(summarizeCodeModeExecute(
+      { code: 'return await search({query:"jait catalog terminal deploy", limit:20})' },
+      JSON.stringify({ metadata: { toolCalls: [{ tool: 'search', status: 'completed', input: { query: 'jait catalog terminal deploy', limit: 20 } }] } }),
+    )).toBe('search: jait catalog terminal deploy')
   })
 
   it('renders jait.terminal with the terminal body while output streams', () => {

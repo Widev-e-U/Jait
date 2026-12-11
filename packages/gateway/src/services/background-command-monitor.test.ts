@@ -55,6 +55,19 @@ describe("BackgroundCommandMonitor", () => {
     expect(backgroundCommandMonitor.activeCount).toBe(0);
   });
 
+  it("lists running and settled executions for one session only", async () => {
+    const surface = new FakeSurface();
+    backgroundCommandMonitor.track({ sessionId: "s", terminalId: "t", executionId: "e", command: "npm test", surface });
+    backgroundCommandMonitor.track({ sessionId: "other", terminalId: "t2", executionId: "e2", command: "npm test", surface: new FakeSurface() });
+    expect(backgroundCommandMonitor.listExecutions("s").map((entry) => entry.executionId)).toEqual(["e"]);
+    expect(backgroundCommandMonitor.listExecutions("s")[0]?.status).toBe("running");
+    surface.emit(oscDone(0));
+    await flush();
+    const settled = backgroundCommandMonitor.listExecutions("s");
+    expect(settled).toHaveLength(1);
+    expect(settled[0]).toMatchObject({ executionId: "e", status: "completed", exitCode: 0 });
+  });
+
   it("fires the handler with exit code and cleaned output when a background command finishes", async () => {
     const results: BackgroundCommandResult[] = [];
     backgroundCommandMonitor.setCompletionHandler((r) => {

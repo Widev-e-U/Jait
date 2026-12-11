@@ -26,7 +26,7 @@ import type { ProviderAuthStatus, ProviderId, ProviderUpdateInfo } from "../prov
 import { listJaitModels } from "../services/jait-models.js";
 import type { SessionService } from "../services/sessions.js";
 import type { UserService } from "../services/users.js";
-import type { ProviderAccountService } from "../services/provider-accounts.js";
+import { REFRESHABLE_USAGE_PROVIDERS, type ProviderAccountService } from "../services/provider-accounts.js";
 import type { ProviderUsageService, ProviderUsageSnapshot } from "../services/provider-usage.js";
 import {
   fetchOllamaUsage,
@@ -278,9 +278,18 @@ export function registerProviderRoutes(
     ];
     const quotas = deps.providerUsageService?.listForUser(quotaAccountIds) ?? [];
     const nodeNames = new Map(ws?.getNodeRegistry?.().nodes.map((node) => [node.id, node.name]));
+    // Labels and logos come from the loaded provider definitions, so every
+    // selectable provider type — including registry agents added later —
+    // is named and iconed in the usage modal without per-provider code.
+    const accountTypes = deps.providerAccountService?.listTypes?.() ?? [];
+    const providerTypeLabels = new Map(accountTypes.map((type) => [type.providerType, type.name]));
+    const providerTypeIcons = new Map(accountTypes.flatMap((type) => type.icon ? [[type.providerType, type.icon] as const] : []));
     const summary = summarizeProviderUsage(accounts, quotas, {
       quotaErrors,
       nodeNames,
+      providerTypeLabels,
+      providerTypeIcons,
+      usageSupportedTypes: REFRESHABLE_USAGE_PROVIDERS,
       jaitBackendProfiles: [...goBackends.map(backend => ({ id: `jait-backend:${userId}:${backend.id}`, quotaAccountId: `jait-backend:${userId}:${backend.id}`, providerType: "opencode-go", providerLabel: "OpenCode Go", profileLabel: backend.name, planType: "Go" })), ...ollamaBackends.map((backend) => {
         const quotaAccountIdValue = `jait-backend:${userId}:${backend.id}`;
         const account = ollamaAccounts.get(quotaAccountIdValue);

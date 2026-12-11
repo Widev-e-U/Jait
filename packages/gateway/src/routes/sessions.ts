@@ -106,8 +106,26 @@ export function registerSessionRoutes(
       });
       projectId = project.id;
     }
+    // A personal chat can name its execution device up front so the device
+    // picked in the new-chat composer applies from the first message. Project
+    // chats inherit their project's device, so `nodeId` only applies when no
+    // project was resolved (a `projectPath` body already consumed it above as
+    // the new project's own location).
+    let personalNodeId: string | undefined;
+    if (!projectId && "nodeId" in body) {
+      if (typeof body["nodeId"] !== "string" || !body["nodeId"].trim() || body["nodeId"].length > 200) {
+        return reply.status(400).send({ error: "INVALID_NODE" });
+      }
+      personalNodeId = body["nodeId"].trim();
+      if (personalNodeId !== "gateway" && !ws?.getFsNodes().some(node => node.id === personalNodeId && !node.isGateway)) {
+        return reply.status(400).send({ error: "NODE_UNAVAILABLE", details: "The selected node is not connected" });
+      }
+      if (personalNodeId !== "gateway" && !ws?.canAccessNode?.(personalNodeId, authUser.id)) {
+        return reply.status(403).send({ error: "NODE_FORBIDDEN", details: "The selected node does not belong to this user" });
+      }
+    }
     const runtimeMode = body["runtimeMode"];
-    const session = sessionService.create({
+    let session = sessionService.create({
       runtimeMode: runtimeMode === "supervised" || runtimeMode === "full-access" ? runtimeMode : undefined,
       userId: authUser.id,
       projectId,
@@ -117,6 +135,10 @@ export function registerSessionRoutes(
           ? body["projectPath"]
           : undefined,
     });
+    if (personalNodeId) {
+      sessionService.updateChatSelection(session.id, { nodeId: personalNodeId }, authUser.id);
+      session = sessionService.getById(session.id, authUser.id) ?? session;
+    }
 
     audit.write({
       sessionId: session.id,
@@ -293,52 +315,65 @@ export function registerSessionRoutes(
     const model = typeof body["model"] === "string" ? body["model"] : undefined;
     let generated = true;
     let title: string;
+    const generateApiTitle = () => generateTitleViaApi({
+      task: prompt,
+      config,
+      apiKeys: settings?.apiKeys,
+      model,
+      jaitBackend: providerId === "jait" && (!settings?.jaitBackend || settings.jaitBackend === "openai")
+        ? config.llmProvider
+        : settings?.jaitBackend,
+    });
     try {
       if (providerId && providerId !== "jait") {
-        const registered = providerRegistry?.getForUser(providerId, authUser.id);
-        const project = session.projectId ? projectService?.getById(session.projectId, authUser.id) : undefined;
-        const nodeId = resolveChatNodeId(session, project?.nodeId);
-        let provider = registered;
-        if (nodeId !== "gateway") {
-          const providerType = registered?.providerType ?? providerId;
-          const node = ws?.getFsNodes().find((candidate) => candidate.id === nodeId && !candidate.isGateway);
-          provider = ws && registered && ws.canAccessNode?.(nodeId, authUser.id)
-            && (!registered.executionNodeId || registered.executionNodeId === nodeId)
-            && node?.providers?.includes(providerType)
-            ? new RemoteCliProvider(ws, nodeId, providerId, providerType)
-            : undefined;
-        } else if (registered?.executionNodeId && registered.executionNodeId !== "gateway") {
-          provider = undefined;
-        }
-        if (!provider) throw new Error(`Selected title provider ${providerId} is unavailable`);
-
-        // Keep the title turn independent of the conversation and its tools.
-        const titleSession = await provider.startSession({
-          threadId: uuidv7(),
-          workingDirectory: project?.rootPath?.trim() || (nodeId === "gateway" ? process.cwd() : "."),
-          mode: "supervised",
-          model,
-          mcpServers: [],
-        });
         try {
-          const rawTitle = await generateTitleViaTurn(provider, titleSession.id, prompt);
-          title = normalizeGeneratedThreadTitle(rawTitle, "");
-          if (!title) throw new Error("Title generation returned no usable title");
-        } finally {
-          await provider.stopSession(titleSession.id).catch((err) => {
-            request.log.warn({ err, providerId }, "Failed to stop the title provider session");
+          const registered = providerRegistry?.getForUser(providerId, authUser.id);
+          const project = session.projectId ? projectService?.getById(session.projectId, authUser.id) : undefined;
+          const nodeId = resolveChatNodeId(session, project?.nodeId);
+          let provider = registered;
+          if (nodeId !== "gateway") {
+            const providerType = registered?.providerType ?? providerId;
+            const node = ws?.getFsNodes().find((candidate) => candidate.id === nodeId && !candidate.isGateway);
+            provider = ws && registered && ws.canAccessNode?.(nodeId, authUser.id)
+              && (!registered.executionNodeId || registered.executionNodeId === nodeId)
+              && node?.providers?.includes(providerType)
+              ? new RemoteCliProvider(ws, nodeId, providerId, providerType)
+              : undefined;
+          } else if (registered?.executionNodeId && registered.executionNodeId !== "gateway") {
+            provider = undefined;
+          }
+          if (!provider) throw new Error(`Selected title provider ${providerId} is unavailable`);
+
+          // Keep the title turn independent of the conversation and its tools.
+          const titleSession = await provider.startSession({
+            threadId: uuidv7(),
+            workingDirectory: project?.rootPath?.trim() || (nodeId === "gateway" ? process.cwd() : "."),
+            mode: "supervised",
+            model,
+            mcpServers: [],
           });
+          try {
+            const rawTitle = await generateTitleViaTurn(provider, titleSession.id, prompt);
+            title = normalizeGeneratedThreadTitle(rawTitle, "");
+            if (!title) throw new Error("Title generation returned no usable title");
+          } finally {
+            await provider.stopSession(titleSession.id).catch((err) => {
+              request.log.warn({ err, providerId }, "Failed to stop the title provider session");
+            });
+          }
+        } catch (turnErr) {
+          // Every selected provider must still yield a generated title: when
+          // its turn fails (timeout, tool wandering, no usable text, provider
+          // unavailable), fall back to the direct API completion instead of
+          // degrading straight to a prompt-derived name.
+          request.log.warn(
+            { err: turnErr instanceof Error ? turnErr.message : String(turnErr), sessionId: id, providerId, model },
+            "Selected provider title turn failed — falling back to API title generation",
+          );
+          title = await generateApiTitle();
         }
       } else {
-        title = await generateTitleViaApi({
-          task: prompt,
-          config,
-          apiKeys: settings?.apiKeys,
-          model,
-          jaitBackend: providerId === "jait" && (!settings?.jaitBackend || settings.jaitBackend === "openai")
-            ? config.llmProvider
-            : settings?.jaitBackend,
-        });
+        title = await generateApiTitle();
       }
     } catch (err) {
       generated = false;

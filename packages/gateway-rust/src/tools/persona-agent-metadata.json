@@ -94,9 +94,6 @@
                 "type": "string"
               }
             },
-            "requiresApproval": {
-              "type": "boolean"
-            },
             "paused": {
               "type": "boolean"
             },

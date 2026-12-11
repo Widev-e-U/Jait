@@ -62,14 +62,14 @@ export interface SessionRowProps {
   fallbackLabel?: string
   onRowClick?: () => void
   onRowContextMenu?: MouseEventHandler<HTMLDivElement>
-  /** Drag handlers (draggable/onDragStart/onDragEnd) built by the sidebar. */
-  dragProps?: Pick<HTMLAttributes<HTMLDivElement>, 'draggable' | 'onDragStart' | 'onDragEnd' | 'onDragOver' | 'onDragLeave' | 'onDrop' | 'style'>
+  /** Drag handlers (draggable/onDragStart/onDragEnd) built by the sidebar. Spread onto button rows too. */
+  dragProps?: Pick<HTMLAttributes<HTMLElement>, 'draggable' | 'onDragStart' | 'onDragEnd' | 'onDragOver' | 'onDragLeave' | 'onDrop' | 'style'>
   /** Touch drag handle rendered before the row's status icon. */
   dragHandle?: ReactNode
   /** Identifies this row to the touch drag-and-drop hit test. */
   dndKey?: string
   /** Extra long-press/pointer handlers spread onto the row. */
-  longPressProps?: HTMLAttributes<HTMLDivElement>
+  longPressProps?: HTMLAttributes<HTMLElement>
 }
 
 /**
@@ -156,8 +156,11 @@ export function SessionRow({
       <ShieldQuestion className="size-icon-sm shrink-0 text-amber-500" aria-label="Waiting for approval" />
     </TooltipHint>
   ) : null
-  const showRunningLoop = !waitStatusIcon && loop?.status === 'running'
-  const showStreamingSpinner = !waitStatusIcon && !showRunningLoop && loop?.status !== 'waiting' && isStreaming
+  // With an avatar (agent rows) the creature itself carries the running state
+  // — spinning ring + bounce — so it stays visible instead of being swapped
+  // for a generic loader/infinity icon.
+  const showRunningLoop = !waitStatusIcon && !avatar && loop?.status === 'running'
+  const showStreamingSpinner = !waitStatusIcon && !avatar && !showRunningLoop && loop?.status !== 'waiting' && isStreaming
   const statusIcon = waitStatusIcon ?? (showRunningLoop ? (
     <TooltipHint content="Goal loop running">
       <span className="relative flex size-icon-sm shrink-0 items-center justify-center" role="status" aria-label="Goal loop running" data-testid="session-row-loop">
@@ -241,6 +244,9 @@ export function SessionRow({
         aria-describedby={description || undefined}
         aria-current={isActive ? 'page' : undefined}
         onClick={onRowClick}
+        data-dnd-key={dndKey}
+        {...dragProps}
+        {...longPressProps}
       >
         {content}
       </button>
@@ -249,9 +255,9 @@ export function SessionRow({
   return (
     <div
       className={className}
+      aria-current={isActive ? 'page' : undefined}
       onClick={onRowClick}
       onContextMenu={onRowContextMenu}
-      aria-current={isActive ? 'page' : undefined}
       data-dnd-key={dndKey}
       {...dragProps}
       style={branchDepth ? { ...dragProps?.style, marginInlineStart: `${Math.min(branchDepth, 4) * 1.25}rem` } : dragProps?.style}

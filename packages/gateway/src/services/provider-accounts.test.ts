@@ -1,5 +1,5 @@
 import { ProviderUsageService } from "./provider-usage.js";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -64,6 +64,61 @@ describe("ProviderAccountService", () => {
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(usage.listForUser([gateway.id])).toHaveLength(3);
     } finally {
+      sqlite.close();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("refreshes Muse allowance through `muse usage --json` in the account home", async () => {
+    const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
+    const root = mkdtempSync(join(tmpdir(), "jait-muse-usage-")); roots.push(root);
+    const bin = mkdtempSync(join(tmpdir(), "jait-muse-bin-")); roots.push(bin);
+    const marker = join(root, "home.txt");
+    writeFileSync(join(bin, "muse"), [
+      "#!/bin/sh",
+      "[ \"$1\" = \"usage\" ] && [ \"$2\" = \"--json\" ] || exit 9",
+      "printf %s \"$HOME\" > \"$FAKE_MUSE_MARKER\"",
+      "cat <<'JSON'",
+      JSON.stringify({
+        allowance: {
+          asOfMs: 1796919149550,
+          source: "mint",
+          tier: "Muse Code High Usage",
+          weekly: { resetsAtMs: 1797206400000, usedPercent: 25 },
+          window: { resetsAtMs: 1796926258000, usedPercent: 40 },
+        },
+        hint: null,
+        reason: null,
+        schemaVersion: 1,
+      }),
+      "JSON",
+      "",
+    ].join("\n"));
+    chmodSync(join(bin, "muse"), 0o755);
+    const previousPath = process.env.PATH;
+    const previousMarker = process.env.FAKE_MUSE_MARKER;
+    process.env.PATH = `${bin}:${previousPath ?? ""}`;
+    process.env.FAKE_MUSE_MARKER = marker;
+    try {
+      const usage = new ProviderUsageService(db);
+      const service = new ProviderAccountService(db, new ProviderRegistry(), [
+        { id: "muse-code", name: "Muse Code", description: "Test", command: process.execPath },
+      ], root, usage);
+      const own = service.create("user-1", "muse-code", "Privat");
+      const other = service.create("user-2", "muse-code", "Other");
+
+      expect(await service.refreshUsage("user-1")).toEqual({});
+      expect(readFileSync(marker, "utf8")).toBe(join(root, own.id));
+      const snapshots = usage.listForUser([own.id]);
+      expect(snapshots).toHaveLength(2);
+      expect(snapshots).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rateLimitType: "window", utilization: 0.4, planType: "Muse Code High Usage" }),
+        expect.objectContaining({ rateLimitType: "seven_day", utilization: 0.25 }),
+      ]));
+      expect(usage.listForUser([other.id])).toEqual([]);
+    } finally {
+      process.env.PATH = previousPath;
+      if (previousMarker === undefined) delete process.env.FAKE_MUSE_MARKER;
+      else process.env.FAKE_MUSE_MARKER = previousMarker;
       sqlite.close();
     }
   });

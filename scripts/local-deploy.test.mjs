@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verificationContext, verificationContextKey, main, verificationSteps, VERIFY_STEPS, verifyAndActivate, activateLocal, snapshotSource, sourceFiles, digestFiles, treeDigest, overrideUnit } from './local-deploy.mjs';
+import { main, verificationSteps, VERIFY_STEPS, verifyAndActivate, activateLocal, snapshotSource, sourceFiles, digestFiles, treeDigest, overrideUnit, userSystemdConfigDir } from './local-deploy.mjs';
 const artifacts=fileURLToPath(new URL('../.jait/artifacts/local-deploy-tests/',import.meta.url));
 async function fixture(t){await fs.mkdir(artifacts,{recursive:true});const root=await fs.mkdtemp(join(artifacts,'case-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));return root;}
 function git(root,args){return execFileSync('git',['-C',root,...args],{encoding:'utf8'});}
@@ -133,6 +133,17 @@ test('activation controller refuses incomplete verification evidence before touc
   const log=join(root,'controller.log');
   await assert.rejects(runLogged(process.execPath,[fileURLToPath(new URL('./local-deploy.mjs',import.meta.url)),'--activate',plan],{log}));
   assert.match(await fs.readFile(log,'utf8'),/Missing mandatory verification evidence/);
+});
+
+test('activation refuses a runtime not bound to verification evidence before touching systemd',async t=>{
+  const {runLogged}=await import('./local-deploy.mjs');const root=await fixture(t);
+  const run=join(root,'runs','one');await fs.mkdir(run,{recursive:true});
+  const checks=verificationSteps(true,true).map(([id,command,args])=>({id,command,args,passed:true}));
+  const plan=join(run,'plan.json');
+  await fs.writeFile(plan,JSON.stringify({skipE2e:true,skipTests:true,artifactRoot:root,runtime:join(root,'release'),runtimeHash:'0'.repeat(64),proof:{fingerprint:'1'.repeat(64),checks}}));
+  const log=join(root,'controller.log');
+  await assert.rejects(runLogged(process.execPath,[fileURLToPath(new URL('./local-deploy.mjs',import.meta.url)),'--activate',plan],{log}));
+  assert.match(await fs.readFile(log,'utf8'),/Runtime is not bound to verification evidence/);
 });
 
 test('explicitly versioned files remain in snapshots even if a later ignore rule matches them',async t=>{
@@ -325,26 +336,14 @@ test('deployment CLI skips E2E by default and includes it only with --e2e', () =
 });
 
 
-test('verification context binds environment and tools without storing their values', () => {
-  const tools = [['/tools/bun', '1.0', 'binary-hash']];
-  const env = { PATH: '/tools', CI: '1', SECRET: 'private', JAIT_STATE_DIR: '/run/one' };
-  const key = verificationContextKey(env, tools, '/run/one');
-  assert.match(key, /^[a-f0-9]{64}$/);
-  assert.equal(key, verificationContextKey({ ...env, JAIT_STATE_DIR: '/run/two' }, tools, '/run/two'));
-  assert.equal(key, verificationContextKey(Object.fromEntries(Object.entries(env).reverse()), tools, '/run/one'));
-  for (const change of [{ CI: '0' }, { SECRET: 'changed' }, { PATH: '/other' }, { JAIT_STATE_DIR: '/custom' }]) {
-    assert.notEqual(key, verificationContextKey({ ...env, ...change }, tools, '/run/one'));
-  }
-  assert.notEqual(key, verificationContextKey(env, [['/tools/bun', '1.1', 'binary-hash']], '/run/one'));
-  assert.notEqual(key, verificationContextKey(env, [['/tools/bun', '1.0', 'new-binary']], '/run/one'));
-});
-test('deployment plan exposes reuse and fresh override while retaining all gates', async () => {
+test('deployment plan reports no verification reuse while retaining all gates', async () => {
   const original = console.log;
   let plan;
   console.log = value => { plan = JSON.parse(value); };
   try {
     await main(['--plan']);
-    assert.equal(plan.verificationReuse, true);
+    assert.equal(plan.verificationReuse, false);
+    assert.equal(plan.testsAlwaysRun, true);
     assert.equal(plan.skipE2e, true);
     assert.equal(plan.checks.length, verificationSteps(true, true).length);
     await main(['--plan', '--fresh', '--tests', '--e2e']);
@@ -354,28 +353,20 @@ test('deployment plan exposes reuse and fresh override while retaining all gates
   } finally { console.log = original; }
 });
 
-test('verification identity detects executable bytes and inherited tool configuration', async t => {
-  const root = await fixture(t);
-  const bin = join(root, 'bin');
-  const workspace = join(root, 'workspace');
-  await fs.mkdir(bin);
-  await fs.mkdir(workspace);
-  for (const name of ['bun', 'node', 'npm', 'cargo', 'rustc', 'rustfmt']) {
-    await fs.writeFile(join(bin, name), '#!/bin/sh\necho version-1\n', { mode: 0o700 });
-  }
-  const env = { PATH: `${bin}:/usr/bin:/bin`, CARGO: join(bin, 'cargo'), RUSTC: join(bin, 'rustc'), RUSTFMT: join(bin, 'rustfmt'), CARGO_HOME: join(root, 'cargo-home') };
-  const first = await verificationContext(env, workspace, 'state');
-  assert.equal(first, await verificationContext(env, workspace, 'state'));
-  await fs.writeFile(join(bin, 'bun'), '#!/bin/sh\necho version-1\n# different binary bytes\n');
-  assert.notEqual(first, await verificationContext(env, workspace, 'state'));
-  const second = await verificationContext(env, workspace, 'state');
-  await fs.mkdir(join(root, '.cargo'));
-  await fs.writeFile(join(root, '.cargo/config.toml'), '[build]\njobs = 1\n');
-  assert.notEqual(second, await verificationContext(env, workspace, 'state'));
-  await fs.unlink(join(bin, 'rustfmt'));
-  await assert.rejects(verificationContext(env, workspace, 'state'));
+test('systemd config dir follows the user manager, not the launcher HOME', () => {
+  const dir = userSystemdConfigDir();
+  assert(dir.startsWith('/'));
+  assert(dir.endsWith(join('systemd', 'user')));
 });
 
+test('local deploy never builds a Rust deploy controller', async () => {
+  const source = await fs.readFile(fileURLToPath(new URL('./local-deploy.mjs', import.meta.url)), 'utf8');
+  assert(!source.includes('native-controller-build'), 'controller build step must stay removed');
+  assert(!source.includes('gateway-rust/bin/jait-local-deploy'), 'activation must not invoke a Rust controller binary');
+  assert(!source.includes("'native-verification'"), 'gates must run through the JavaScript controller');
+  assert(!source.includes('packages/gateway-rust/Cargo.toml'), 'local deploys must not invoke Cargo');
+  assert(!source.includes('CARGO_BUILD_JOBS'), 'local deploys must not configure Cargo');
+});
 
 test('fast local policy skips test suites but retains static gates and selected E2E policy', async () => {
   const ids = verificationSteps(true, true).map(([id]) => id);

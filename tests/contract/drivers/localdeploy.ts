@@ -1,4 +1,4 @@
-/** Test-only JavaScript reference for the native deployment controller. */
+/** JavaScript deployment controller driver used for contract comparisons. */
 import {VERIFY_STEPS,verifyAndActivate,activateLocal,systemdQuote,overrideUnit,treeDigest} from '../../../scripts/local-deploy.mjs';
 export async function dispatch(call:any){
  if(call.op==='localdeploy.steps')return VERIFY_STEPS.map(([id,command,args])=>({id,command,args}));

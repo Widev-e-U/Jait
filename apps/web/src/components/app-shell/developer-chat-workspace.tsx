@@ -141,6 +141,9 @@ interface DeveloperChatWorkspaceProps {
   onCliModelChange: (model: string | null) => void
   onReasoningEffortChange: (reasoningEffort: SessionReasoningEffort | null) => void
   waitingForRuntimeMode?: boolean
+  /** Device picked in the new-chat composer before a session exists. */
+  draftChatNodeId?: string
+  onDraftChatNodeChange?: (nodeId: string) => void
   draftSettingsStatus?: 'loading' | 'error' | null
   onRetryDraftSettings?: () => void
   onContinueChat: (options: { token: string | null; sessionId: string | null }) => Promise<unknown> | void
@@ -162,7 +165,7 @@ interface DeveloperChatWorkspaceProps {
   onApprovalResponse: (requestId: string, approved: boolean) => Promise<void> | void
   onAskQueuedMessageInParallel: (id: string) => void
   onProviderChange: (provider: any) => void
-  onProviderRuntimeModeChange: (mode: any) => void
+  onProviderRuntimeModeChange?: (mode: any) => void
   onQueue: () => void
   /** Steer the running agent with the currently typed composer content. */
   onSteer: () => void
@@ -274,6 +277,8 @@ export function DeveloperChatWorkspace({
   onReasoningEffortChange,
   onContinueChat,
   waitingForRuntimeMode = false,
+  draftChatNodeId,
+  onDraftChatNodeChange,
   draftSettingsStatus,
   onRetryDraftSettings,
   onDequeueMessage,
@@ -495,6 +500,8 @@ export function DeveloperChatWorkspace({
     projectName: activeProjectDisplayName ?? undefined,
     projectPath: activeProjectRoot ?? undefined,
     chatId: activeSessionId ?? undefined,
+    draftChatNodeId,
+    onDraftChatNodeChange,
     projectNodeId: projectNodeId ?? undefined,
     projectId: activeProjectId,
   }

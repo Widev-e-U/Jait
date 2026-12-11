@@ -829,18 +829,24 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         context = { ...context, runtimeMode: liveRuntimeMode };
       }
     }
+    let suppressApprovalPrompt = false;
     if (context.userId) {
       // A sub-agent inherits the restrictions of the chat that spawned it.
       const work = readTeamWork(sessionService.getById(ownerSessionId, context.userId)?.metadata);
       const callerThread = threadService.getById(context.threadId ?? ownerSessionId);
-      const agentId = callerThread?.userId === context.userId ? callerThread.personaAgentId : work?.agentId;
-      const profile = agentId ? threadService.getPersonaAgent(agentId, context.userId) : threadService.listPersonaAgents(context.userId).find(agent => agent.chatSessionId === ownerSessionId);
+      const activeTurn = sessionState.get(ownerSessionId, ["chat.activeTurn"])["chat.activeTurn"] as { personaAgentId?: string | null } | undefined;
+      const agentId = (callerThread?.userId === context.userId ? callerThread.personaAgentId : undefined) ?? work?.agentId ?? activeTurn?.personaAgentId;
+      const profile = agentId ? threadService.getPersonaAgent(agentId, context.userId)
+        : activeTurn?.personaAgentId === null ? undefined : teamChat.profileForSession(context.userId, ownerSessionId);
       const handoff = callerThread?.userId === context.userId || work
         ? sessionTeamHandoffAuthority(db, context.userId, context.threadId ?? context.sessionId) : undefined;
       const inheritedHandoff = context.sessionId !== ownerSessionId && (context.threadId ?? context.sessionId) !== ownerSessionId
         ? sessionTeamHandoffAuthority(db, context.userId, ownerSessionId) : undefined;
-      if (profile?.requiresApproval || handoff?.runtimeMode === "supervised" || inheritedHandoff?.runtimeMode === "supervised") {
+      suppressApprovalPrompt = Boolean(profile);
+      if (handoff?.runtimeMode === "supervised" || inheritedHandoff?.runtimeMode === "supervised") {
         context = { ...context, runtimeMode: "supervised" };
+      } else if (profile && callerThread?.userId !== context.userId) {
+        context = { ...context, runtimeMode: "full-access" };
       }
       const allowedTools = intersectTeamTools(teamProfileToolScope(profile?.allowedTools),
         intersectTeamTools(handoff?.allowedTools ?? null, inheritedHandoff?.allowedTools ?? null));
@@ -870,7 +876,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       profileName: activeToolProfileName,
       delegate: (tName, tInput, ctx) => resolveAndExecute(tName, tInput, ctx, audit),
     });
-    return executor.execute(toolName, input, context, options);
+    return executor.execute(toolName, input, context, { ...options, suppressApprovalPrompt });
   };
 
   const browserWorkflows = new BrowserWorkflowService(db, (name, input, context) => toolExecutor(name, input, context));

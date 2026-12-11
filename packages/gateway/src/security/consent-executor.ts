@@ -55,6 +55,8 @@ export interface ExecuteOptions {
   consentTimeoutMs?: number;
   /** Supplied only by the scheduler after matching the stored reviewed revision. */
   schedulerApproved?: boolean;
+  /** Stop at the consent boundary instead of prompting for an autonomous saved agent. */
+  suppressApprovalPrompt?: boolean;
 }
 
 export class ConsentAwareExecutor {
@@ -221,6 +223,10 @@ export class ConsentAwareExecutor {
       }
 
       return result;
+    }
+
+    if (options.suppressApprovalPrompt) {
+      return { ok: false, message: "This action is outside the saved agent's current execution authority." };
     }
 
     // ── Consent required: create request and wait ──

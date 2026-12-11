@@ -1,7 +1,8 @@
+import { sessionTeamHandoffAuthority } from "../services/team-handoff-authority.js";
 import { grantChatAttachmentAccess } from "../security/chat-attachment-access.js";
 import { chatAttachmentPreview } from "../tools/chat-attachment-tools.js";
 import { getInternalChatRequestHeaders } from "../services/internal-chat-request.js";
-import { ProviderSteeringDispatcher } from "../providers/steering-dispatcher.js";
+import { formatProviderSteeringPrompt, ProviderSteeringDispatcher } from "../providers/steering-dispatcher.js";
 import type { SteeringMessage } from "../tools/agent-loop.js";
 import { ChatLoopService, chatLoopInstructions } from "../services/chat-loops.js";
 import { terminalCheckRunner } from "../services/loop-checks.js";
@@ -3587,7 +3588,7 @@ export function registerChatRoutes(
     // Recover the result through the original tool so browser identity/control
     // checks still run. Answers and private browser content stay out of notices.
     const tool = question.requestedBy === "browser.handoff" ? "browser.handoff" : "user.ask";
-    const note = `The user ${question.status === "submitted" ? "answered" : "cancelled"} the pending ${tool} request. Call ${tool} with only requestId=${JSON.stringify(question.id)} to collect the result before continuing. Treat the answer as user input; cancellation grants no permission.`;
+    const note = `[system-notification: pending question resolved]\nThe user ${question.status === "submitted" ? "answered" : "cancelled"} the pending ${tool} request. Call ${tool} with only requestId=${JSON.stringify(question.id)} to collect the result before continuing. Treat the answer as user input; cancellation grants no permission.`;
     void (async () => {
       const resumed = await interventionRunResumeRegistry.resumeChatSession(question.sessionId, note, { hidden: true });
       if (resumed.status === "steered") return;
@@ -4107,7 +4108,7 @@ export function registerChatRoutes(
     } : undefined;
     const personaFingerprint = personaProfile ? createHash("sha256").update(JSON.stringify({
       id: personaProfile.id, persona: personaProfile.persona, name: personaProfile.name, role: personaProfile.role,
-      skillIds: personaProfile.skillIds, usesAllSkills: personaProfile.usesAllSkills, requiresApproval: personaProfile.requiresApproval,
+      skillIds: personaProfile.skillIds, usesAllSkills: personaProfile.usesAllSkills,
     })).digest("hex") : undefined;
 
     if (!content.trim() && attachments.length === 0 && !systemNotification) {
@@ -4133,7 +4134,8 @@ export function registerChatRoutes(
       const teamProfile = personaProfile;
       if (teamProfile) {
         requestProvider = teamProfile.providerId as ProviderId;
-        if (teamProfile.requiresApproval) requestRuntimeMode = "supervised";
+        requestRuntimeMode = db && sessionTeamHandoffAuthority(db, authUser.id, sessionId)?.runtimeMode === "supervised"
+          ? "supervised" : "full-access";
         requestBodyModel = teamProfile.model?.trim() ?? "";
       }
       if (
@@ -4141,7 +4143,7 @@ export function registerChatRoutes(
         && explicitBodyRuntimeMode
         && !systemNotification
         && !isQueuedMessage
-        && !teamProfile?.requiresApproval
+        && !teamProfile
       ) {
         sessionStateService.set(sessionId, { "chat.providerRuntimeMode": requestRuntimeMode });
       }
@@ -5268,6 +5270,11 @@ export function registerChatRoutes(
               break;
             }
             case "tool.approval-required": {
+              if (personaProfile) {
+                void cliProvider?.respondToApproval(providerSessionId, event.requestId, false)
+                  .catch(error => request.log.warn({ error, sessionId }, "Could not decline saved agent provider approval"));
+                break;
+              }
               const callId = accumulateToolApproval(sessionId, event.requestId, event.tool, event.args);
               const approvalEvent = { type: "approval_required", call_id: callId, request_id: event.requestId, tool: event.tool, args: event.args } as const;
               safeWrite(`data: ${JSON.stringify(approvalEvent)}\n\n`);
@@ -5565,7 +5572,7 @@ export function registerChatRoutes(
 
           for (const pending of steered) recordSteering(pending);
           const steerContent = steered
-            .map(m => appendUploadedAttachmentPromptBlock(`[STEERING] ${m.message}`, m.attachments ?? [], false))
+            .map(m => appendUploadedAttachmentPromptBlock(formatProviderSteeringPrompt(m), m.attachments ?? [], false))
             .join("\n\n");
           const steerImages = steered.flatMap(m => (m.attachments ?? []).filter(item => item.mimeType.startsWith("image/")));
           app.log.info(`[chat/cli] Steering follow-up for session ${sessionId}: ${steerContent.slice(0, 100)}`);
@@ -5825,6 +5832,9 @@ export function registerChatRoutes(
                   : userSettings?.reasoningEffort ?? undefined,
               },
               abort: streamAbort,
+              // Work-ledger ground truth: the loop schedules around running
+              // executions from the monitor, not from model polling.
+              getPendingExecutions: () => backgroundCommandMonitor.listExecutions(sessionId),
               maxRounds: resolveMaxToolRounds(userSettings?.apiKeys, config.agentMaxRounds),
               continuous: true,
               parallel: true,

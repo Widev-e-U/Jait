@@ -168,6 +168,13 @@ export {
   type ToolExecutor,
 } from "./agent-loop.js";
 export { computeContextUsage, type ContextUsage } from "./token-estimator.js";
+export {
+  WorkLedger,
+  isExecutionPoll,
+  isWorkspaceMutatingTool,
+  type PendingExecutionView,
+  type TrackedExecution,
+} from "./work-ledger.js";
 
 import type { SurfaceRegistry } from "../surfaces/registry.js";
 import type { SchedulerService } from "../scheduler/service.js";

@@ -1,16 +1,19 @@
-/* Decorative motion follows the owner-wide switch, without claiming member activity. */
-[data-agent-control="ready"] .team-avatar.agent-control-avatars .agent-creature .agent-creature-eyes {
+/* Decorative motion: the heads always blink and bob gently, halted or ready.
+   Halted/ready is carried by the label, the tooltip and the sr-only status,
+   not by freezing the heads. The extra class keeps this above the
+   team-avatar.css rule that stops idle members from animating. */
+[data-agent-control] .team-avatar.team-avatar-stack.agent-control-avatars .agent-creature .agent-creature-eyes {
   animation: agent-blink 6s infinite;
 }
 
-[data-agent-control="ready"] .team-avatar.agent-control-avatars .agent-creature .agent-creature-body {
+[data-agent-control] .team-avatar.team-avatar-stack.agent-control-avatars .agent-creature .agent-creature-body {
   animation: agent-work 2.8s ease-in-out infinite;
   animation-delay: inherit;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-agent-control="ready"] .team-avatar.agent-control-avatars .agent-creature .agent-creature-eyes,
-  [data-agent-control="ready"] .team-avatar.agent-control-avatars .agent-creature .agent-creature-body {
+  [data-agent-control] .team-avatar.team-avatar-stack.agent-control-avatars .agent-creature .agent-creature-eyes,
+  [data-agent-control] .team-avatar.team-avatar-stack.agent-control-avatars .agent-creature .agent-creature-body {
     animation: none;
   }
 }

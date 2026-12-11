@@ -540,4 +540,45 @@ describe("ProviderUsageService", () => {
     expect(pruned[0]).toMatchObject({ rateLimitType: "gemini-5h", status: "rejected", utilization: 1 });
   });
 
+  it("records Muse allowance windows and prunes windows no longer reported", () => {
+    const service = new ProviderUsageService(db);
+    service.recordMuseUsage("muse-1", {
+      tier: "Muse Code High Usage",
+      window: { usedPercent: 95, resetsAtMs: 1796926258000 },
+      weekly: { usedPercent: 12.5, resetsAtMs: 1797206400000 },
+    });
+    const snapshots = service.listForUser(["muse-1"]);
+    expect(snapshots).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        rateLimitType: "window",
+        providerType: "muse-code",
+        status: "allowed_warning",
+        utilization: 0.95,
+        resetsAt: new Date(1796926258000).toISOString(),
+        resetSource: "provider-reported",
+        windowDurationMins: null,
+        planType: "Muse Code High Usage",
+        label: "Session window",
+      }),
+      expect.objectContaining({
+        rateLimitType: "seven_day",
+        providerType: "muse-code",
+        status: "allowed",
+        utilization: 0.125,
+        resetsAt: new Date(1797206400000).toISOString(),
+        windowDurationMins: 10_080,
+        planType: "Muse Code High Usage",
+        label: "Weekly limit",
+      }),
+    ]));
+
+    service.recordMuseUsage("muse-1", {
+      tier: "Muse Code High Usage",
+      weekly: { usedPercent: 100, resetsAtMs: 1797206400000 },
+    });
+    const pruned = service.listForUser(["muse-1"]);
+    expect(pruned).toHaveLength(1);
+    expect(pruned[0]).toMatchObject({ rateLimitType: "seven_day", status: "rejected", utilization: 1 });
+  });
+
 });

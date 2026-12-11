@@ -32,6 +32,7 @@ import { UpdateButton } from '@/components/app-shell/update-button'
 import { AgentControlButton } from '@/components/app-shell/agent-control-button'
 import { useAgentControl } from '@/hooks/useAgentControl'
 import { useTeamActivity } from '@/hooks/useTeamActivity'
+import { shouldShowTeamActivityChatHeader } from '@/lib/team-activity'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
 import { AppPageOutlet } from '@/components/app-shell/app-page-outlet'
 import { ChatToolbar } from '@/components/app-shell/chat-toolbar'
@@ -376,6 +377,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setProviderSelection((current) => updateModeProviderSelection(current, 'manager', provider))
   }, [])
   const [draftRuntimeMode, setDraftRuntimeMode] = useState<RuntimeMode | null>(null)
+  const [draftChatNodeId, setDraftChatNodeId] = useState('gateway')
   const [draftSettingsRequest, setDraftSettingsRequest] = useState<{ token: string; status: 'loading' | 'error' } | null>(null)
   const draftSettingsAbortRef = useRef<AbortController | null>(null)
   const [chatReasoningEffort, setChatReasoningEffort] = useState<SessionReasoningEffort | null>(null)
@@ -703,6 +705,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const startChatDraft = useCallback((projectId: string | null) => {
     setDraftRuntimeMode(null)
+    setDraftChatNodeId('gateway')
     void loadDraftSettings()
     selectChatDraft(projectId)
   }, [loadDraftSettings, selectChatDraft])
@@ -867,8 +870,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     ? agentControl.members.find(agent => agent.chatSessionId === activeSessionId || agent.id === openedAgentId)
     : undefined
   const chatPersonaAgentId = activeChatAgent?.id
-  // Match the supervision enforced by the gateway for this agent.
-  const composerRuntimeMode: RuntimeMode = activeChatAgent?.requiresApproval ? 'supervised' : chatProviderRuntimeMode
+  const composerRuntimeMode: RuntimeMode = activeChatAgent ? 'full-access' : chatProviderRuntimeMode
   const sendTarget = activeChatAgent ? 'agent' : selectedSendTarget
   const waitForProjectHydration = useCallback(async () => {
     const deadline = Date.now() + 1500
@@ -2568,10 +2570,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [])
 
   const handleChatProviderRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
-    if (runtimeMode === 'full-access' && activeChatAgent?.requiresApproval) {
-      toast.info(`${activeChatAgent.name} requires approval for actions. You can change this in the agent’s profile.`)
-      return
-    }
+    if (activeChatAgent) return
     if (!activeSessionId) {
       setDraftRuntimeMode(runtimeMode)
       return
@@ -3235,6 +3234,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       sessionWaits={sessionWaits}
       rooms={teamChatDirectory && teamChatDirectory.token === token ? teamChatDirectory.rooms : []}
       query={query}
+      isMobile={isMobile}
       activeAgentId={chatPersonaAgentId}
       activeRoomId={activeTeamRoomId}
       onSelectAgent={id => { void openAgentChat(id) }}
@@ -4315,9 +4315,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       personaAgentId: chatPersonaAgentId,
       sessionId: sid,
       createSession: sid ? undefined : async (beforeActivate) => {
-        const session = await createSession(undefined, undefined, { beforeActivate, runtimeMode: chatProviderRuntimeMode })
+        const session = await createSession(undefined, undefined, { beforeActivate, runtimeMode: chatProviderRuntimeMode, nodeId: draftChatNodeId })
         if (session) {
           setDraftRuntimeMode(null)
+          setDraftChatNodeId('gateway')
           if (shouldAutoTitle) void generateSessionTitle(session.id, displayContent, titleSelection)
         }
         return session?.id ?? null
@@ -4857,8 +4858,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
     let sid = activeSessionId
     if (!sid) {
-      const session = await createSession(undefined, undefined, { runtimeMode: chatProviderRuntimeMode })
-      if (session) setDraftRuntimeMode(null)
+      const session = await createSession(undefined, undefined, { runtimeMode: chatProviderRuntimeMode, nodeId: draftChatNodeId })
+      if (session) {
+        setDraftRuntimeMode(null)
+        setDraftChatNodeId('gateway')
+      }
       sid = session?.id ?? null
     }
     if (!sid) return
@@ -5415,7 +5419,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       responseStyle: chatResponseStyle,
       onResponseStyleChange: handleChatResponseStyleChange,
       providerRuntimeMode: composerRuntimeMode,
-      onProviderRuntimeModeChange: handleChatProviderRuntimeModeChange,
+      onProviderRuntimeModeChange: activeChatAgent ? undefined : handleChatProviderRuntimeModeChange,
       cliModel,
       onCliModelChange: handleCliModelChange,
       reasoningEffort: chatReasoningEffort,
@@ -6089,7 +6093,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       )}
                       <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
                       <DeveloperChatWorkspace
-                        teamActivity={isMobile ? null : teamActivity}
+                        teamActivity={shouldShowTeamActivityChatHeader({ isMobile, isStandaloneApp }) ? teamActivity : null}
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
                         chatAgent={activeChatAgent}
                         newChatContext={
@@ -6187,6 +6191,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         onReasoningEffortChange={handleChatReasoningEffortChange}
                         onContinueChat={handleContinueChat}
                         waitingForRuntimeMode={loadingProviderRuntimeMode}
+                        draftChatNodeId={draftChatNodeId}
+                        onDraftChatNodeChange={setDraftChatNodeId}
                         draftSettingsStatus={draftSettingsStatus}
                         onRetryDraftSettings={loadDraftSettings}
                         onDequeueMessage={dequeueMessage}
@@ -6209,7 +6215,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         onApprovalResponse={respondToApproval}
                         onAskQueuedMessageInParallel={askQueuedChatMessageInParallel}
                         onProviderChange={handleChatProviderChange}
-                        onProviderRuntimeModeChange={handleChatProviderRuntimeModeChange}
+                        onProviderRuntimeModeChange={activeChatAgent ? undefined : handleChatProviderRuntimeModeChange}
                         onQueue={handleQueue}
                         onSteer={handleSteerLive}
                         onAskInParallel={handleAskInParallelLive}

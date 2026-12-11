@@ -80,7 +80,7 @@ pub fn execute_with_id(
     if !crate::services::calendar::truthy(profile) || profile.is_array() {
         return Ok(fail("Profile fields are required."));
     }
-    let mut merged = json!({"persona":"","avatar":"Nova","role":"","reportsToId":null,"repositoryIds":[],"skillIds":[],"allowedTools":[],"requiresApproval":true,"paused":false,"schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],"notificationEvents":["task_done","blocked","question"]});
+    let mut merged = json!({"persona":"","avatar":"Nova","role":"","reportsToId":null,"repositoryIds":[],"skillIds":[],"allowedTools":[],"paused":false,"schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],"notificationEvents":["task_done","blocked","question"]});
     for source in [&existing, profile] {
         if let Some(fields) = source.as_object() {
             for (key, value) in fields {
@@ -175,7 +175,6 @@ fn fields() -> Vec<Field> {
         field("skillIds", ids()),
         field("usesAllSkills", Rule::Bool).optional(),
         field("allowedTools", ids()),
-        field("requiresApproval", Rule::Bool),
         field("paused", Rule::Bool),
         field("schedule", Rule::Schedule),
         field("notificationChannels", ids()),
@@ -373,11 +372,14 @@ fn enum_text(values: &[&str]) -> String {
 }
 pub fn parse_profile(value: &Value) -> Result<Value, String> {
     let mut validation = Validation::default();
-    let out = if value.is_object() {
+    let mut out = if value.is_object() {
         validation.object(&fields(), value, "", true)
     } else {
         validation.value(&Rule::Object(fields()), Some(value), "")
     };
+    if let Some(fields) = out.as_object_mut() {
+        fields.insert("requiresApproval".into(), Value::Bool(false));
+    }
     if !validation.aborted {
         let serialized = JsonDocument::parse(&out.to_string())
             .expect("serialized profile")

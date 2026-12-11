@@ -43,6 +43,7 @@ import { formatSkillsForPrompt } from "../skills/index.js";
 import { routeThread, formatRoutingPlanForPrompt } from "../services/thread-router.js";
 import { buildThreadHistoryReplayPrompt } from "../services/thread-history.js";
 import {
+  generateTitleViaApi,
   generateTitleViaTurn,
   normalizeGeneratedThreadTitle,
 } from "../services/thread-title.js";
@@ -700,14 +701,21 @@ export function registerThreadRoutes(
         return;
       }
 
+      if (currentThread.personaAgentId && event.type === "tool.approval-required") {
+        const adapter = remoteProviders.get(threadId) ?? providerRegistry.get(providerId);
+        void adapter?.respondToApproval(providerSessionId, event.requestId, false)
+          .catch(error => app.log.warn({ error, threadId }, "Could not decline saved agent provider approval"));
+        return;
+      }
+
       if ((options?.suppressTitleTurnEvents?.() ?? 0) > 0) {
+        // Swallow every title-turn event (tokens, messages, tool calls):
+        // none of it belongs in the thread, and tool events must not count
+        // against the coding turn's execution guard.
         if (event.type === "turn.completed") {
           options?.decrementSuppressedTurn?.();
-          return;
         }
-        if (event.type === "turn.started" || event.type === "token" || event.type === "message") {
-          return;
-        }
+        return;
       }
 
       // A provider may send its aborted completion/error after interrupt returns.
@@ -1079,7 +1087,8 @@ export function registerThreadRoutes(
         ? null
         : normalizeReasoningEffort(body["reasoningEffort"]) ?? defaults.reasoningEffort ?? null,
       runtimeMode:
-        body["runtimeMode"] === "supervised"
+        typeof body["personaAgentId"] === "string" ? "full-access"
+          : body["runtimeMode"] === "supervised"
           ? "supervised"
           : body["runtimeMode"] === "full-access"
             ? "full-access"
@@ -1159,7 +1168,9 @@ export function registerThreadRoutes(
       providerId,
       model: typeof body["model"] === "string" ? body["model"] : body["model"] === null ? null : undefined,
       reasoningEffort: body["reasoningEffort"] === null ? null : normalizeReasoningEffort(body["reasoningEffort"]),
-      runtimeMode: body["runtimeMode"] === "supervised" ? "supervised" : body["runtimeMode"] === "full-access" ? "full-access" : undefined,
+      runtimeMode: handoff?.runtimeMode === "supervised" ? "supervised"
+        : (body["personaAgentId"] === undefined ? existing.personaAgentId : body["personaAgentId"]) ? "full-access"
+        : body["runtimeMode"] === "supervised" || body["runtimeMode"] === "full-access" ? body["runtimeMode"] : undefined,
       kind: body["kind"] === "delegation" ? "delegation" : body["kind"] === "delivery" ? "delivery" : undefined,
       skillIds: parseSkillIds(body["skillIds"]),
       workingDirectory: typeof body["workingDirectory"] === "string" ? body["workingDirectory"] : undefined,
@@ -1300,7 +1311,7 @@ export function registerThreadRoutes(
       threadService.update(id, {
         providerSessionId: null, providerId,
         model: agent ? typeof agent.model === "string" ? agent.model : null : thread.model,
-        runtimeMode: handoff?.runtimeMode === "supervised" || agent?.requiresApproval || (!agent && thread.runtimeMode !== "full-access")
+        runtimeMode: handoff?.runtimeMode === "supervised" || (!agent && thread.runtimeMode !== "full-access")
           ? "supervised" : "full-access",
       });
       const response = await app.inject({
@@ -1344,7 +1355,8 @@ export function registerThreadRoutes(
     if (handoff?.allowedTools && providerId !== "jait") {
       return reply.status(403).send({ error: "The provider cannot enforce this team handoff's tool limits." });
     }
-    const runtimeMode = handoff?.runtimeMode === "supervised" || thread.runtimeMode !== "full-access" ? "supervised" : "full-access";
+    const runtimeMode = handoff?.runtimeMode === "supervised" || (!thread.personaAgentId && thread.runtimeMode !== "full-access")
+      ? "supervised" : "full-access";
     // Resolve working directory — the stored path may come from a
     // different device/OS (e.g. Windows path on a Linux gateway).
     let workingDirectory = thread.workingDirectory ?? process.cwd();
@@ -1576,6 +1588,7 @@ export function registerThreadRoutes(
         }
       });
 
+      if (thread.runtimeMode !== runtimeMode) threadService.update(id, { runtimeMode });
       threadService.markRunning(id, session.id);
       if (executionNode) {
         threadService.update(id, {
@@ -1695,34 +1708,58 @@ export function registerThreadRoutes(
               provider: providerId,
             });
             broadcastThreadEvent(id, "activity", { activity: titleActivity });
+            let generatedTitle = "";
+            let titleError: string | undefined;
             try {
               const raw = await generateTitleViaTurn(provider, session.id, titleTask);
-              const generatedTitle = normalizeGeneratedThreadTitle(raw, "");
-              if (generatedTitle) {
-                const titleUpdated = threadService.update(id, {
-                  title: `${titlePrefix}${generatedTitle}`.trim(),
-                });
-                if (titleUpdated) broadcastThreadEvent(id, "updated", { thread: titleUpdated });
-                const doneActivity = threadService.addActivity(id, "activity", `Title: ${generatedTitle}`, {
-                  action: "title_generation_done",
-                  title: generatedTitle,
-                });
-                broadcastThreadEvent(id, "activity", { activity: doneActivity });
-              }
+              generatedTitle = normalizeGeneratedThreadTitle(raw, "");
             } catch (titleErr) {
-              // Title generation failed — leave the placeholder title.
-              // Reset the counter so the real coding turn's turn.completed
-              // isn't swallowed (the title turn never emitted one).
+              // The title turn never emitted turn.completed — reset the
+              // counter so the real coding turn's completion isn't swallowed.
               suppressTitleTurnEvents = 0;
-              const errorMsg = titleErr instanceof Error ? titleErr.message : String(titleErr);
-              const failActivity = threadService.addActivity(id, "error", `Title generation failed: ${errorMsg}`, {
+              // A wandering title turn (tool use / timeout) may still be
+              // running on this live session — cancel it so the coding turn
+              // below does not collide with it.
+              try { await provider.interruptTurn(session.id); } catch { /* best-effort */ }
+              titleError = titleErr instanceof Error ? titleErr.message : String(titleErr);
+            }
+            if (!generatedTitle) {
+              // Provider turns can fail or wander into tools; fall back to a
+              // direct API title so the placeholder still gets replaced.
+              try {
+                const currentThread = threadService.getById(id);
+                const settings = currentThread?.userId ? deps.userService?.getSettings(currentThread.userId) : undefined;
+                generatedTitle = await generateTitleViaApi({
+                  task: titleTask,
+                  config,
+                  apiKeys: settings?.apiKeys,
+                  model: currentThread?.model ?? undefined,
+                  jaitBackend: providerId === "jait" ? settings?.jaitBackend : undefined,
+                });
+              } catch (apiErr) {
+                titleError ??= apiErr instanceof Error ? apiErr.message : String(apiErr);
+              }
+            }
+            if (generatedTitle) {
+              const titleUpdated = threadService.update(id, {
+                title: `${titlePrefix}${generatedTitle}`.trim(),
+              });
+              if (titleUpdated) broadcastThreadEvent(id, "updated", { thread: titleUpdated });
+              const doneActivity = threadService.addActivity(id, "activity", `Title: ${generatedTitle}`, {
+                action: "title_generation_done",
+                title: generatedTitle,
+              });
+              broadcastThreadEvent(id, "activity", { activity: doneActivity });
+            } else {
+              // Title generation failed — leave the placeholder title.
+              const failActivity = threadService.addActivity(id, "error", `Title generation failed: ${titleError ?? "no usable title"}`, {
                 action: "title_generation_failed",
                 provider: providerId,
-                error: errorMsg,
+                error: titleError,
               });
               broadcastThreadEvent(id, "activity", { activity: failActivity });
               app.log.warn(
-                { threadId: id, provider: providerId, error: errorMsg },
+                { threadId: id, provider: providerId, error: titleError },
                 "Thread title generation failed",
               );
             }

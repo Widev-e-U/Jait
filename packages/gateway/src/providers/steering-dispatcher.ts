@@ -1,5 +1,10 @@
 import type { SteeringController, SteeringMessage } from "../tools/agent-loop.js";
 
+/** Internal notices already carry their system notification text. */
+export function formatProviderSteeringPrompt(message: SteeringMessage): string {
+  return message.hidden ? message.message : `[STEERING] ${message.message}`;
+}
+
 /** Sends FIFO guidance during a CLI turn, consuming only acknowledged messages. */
 export class ProviderSteeringDispatcher {
   private active = false;
@@ -45,7 +50,7 @@ export class ProviderSteeringDispatcher {
         if (!message) break;
         let accepted = false;
         try {
-          accepted = await this.deliver(`[STEERING] ${message.message}`, message);
+          accepted = await this.deliver(formatProviderSteeringPrompt(message), message);
         } catch (error) {
           this.failed(error);
         }

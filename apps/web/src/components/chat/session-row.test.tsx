@@ -164,6 +164,19 @@ describe('SessionRow', () => {
     expect(html).toContain('draggable="true"')
     expect(html).toContain('data-longpress="true"')
   })
+
+  it('spreads drag props and the dnd key onto button rows too', () => {
+    const html = renderRow({
+      avatar: <span>avatar</span>,
+      dndKey: 'agent:agent-1',
+      dragHandle: <span aria-label="Drag Deploy fix" />,
+      dragProps: { draggable: true, onDragStart: () => {}, onDragEnd: () => {} },
+    })
+    expect(html).toContain('<button type="button"')
+    expect(html).toContain('draggable="true"')
+    expect(html).toContain('data-dnd-key="agent:agent-1"')
+    expect(html).toContain('aria-label="Drag Deploy fix"')
+  })
 })
 
 describe('SessionRow wait reasons', () => {

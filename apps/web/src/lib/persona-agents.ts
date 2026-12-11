@@ -29,7 +29,6 @@ export interface PersonaAgentDraft {
   repositoryIds: string[]
   schedule: PersonaSchedule
   allowedTools: string[]
-  requiresApproval: boolean
   notificationChannels: string[]
   notificationEvents: Array<'task_done' | 'blocked' | 'question'>
   paused: boolean
@@ -78,7 +77,6 @@ export function readPersonaAgentDrafts(): PersonaAgentDraft[] {
       && (agent.schedule?.kind === 'cron' && typeof agent.schedule.cron === 'string' || agent.schedule?.kind === 'adaptive' && typeof agent.schedule.rules === 'string')
       && Array.isArray(agent.allowedTools)
       && agent.allowedTools.every((tool: unknown) => typeof tool === 'string')
-      && typeof agent.requiresApproval === 'boolean'
       && Array.isArray(agent.notificationChannels)
       && agent.notificationChannels.every((channel: unknown) => typeof channel === 'string')
       && Array.isArray(agent.notificationEvents)
@@ -115,7 +113,6 @@ export function newPersonaAgentDraft(): PersonaAgentDraft {
     repositoryIds: [],
     schedule: { kind: 'adaptive', rules: '' },
     allowedTools: [],
-    requiresApproval: true,
     notificationChannels: [],
     notificationEvents: ['task_done', 'blocked', 'question'],
     paused: false,

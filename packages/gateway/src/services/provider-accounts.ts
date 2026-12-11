@@ -12,13 +12,21 @@ import { AcpProvider, type AcpProviderConfig, type AcpMcpToolNameResolver } from
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ClaudeRateLimitInfo, ProviderUsageService } from "./provider-usage.js";
 import {
-  consumeCodexRateLimitResetCredit, fetchAntigravityUsage, fetchClaudeUsage, fetchCodexRateLimits,
+  consumeCodexRateLimitResetCredit, fetchAntigravityUsage, fetchClaudeUsage, fetchCodexRateLimits, fetchMuseUsage,
   type CodexResetCreditOutcome,
 } from "./provider-quota-fetchers.js";
 import { UsageRefreshCache } from "./usage-refresh-cache.js";
 
-/** Providers whose subscription quota the gateway can read without starting a turn. */
-const REFRESHABLE_USAGE_PROVIDERS = new Set(["codex", "claude-code", "opencode", "antigravity-acp"]);
+/**
+ * Providers whose subscription quota the gateway can read without starting a
+ * turn. Muse Code ships under the bundled definition id `muse` and the
+ * registry/account type `muse-code`; both read the same `muse usage` CLI.
+ * Exported so the usage summary can tell clients, for every profile, whether
+ * empty quotas mean "not reported yet" or "this provider exposes no quota".
+ */
+export const REFRESHABLE_USAGE_PROVIDERS = new Set([
+  "codex", "claude-code", "opencode", "antigravity-acp", "muse", "muse-code",
+]);
 
 export interface ProviderAccountRecord {
   id: string;
@@ -139,6 +147,8 @@ export class ProviderAccountService {
           } else if (providerType === "opencode") {
             const key = readOpenCodeGoCredential({ HOME: this.accountHome(id) });
             if (key) usage.recordOpenCodeGoUsage(id, await fetchOpenCodeGoUsage(key));
+          } else if (providerType === "muse" || providerType === "muse-code") {
+            usage.recordMuseUsage(id, await fetchMuseUsage(this.accountHome(id)));
           } else {
             usage.recordAntigravityUsage(id, await fetchAntigravityUsage(this.accountHome(id)));
           }
@@ -249,6 +259,7 @@ export class ProviderAccountService {
     }
     mkdirSync(accountHome, { recursive: true, mode: 0o700 });
     const env = {
+      ...(account.providerType === "muse" || account.providerType === "muse-code" ? { META_API_KEY: "" } : {}),
       ...definition.env,
       HOME: accountHome,
       USERPROFILE: accountHome,

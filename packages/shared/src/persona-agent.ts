@@ -15,7 +15,8 @@ export const personaAgentProfileSchema = z.object({
   skillIds: ids,
   usesAllSkills: z.boolean().optional(),
   allowedTools: ids,
-  requiresApproval: z.boolean(),
+  // Legacy clients may send this field. Saved agents always run autonomously.
+  requiresApproval: z.unknown().transform(() => false as const),
   paused: z.boolean(),
   schedule: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("adaptive"), rules: z.string().max(10_000) }),

@@ -293,7 +293,7 @@ describe("thread routes", () => {
     const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/resume`, headers });
     expect(response.statusCode).toBe(200);
     await waitFor(() => provider.sendTurn.mock.calls.length === 1);
-    expect(provider.startSessionCalls[0]).toMatchObject({ threadId: thread.id, model: undefined, mode: "supervised", workingDirectory: process.cwd() });
+    expect(provider.startSessionCalls[0]).toMatchObject({ threadId: thread.id, model: undefined, mode: "full-access", workingDirectory: process.cwd() });
     const sent = (provider.sendTurn.mock.calls as unknown as Array<[string, string]>)[0]![1];
     expect(sent).toContain("Fix parser without changing the public API.");
     expect(sent).toContain("Remaining: test the fix.");
@@ -599,7 +599,7 @@ describe("thread routes", () => {
     };
     const saved = await app.inject({ method: "PUT", url: "/api/persona-agents/agent-1", headers: owner, payload: profile });
     expect(saved.statusCode).toBe(200);
-    expect(saved.json()).toMatchObject({ id: "agent-1", name: "Researcher", skillIds: ["research"] });
+    expect(saved.json()).toMatchObject({ id: "agent-1", name: "Researcher", skillIds: ["research"], requiresApproval: false });
     const list = await app.inject({ method: "GET", url: "/api/persona-agents", headers: owner });
     expect(list.json().agents).toHaveLength(1);
     const otherList = await app.inject({ method: "GET", url: "/api/persona-agents", headers: other });
@@ -622,9 +622,9 @@ describe("thread routes", () => {
       payload: { title: "Unauthorized", providerId: "codex", personaAgentId: "agent-1" } });
     expect(denied.statusCode).toBe(400);
     const created = await app.inject({ method: "POST", url: "/api/threads", headers: owner,
-      payload: { title: "Research", providerId: "codex", personaAgentId: "agent-1" } });
+      payload: { title: "Research", providerId: "codex", personaAgentId: "agent-1", runtimeMode: "supervised" } });
     expect(created.statusCode).toBe(201);
-    expect(created.json().personaAgentId).toBe("agent-1");
+    expect(created.json()).toMatchObject({ personaAgentId: "agent-1", runtimeMode: "full-access" });
     const removed = await app.inject({ method: "DELETE", url: "/api/persona-agents/agent-1", headers: owner });
     expect(removed.statusCode).toBe(200);
     const remaining = await app.inject({ method: "GET", url: "/api/persona-agents", headers: owner });

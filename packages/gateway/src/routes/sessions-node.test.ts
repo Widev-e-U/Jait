@@ -47,4 +47,45 @@ describe('personal chat node API', () => {
       sqlite.close()
     }
   })
+
+  it('stores the device named at creation so the first message runs on it', async () => {
+    const { db, sqlite } = await openDatabase(':memory:')
+    migrateDatabase(sqlite)
+    const config = { ...loadConfig(), port: 0, wsPort: 0, nodeEnv: 'test', logLevel: 'silent' }
+    const userService = new UserService(db)
+    const owner = userService.createUser('chat-node-creator', 'password123')
+    const sessionService = new SessionService(db)
+    const projectService = new ProjectService(db)
+    const ws = { canAccessNode: (_id: string, userId: string | null) => userId === owner.id, getFsNodes: () => [{ id: 'node-a', name: 'Node A', isGateway: false }], broadcast: vi.fn(), broadcastToUser: vi.fn(), registerGatewayFsNode: vi.fn() } as unknown as WsControlPlane
+    const app = await createServer(config, { db, sqlite, sessionService, projectService, userService, ws, audit: new AuditWriter(db) })
+    try {
+      const token = await signAuthToken({ id: owner.id, username: owner.username }, config.jwtSecret)
+      const headers = { authorization: `Bearer ${token}` }
+      const create = (payload: Record<string, unknown>) => app.inject({ method: 'POST', url: '/api/sessions', headers, payload })
+
+      const created = await create({ name: 'Draft device chat', nodeId: 'node-a' })
+      expect(created.statusCode).toBe(201)
+      expect(JSON.parse(created.json().metadata).chat.nodeId).toBe('node-a')
+
+      const gatewayChat = await create({ name: 'Gateway chat', nodeId: 'gateway' })
+      expect(gatewayChat.statusCode).toBe(201)
+      expect(JSON.parse(gatewayChat.json().metadata).chat.nodeId).toBe('gateway')
+
+      const plain = await create({ name: 'Plain chat' })
+      expect(plain.statusCode).toBe(201)
+      expect(JSON.parse(plain.json().metadata ?? '{}').chat?.nodeId).toBeUndefined()
+
+      expect((await create({ nodeId: 'missing-device' })).json().error).toBe('NODE_UNAVAILABLE')
+      expect((await create({ nodeId: '' })).statusCode).toBe(400)
+
+      // Project chats keep the project's device; a personal pick is ignored.
+      const project = projectService.create({ userId: owner.id, title: 'Project', rootPath: '/work/project', nodeId: 'gateway' })
+      const projectChat = await create({ name: 'Project chat', projectId: project.id, nodeId: 'node-a' })
+      expect(projectChat.statusCode).toBe(201)
+      expect(JSON.parse(projectChat.json().metadata ?? '{}').chat?.nodeId).toBeUndefined()
+    } finally {
+      await app.close()
+      sqlite.close()
+    }
+  })
 })

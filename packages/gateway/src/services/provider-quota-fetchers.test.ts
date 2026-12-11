@@ -6,6 +6,7 @@ import {
   describeOllamaUsageGap,
   isCodexRateLimitsResponse,
   normalizeCodexRateLimits,
+  parseMuseUsage,
 } from "./provider-quota-fetchers.js";
 import type { CodexRateLimitsResponse, CodexRateLimitSnapshot } from "./provider-quota-fetchers.js";
 
@@ -288,5 +289,43 @@ describe("normalizeCodexRateLimits", () => {
     expect(normalizeCodexRateLimits(empty)).toBe(empty);
     const bare: CodexRateLimitsResponse = { rateLimits: { primary: null, secondary: null } };
     expect(normalizeCodexRateLimits(bare)).toBe(bare);
+  });
+});
+
+describe("parseMuseUsage", () => {
+  it("parses the `muse usage --json` allowance shape", () => {
+    expect(parseMuseUsage({
+      allowance: {
+        asOfMs: 1796919149550,
+        source: "mint",
+        tier: "Muse Code High Usage",
+        weekly: { resetsAtMs: 1797206400000, usedPercent: 12.5 },
+        window: { resetsAtMs: 1796926258000, usedPercent: 40 },
+      },
+      hint: null,
+      reason: null,
+      schemaVersion: 1,
+    })).toEqual({
+      tier: "Muse Code High Usage",
+      window: { usedPercent: 40, resetsAtMs: 1796926258000 },
+      weekly: { usedPercent: 12.5, resetsAtMs: 1797206400000 },
+    });
+  });
+
+  it("clamps percents and drops unusable reset times", () => {
+    expect(parseMuseUsage({
+      allowance: { tier: "Muse Code", window: { usedPercent: 140, resetsAtMs: 0 } },
+    })).toEqual({
+      tier: "Muse Code",
+      window: { usedPercent: 100, resetsAtMs: null },
+    });
+  });
+
+  it("surfaces the CLI reason when no allowance is returned", () => {
+    expect(() => parseMuseUsage({ allowance: null, hint: "run muse login", reason: null, schemaVersion: 1 }))
+      .toThrow("run muse login");
+    expect(() => parseMuseUsage(null)).toThrow("unexpected usage response");
+    expect(() => parseMuseUsage({ allowance: { tier: "Muse Code" } }))
+      .toThrow("unexpected usage response");
   });
 });

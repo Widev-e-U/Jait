@@ -1,26 +1,31 @@
 /**
- * Model icons using @lobehub/icons
- * Maps LLM providers and models to their icons
- * Uses deep imports to avoid pulling in @lobehub/ui features
+ * Model icons.
+ *
+ * Glyphs come exclusively from the shared brand library in
+ * `provider-icons.tsx` — the same mapping the usage modal, provider selector
+ * and settings use — so a model family never shows a different glyph than
+ * its provider. This module only adds the model-name → brand lookup on top.
  */
 
-import { providerIcon } from './provider-icons'
+import {
+  providerIcon,
+  AnthropicIcon,
+  ClaudeIcon,
+  CodexIcon,
+  DeepSeekIcon,
+  GeminiIcon,
+  GrokIcon,
+  MetaIcon,
+  MistralIcon,
+  OllamaIcon,
+  OpenAIIcon,
+  QwenIcon,
+} from './provider-icons'
 export { JaitIcon } from './provider-icons'
-
-import OpenAI from '@lobehub/icons/es/OpenAI'
-import Anthropic from '@lobehub/icons/es/Anthropic'
-import Ollama from '@lobehub/icons/es/Ollama'
-import Claude from '@lobehub/icons/es/Claude'
-import Qwen from '@lobehub/icons/es/Qwen'
-import Meta from '@lobehub/icons/es/Meta'
-import Mistral from '@lobehub/icons/es/Mistral'
-import DeepSeek from '@lobehub/icons/es/DeepSeek'
-import Gemini from '@lobehub/icons/es/Gemini'
-import Grok from '@lobehub/icons/es/Grok'
 import { formatModelDisplayLabel } from './model-labels'
 
 // Alias Meta as Llama for clarity
-const Llama = Meta
+const Llama = MetaIcon
 
 export type ProviderType = 'openai' | 'anthropic' | 'ollama' | 'local'
 
@@ -31,57 +36,59 @@ export interface ModelIconProps {
   className?: string
 }
 
-// Map model names to their icons
+// Map model names to their brand icons (shared library glyphs only).
+// `codex` models use the Codex glyph — the same one the provider mapping
+// assigns to the codex provider — instead of the generic OpenAI glyph.
 const MODEL_ICONS: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
   // OpenAI models
-  'gpt-4': OpenAI,
-  'gpt-4o': OpenAI,
-  'gpt-4-turbo': OpenAI,
-  'gpt-5': OpenAI,
-  'gpt-3.5-turbo': OpenAI,
-  'o1': OpenAI,
-  'o1-mini': OpenAI,
-  'o1-preview': OpenAI,
-  'codex': OpenAI,
-  
+  'gpt-4': OpenAIIcon,
+  'gpt-4o': OpenAIIcon,
+  'gpt-4-turbo': OpenAIIcon,
+  'gpt-5': OpenAIIcon,
+  'gpt-3.5-turbo': OpenAIIcon,
+  'o1': OpenAIIcon,
+  'o1-mini': OpenAIIcon,
+  'o1-preview': OpenAIIcon,
+  'codex': CodexIcon,
+
   // Anthropic models
-  'claude-3': Claude,
-  'claude-3-opus': Claude,
-  'claude-3-sonnet': Claude,
-  'claude-sonnet': Claude,
-  'claude-3-haiku': Claude,
-  'claude-2': Claude,
-  
+  'claude-3': ClaudeIcon,
+  'claude-3-opus': ClaudeIcon,
+  'claude-3-sonnet': ClaudeIcon,
+  'claude-sonnet': ClaudeIcon,
+  'claude-3-haiku': ClaudeIcon,
+  'claude-2': ClaudeIcon,
+
   // Qwen models (Ollama)
-  'qwen': Qwen,
-  'qwen2': Qwen,
-  'qwen2.5': Qwen,
-  'qwen3': Qwen,
-  
+  'qwen': QwenIcon,
+  'qwen2': QwenIcon,
+  'qwen2.5': QwenIcon,
+  'qwen3': QwenIcon,
+
   // Llama models
   'llama': Llama,
   'llama2': Llama,
   'llama3': Llama,
   'llama3.1': Llama,
   'llama3.2': Llama,
-  
+
   // Mistral / Dolphin (dolphin fine-tunes of Mistral)
-  'mistral': Mistral,
-  'mixtral': Mistral,
-  'dolphin': Mistral,
-  'dolphin-mistral': Mistral,
-  'dolphin-mistral-nemo': Mistral,
-  
+  'mistral': MistralIcon,
+  'mixtral': MistralIcon,
+  'dolphin': MistralIcon,
+  'dolphin-mistral': MistralIcon,
+  'dolphin-mistral-nemo': MistralIcon,
+
   // DeepSeek
-  'deepseek': DeepSeek,
-  'deepseek-coder': DeepSeek,
-  
+  'deepseek': DeepSeekIcon,
+  'deepseek-coder': DeepSeekIcon,
+
   // Gemini
-  'gemini': Gemini,
-  'gemini-pro': Gemini,
-  
+  'gemini': GeminiIcon,
+  'gemini-pro': GeminiIcon,
+
   // Grok
-  'grok': Grok,
+  'grok': GrokIcon,
 }
 
 /**
@@ -154,4 +161,18 @@ export function getModelDisplayName(model: string): string {
   return formatModelDisplayLabel(formatted)
 }
 
-export { OpenAI, Anthropic, Ollama, Claude, Qwen, Meta as Llama, Mistral, DeepSeek, Gemini, Grok, formatModelDisplayLabel }
+// Back-compat aliases for the raw lobe names, backed by the shared glyphs.
+export {
+  OpenAIIcon as OpenAI,
+  AnthropicIcon as Anthropic,
+  OllamaIcon as Ollama,
+  ClaudeIcon as Claude,
+  QwenIcon as Qwen,
+  MetaIcon as Meta,
+  MetaIcon as Llama,
+  MistralIcon as Mistral,
+  DeepSeekIcon as DeepSeek,
+  GeminiIcon as Gemini,
+  GrokIcon as Grok,
+  formatModelDisplayLabel,
+}

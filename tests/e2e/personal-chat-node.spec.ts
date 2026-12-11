@@ -67,3 +67,29 @@ test('personal device selector scopes providers and restores the saved device', 
   await expect(page.getByRole('button', { name: /^Provider .*model/ })).toBeVisible()
   await expect(node).toHaveCount(0)
 })
+
+test('new personal chat offers the device picker before the first message', async ({ page, request }) => {
+  const token = await registerAgentTestUser(request, API_URL, `personal-node-draft-${Date.now()}`, 'personal-node-test-password')
+  await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {
+    providers: [
+      { id: 'jait', name: 'Jait', available: true, modes: ['full-access', 'supervised'], nodeId: 'gateway' },
+      { id: 'remote-codex', providerType: 'codex', name: 'Remote Codex', available: true, modes: ['full-access', 'supervised'], nodeId: 'node-a', nodeName: 'Desktop A' },
+    ],
+    remoteProviders: [{ nodeId: 'node-a', nodeName: 'Desktop A', platform: 'windows', providers: ['codex'] }],
+  } }))
+  await page.route('**/api/providers/*/models*', route => route.fulfill({ json: { models: [] } }))
+  await page.context().addCookies([{ name: 'jait_token', value: token, url: API_URL, httpOnly: true, sameSite: 'Lax' }])
+  await page.addInitScript(({ token, api }) => {
+    localStorage.setItem('jait-auth-token', token)
+    sessionStorage.setItem('jait-auth-token', token)
+    localStorage.setItem('jait-gateway-url', api)
+    localStorage.setItem('jait.viewMode', 'developer')
+  }, { token, api: API_URL })
+  await page.goto('/chat')
+  const node = page.getByRole('button', { name: 'Chat node', exact: true })
+  await expect(node).toBeEnabled()
+  await expect(node).toContainText('Gateway')
+  await node.click()
+  await page.getByRole('menuitemradio', { name: 'Desktop A' }).click()
+  await expect(node).toContainText('Desktop A')
+})

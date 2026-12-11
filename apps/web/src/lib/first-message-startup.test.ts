@@ -20,6 +20,23 @@ describe('first-message startup', () => {
     )
   })
 
+  it('carries the device picked before the first message into session creation', () => {
+    const source = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
+    const start = source.indexOf('const handleSubmit = async')
+    const end = source.indexOf('/** Submit to an automation thread', start)
+    const handleSubmit = source.slice(start, end)
+    expect(handleSubmit).toContain('nodeId: draftChatNodeId')
+    expect(source).toContain('onDraftChatNodeChange={setDraftChatNodeId}')
+    expect(source).toContain('draftChatNodeId={draftChatNodeId}')
+
+    const projectsSource = readFileSync(new URL('../hooks/useProjects.ts', import.meta.url), 'utf8')
+    expect(projectsSource).toContain('!targetProjectId && nodeId ? { nodeId } : {}')
+
+    const promptSource = readFileSync(new URL('../components/chat/prompt-input.tsx', import.meta.url), 'utf8')
+    expect(promptSource).toContain('const draftPersonalChat = personalContext && !chatId && Boolean(onDraftChatNodeChange)')
+    expect(promptSource).toContain('showProviderModelSelector && showChatNodeSelector')
+  })
+
   it('opens an unsaved draft from the composer menu', () => {
     const source = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
     const start = source.indexOf('const handleStartNewChat = useCallback(')

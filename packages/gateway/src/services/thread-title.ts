@@ -30,7 +30,11 @@ export async function generateTitleViaTurn(
 ): Promise<string> {
   const prompt = `${THREAD_TITLE_PROMPT}\n\n${task.trim()}`;
 
-  return collectProviderTurnText(provider, sessionId, prompt, TITLE_TURN_TIMEOUT_MS);
+  // A title turn is text-only: some providers (notably agentic CLIs given an
+  // action-shaped task) start exploring with tools instead of replying, which
+  // otherwise burns the full timeout and yields no title. Fail fast on tool
+  // use so callers can fall back to a direct API completion.
+  return collectProviderTurnText(provider, sessionId, prompt, TITLE_TURN_TIMEOUT_MS, undefined, { rejectOnToolUse: true });
 }
 
 /**

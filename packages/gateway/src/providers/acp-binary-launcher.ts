@@ -1,9 +1,10 @@
 import { getStateDirectory } from "../state-directory.js";
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { rmSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream, rmSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -118,15 +119,22 @@ async function ensureInstalled(spec: BinarySpec, installState: InstallCleanupSta
         signal: AbortSignal.any([AbortSignal.timeout(120_000), installState.abortController.signal]),
       });
       if (!response.ok) throw new Error(`Download failed with HTTP ${response.status}`);
-      const archive = Buffer.from(await response.arrayBuffer());
+      if (!response.body) throw new Error("ACP agent download returned no body");
+      await pipeline(response.body, createWriteStream(archivePath, { mode: 0o600 }));
       if (spec.sha256) {
-        const digest = createHash("sha256").update(archive).digest("hex");
-        if (digest !== spec.sha256) throw new Error(`Checksum mismatch for ACP agent ${spec.id}`);
+        const digest = createHash("sha256");
+        for await (const chunk of createReadStream(archivePath)) digest.update(chunk);
+        if (digest.digest("hex") !== spec.sha256) throw new Error(`Checksum mismatch for ACP agent ${spec.id}`);
       }
-      await writeFile(archivePath, archive, { mode: 0o600 });
-      await validateArchiveEntries(archivePath);
-      await extractArchive(archivePath, extractDir);
       const extractedCommand = resolveArchiveCommand(extractDir, spec.cmd);
+      if (await isStandaloneExecutable(archivePath, spec.target)) {
+        if (!spec.sha256) throw new Error(`Missing checksum for standalone ACP agent ${spec.id}`);
+        await mkdir(dirname(extractedCommand), { recursive: true, mode: 0o700 });
+        await rename(archivePath, extractedCommand);
+      } else {
+        await validateArchiveEntries(archivePath);
+        await extractArchive(archivePath, extractDir);
+      }
       const realCommand = await realpath(extractedCommand);
       assertInside(extractDir, realCommand);
       if (process.platform !== "win32") await chmod(realCommand, 0o755);
@@ -177,6 +185,34 @@ async function isCurrentInstall(marker: string, command: string, spec: BinarySpe
   } catch {
     return false;
   }
+}
+
+// Some registry entries (including Muse Code) point at the executable itself.
+async function isStandaloneExecutable(path: string, target: string): Promise<boolean> {
+  const file = await open(path, "r");
+  try {
+    const { bytesRead, buffer } = await file.read(Buffer.alloc(64));
+    const header = buffer.subarray(0, bytesRead);
+    if (header.length >= 64 && target.startsWith("windows-") && header.readUInt16BE(0) === 0x4d5a) {
+      const pe = Buffer.alloc(4);
+      const { bytesRead: signatureBytes } = await file.read(pe, 0, pe.length, header.readUInt32LE(60));
+      return signatureBytes === pe.length && pe.readUInt32BE(0) === 0x50450000;
+    }
+    return isUnixExecutable(header, target);
+  } finally {
+    await file.close();
+  }
+}
+
+function isUnixExecutable(payload: Buffer, target: string): boolean {
+  if (payload.length < 4) return false;
+  const magic = payload.readUInt32BE(0);
+  if (target.startsWith("linux-")) return magic === 0x7f454c46; // ELF
+  if (target.startsWith("darwin-")) {
+    return [0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca,
+      0xcafebabf, 0xbfbafeca].includes(magic); // Mach-O, including universal binaries
+  }
+  return false;
 }
 
 async function validateArchiveEntries(archivePath: string): Promise<void> {

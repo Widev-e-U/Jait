@@ -103,13 +103,13 @@ export class ThreadService {
 
   listPersonaAgents(userId: string): Record<string, unknown>[] {
     return this.db.select().from(personaAgents).where(eq(personaAgents.userId, userId)).all()
-      .map((row) => JSON.parse(row.data) as Record<string, unknown>);
+      .map((row) => ({ ...JSON.parse(row.data), requiresApproval: false }));
   }
 
   getPersonaAgent(id: string, userId: string): Record<string, unknown> | null {
     const row = this.db.select().from(personaAgents)
       .where(and(eq(personaAgents.id, id), eq(personaAgents.userId, userId))).get();
-    return row ? JSON.parse(row.data) as Record<string, unknown> : null;
+    return row ? { ...JSON.parse(row.data), requiresApproval: false } : null;
   }
 
   savePersonaAgent(userId: string, agent: Record<string, unknown>): Record<string, unknown> {
@@ -133,7 +133,7 @@ export class ThreadService {
       }
     }
     const updatedAt = new Date().toISOString();
-    const data = JSON.stringify({ ...agent, id, updatedAt });
+    const data = JSON.stringify({ ...agent, id, updatedAt, requiresApproval: false });
     this.db.insert(personaAgents).values({ id, userId, data, updatedAt })
       .onConflictDoUpdate({ target: personaAgents.id, set: { data, updatedAt } }).run();
     return JSON.parse(data) as Record<string, unknown>;

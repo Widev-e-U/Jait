@@ -55,16 +55,7 @@ import {
   type JaitBackendInstanceConfig,
 } from '@jait/shared'
 
-import OpenAI from '@lobehub/icons/es/OpenAI'
-import Perplexity from '@lobehub/icons/es/Perplexity'
-import OpenRouter from '@lobehub/icons/es/OpenRouter'
-import Gemini from '@lobehub/icons/es/Gemini'
-import Moonshot from '@lobehub/icons/es/Moonshot'
-import Kimi from '@lobehub/icons/es/Kimi'
-import Grok from '@lobehub/icons/es/Grok'
-import Ollama from '@lobehub/icons/es/Ollama'
-import Anthropic from '@lobehub/icons/es/Anthropic'
-import Vllm from '@lobehub/icons/es/Vllm'
+import { providerIcon, type ProviderIconComponent } from '@/components/icons/provider-icons'
 
 interface ApiFieldGroup {
   label: string
@@ -214,29 +205,30 @@ type BackendInstanceDraft = Omit<JaitBackendInstanceConfig, 'apiKey' | 'model' |
   numCtx: string
 }
 
-type BackendIcon = React.ComponentType<{ size?: number; className?: string }>
-// lobehub/lucide icon components don't structurally match ComponentType, but
-// they all render fine with just size/className — normalize them via cast.
-const asIcon = (icon: React.ElementType): BackendIcon => icon as BackendIcon
+type BackendIcon = ProviderIconComponent
 
+// Icons resolve through the shared brand library (`providerIcon`) keyed by
+// backend type — the same mapping the provider selector and usage modal use,
+// so e.g. OmniRoute shows its route glyph here instead of the generic
+// network fallback it had when this list imported glyphs directly.
 const BACKEND_OPTIONS: Array<{
   type: JaitBackend
   label: string
   description: string
   icon: BackendIcon
 }> = [
-  { type: 'openai', label: 'OpenAI-compatible', description: 'OpenAI or any compatible /v1 API endpoint.', icon: asIcon(OpenAI) },
-  { type: 'opencode-go', label: 'OpenCode Go', description: 'Coding models included in your OpenCode Go subscription.', icon: asIcon(OpenAI) },
-  { type: 'openrouter', label: 'OpenRouter', description: 'Hosted access to many model providers through one API.', icon: asIcon(OpenRouter) },
-  { type: 'ollama', label: 'Ollama', description: 'A local or remote Ollama server with its own model library.', icon: asIcon(Ollama) },
-  { type: 'omniroute', label: 'OmniRoute', description: 'A local model router with automatic provider selection.', icon: asIcon(Network) },
-  { type: 'gemini', label: 'Gemini', description: 'Google Gemini through its OpenAI-compatible endpoint.', icon: asIcon(Gemini) },
-  { type: 'anthropic', label: 'Anthropic', description: 'Anthropic Claude through its OpenAI-compatible endpoint.', icon: asIcon(Anthropic) },
-  { type: 'grok', label: 'Grok', description: 'xAI Grok models via the xAI API.', icon: asIcon(Grok) },
-  { type: 'perplexity', label: 'Perplexity', description: 'Perplexity reasoning and search models.', icon: asIcon(Perplexity) },
-  { type: 'moonshot', label: 'Moonshot', description: 'Moonshot AI (Kimi) via its OpenAI-compatible endpoint.', icon: asIcon(Moonshot) },
-  { type: 'kimi', label: 'Kimi', description: 'Kimi (Moonshot AI) via its OpenAI-compatible endpoint.', icon: asIcon(Kimi) },
-  { type: 'vllm', label: 'vLLM', description: 'A local or remote vLLM server with an OpenAI-compatible endpoint.', icon: asIcon(Vllm) },
+  { type: 'openai', label: 'OpenAI-compatible', description: 'OpenAI or any compatible /v1 API endpoint.', icon: providerIcon('openai') },
+  { type: 'opencode-go', label: 'OpenCode Go', description: 'Coding models included in your OpenCode Go subscription.', icon: providerIcon('opencode-go') },
+  { type: 'openrouter', label: 'OpenRouter', description: 'Hosted access to many model providers through one API.', icon: providerIcon('openrouter') },
+  { type: 'ollama', label: 'Ollama', description: 'A local or remote Ollama server with its own model library.', icon: providerIcon('ollama') },
+  { type: 'omniroute', label: 'OmniRoute', description: 'A local model router with automatic provider selection.', icon: providerIcon('omniroute') },
+  { type: 'gemini', label: 'Gemini', description: 'Google Gemini through its OpenAI-compatible endpoint.', icon: providerIcon('gemini') },
+  { type: 'anthropic', label: 'Anthropic', description: 'Anthropic Claude through its OpenAI-compatible endpoint.', icon: providerIcon('anthropic') },
+  { type: 'grok', label: 'Grok', description: 'xAI Grok models via the xAI API.', icon: providerIcon('grok') },
+  { type: 'perplexity', label: 'Perplexity', description: 'Perplexity reasoning and search models.', icon: providerIcon('perplexity') },
+  { type: 'moonshot', label: 'Moonshot', description: 'Moonshot AI (Kimi) via its OpenAI-compatible endpoint.', icon: providerIcon('moonshot') },
+  { type: 'kimi', label: 'Kimi', description: 'Kimi (Moonshot AI) via its OpenAI-compatible endpoint.', icon: providerIcon('kimi') },
+  { type: 'vllm', label: 'vLLM', description: 'A local or remote vLLM server with an OpenAI-compatible endpoint.', icon: providerIcon('vllm') },
 ]
 
 function legacyBackendDraft(
@@ -392,9 +384,9 @@ export function getBackendInstanceDrafts(
   return [...legacyTypes].map((type) => legacyBackendDraft(type, apiKeys))
 }
 
-/** Map field prefix → lobe icon component */
+/** Map field prefix → shared brand icon component */
 const FIELD_ICON: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
-  OPENAI: asIcon(OpenAI),
+  OPENAI: providerIcon('openai'),
   ELEVENLABS: Key as React.ComponentType<{ size?: number; className?: string }>,
   HA: Home as React.ComponentType<{ size?: number; className?: string }>,
 }

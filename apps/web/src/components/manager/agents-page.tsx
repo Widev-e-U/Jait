@@ -239,7 +239,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           await jobsApi.updateJob(task.jobId, {
             name: `${saved.name}: ${task.name}`, prompt: `Task: ${task.name}\n\n${agentTaskPrompt(saved, task.prompt, agentsRef.current)}`,
             provider: saved.providerId, model: saved.model ?? null,
-            payload: { personaAgentId: saved.id, skillIds: skillIdsFor(saved), runtimeMode: saved.requiresApproval ? 'supervised' : 'full-access' },
+            payload: { personaAgentId: saved.id, skillIds: skillIdsFor(saved), runtimeMode: 'full-access' },
           })
         }
       } catch (error) { throw new Error('Agent saved, but scheduled tasks could not be updated: ' + (error instanceof Error ? error.message : 'Try again')) }
@@ -269,7 +269,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
         await jobsApi.updateJob(task.jobId, {
           name: `${agent.name}: ${task.name}`, prompt: `Task: ${task.name}\n\n${agentTaskPrompt(agent, task.prompt, agents)}`,
           provider: agent.providerId, model: agent.model ?? null,
-          payload: { personaAgentId: agent.id, skillIds: skillIdsFor(agent), runtimeMode: agent.requiresApproval ? 'supervised' : 'full-access' },
+          payload: { personaAgentId: agent.id, skillIds: skillIdsFor(agent), runtimeMode: 'full-access' },
         })
       }
     }).catch((error) => { toast.error(error instanceof Error ? error.message : 'Could not update scheduled tasks') })
@@ -280,7 +280,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     if (creating) setCreating(next)
     else {
       save(next)
-      if (patch.providerId !== undefined || patch.model !== undefined || patch.skillIds !== undefined || patch.requiresApproval !== undefined || patch.role !== undefined || patch.reportsToId !== undefined) syncSchedules(next)
+      if (patch.providerId !== undefined || patch.model !== undefined || patch.skillIds !== undefined || patch.role !== undefined || patch.reportsToId !== undefined) syncSchedules(next)
     }
   }
   const prepareBuilderChat = (kind: 'skill' | 'task') => {
@@ -320,7 +320,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     const thread = await agentsApi.createThread({
       personaAgentId: agent.id, title: taskName ?? prompt.slice(0, 100),
       providerId: agent.providerId, model: agent.model ?? undefined, skillIds: skillIdsFor(agent),
-      runtimeMode: agent.requiresApproval ? 'supervised' : 'full-access',
+      runtimeMode: 'full-access',
       workingDirectory: repo?.localPath,
     })
     await agentsApi.startThread(thread.id, { message: agentTaskPrompt(agent, prompt, agents), displayContent: prompt })
@@ -352,7 +352,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
         }
         const result = await sessionChat.sendMessage(activeChatSessionId && sessionChat.messages.length > 0 ? message : agentTaskPrompt(selected, message, agents), {
           sessionId, personaAgentId: selected.id, mode: 'agent', provider: selected.providerId,
-          model: selected.model, runtimeMode: selected.requiresApproval ? 'supervised' : 'full-access',
+          model: selected.model, runtimeMode: 'full-access',
           displayContent, displaySegments: displaySegments?.length ? displaySegments : [{ type: 'text', text: displayContent }],
           attachments,
         })
@@ -402,7 +402,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
         name: `${selected.name}: ${next.name}`, cron_expression: next.cron, job_type: 'agent_task' as const,
         prompt: `Task: ${next.name}\n\n${agentTaskPrompt(nextAgent, next.prompt, agents)}`, provider: selected.providerId,
         model: selected.model ?? undefined, enabled: !selected.paused,
-        payload: { personaAgentId: selected.id, skillIds: skillIdsFor(selected), runtimeMode: selected.requiresApproval ? 'supervised' : 'full-access' },
+        payload: { personaAgentId: selected.id, skillIds: skillIdsFor(selected), runtimeMode: 'full-access' },
       }
       if (next.cron) {
         const job = previous?.jobId ? await jobsApi.updateJob(previous.jobId, jobData) : await jobsApi.createJob(jobData)
@@ -533,7 +533,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
             }}>
               <SelectTrigger className="h-9 min-w-0 mt-1 w-full"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="__jait_empty_selection__">No manager (top level)</SelectItem>{availableManagers(selected!.id, agents).map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}{agent.role ? ` · ${agent.role}` : ''}</SelectItem>)}</SelectContent>
-            </Select></label><div className="rounded-lg border p-3 text-sm"><strong>Direct reports</strong><p className="mt-1 text-muted-foreground">{agents.filter((agent) => agent.reportsToId === selected!.id).map((agent) => agent.name).join(', ') || 'None yet'}</p></div><label className="block text-sm font-medium">Role and responsibilities<textarea value={selected!.persona} onChange={(event) => change({ persona: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" /></label><div><span className="mb-2 block text-sm font-medium">Provider and model</span><ProviderModelSelector provider={selected!.providerId} model={selected!.model ?? null} onProviderChange={(providerId) => change({ providerId, model: null })} onModelChange={(model) => change({ model })} tooltipSide="bottom" /></div><fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={selected!.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${selected!.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selected!.requiresApproval} onChange={(event) => change({ requiresApproval: event.target.checked })} />Require approval for actions</label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!selected!.paused} disabled={busy} onChange={(event) => void setPaused(!event.target.checked)} />Enable scheduled tasks</label><AgentGithubConnection agentId={selected!.id} agentName={selected!.name} /></div>}
+            </Select></label><div className="rounded-lg border p-3 text-sm"><strong>Direct reports</strong><p className="mt-1 text-muted-foreground">{agents.filter((agent) => agent.reportsToId === selected!.id).map((agent) => agent.name).join(', ') || 'None yet'}</p></div><label className="block text-sm font-medium">Role and responsibilities<textarea value={selected!.persona} onChange={(event) => change({ persona: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" /></label><div><span className="mb-2 block text-sm font-medium">Provider and model</span><ProviderModelSelector provider={selected!.providerId} model={selected!.model ?? null} onProviderChange={(providerId) => change({ providerId, model: null })} onModelChange={(model) => change({ model })} tooltipSide="bottom" /></div><fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={selected!.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${selected!.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!selected!.paused} disabled={busy} onChange={(event) => void setPaused(!event.target.checked)} />Enable scheduled tasks</label><AgentGithubConnection agentId={selected!.id} agentName={selected!.name} /></div>}
         </div></div>}
       </>}
     </aside>}

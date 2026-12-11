@@ -252,6 +252,7 @@ function Harness() {
               sessions={new Map()}
               rooms={[]}
               query={query}
+              isMobile={fixtureOptions.has('touch')}
               activeRoomId={null}
               onSelectAgent={() => {}}
               onSelectRoom={() => {}}

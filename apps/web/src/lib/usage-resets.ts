@@ -33,6 +33,7 @@ export const QUOTA_LABELS: Record<string, string> = {
   monthly: 'Monthly limit',
   weekly: 'Weekly limit',
   rolling: 'Rolling window',
+  window: 'Session window',
   overage: 'Extra usage',
   primary: 'Primary limit',
   secondary: 'Secondary limit',

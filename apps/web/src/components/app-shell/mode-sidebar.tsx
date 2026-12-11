@@ -10,7 +10,7 @@ import { OverflowSidebarNavigation } from './overflow-sidebar-navigation'
 import { allocateRailSections } from './rail-allocation'
 import { UsageModal } from '@/components/app-shell/usage-modal'
 import { CatalogueModal, useCatalogueDialog } from '@/components/app-shell/catalogue-modal'
-import { JaitIcon } from '@/components/icons/model-icons'
+import { JaitIcon } from '@/components/icons/provider-icons'
 import type { ThemeMode } from '@/hooks/useAuth'
 
 const ISSUE_URL = 'https://github.com/Widev-e-U/Jait/issues/new?title=' + encodeURIComponent('[Jait] ')

@@ -119,6 +119,10 @@ interface PromptInputProps {
   controlsDisabled?: boolean
   /** Threads use their repository execution device rather than personal session settings. */
   allowPersonalChatNode?: boolean
+  /** Device picked for a personal chat that has no session yet. Used only while `chatId` is empty. */
+  draftChatNodeId?: string
+  /** Enables the device picker before the first message and reports the draft pick. Required for the draft picker to show. */
+  onDraftChatNodeChange?: (nodeId: string) => void
   placeholder?: string
   className?: string
   footerLeadingContent?: ReactNode
@@ -1054,6 +1058,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   disabled,
   controlsDisabled,
   allowPersonalChatNode = true,
+  draftChatNodeId,
+  onDraftChatNodeChange,
   placeholder = 'Ask anything...',
   className,
   footerLeadingContent,
@@ -1171,8 +1177,14 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const [searchResults, setSearchResults] = useState<ReferencedFile[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
   const searchAbort = useRef<AbortController | null>(null)
-  const personalChat = Boolean(variant === 'assistant' && allowPersonalChatNode && provider && onProviderChange && onCliModelChange && chatId && !projectId && !projectPath && !repoRuntime)
+  const personalContext = Boolean(variant === 'assistant' && allowPersonalChatNode && provider && onProviderChange && onCliModelChange && !projectId && !projectPath && !repoRuntime)
+  const personalChat = personalContext && Boolean(chatId)
+  // Before the first message there is no session to store the device on, so
+  // the parent holds the pick and hands it to session creation instead.
+  const draftPersonalChat = personalContext && !chatId && Boolean(onDraftChatNodeChange)
+  const showChatNodeSelector = personalChat || draftPersonalChat
   const personalNode = usePersonalChatNode(chatId, personalChat)
+  const effectiveNodeId = personalChat ? personalNode.nodeId : (draftChatNodeId ?? 'gateway')
   const composerDisabled = Boolean(disabled) || personalNode.busy
   const controlsLocked = Boolean(controlsDisabled ?? disabled ?? false)
   const selectorsDisabled = controlsLocked || personalNode.busy
@@ -2955,8 +2967,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                           compact={compactFooterControls}
                         />
                       )}
-                      {showProviderModelSelector && personalChat && (
-                        <ChatNodeSelector nodeId={personalNode.nodeId} onChange={personalNode.selectNode} disabled={selectorsDisabled || isLoading || providerLoading} compact={compactFooterControls} error={personalNode.error} onRetry={personalNode.retry} />
+                      {showProviderModelSelector && showChatNodeSelector && (
+                        <ChatNodeSelector nodeId={effectiveNodeId} onChange={personalChat ? personalNode.selectNode : onDraftChatNodeChange!} disabled={selectorsDisabled || isLoading || providerLoading} compact={compactFooterControls} error={personalChat ? personalNode.error : null} onRetry={personalNode.retry} />
                       )}
                       {showProviderModelSelector && (
                         <ProviderModelSelector
@@ -2970,7 +2982,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                           repoRuntime={repoRuntime}
                           onMoveToGateway={onMoveToGateway}
                           sessionInfo={sessionInfo}
-                          projectNodeId={personalChat ? personalNode.nodeId : projectNodeId}
+                          projectNodeId={showChatNodeSelector ? effectiveNodeId : projectNodeId}
                           projectId={projectId}
                           reasoningEffort={reasoningEffort}
                           onReasoningEffortChange={onReasoningEffortChange}

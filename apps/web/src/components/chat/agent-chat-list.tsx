@@ -1,13 +1,20 @@
-import { MessagesSquare } from 'lucide-react'
-import type { AgentChatSummary, SessionWait, TeamRoom } from '@jait/shared'
+import { useMemo, useRef, useState, type DragEvent } from 'react'
+import { GripVertical, MessagesSquare } from 'lucide-react'
+import { readChatLoop, type AgentChatSummary, type AgentRuntimeState, type SessionWait, type TeamRoom } from '@jait/shared'
 import { SessionRow } from '@/components/chat/session-row'
 import { AgentAvatar } from '@/components/manager/agent-avatar'
 import { TeamAvatar, type TeamAvatarMember } from '@/components/manager/team-avatar'
 import { teamMembers } from '@/lib/agent-organization'
 import { SidebarSectionToggle, useSidebarSection } from '@/components/chat/sidebar-section'
+import { useIsMobile } from '@/hooks/useIsMobile'
+import { useTouchSidebarDrag } from '@/hooks/useTouchSidebarDrag'
+import { moveSidebarItem, orderSidebarProjects, readSidebarOrder, writeSidebarOrder } from '@/lib/sidebar-order'
+import { setDragImageRow } from '@/lib/jait-dnd'
+
+type AgentListItem = TeamAvatarMember & { chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null; liveState?: AgentRuntimeState | null }
 
 interface AgentChatListProps {
-  agents: readonly (TeamAvatarMember & { chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null })[]
+  agents: readonly AgentListItem[]
   sessions: ReadonlyMap<string, AgentChatSummary>
   streamingSessionIds?: ReadonlySet<string>
   approvalSessionIds?: ReadonlySet<string>
@@ -19,21 +26,180 @@ interface AgentChatListProps {
   activeRoomId: string | null
   onSelectAgent: (id: string) => void
   onSelectRoom: (id: string) => void
+  /**
+   * Overrides mobile detection, mirroring `SessionSelector`. On desktop the
+   * row itself is draggable and the grip is only a visual affordance; on
+   * touch the grip drives pointer drag-and-drop instead.
+   */
+  isMobile?: boolean
 }
 
 const rowClass = 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent aria-[current=page]:bg-accent'
 
+/** Sidebar-order key for the manual agent order, beside `projects` and `sessions:*`. */
+const AGENTS_ORDER_KEY = 'agents'
+
+/**
+ * When an agent was last used: its chat's last activity, newest first.
+ * Agents that were never opened have no chat summary and sort last, keeping
+ * their given order among themselves (the sort is stable).
+ */
+export function agentUsageTime(
+  agent: Pick<AgentListItem, 'chatSessionId'>,
+  sessions: ReadonlyMap<string, Pick<AgentChatSummary, 'lastActiveAt' | 'createdAt'>>,
+): number {
+  const session = agent.chatSessionId ? sessions.get(agent.chatSessionId) : undefined
+  return Date.parse(session?.lastActiveAt || session?.createdAt || '') || 0
+}
+
+/**
+ * The sidebar's view of one agent's activity: the API-reported live state if
+ * present, else whether its chat is streaming or its goal loop is running.
+ * Anything else badge-less (queued, waiting, terminal states) renders the
+ * creature at rest; the row still shows its wait/error icons.
+ */
+export function agentRunningState(
+  agent: Pick<AgentListItem, 'chatSessionId' | 'liveState'>,
+  session: Pick<AgentChatSummary, 'metadata'> | undefined,
+  streamingSessionIds?: ReadonlySet<string>,
+): AgentRuntimeState {
+  if (agent.liveState) return agent.liveState
+  if (agent.chatSessionId && streamingSessionIds?.has(agent.chatSessionId)) return 'running'
+  if (session && readChatLoop(session.metadata)?.status === 'running') return 'running'
+  return 'idle'
+}
+
+/** Agents ordered by usage date, most recently used first. */
+export function sortAgentsByUsageDate<T extends Pick<AgentListItem, 'chatSessionId'>>(
+  agents: readonly T[],
+  sessions: ReadonlyMap<string, Pick<AgentChatSummary, 'lastActiveAt' | 'createdAt'>>,
+): T[] {
+  return [...agents].sort((a, b) => agentUsageTime(b, sessions) - agentUsageTime(a, sessions))
+}
+
 export function AgentChatList({
   agents, sessions, rooms, query, activeAgentId, activeRoomId, onSelectAgent, onSelectRoom,
-  streamingSessionIds, approvalSessionIds, questionSessionIds, sessionWaits,
+  streamingSessionIds, approvalSessionIds, questionSessionIds, sessionWaits, isMobile: isMobileProp,
 }: AgentChatListProps) {
+  const detectedMobile = useIsMobile()
+  const isMobile = isMobileProp ?? detectedMobile
   // Height share of the sidebar column; null keeps the content-sized default.
   const section = useSidebarSection(Boolean(query))
-  const matchingAgents = agents.filter(agent => agent.name.toLowerCase().includes(query))
+  const searching = Boolean(query.trim())
+
+  // Manual order saved by dragging a grip, in the same localStorage object as
+  // the project/chat orders. Until the user drags, agents keep usage-date
+  // order; afterwards the saved order wins, with newly used agents surfacing
+  // on top — the same rule `orderSidebarProjects` gives projects.
+  const [agentsOrder, setAgentsOrder] = useState<string[] | undefined>(() => readSidebarOrder()[AGENTS_ORDER_KEY])
+  const orderedAgents = useMemo(() => {
+    const byUsage = sortAgentsByUsageDate(agents, sessions)
+    return searching ? byUsage : orderSidebarProjects(byUsage, agentsOrder)
+  }, [agents, sessions, searching, agentsOrder])
+  const orderedIds = orderedAgents.map((agent) => agent.id)
+  const orderedIdsRef = useRef(orderedIds)
+  orderedIdsRef.current = orderedIds
+
+  const saveAgentOrder = (source: string, target: string, after: boolean) => {
+    const ids = orderedIdsRef.current
+    const reordered = moveSidebarItem(ids, source, target, after)
+    if (reordered.every((id, index) => id === ids[index])) return
+    const current = readSidebarOrder()
+    const unloaded = (current[AGENTS_ORDER_KEY] ?? []).filter((id) => !ids.includes(id))
+    const nextAgents = [...reordered, ...unloaded]
+    writeSidebarOrder({ ...current, [AGENTS_ORDER_KEY]: nextAgents })
+    setAgentsOrder(nextAgents)
+  }
+
+  // Touch screens never fire HTML5 drag events, so the mobile grip drives the
+  // same reorder from pointer events, resolved against `agent:<id>` rows.
+  const [orderTarget, setOrderTarget] = useState<{ id: string; after: boolean } | null>(null)
+  const touchDrag = useTouchSidebarDrag<
+    { kind: 'agent'; id: string; label: string },
+    { source: string; target: string; after: boolean }
+  >({
+    resolve: (source, key, rect, clientY) => {
+      if (!key?.startsWith('agent:') || searching || !rect) return null
+      const target = key.slice('agent:'.length)
+      const ids = orderedIdsRef.current
+      if (source.id === target || !ids.includes(source.id) || !ids.includes(target)) return null
+      return { source: source.id, target, after: clientY >= rect.top + rect.height / 2 }
+    },
+    onPreview: (action) => setOrderTarget(action ? { id: action.target, after: action.after } : null),
+    onCommit: (action) => saveAgentOrder(action.source, action.target, action.after),
+  })
+
+  const dragAgentRef = useRef<string | null>(null)
+  const agentOrderProps = (agentId: string, agentName: string) => ({
+    draggable: !isMobile && !searching,
+    onDragStart: (e: DragEvent<HTMLElement>) => {
+      e.dataTransfer.effectAllowed = 'move'
+      setDragImageRow(e, 'chat', agentName)
+      dragAgentRef.current = agentId
+    },
+    onDragEnd: () => {
+      dragAgentRef.current = null
+      setOrderTarget(null)
+    },
+    onDragOver: (e: DragEvent<HTMLElement>) => {
+      const source = dragAgentRef.current
+      if (searching || !source || source === agentId || !orderedIds.includes(source) || !orderedIds.includes(agentId)) return
+      e.preventDefault()
+      e.stopPropagation()
+      e.dataTransfer.dropEffect = 'move'
+      const rect = e.currentTarget.getBoundingClientRect()
+      setOrderTarget({ id: agentId, after: e.clientY >= rect.top + rect.height / 2 })
+    },
+    onDragLeave: () => setOrderTarget((current) => (current?.id === agentId ? null : current)),
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      const source = dragAgentRef.current
+      if (searching || !source || source === agentId || !orderedIds.includes(source) || !orderedIds.includes(agentId)) return
+      e.preventDefault()
+      e.stopPropagation()
+      const rect = e.currentTarget.getBoundingClientRect()
+      saveAgentOrder(source, agentId, e.clientY >= rect.top + rect.height / 2)
+      setOrderTarget(null)
+    },
+    style: orderTarget?.id === agentId
+      ? { boxShadow: `inset 0 ${orderTarget.after ? '-2px' : '2px'} 0 hsl(var(--primary))` }
+      : undefined,
+  })
+
+  const dragHandle = (agent: AgentListItem) => !isMobile ? (
+    <span aria-hidden="true" className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-muted-foreground/50 group-hover:text-muted-foreground active:cursor-grabbing">
+      <GripVertical className="h-3.5 w-3.5" />
+    </span>
+  ) : (
+    // A span, not a button: the row itself is a <button>, and interactive
+    // elements cannot nest inside it. Pointer events still drive the drag;
+    // the row button remains the operable control.
+    <span
+      role="button"
+      tabIndex={-1}
+      aria-label={`Drag ${agent.name}`}
+      className="flex h-5 w-4 shrink-0 touch-none cursor-grab items-center justify-center rounded text-muted-foreground/70 active:text-foreground"
+      onPointerDown={(event) => touchDrag.start({ kind: 'agent', id: agent.id, label: agent.name }, event)}
+      onClick={(event) => event.stopPropagation()}
+      onContextMenu={(event) => { event.preventDefault(); event.stopPropagation() }}
+    >
+      <GripVertical className="h-3.5 w-3.5" />
+    </span>
+  )
+
+  const matchingAgents = orderedAgents.filter(agent => agent.name.toLowerCase().includes(query))
   const matchingRooms = rooms.filter(room => room.name.toLowerCase().includes(query))
   if (!matchingAgents.length && !matchingRooms.length) return null
 
   return (
+    <>
+    {touchDrag.active && (
+      <div
+        className="pointer-events-none fixed z-[100] max-w-[70vw] truncate rounded-md border bg-popover px-2 py-1 text-xs shadow-lg"
+        style={{ left: touchDrag.active.x + 12, top: touchDrag.active.y - 14 }}
+      >
+        {touchDrag.active.source.label}
+      </div>
+    )}
     <nav aria-label="Agents & Team Chats">
       <div className="flex min-h-8 items-center pl-1 pr-2 transition-colors hover:bg-muted/30">
         <SidebarSectionToggle {...section.toggleProps}>Agents &amp; Team Chats</SidebarSectionToggle>
@@ -42,12 +208,15 @@ export function AgentChatList({
         {matchingRooms.map(room => {
           // Same membership rule as the Team Chats panel: explicit members, else the root's reporting tree.
           const members = room.memberIds ? agents.filter(agent => room.memberIds!.includes(agent.id)) : teamMembers(room.rootAgentId, agents)
+          const memberStates = new Map(members.map(member => [member.id, agentRunningState(member, sessions.get(member.chatSessionId ?? ''), streamingSessionIds)]))
+          const runningCount = [...memberStates.values()].filter(state => state === 'running').length
           return (
-            <button key={room.id} type="button" className={rowClass} aria-current={activeRoomId === room.id ? 'page' : undefined} onClick={() => onSelectRoom(room.id)}>
+            <button key={room.id} type="button" className={rowClass} aria-current={activeRoomId === room.id ? 'page' : undefined} aria-label={runningCount ? `${room.name}, ${runningCount} ${runningCount === 1 ? 'member' : 'members'} working` : room.name} onClick={() => onSelectRoom(room.id)}>
               <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center">
-                {members.length ? <TeamAvatar members={members} size={24} /> : <MessagesSquare className="size-4" />}
+                {members.length ? <TeamAvatar members={members} memberStates={memberStates} size={24} /> : <MessagesSquare className="size-4" />}
               </span>
               <span className="min-w-0 flex-1 truncate" title={room.name}>{room.name}</span>
+              {runningCount > 0 && <span className="relative flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true"><span className="absolute inset-0 rounded-full border-2 border-primary/20 border-t-primary animate-spin motion-reduce:animate-none" /></span>}
               <span className="shrink-0 text-xs text-muted-foreground">Team</span>
             </button>
           )
@@ -55,11 +224,15 @@ export function AgentChatList({
         {matchingAgents.map(agent => {
           const chatId = agent.chatSessionId ?? ''
           const session = sessions.get(chatId)
+          const running = agentRunningState(agent, session, streamingSessionIds) === 'running'
           return (
             <SessionRow
               key={agent.id}
+              dndKey={`agent:${agent.id}`}
+              dragHandle={dragHandle(agent)}
+              dragProps={agentOrderProps(agent.id, agent.name)}
               session={{ ...session, id: chatId, name: agent.name }}
-              avatar={<AgentAvatar avatar={agent.avatar} className="size-6 shrink-0" />}
+              avatar={<AgentAvatar avatar={agent.avatar} running={running} className="size-6 shrink-0" />}
               preview={session?.preview?.replace(/\s+/g, ' ').trim()}
               fallbackProvider={agent.providerId ? { provider: agent.providerId, model: agent.model ?? null, reasoningEffort: null } : undefined}
               isActive={!activeRoomId && agent.id === activeAgentId}
@@ -73,5 +246,6 @@ export function AgentChatList({
         })}
       </div>
     </nav>
+    </>
   )
 }

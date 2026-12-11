@@ -232,6 +232,23 @@ describe("thread-title provider cleanup", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("rejects fast when the title turn starts using tools instead of replying", async () => {
+    // Regression: an agentic provider given an action-shaped task explores
+    // with tools (search/read/execute) instead of answering. Title turns
+    // must fail fast on first tool use so callers can fall back to the API
+    // title, not burn the whole turn timeout and return nothing.
+    const unsubscribe = vi.fn();
+    let listener: (event: ProviderEvent) => void = () => {};
+    const provider = {
+      onEvent: vi.fn((fn: (event: ProviderEvent) => void) => { listener = fn; return unsubscribe; }),
+      sendTurn: vi.fn(async (sessionId: string) => {
+        listener({ type: "tool.start", sessionId, tool: "search", args: {} } as ProviderEvent);
+      }),
+    };
+    await expect(generateTitleViaTurn(provider as unknown as Parameters<typeof generateTitleViaTurn>[0], "s", "fix the login bug")).rejects.toThrow(/unexpected tool use/i);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it("removes the listener once when completion precedes a send rejection", async () => {
     const unsubscribe = vi.fn();
     let listener: (event: ProviderEvent) => void = () => {};

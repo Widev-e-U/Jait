@@ -10,7 +10,7 @@ describe('model display labels', () => {
 
 // Provider fallbacks must use the same brands as selectors and subscription usage.
 import { getModelIcon } from './model-icons'
-import { providerIcon } from './provider-icons'
+import { CodexIcon, MetaIcon, providerIcon } from './provider-icons'
 
 describe('provider icon fallback', () => {
   it('shares the provider registry for agents, backends, and unknown providers', () => {
@@ -18,5 +18,12 @@ describe('provider icon fallback', () => {
       expect(getModelIcon(provider)).toBe(providerIcon(provider))
       expect(getModelIcon(provider, 'unrecognized-model')).toBe(providerIcon(provider))
     }
+  })
+
+  it('uses the shared glyph for known model families too', () => {
+    // codex models share the codex provider glyph, not generic OpenAI.
+    expect(getModelIcon('codex', 'codex')).toBe(CodexIcon)
+    expect(getModelIcon('ollama', 'llama3.1')).toBe(MetaIcon)
+    expect(getModelIcon('ollama', 'llama3.1')).toBe(providerIcon('meta'))
   })
 })

@@ -7,7 +7,7 @@ import { MermaidToolResult } from './mermaid-tool-result'
 import { ImageViewerContent } from './image-viewer'
 import { ChatImageConsent } from './chat-image-consent'
 import { memo, useCallback, useContext, createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type UIEvent } from 'react'
-import { Shield, ShieldAlert, Terminal, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight, FileText, Globe, Monitor, Server, ExternalLink, Search, ListTodo, Network, Zap, BookOpen, Brain, Circle, HelpCircle } from 'lucide-react'
+import { Shield, ShieldAlert, Terminal, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight, FileText, Globe, Monitor, Server, ExternalLink, Search, ListTodo, Network, Zap, BookOpen, Brain, Circle, HelpCircle, Code } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -21,7 +21,7 @@ import { EditDiffView } from '@/components/chat/edit-diff-view'
 import { FileIcon } from '@/components/icons/file-icons'
 import { getChatImageSource, resolveChatImageUrl } from '@/lib/chat-image-url'
 import { useGatewayImage } from '@/hooks/useGatewayImage'
-import { humanizeToolName, getMcpToolLabel, getToolCallBodyKind, getToolFilePath, getToolFilePaths, getToolImageDataUri, getToolImagePath, isAgentToolName, isMcpToolName, normalizeToolArgs, normalizeToolName, summarizeToolArguments } from '@/lib/tool-call-body'
+import { humanizeToolName, getMcpToolLabel, getToolCallBodyKind, getToolFilePath, getToolFilePaths, getToolImageDataUri, getToolImagePath, isAgentToolName, isMcpToolName, normalizeToolArgs, normalizeToolName, summarizeToolArguments, getCodeModeExecuteCode, isCodeModeExecute, summarizeCodeModeExecute } from '@/lib/tool-call-body'
 import { getApiUrl } from '@/lib/gateway-url'
 import { agentsApi } from '@/lib/agents-api'
 import type { ThreadActivity } from '@/lib/agents-api'
@@ -277,6 +277,9 @@ export function getToolInvocationLabels(
   }
   if (normalized === 'file.stat') {
     return { running: `Inspecting ${fileName || 'file'}`, done: `Inspected ${fileName || 'file'}` }
+  }
+  if (normalized === 'execute' && isCodeModeExecute(normalized, args)) {
+    return { running: 'Running code', done: 'Ran code' }
   }
   if (normalized === 'execute' || normalized === 'jait.terminal' || normalized.startsWith('terminal.')) {
     return { running: 'Running command', done: 'Ran command' }
@@ -1042,10 +1045,11 @@ function EditDiffCountBadge({ counts }: { counts: { insertions: number; deletion
   )
 }
 
-function getCollapsedToolCategory(tool: string): string {
+function getCollapsedToolCategory(tool: string, args?: Record<string, unknown>): string {
   const normalized = normalizeTool(tool)
-  const displayTool = getJaitMcpToolName(normalized) ?? normalized
+  const displayTool = getJaitMcpToolName(normalized, undefined, args) ?? normalized
 
+  if (displayTool === 'execute' && args && isCodeModeExecute(displayTool, args)) return 'code'
   if (displayTool === 'execute' || displayTool === 'jait.terminal' || displayTool.startsWith('terminal.')) return 'terminal'
   if (displayTool === 'edit' || displayTool === 'file.write' || displayTool === 'file.patch') return 'edit'
   if (displayTool === 'read' || displayTool === 'file.read') return 'read'
@@ -1073,7 +1077,7 @@ export function summarizeCollapsedToolCalls(calls: ToolCallInfo[]): string {
 
   const counts = new Map<string, number>()
   for (const call of calls.map(canonicalizeExecuteCall)) {
-    const category = getCollapsedToolCategory(call.tool)
+    const category = getCollapsedToolCategory(call.tool, call.args)
     counts.set(category, (counts.get(category) ?? 0) + 1)
   }
 
@@ -1082,13 +1086,18 @@ export function summarizeCollapsedToolCalls(calls: ToolCallInfo[]): string {
   return `${calls.length} tool calls: ${parts.join(', ')}`
 }
 
-export function getToolCallWrapperIconKind(calls: ToolCallInfo[]): 'terminal' | 'mcp' | 'web' | 'generic' {
+export function getToolCallWrapperIconKind(calls: ToolCallInfo[]): 'terminal' | 'mcp' | 'web' | 'generic' | 'code' {
   let hasMcp = false
   let hasWeb = false
+  let hasCodeMode = false
 
   for (const call of calls.map(canonicalizeExecuteCall)) {
     const normalized = normalizeTool(call.tool)
-    const displayTool = getJaitMcpToolName(normalized) ?? normalized
+    const displayTool = getJaitMcpToolName(normalized, undefined, call.args) ?? normalized
+    if (displayTool === 'execute' && isCodeModeExecute(displayTool, call.args)) {
+      hasCodeMode = true
+      continue
+    }
     if (displayTool === 'execute' || displayTool === 'jait.terminal' || displayTool.startsWith('terminal.')) return 'terminal'
     if (isMcpToolName(normalized)) hasMcp = true
     if (
@@ -1103,12 +1112,14 @@ export function getToolCallWrapperIconKind(calls: ToolCallInfo[]): 'terminal' | 
 
   if (hasMcp) return 'mcp'
   if (hasWeb) return 'web'
+  if (hasCodeMode) return 'code'
   return 'generic'
 }
 
 function getToolCallWrapperIcon(calls: ToolCallInfo[]) {
   const kind = getToolCallWrapperIconKind(calls)
   if (kind === 'terminal') return Terminal
+  if (kind === 'code') return Code
   if (kind === 'mcp') return Server
   if (kind === 'web') return Globe
   return Server
@@ -1141,6 +1152,9 @@ export function getCallSummary(
     if (normalizedArgs.search) return `${fileSummary}${diffCount ? ` (${diffCount})` : ' (patch)'}`
     if (diffCount) return `${fileSummary} (${diffCount})`
     return fileSummary
+  }
+  if (normalized === 'execute' && isCodeModeExecute(normalized, args)) {
+    return summarizeCodeModeExecute(args, resultData, resultMessage)
   }
   if (normalized === 'execute' || normalized === 'jait.terminal') return displayStr(normalizedArgs.command ?? args.command)
   if (normalized === 'search') {
@@ -1937,6 +1951,10 @@ export function getRunningHint(tool: string, args: Record<string, unknown>): str
     return query ? `Searching for "${query}"...` : 'Searching...'
   }
   if (isAgentToolName(normalized)) return 'Sub-agent is working...'
+  if (isCodeModeExecute(normalized, args)) {
+    const summary = summarizeCodeModeExecute(args)
+    return summary ? `Running code: ${summary}...` : 'Code is still running...'
+  }
   const command = getCommandFromToolArgs(args)
   const isKnownTerminal = normalized.startsWith('terminal.') || normalized === 'jait.terminal' || normalized === 'execute' ||
     normalized.startsWith('ssh.') || normalized === 'run.ssh' || normalized === 'elevated.run'
@@ -1946,15 +1964,16 @@ export function getRunningHint(tool: string, args: Record<string, unknown>): str
   return 'Tool is still running...'
 }
 
-function isTerminalTool(tool: string): boolean {
+function isTerminalTool(tool: string, args?: Record<string, unknown>): boolean {
   const normalized = normalizeTool(tool)
-  const displayTool = getJaitMcpToolName(normalized) ?? normalized
+  const displayTool = getJaitMcpToolName(normalized, undefined, args) ?? normalized
+  if (displayTool === 'execute' && args && isCodeModeExecute(displayTool, args)) return false
   return displayTool.startsWith('terminal.') || displayTool === 'jait.terminal' || displayTool === 'execute'
     || displayTool.startsWith('ssh.') || displayTool === 'run.ssh' || displayTool === 'elevated.run'
 }
 
 export function getTerminalOutcomeBadge(call: ToolCallInfo): { label: string; className: string } | null {
-  if (!isTerminalTool(call.tool)) return null
+  if (!isTerminalTool(call.tool, call.args)) return null
   if (call.status === 'running' || call.status === 'pending') return null
 
   const data = parseStructuredRecord(call.result?.data) ?? parseStructuredRecord(call.result?.message) ?? undefined
@@ -3074,6 +3093,7 @@ export function isTerminalCreationCall(call: ToolCallInfo): boolean {
     return false
   }
 
+  if (displayTool === 'execute' && isCodeModeExecute(displayTool, call.args)) return false
   if (displayTool === 'execute' || displayTool === 'jait.terminal' || displayTool.startsWith('terminal.')) {
     return getStructuredTerminalId(call) !== null
   }
@@ -3236,7 +3256,9 @@ function PendingToolLabel({
   const normalized = normalizeTool(tool)
   const displayTool = getJaitMcpToolName(normalized) ?? normalized
   const meta = toolMeta[displayTool]
-  const isTerminalTool = displayTool.startsWith('terminal.') || displayTool === 'jait.terminal' || displayTool === 'execute'
+  const streamingCode = displayTool === 'execute' ? extractStreamingStringField(streamingArgs, 'code') : null
+  const codeMode = displayTool === 'execute' && (isCodeModeExecute(displayTool, args) || !!streamingCode)
+  const isTerminalTool = !codeMode && (displayTool.startsWith('terminal.') || displayTool === 'jait.terminal' || displayTool === 'execute')
   const command = isTerminalTool ? extractStreamingCommand(streamingArgs) : null
   const isWebTool = normalized === 'web' || normalized === 'web.search' || normalized === 'web.fetch' || normalized === 'browser.search' || normalized === 'browser.fetch'
   const webTarget = isWebTool ? extractStreamingWebTarget(streamingArgs) : null
@@ -3265,6 +3287,19 @@ function PendingToolLabel({
         </span>
       )
     }
+  }
+
+  if (meta && codeMode) {
+    const summary = streamingCode
+      ? summarizeCodeModeExecute({ code: streamingCode })
+      : summarizeCodeModeExecute(args)
+    return (
+      <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-blue-400">
+        <span>Running code{summary ? ':' : ''}</span>
+        {summary ? <code className="min-w-0 truncate text-xs font-mono text-foreground">{summary}</code> : null}
+        <span className="inline-block w-1 h-3.5 bg-blue-400 animate-pulse ml-0.5 align-text-bottom" />
+      </span>
+    )
   }
 
   if (meta && isTerminalTool && command) {
@@ -4055,8 +4090,12 @@ function ToolCallCardInner({
   }, resultData) : null
   const mcpMeta = mcpLabel && !isJaitMcpTool ? getMcpDisplayLabel(mcpLabel.title) : null
   const meta = getToolMeta(displayTool)
-  const Icon = mcpMeta?.icon ?? meta.icon
-  const effectiveColor = mcpMeta?.color ?? meta.color
+  // Code Mode `execute` (JS in `args.code`) is not a shell terminal call, even
+  // though it shares the `execute` name with Jait's builtin shell tool.
+  const codeModeExecute = isCodeModeExecute(displayTool, normalizedArgs)
+  const codeModeCode = codeModeExecute ? getCodeModeExecuteCode(normalizedArgs) : null
+  const Icon = codeModeExecute ? Code : (mcpMeta?.icon ?? meta.icon)
+  const effectiveColor = codeModeExecute ? 'text-violet-500' : (mcpMeta?.color ?? meta.color)
   const summary = getCallSummary(displayTool, normalizedArgs, call.result?.data, call.result?.message)
   const editDiffCounts = getEditDiffCounts(displayTool, normalizedArgs)
   const finalOutput = formatOutput(call.result, displayTool)
@@ -4078,7 +4117,7 @@ function ToolCallCardInner({
   const snapshotText = typeof resultData?.snapshot === 'string' ? resultData.snapshot : null
   const screenshotPath = getToolImagePath(displayTool, normalizedArgs, resultData, call.result?.message)
   const imageDataUri = getToolImageDataUri(displayTool, normalizedArgs, resultData)
-  const isPersistentTerminal = displayTool.startsWith('terminal.') || displayTool === 'jait.terminal' || displayTool === 'execute'
+  const isPersistentTerminal = displayTool.startsWith('terminal.') || displayTool === 'jait.terminal' || (displayTool === 'execute' && !codeModeExecute)
   const isTerminal = isPersistentTerminal
     || displayTool.startsWith('ssh.') || displayTool === 'run.ssh' || displayTool === 'elevated.run'
   const terminalOutcomeBadge = getTerminalOutcomeBadge(call)
@@ -4450,6 +4489,27 @@ function ToolCallCardInner({
 
   const bodyContent = bodyKind === 'pending' ? (
     <PendingToolBody tool={call.tool} streamingArgs={call.streamingArgs} scrollRef={argsScrollRef} bodyScrollRef={editBodyScrollRef} />
+  ) : bodyKind === 'codeMode' ? (
+    <div className="space-y-2">
+      {codeModeCode ? (
+        <pre className="text-xs font-mono leading-5 rounded-md px-3 py-2 overflow-x-auto max-h-64 overflow-y-auto whitespace-pre-wrap break-all bg-muted/40 text-foreground">
+          {codeModeCode}
+        </pre>
+      ) : null}
+      {displayOutput ? (
+        <ToolOutputView
+          output={displayOutput}
+          tool={displayTool}
+          isError={!!call.result && !call.result.ok}
+          isRunning={call.status === 'running'}
+        />
+      ) : call.status === 'running' || call.status === 'pending' ? (
+        <div className="flex items-center gap-2 rounded-md border px-3 py-2 text-xs bg-muted/40 text-foreground">
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+          <span className="break-all">{runningHint}</span>
+        </div>
+      ) : null}
+    </div>
   ) : bodyKind === 'terminal' ? (
     <div className="overflow-hidden rounded-md bg-background">
       <div className="px-3 py-2">
@@ -4678,7 +4738,7 @@ function ToolCallCardInner({
         >
           <div className={cn(
             'ml-8 mr-3 mb-2',
-            ['terminal', 'pending', 'editDiff', 'runningHint'].includes(bodyKind)
+            ['terminal', 'pending', 'editDiff', 'runningHint', 'codeMode'].includes(bodyKind)
               ? 'bg-transparent p-0'
               : cn('rounded-md px-3 py-2', stateClasses.body),
           )}>

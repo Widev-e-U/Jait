@@ -12,6 +12,7 @@ let shouldInitiallyCollapseToolCallGroup: typeof import('./tool-call-card')['sho
 let shouldInitiallyCollapseAgentToolCallWrapper: typeof import('./tool-call-card')['shouldInitiallyCollapseAgentToolCallWrapper']
 let isInlineToolCall: typeof import('./tool-call-card')['isInlineToolCall']
 let summarizeCollapsedToolCalls: typeof import('./tool-call-card')['summarizeCollapsedToolCalls']
+let getToolCallWrapperIconKind: typeof import('./tool-call-card')['getToolCallWrapperIconKind']
 let computeAgentNesting: typeof import('./tool-call-card')['computeAgentNesting']
 let getTopLevelToolCalls: typeof import('./tool-call-card')['getTopLevelToolCalls']
 let formatOutput: typeof import('./tool-call-card')['formatOutput']
@@ -57,6 +58,7 @@ beforeAll(async () => {
     shouldInitiallyCollapseAgentToolCallWrapper,
     isInlineToolCall,
     summarizeCollapsedToolCalls,
+    getToolCallWrapperIconKind,
     computeAgentNesting,
     getTopLevelToolCalls,
     formatOutput,
@@ -1336,6 +1338,35 @@ describe('summarizeCollapsedToolCalls', () => {
     ])).toBe('2 browser tool calls')
   })
 
+  it('does not label OpenCode Code Mode execute calls as terminal tool calls', () => {
+    const codeModeCall = (callId: string, command: string) => ({
+      callId,
+      tool: 'execute',
+      args: {
+        code: `const term = await tools.jait_core.jait_terminal({command:"${command}"});\nreturn term;`,
+        locations: [],
+        title: 'execute',
+        kind: 'other',
+      },
+      status: 'success' as const,
+      startedAt: 1,
+      completedAt: 2,
+    })
+    expect(summarizeCollapsedToolCalls([
+      codeModeCall('1', 'git status'),
+      codeModeCall('2', 'bun run deploy:local --plan'),
+      codeModeCall('3', 'bun run deploy:local'),
+    ])).toBe('3 code tool calls')
+    expect(summarizeCollapsedToolCalls([
+      codeModeCall('1', 'git status'),
+      { callId: '2', tool: 'execute', args: { command: 'bun lint' }, status: 'success', startedAt: 3, completedAt: 4 },
+    ])).toBe('2 tool calls: 1 code, 1 terminal')
+    expect(getToolCallWrapperIconKind([codeModeCall('1', 'git status')])).toBe('code')
+    expect(getToolCallWrapperIconKind([
+      { callId: '2', tool: 'execute', args: { command: 'bun lint' }, status: 'success', startedAt: 3, completedAt: 4 },
+    ])).toBe('terminal')
+  })
+
   it('counts a sub-agent with nested calls as a single unit, not N calls', () => {
     // Everything nested under the agent call renders inside the sub-agent card
     // and must not inflate the wrapper's collapsed summary.
@@ -1346,6 +1377,77 @@ describe('summarizeCollapsedToolCalls', () => {
       { callId: 'exec-1', parentCallId: 'agent-1', tool: 'execute', args: { command: 'bun test' }, status: 'success', startedAt: 6, completedAt: 7 },
       { callId: 'todo-1', tool: 'todo', args: { todoList: [] }, status: 'success', startedAt: 101, completedAt: 102 },
     ]))).toBe('2 tool calls: 1 sub-agent, 1 todo')
+  })
+})
+
+describe('OpenCode Code Mode execute cards', () => {
+  // Exact shape OpenCode ACP persists: tool `execute`, kind `other`, the JS in
+  // `args.code`, and the result envelope in `metadata.toolCalls`. These used
+  // to render as a blank `$` header because the card looked for `args.command`.
+  const codeModeArgs = {
+    code: 'await tools.jait_core.todo({todoList:[{id:1,title:"Run deploy",status:"completed"}]});\nconst term = await tools.jait_core.jait_terminal({command:"bun run deploy:local --plan", yieldTimeMs:30000});\nreturn term;',
+    locations: [],
+    title: 'execute',
+    kind: 'other',
+  }
+  const codeModeResult = {
+    ok: true,
+    message: '{"metadata":{"toolCalls":[{"tool":"jait_core.todo","status":"completed","input":{"todoList":[{"id":1,"title":"Run deploy","status":"completed"}]}},{"tool":"jait_core.jait_terminal","status":"completed","input":{"command":"bun run deploy:local --plan","yieldTimeMs":30000}}],"truncated":false}}',
+    data: {
+      metadata: {
+        toolCalls: [
+          { tool: 'jait_core.todo', status: 'completed', input: { todoList: [{ id: 1, title: 'Run deploy', status: 'completed' }] } },
+          { tool: 'jait_core.jait_terminal', status: 'completed', input: { command: 'bun run deploy:local --plan', yieldTimeMs: 30000 } },
+        ],
+        truncated: false,
+      },
+    },
+  }
+
+  it('summarizes the inner terminal command instead of an empty command', () => {
+    expect(getCallSummary('execute', codeModeArgs, codeModeResult.data, codeModeResult.message))
+      .toBe('todo • bun run deploy:local --plan')
+    expect(getCallSummary('execute', codeModeArgs)).toBe('bun run deploy:local --plan')
+    expect(getToolInvocationLabels('execute', codeModeArgs)).toEqual({ running: 'Running code', done: 'Ran code' })
+    expect(getToolInvocationLabels('execute', { command: 'bun run deploy:local --plan' }))
+      .toEqual({ running: 'Running command', done: 'Ran command' })
+    expect(getRunningHint('execute', codeModeArgs)).toBe('Running code: bun run deploy:local --plan...')
+    expect(getTerminalOutcomeBadge({
+      callId: 'cm-1', tool: 'execute', args: codeModeArgs, status: 'success', startedAt: 1, completedAt: 2,
+      result: { ok: true, message: 'Command completed (exit code 1)', data: { exitCode: 1 } },
+    })).toBeNull()
+  })
+
+  it('renders header text and the executed code for a completed call', () => {
+    const markup = renderToStaticMarkup(createElement(ToolCallCard, {
+      call: {
+        callId: 'call_cm1',
+        tool: 'execute',
+        args: codeModeArgs,
+        status: 'success',
+        startedAt: 1,
+        completedAt: 2,
+        result: codeModeResult,
+      },
+    }))
+    expect(markup).toContain('Ran code')
+    expect(markup).toContain('bun run deploy:local --plan')
+    expect(markup).not.toContain('Ran command')
+  })
+
+  it('shows the code while running instead of a blank terminal', () => {
+    const markup = renderToStaticMarkup(createElement(ToolCallCard, {
+      call: {
+        callId: 'call_cm2',
+        tool: 'execute',
+        args: codeModeArgs,
+        status: 'running',
+        startedAt: 1,
+      },
+    }))
+    expect(markup).toContain('Running code')
+    expect(markup).toContain('await tools.jait_core.todo')
+    expect(markup).toContain('jait_terminal({command:&quot;bun run deploy:local --plan&quot;')
   })
 })
 

@@ -66,6 +66,11 @@ pub async fn generate_title_via_turn(
                     Some("token") => text.push_str(event["content"].as_str().unwrap_or("")),
                     Some("message") if event["role"]=="assistant" => text=event["content"].as_str().unwrap_or("").into(),
                     Some("turn.completed"|"session.completed") => return Ok(js_trim(&text).into()),
+                    // Text-only title turns fail fast on tool use so callers
+                    // can fall back to a direct API completion instead of
+                    // waiting out the full timeout (parity with the TS
+                    // collectProviderTurnText rejectOnToolUse path).
+                    Some("tool.start"|"tool.approval-required") => return Err(HostError::Error("Unexpected tool use in provider turn".into())),
                     Some("session.error") => return Err(HostError::Error(event["error"].as_str().unwrap_or("").into())),
                     _ => {}
                 }

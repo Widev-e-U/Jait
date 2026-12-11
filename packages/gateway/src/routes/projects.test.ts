@@ -300,7 +300,10 @@ describe("project routes", () => {
         generated: owned,
         session: { name: owned ? "Diagnose Desktop gray screens" : prompt },
       });
-      expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("/chat/completions"))).toBe(false);
+      // Owned: the provider turn answers, so no API completion is needed.
+      // Unowned: the turn never runs and generation falls back to the API
+      // (which fails here without a configured key → prompt-derived name).
+      if (owned) expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("/chat/completions"))).toBe(false);
       if (owned) {
         expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
           mode: "supervised", model: "selected-model", mcpServers: [],
@@ -309,6 +312,66 @@ describe("project routes", () => {
       } else {
         expect(startSession).not.toHaveBeenCalled();
       }
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("falls back to the API title when the selected provider turn uses tools instead of replying", async () => {
+    // Regression: an agentic provider (e.g. Muse) given an action-shaped
+    // first message starts exploring with tools instead of answering the
+    // title prompt. The selected provider must still yield a generated
+    // title — via the API fallback — not a prompt-derived name.
+    const user = userService.createUser("wandering-title-user", "password123");
+    userService.updateSettings(user.id, { apiKeys: { OPENAI_API_KEY: "test-key" } });
+    const headers = await authHeaders(user.id, user.username, testConfig.jwtSecret);
+    const providerId = "wandering-title-account";
+    const providerSessionId = "wandering-title-session";
+    const startSession = vi.fn<CliProviderAdapter["startSession"]>(async (options) => ({
+      id: providerSessionId,
+      providerId,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+    }));
+    const stopSession = vi.fn(async () => {});
+    let listener: ((event: ProviderEvent) => void) | undefined;
+    providerRegistry.register({
+      id: providerId,
+      ownerUserId: user.id,
+      startSession,
+      stopSession,
+      onEvent: (callback: (event: ProviderEvent) => void) => {
+        listener = callback;
+        return () => { listener = undefined; };
+      },
+      sendTurn: async (sessionId: string) => {
+        listener?.({ type: "tool.start", sessionId, tool: "search", args: { query: "title" } });
+      },
+    } as CliProviderAdapter);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: "Fix wandering provider titles" } }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    try {
+      const created = await app.inject({ method: "POST", url: "/api/sessions", headers, payload: {} });
+      const prompt = "fix title generation for every provider";
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${created.json().id}/generate-title`,
+        headers,
+        payload: { provider: providerId, prompt },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        generated: true,
+        session: { name: "Fix wandering provider titles" },
+      });
+      const completionCalls = fetchSpy.mock.calls.filter((call) => String(call[0]).includes("/chat/completions"));
+      expect(completionCalls.length).toBe(1);
+      expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        mode: "supervised", mcpServers: [],
+      }));
+      expect(stopSession).toHaveBeenCalledExactlyOnceWith(providerSessionId);
     } finally {
       fetchSpy.mockRestore();
     }

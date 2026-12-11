@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { messages } from "../db/schema.js";
 import { ThreadService } from "./threads.js";
 import { SessionService } from "./sessions.js";
+import { SessionStateService } from "./session-state.js";
 import { TeamChatService, rankTeamRecipients } from "./team-chat.js";
 import { createUserNotifyTool, threadCompletionNotificationId } from "../tools/user-notify-tool.js";
 import { createTeamChatTool } from "../tools/team-chat-tools.js";
@@ -40,6 +41,15 @@ describe("persistent team coordination", () => {
   });
   afterEach(() => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); });
   const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+
+  it("ignores legacy approval flags when opening a saved agent's direct chat", () => {
+    opened.sqlite.prepare("UPDATE persona_agents SET data = json_set(data, '$.requiresApproval', 1) WHERE id = ?").run("Developer");
+    expect(profiles.getPersonaAgent("Developer", owner)?.requiresApproval).toBe(false);
+    const state = new SessionStateService(opened.db);
+    const chat = service.openProfileChat(owner, "Developer")!;
+
+    expect(state.get(chat.id)["chat.providerRuntimeMode"]).toBe("full-access");
+  });
 
   it("delivers an owned thread summary once into the same direct chat the user opens", async () => {
     const thread = profiles.create({ userId: owner, personaAgentId: "Developer", providerId: "codex", title: "Briefing" });
@@ -447,7 +457,7 @@ describe("persistent team coordination", () => {
     post("Implement ticket", "thread-first", ["Developer"]);
     const delivery = service.deliveries(owner, room.id)[0]!;
     const thread = profiles.getById(delivery.sessionId)!;
-    expect(thread).toMatchObject({ personaAgentId: "Developer", providerId: "codex", runtimeMode: "supervised" });
+    expect(thread).toMatchObject({ personaAgentId: "Developer", providerId: "codex", runtimeMode: "full-access" });
     expect(sessions.getById(delivery.sessionId)).toBeUndefined();
     expect(service.sender(owner, thread.id, room.id)).toMatchObject({ kind: "agent", id: "Developer" });
     expect(service.context(owner, thread.id)).toContain("Handle Developer work.");
@@ -609,7 +619,7 @@ describe("persistent team coordination", () => {
       action: "send" as const, roomId: room.id, content: question, kind: "question" as const,
       recipientIds: ["Developer"], targetSessionId: work.sessionId, clientKey: "invite",
     };
-    const context = { sessionId: source.id, userId: owner, requestedBy: "agent", projectRoot: "/tmp/repo" };
+    const context = { sessionId: source.id, userId: owner, requestedBy: "agent", projectRoot: "/tmp/repo", runtimeMode: "full-access" as const };
     expect((await tool.execute(input, context)).ok).toBe(true);
     expect((await tool.execute(input, context)).ok).toBe(true);
     await vi.waitFor(() => expect(completion).toHaveBeenCalledWith(expect.objectContaining({
