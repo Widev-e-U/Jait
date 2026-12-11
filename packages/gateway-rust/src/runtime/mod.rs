@@ -24,6 +24,8 @@ pub mod channels_mount;
 pub mod chat_acp;
 pub(crate) mod chat_completion;
 #[cfg(target_os = "linux")]
+pub(crate) mod chat_loop_gate;
+#[cfg(target_os = "linux")]
 pub(crate) mod chat_loop_guard;
 pub mod chat_settings;
 pub mod chat_terminal;

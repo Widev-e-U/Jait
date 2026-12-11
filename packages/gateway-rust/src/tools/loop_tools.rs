@@ -17,6 +17,10 @@ pub struct LoopContext {
     pub thread_id: Option<String>,
     /// Credentials from authenticated dispatch, never tool input.
     pub api_keys: Option<std::collections::HashMap<String, String>>,
+    /// Turn runtime mode for consent, from authenticated dispatch.
+    pub runtime_mode: crate::security::consent_executor::RuntimeMode,
+    /// Turn cancellation for gateway check processes.
+    pub gate_cancellation: crate::execution::process_runner::ProcessCancellation,
 }
 #[derive(Serialize)]
 pub struct LoopToolResult {
@@ -135,6 +139,8 @@ pub struct MonitoredLoopTools {
     pub database: crate::db::worker::DatabaseWorker,
     pub runtime: crate::services::chat_loops::LoopRuntime,
     pub engine: std::sync::Arc<crate::services::system_one::SystemOne>,
+    #[cfg(target_os = "linux")]
+    pub(crate) gate: Option<std::sync::Arc<crate::runtime::chat_loop_gate::LoopGateRunner>>,
 }
 impl MonitoredLoopTools {
     pub async fn execute(
@@ -208,12 +214,36 @@ impl MonitoredLoopTools {
         let prepared = self
             .database
             .run(move |db| {
-                Ok(ChatLoopService::new(db, runtime).prepare_review(&id, &input, user.as_deref()))
+                Ok(ChatLoopService::new(db, runtime).prepare_check(&id, &input, user.as_deref()))
             })
             .await
             .map_err(|e| e.to_string())??;
         if let Some(signal) = signal.filter(|signal| signal.is_aborted()) {
             return Err(signal.reason());
+        }
+        #[cfg(target_os = "linux")]
+        let mut prepared = prepared;
+        #[cfg(target_os = "linux")]
+        if prepared.is_gate_prepared() {
+            let plan = prepared.gate_plan()?;
+            let Some(gate) = &self.gate else {
+                return Err(
+                    "This goal requires verification checks that the Rust gateway cannot run"
+                        .into(),
+                );
+            };
+            let run = gate
+                .run_gate(
+                    &prepared,
+                    &plan,
+                    context.runtime_mode,
+                    context.gate_cancellation.clone(),
+                )
+                .await?;
+            prepared.apply_gate(
+                run,
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            )?;
         }
         let reviewed = prepared
             .review(&self.engine, context.api_keys.as_ref(), signal)

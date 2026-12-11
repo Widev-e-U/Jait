@@ -125,6 +125,8 @@ impl TurnTools for SavedLoopTools {
                 session_id: context.session_id.clone(),
                 user_id: Some(context.user_id.clone()),
                 api_keys: Some(self.api_keys.clone()),
+                runtime_mode: context.runtime_mode,
+                gate_cancellation: context.cancellation.clone(),
                 ..Default::default()
             };
             let result = self
@@ -177,6 +179,7 @@ impl SettingsChatFactory {
     pub(crate) fn with_saved_loops(
         mut self,
         events: crate::routes::repositories::RepositoryEventSink,
+        _state_dir: std::path::PathBuf,
     ) -> Self {
         self.loops = HttpDecisionTransport::new(1 << 20).ok().map(|transport| {
             Arc::new(MonitoredLoopTools {
@@ -189,6 +192,14 @@ impl SettingsChatFactory {
                     ..LoopRuntime::default()
                 },
                 engine: Arc::new(SystemOne::new(Arc::new(transport))),
+                #[cfg(target_os = "linux")]
+                gate: Some(Arc::new(
+                    crate::runtime::chat_loop_gate::LoopGateRunner::new(
+                        self.auth.clone(),
+                        self.consent.clone(),
+                        crate::runtime::chat_loop_guard::LoopGuardStore::new(_state_dir.clone()),
+                    ),
+                )),
             })
         });
         self

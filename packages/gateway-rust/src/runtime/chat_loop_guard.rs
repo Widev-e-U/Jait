@@ -60,7 +60,7 @@ pub(crate) struct LoopGuardStore {
     processes: ProcessPool,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LoopGuard {
     digest: String,
@@ -73,9 +73,9 @@ pub(crate) struct LoopGuard {
 #[derive(Serialize)]
 pub(crate) struct LoopGuardVerification {
     pub(crate) passed: bool,
-    changed: Vec<String>,
+    pub(crate) changed: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
+    pub(crate) reason: Option<String>,
 }
 
 impl LoopGuardVerification {

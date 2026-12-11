@@ -1239,7 +1239,7 @@ impl Application {
                 .with_questions(questions.clone())
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
-                .with_saved_loops(repository_events.clone())
+                .with_saved_loops(repository_events.clone(), state_dir.clone())
                 // Only Unix builds attach a local terminal runtime to the routes.
                 .with_terminals(cfg!(unix).then(|| {
                     super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
