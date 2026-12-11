@@ -13,7 +13,7 @@ export interface ChatSkill {
   command: string;
 }
 
-type ChatStatus = "tool" | "requires-input";
+type ChatStatus = "tool" | "permission" | "question" | "responding";
 type ChatResult = { kind: "answer"; content: string; truncated: boolean } | { kind: "cancelled" | "queued" };
 
 interface SendOptions {
@@ -128,10 +128,10 @@ export class ChatGateway {
       preview = next;
       options.onContent(preview);
     };
-    const statuses = new Set<ChatStatus>();
+    let previousStatus: ChatStatus | undefined;
     const report = (status: ChatStatus) => {
-      if (statuses.has(status)) return;
-      statuses.add(status);
+      if (previousStatus === status) return;
+      previousStatus = status;
       options.onStatus(status);
     };
     for await (const event of chatEvents(response)) {
@@ -141,7 +141,10 @@ export class ChatGateway {
             const appended = event.content.slice(0, MAX_RESPONSE_CHARACTERS - answer.length);
             answer += appended;
             answerLength += event.content.length;
-            if (appended) reportContent();
+            if (appended) {
+              if (previousStatus === "permission" || previousStatus === "question") report("responding");
+              reportContent();
+            }
           }
           break;
         case "content_rollback":
@@ -154,8 +157,8 @@ export class ChatGateway {
           }
           break;
         case "tool_start": report("tool"); break;
-        case "approval_required":
-        case "user_question": report("requires-input"); break;
+        case "approval_required": report("permission"); break;
+        case "user_question": report("question"); break;
         case "queued": queued = true; break;
         case "error": throw new Error("The Jait turn failed. Open the session in Jait for details");
         case "done":

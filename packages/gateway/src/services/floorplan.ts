@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -297,9 +298,17 @@ export class FloorplanService {
     model: ${JSON.stringify(model)},
     token: ${JSON.stringify(token)},
   });
+  var projectRoot = ${JSON.stringify(projectRoot)};
+  // The viewer builds its own /api URLs without a project, so every rewritten
+  // call has to carry the project it belongs to.
+  function withProject(url) {
+    if (!projectRoot) return url;
+    if (/[?&]projectRoot=/.test(url)) return url;
+    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "projectRoot=" + encodeURIComponent(projectRoot);
+  }
   function prefix(url) {
     if (typeof url !== "string") return url;
-    if (url.indexOf("/api/") === 0 && url.indexOf(base + "/") !== 0) return base + url;
+    if (url.indexOf("/api/") === 0 && url.indexOf(base + "/") !== 0) return base + withProject(url);
     return url;
   }
   function withAuth(init) {
@@ -374,15 +383,21 @@ export class FloorplanService {
     await writeFile(flowsFile, `${JSON.stringify(flows, null, 2)}\n`, "utf8");
   }
 
-  async readDismissed(projectRoot: string): Promise<unknown> {
+  /**
+   * Health findings the user has hidden. The viewer reads and writes a bare
+   * list of records (`{ dismissed: [...] }` on disk), and matches records by
+   * their `id`, so the whole list round-trips untouched.
+   */
+  async readDismissed(projectRoot: string): Promise<unknown[]> {
     const { dismissedFile } = this.paths(projectRoot);
-    return (await readJson<unknown>(dismissedFile)) ?? { ids: [] };
+    const saved = await readJson<{ dismissed?: unknown[] }>(dismissedFile);
+    return Array.isArray(saved?.dismissed) ? saved.dismissed : [];
   }
 
-  async writeDismissed(projectRoot: string, dismissed: unknown): Promise<void> {
+  async writeDismissed(projectRoot: string, dismissed: unknown[]): Promise<void> {
     const { mapDir, dismissedFile } = this.paths(projectRoot);
     await mkdir(mapDir, { recursive: true });
-    await writeFile(dismissedFile, `${JSON.stringify(dismissed, null, 2)}\n`, "utf8");
+    await writeFile(dismissedFile, `${JSON.stringify({ dismissed }, null, 2)}\n`, "utf8");
   }
 
   /** Path of the built map page, for the open-in-new-tab / download actions. */
@@ -390,6 +405,118 @@ export class FloorplanService {
     const { indexFile } = this.paths(projectRoot);
     return (await statOrNull(indexFile)) ? indexFile : null;
   }
+
+  /**
+   * A standalone copy of the map page: same viewer, same layout, but only the
+   * parts the user picked, and with a policy that lets it contact nothing, so
+   * the file works from a mail attachment or a USB stick.
+   */
+  async exportPage(
+    projectRoot: string,
+    include: string[],
+    extraFlows: unknown[] = [],
+  ): Promise<{ html: string; fileName: string } | null> {
+    const { indexFile, root } = this.paths(projectRoot);
+    const name = basename(root);
+    let html: string;
+    try {
+      html = await readFile(indexFile, "utf8");
+    } catch {
+      return null;
+    }
+
+    const start = html.indexOf(DATA_START);
+    const end = start < 0 ? -1 : html.indexOf(";</script>", start);
+    if (start < 0 || end < 0) return null;
+
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(html.slice(start + DATA_START.length, end)) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+
+    const keep = include.filter((part) => EXPORT_PARTS.includes(part));
+    const flows = Array.isArray(data.flows) ? data.flows : [];
+    if (keep.includes("flows")) data.flows = [...flows, ...extraFlows];
+    else delete data.flows;
+
+    if (!keep.includes("notes")) delete data.notes;
+    if (!keep.includes("recent")) delete data.recent;
+    if (!keep.includes("health")) delete data.health;
+
+    const meta =
+      data.meta && typeof data.meta === "object"
+        ? (data.meta as Record<string, unknown>)
+        : {};
+    meta.root = null;
+    meta.exported = new Date().toISOString();
+    if (Array.isArray(meta.repos)) {
+      meta.repos = meta.repos.map((repo: unknown) => {
+        if (!repo || typeof repo !== "object") return repo;
+        const copy = { ...(repo as Record<string, unknown>) };
+        delete copy.remote;
+        return copy;
+      });
+    }
+    data.meta = meta;
+
+    const exported = `${html.slice(0, start)}${DATA_START}${scriptJson(data)}${html.slice(end)}`;
+    return {
+      html: withExportPolicy(exported),
+      fileName: `${name || "floorplan"}-map.html`,
+    };
+  }
+}
+
+const DATA_START = "<script>window.FLOORPLAN = ";
+const EXPORT_PARTS = ["flows", "notes", "recent", "health"];
+const POLICY_TAG =
+  /<meta http-equiv="Content-Security-Policy" data-floorplan-policy="[a-z]+" content="[^"]*">\n?/g;
+
+const JSON_ESCAPES: Record<string, string> = {
+  "<": "\\u003c",
+  ">": "\\u003e",
+  "&": "\\u0026",
+  "\u2028": "\\u2028",
+  "\u2029": "\\u2029",
+};
+
+/** JSON for inside a `<script>` block: same value, with nothing the parser acts on. */
+function scriptJson(value: unknown): string {
+  return String(JSON.stringify(value) ?? "null").replace(/[<>&\u2028\u2029]/g, (c) => JSON_ESCAPES[c] ?? c);
+}
+
+/**
+ * The page's Content-Security-Policy is a list of hashes of its own inline
+ * scripts, so re-serialising the data changes that script's hash. Recompute
+ * the list, and cut the page off from the network: an exported copy talks to
+ * nothing.
+ */
+function withExportPolicy(html: string): string {
+  const stripped = html.replace(POLICY_TAG, "");
+  const hashes = new Set<string>();
+  for (const match of stripped.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    if (/\ssrc\s*=/i.test(match[1] ?? "")) continue;
+    const body = (match[2] ?? "").replace(/\r\n?/g, "\n");
+    hashes.add(`'sha256-${createHash("sha256").update(body, "utf8").digest("base64")}'`);
+  }
+  const content = [
+    "default-src 'none'",
+    `script-src ${[...hashes].join(" ") || "'none'"}`,
+    "style-src 'unsafe-inline'",
+    "img-src data:",
+    "font-src data:",
+    "connect-src 'none'",
+    "worker-src blob:",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+  const tag = `<meta http-equiv="Content-Security-Policy" data-floorplan-policy="export" content="${content}">`;
+  const charset = /<meta charset="utf-8">\n?/i;
+  if (charset.test(stripped)) return stripped.replace(charset, (m) => `${m}${tag}\n`);
+  if (/<head[^>]*>/i.test(stripped)) return stripped.replace(/<head[^>]*>/i, (m) => `${m}\n${tag}\n`);
+  return `${tag}\n${stripped}`;
 }
 
 async function readJson<T>(path: string): Promise<T | null> {
@@ -399,7 +526,6 @@ async function readJson<T>(path: string): Promise<T | null> {
     return null;
   }
 }
-
 async function statOrNull(path: string): Promise<{ size: number; mtime: Date } | null> {
   try {
     const info = await stat(path);

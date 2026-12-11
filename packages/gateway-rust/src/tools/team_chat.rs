@@ -152,6 +152,29 @@ impl<C: Send + Sync> TeamChat<C> {
                 json!({"room":updated}),
             ));
         }
+        if input["action"] == "milestone" {
+            let updated = self
+                .call(
+                    "updateMilestone",
+                    vec![
+                        owner,
+                        room_id,
+                        nullish(input.get("criterionIndex")).unwrap_or(json!(null)),
+                        nullish(input.get("status")).unwrap_or(json!(null)),
+                        nullish(input.get("evidence")).unwrap_or(json!([])),
+                        nullish(input.get("ownerId")).unwrap_or(json!(null)),
+                        nullish(input.get("blockedReason")).unwrap_or(json!(null)),
+                        nullish(input.get("revision")).unwrap_or(json!(null)),
+                        sender,
+                    ],
+                    host,
+                )
+                .await?;
+            return Ok(success(
+                "Milestone updated.".into(),
+                json!({ "room": updated }),
+            ));
+        }
         if input["action"] == "complete" {
             let updated = self
                 .call(

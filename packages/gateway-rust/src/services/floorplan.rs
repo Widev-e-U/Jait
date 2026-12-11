@@ -1,0 +1,1153 @@
+//! Native port of `packages/gateway/src/services/floorplan.ts`.
+//!
+//! The map itself is produced by the vendored floorplan skill bundle
+//! (`skills/floorplan/scripts/*.mjs`): `scan.mjs` walks a project, the model
+//! writes `architecture.json`, and `build.mjs` turns both into `graph.json` and
+//! a self-contained `index.html`. Those are ESM programs in the upstream
+//! project, so they stay as a runtime dependency and are invoked with the
+//! project's Node binary. Everything around them — paths, status, the viewer
+//! shim, the flow and health stores, export policy — is native here.
+
+use std::{
+    collections::HashMap,
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::{Command, Stdio},
+    sync::{Mutex, OnceCell},
+};
+
+/// Map directory name inside a project, matching upstream's convention.
+pub const FLOORPLAN_DIR: &str = "floorplan";
+const DATA_START: &str = "<script>window.FLOORPLAN = ";
+const EXPORT_PARTS: [&str; 4] = ["flows", "notes", "recent", "health"];
+const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_MAX_OUTPUT_CHARS: usize = 20_000;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FloorplanScriptRun {
+    pub ok: bool,
+    pub duration_ms: u64,
+    pub output: String,
+    pub exit_code: Option<i32>,
+    /// Present only on the wire for callers that need to tell a timeout from a
+    /// script that chose to fail; the reference shape has no such field.
+    #[serde(skip_serializing)]
+    pub timed_out: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct FloorplanPaths {
+    pub root: PathBuf,
+    pub map_dir: PathBuf,
+    pub scan_file: PathBuf,
+    pub architecture_file: PathBuf,
+    pub graph_file: PathBuf,
+    pub index_file: PathBuf,
+    pub flows_file: PathBuf,
+    pub dismissed_file: PathBuf,
+    pub architecture_backup: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportedPage {
+    pub html: String,
+    pub file_name: String,
+}
+
+pub struct FloorplanService {
+    skill_dir: PathBuf,
+    node_bin: PathBuf,
+    scan_timeout: Duration,
+    build_timeout: Duration,
+    max_output_chars: usize,
+    running: Mutex<HashMap<String, Arc<OnceCell<FloorplanScriptRun>>>>,
+}
+
+impl FloorplanService {
+    pub fn new(skill_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            skill_dir: skill_dir.into(),
+            node_bin: std::env::var_os("JAIT_NODE_BIN")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("node")),
+            scan_timeout: Duration::from_secs(15 * 60),
+            build_timeout: Duration::from_secs(10 * 60),
+            max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
+            running: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// `JAIT_FLOORPLAN_SKILL_DIR` wins, then the caller's fallback. The fallback
+    /// is where the vendored bundle lives in a checkout.
+    pub fn from_env(fallback_skill_dir: impl Into<PathBuf>) -> Self {
+        let skill_dir = std::env::var_os("JAIT_FLOORPLAN_SKILL_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| fallback_skill_dir.into());
+        Self::new(skill_dir)
+    }
+
+    pub fn with_node_bin(mut self, node_bin: impl Into<PathBuf>) -> Self {
+        self.node_bin = node_bin.into();
+        self
+    }
+
+    pub fn with_timeouts(mut self, scan: Duration, build: Duration) -> Self {
+        self.scan_timeout = scan;
+        self.build_timeout = build;
+        self
+    }
+
+    pub fn with_max_output_chars(mut self, max: usize) -> Self {
+        self.max_output_chars = max;
+        self
+    }
+
+    pub fn skill_dir(&self) -> &Path {
+        &self.skill_dir
+    }
+
+    pub fn paths(&self, project_root: &Path) -> FloorplanPaths {
+        let root = resolve_project_root(project_root);
+        let map_dir = root.join(FLOORPLAN_DIR);
+        FloorplanPaths {
+            scan_file: map_dir.join(".cache").join("scan.json"),
+            architecture_file: map_dir.join("architecture.json"),
+            graph_file: map_dir.join("graph.json"),
+            index_file: map_dir.join("index.html"),
+            flows_file: map_dir.join("custom-flows.json"),
+            dismissed_file: map_dir.join("health-dismissed.json"),
+            architecture_backup: map_dir.join(".cache").join("architecture.prev.json"),
+            map_dir,
+            root,
+        }
+    }
+
+    pub async fn status(&self, project_root: &Path) -> Value {
+        let paths = self.paths(project_root);
+        let scan = read_json(&paths.scan_file).await;
+        let architecture = read_json(&paths.architecture_file).await;
+        let graph = read_json(&paths.graph_file).await;
+        let index = stat_or_null(&paths.index_file).await;
+
+        let len_at = |value: &Option<Value>, key: &str| -> u64 {
+            value
+                .as_ref()
+                .and_then(|value| value.get(key))
+                .and_then(Value::as_array)
+                .map(|items| items.len() as u64)
+                .unwrap_or(0)
+        };
+        // `graph.x ?? architecture.x ?? 0`: only fall back when the key is absent.
+        let layered = |key: &str| -> u64 {
+            let from_graph = graph.as_ref().and_then(|value| value.get(key));
+            let from_architecture = architecture.as_ref().and_then(|value| value.get(key));
+            from_graph
+                .or(from_architecture)
+                .and_then(Value::as_array)
+                .map(|items| items.len() as u64)
+                .unwrap_or(0)
+        };
+
+        let graph_at = graph
+            .as_ref()
+            .and_then(|value| value.get("generatedAt"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let built_at = match graph_at {
+            Some(at) => Some(at),
+            None => index.as_ref().map(|index| iso8601(index.modified)),
+        };
+        let text_at = |value: &Option<Value>, key: &str| -> Value {
+            value
+                .as_ref()
+                .and_then(|value| value.get(key))
+                .and_then(Value::as_str)
+                .map(|text| Value::String(text.to_string()))
+                .unwrap_or(Value::Null)
+        };
+
+        json!({
+            "projectRoot": paths.root.to_string_lossy(),
+            "mapDir": paths.map_dir.to_string_lossy(),
+            "hasScan": scan.is_some(),
+            "scanAt": scan
+                .as_ref()
+                .and_then(|value| value.get("generatedAt"))
+                .and_then(Value::as_str)
+                .map(|at| Value::String(at.to_string()))
+                .unwrap_or(Value::Null),
+            "hasArchitecture": architecture.is_some(),
+            "hasMap": index.is_some() && graph.is_some(),
+            "builtAt": built_at.map(Value::String).unwrap_or(Value::Null),
+            "sizeBytes": index.as_ref().map(|index| index.size).unwrap_or(0),
+            "title": text_at(&architecture, "title"),
+            "description": text_at(&architecture, "description"),
+            "counts": {
+                "files": len_at(&scan, "files"),
+                "edges": len_at(&scan, "edges"),
+                "endpoints": len_at(&scan, "routes"),
+                "subsystems": layered("subsystems"),
+                "modules": layered("modules"),
+                "risks": len_at(&graph, "risks"),
+            },
+            "needsArchitecture": scan.is_some() && architecture.is_none(),
+        })
+    }
+
+    /// Run `scan.mjs` so the agent (or a follow-up build) has a fresh worksheet.
+    pub async fn scan(&self, project_root: &Path) -> FloorplanScriptRun {
+        let paths = self.paths(project_root);
+        let _ = tokio::fs::create_dir_all(paths.map_dir.join(".cache")).await;
+        self.run_script("scan.mjs", &[], &paths.root, self.scan_timeout).await
+    }
+
+    /// Build `graph.json` + `index.html` from `architecture.json` and the cache.
+    pub async fn build(&self, project_root: &Path, claude_md: bool) -> FloorplanScriptRun {
+        let paths = self.paths(project_root);
+        let _ = tokio::fs::create_dir_all(&paths.map_dir).await;
+        let args: Vec<String> = if claude_md { vec!["--claude-md".into()] } else { Vec::new() };
+        self.run_script("build.mjs", &args, &paths.root, self.build_timeout).await
+    }
+
+    /// Scan then build. Used by the "refresh map" action.
+    pub async fn refresh(&self, project_root: &Path, claude_md: bool) -> FloorplanScriptRun {
+        let started = std::time::Instant::now();
+        let scan = self.scan(project_root).await;
+        if !scan.ok {
+            return FloorplanScriptRun {
+                duration_ms: started.elapsed().as_millis() as u64,
+                ..scan
+            };
+        }
+        let build = self.build(project_root, claude_md).await;
+        FloorplanScriptRun {
+            duration_ms: started.elapsed().as_millis() as u64,
+            ..build
+        }
+    }
+
+    /// A scan or build runs at most once at a time per project: two concurrent
+    /// runs would race on `floorplan/.cache/scan.json` and `graph.json`.
+    async fn run_script(
+        &self,
+        script: &str,
+        args: &[String],
+        project_root: &Path,
+        timeout: Duration,
+    ) -> FloorplanScriptRun {
+        let root = self.paths(project_root).root;
+        let key = format!("{}::{script}", root.to_string_lossy());
+        let cell = {
+            let mut running = self.running.lock().await;
+            running
+                .entry(key.clone())
+                .or_insert_with(|| Arc::new(OnceCell::new()))
+                .clone()
+        };
+        let script_path = self.skill_dir.join("scripts").join(script);
+        let mut argv = vec![root.to_string_lossy().to_string()];
+        argv.extend(args.iter().cloned());
+        let run = cell
+            .get_or_init(|| async { self.run_node(&script_path, &argv, &root, timeout).await })
+            .await
+            .clone();
+        let mut running = self.running.lock().await;
+        if running.get(&key).map(|entry| Arc::ptr_eq(entry, &cell)).unwrap_or(false) {
+            running.remove(&key);
+        }
+        run
+    }
+
+    async fn run_node(
+        &self,
+        script: &Path,
+        args: &[String],
+        cwd: &Path,
+        timeout: Duration,
+    ) -> FloorplanScriptRun {
+        let started = std::time::Instant::now();
+        let spawned = Command::new(&self.node_bin)
+            .arg(script)
+            .args(args)
+            .current_dir(cwd)
+            .env("FORCE_COLOR", "0")
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(error) => {
+                return FloorplanScriptRun {
+                    ok: false,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    output: error.to_string(),
+                    exit_code: None,
+                    timed_out: false,
+                };
+            }
+        };
+        let mut stdout = child.stdout.take();
+        let mut stderr = child.stderr.take();
+        let max = self.max_output_chars;
+
+        let collect = async {
+            let (out, err, status) = tokio::join!(
+                async {
+                    match stdout.as_mut() {
+                        Some(pipe) => read_capped(pipe, max).await,
+                        None => String::new(),
+                    }
+                },
+                async {
+                    match stderr.as_mut() {
+                        Some(pipe) => read_capped(pipe, max).await,
+                        None => String::new(),
+                    }
+                },
+                child.wait(),
+            );
+            (out, err, status)
+        };
+
+        match tokio::time::timeout(timeout, collect).await {
+            Ok((out, err, status)) => {
+                let mut output = String::new();
+                output.push_str(&out);
+                output.push_str(&err);
+                let output = truncate_chars(output.trim().to_string(), max);
+                let exit_code = status.ok().and_then(|status| status.code());
+                // Upstream scripts exit 0 even when they bail out with a "✗"
+                // line, so that marker counts as failure too.
+                let bailed = output.lines().any(|line| line.trim_start().starts_with('✗'));
+                FloorplanScriptRun {
+                    ok: exit_code == Some(0) && !bailed,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    output,
+                    exit_code,
+                    timed_out: false,
+                }
+            }
+            Err(_) => FloorplanScriptRun {
+                ok: false,
+                duration_ms: started.elapsed().as_millis() as u64,
+                output: format!("Timed out after {} ms", timeout.as_millis()),
+                exit_code: None,
+                timed_out: true,
+            },
+        }
+    }
+
+    /// The built page, plus a shim that points its `/api` calls at our routes.
+    pub async fn page_html(
+        &self,
+        project_root: &Path,
+        api_base: &str,
+        token: &str,
+        model: &str,
+    ) -> Option<String> {
+        let paths = self.paths(project_root);
+        let html = tokio::fs::read_to_string(&paths.index_file).await.ok()?;
+        let base = api_base.trim_end_matches('/');
+        let shim = page_shim(
+            base,
+            token,
+            model,
+            &paths.root.to_string_lossy(),
+        );
+        Some(match find_ci(&html, "<head", 0).and_then(|start| {
+            html[start..]
+                .find('>')
+                .map(|offset| (start, start + offset + 1))
+        }) {
+            Some((start, end)) => format!("{}\n{shim}{}", &html[..end], &html[end..]),
+            None => format!("{shim}\n{html}"),
+        })
+    }
+
+    /// Ask the built map a structured question ("overview", "find", "show",
+    /// "path"). `build.mjs` writes `query.mjs` into the map folder; it reads
+    /// `graph.json` directly, so this needs no model.
+    pub async fn query(&self, project_root: &Path, command: &str, args: &[String]) -> String {
+        let paths = self.paths(project_root);
+        let script = paths.map_dir.join("query.mjs");
+        if stat_or_null(&script).await.is_none() {
+            return String::new();
+        }
+        let mut argv = vec![command.to_string()];
+        argv.extend(args.iter().cloned());
+        self.run_node(&script, &argv, &paths.map_dir, QUERY_TIMEOUT)
+            .await
+            .output
+    }
+
+    /// Restore the architecture file a plan replaced, if the skill kept one.
+    pub async fn undo_plan(&self, project_root: &Path) -> bool {
+        let paths = self.paths(project_root);
+        if stat_or_null(&paths.architecture_backup).await.is_none() {
+            return false;
+        }
+        let Ok(backup) = tokio::fs::read(&paths.architecture_backup).await else {
+            return false;
+        };
+        tokio::fs::write(&paths.architecture_file, backup).await.is_ok()
+    }
+
+    pub fn read_flows(&self, project_root: &Path) -> Value {
+        let paths = self.paths(project_root);
+        read_json_sync(&paths.flows_file).unwrap_or_else(|| json!({ "flows": [] }))
+    }
+
+    pub async fn write_flows(&self, project_root: &Path, flows: &Value) -> std::io::Result<()> {
+        let paths = self.paths(project_root);
+        tokio::fs::create_dir_all(&paths.map_dir).await?;
+        tokio::fs::write(&paths.flows_file, pretty_json(flows)).await
+    }
+
+    /// Health findings the user has hidden. The viewer keeps a bare list and
+    /// matches records by `id`, so the whole list round-trips untouched.
+    pub fn read_dismissed(&self, project_root: &Path) -> Vec<Value> {
+        let paths = self.paths(project_root);
+        read_json_sync(&paths.dismissed_file)
+            .and_then(|value| value.get("dismissed").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+    }
+
+    pub async fn write_dismissed(
+        &self,
+        project_root: &Path,
+        dismissed: &[Value],
+    ) -> std::io::Result<()> {
+        let paths = self.paths(project_root);
+        tokio::fs::create_dir_all(&paths.map_dir).await?;
+        let payload = json!({ "dismissed": dismissed });
+        tokio::fs::write(&paths.dismissed_file, pretty_json(&payload)).await
+    }
+
+    /// Path of the built map page, for open-in-new-tab and download actions.
+    pub fn index_html_path(&self, project_root: &Path) -> Option<PathBuf> {
+        let paths = self.paths(project_root);
+        paths.index_file.is_file().then_some(paths.index_file)
+    }
+
+    /// A standalone copy of the map page: same viewer, same layout, only the
+    /// parts the user picked, and a policy that lets it contact nothing so the
+    /// file works from a mail attachment or a USB stick.
+    pub async fn export_page(
+        &self,
+        project_root: &Path,
+        include: &[String],
+        extra_flows: &[Value],
+    ) -> Option<ExportedPage> {
+        let paths = self.paths(project_root);
+        let html = tokio::fs::read_to_string(&paths.index_file).await.ok()?;
+        let start = html.find(DATA_START)?;
+        let end = html[start..].find(";</script>").map(|offset| start + offset)?;
+
+        let mut data: serde_json::Map<String, Value> =
+            serde_json::from_str(html.get(start + DATA_START.len()..end)?).ok()?;
+        let keep: Vec<&str> = include
+            .iter()
+            .map(String::as_str)
+            .filter(|part| EXPORT_PARTS.contains(part))
+            .collect();
+
+        let mut flows: Vec<Value> = data
+            .get("flows")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if keep.contains(&"flows") {
+            flows.extend(extra_flows.iter().cloned());
+            data.insert("flows".into(), Value::Array(flows));
+        } else {
+            data.remove("flows");
+        }
+        if !keep.contains(&"notes") {
+            data.remove("notes");
+        }
+        if !keep.contains(&"recent") {
+            data.remove("recent");
+        }
+        if !keep.contains(&"health") {
+            data.remove("health");
+        }
+
+        let mut meta = match data.remove("meta") {
+            Some(Value::Object(meta)) => meta,
+            _ => serde_json::Map::new(),
+        };
+        meta.insert("root".into(), Value::Null);
+        meta.insert("exported".into(), Value::String(iso8601(SystemTime::now())));
+        if let Some(Value::Array(repos)) = meta.get("repos").cloned() {
+            // A shared file must not carry the remote it came from.
+            let scrubbed = repos
+                .into_iter()
+                .map(|repo| match repo {
+                    Value::Object(mut repo) => {
+                        repo.remove("remote");
+                        Value::Object(repo)
+                    }
+                    other => other,
+                })
+                .collect();
+            meta.insert("repos".into(), Value::Array(scrubbed));
+        }
+        data.insert("meta".into(), Value::Object(meta));
+
+        let exported = format!(
+            "{}{DATA_START}{}{}",
+            &html[..start],
+            script_json(&Value::Object(data)),
+            &html[end..]
+        );
+        let name = paths
+            .root
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "floorplan".to_string());
+        Some(ExportedPage {
+            html: with_export_policy(&exported),
+            file_name: format!("{name}-map.html"),
+        })
+    }
+}
+
+/// `path.resolve`: relative roots come from the process's working directory.
+pub fn resolve_project_root(project_root: &Path) -> PathBuf {
+    let absolute = if project_root.is_absolute() {
+        project_root.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("/"))
+            .join(project_root)
+    };
+    let mut clean = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                clean.pop();
+            }
+            other => clean.push(other.as_os_str()),
+        }
+    }
+    clean
+}
+
+/// `new Date(...).toISOString()` for a file's modification time.
+pub fn iso8601(time: SystemTime) -> String {
+    let elapsed = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let millis = elapsed.as_millis() as u64;
+    let seconds = millis / 1000;
+    let millis_part = millis % 1000;
+    let days = (seconds / 86_400) as i64;
+    let clock = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis_part:03}Z",
+        clock / 3600,
+        (clock % 3600) / 60,
+        clock % 60
+    )
+}
+
+/// Howard Hinnant's days-to-civil conversion, valid for the whole epoch range.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d)
+}
+
+/// JSON for inside a `<script>` block: same value, nothing the parser acts on.
+pub fn script_json(value: &Value) -> String {
+    let raw = serde_json::to_string(value).unwrap_or_else(|_| "null".to_string());
+    let mut out = String::with_capacity(raw.len());
+    for character in raw.chars() {
+        match character {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The page's Content-Security-Policy is a list of hashes of its own inline
+/// scripts, so re-serialising the data changes that script's hash. Recompute
+/// the list, and cut the page off from the network: an exported copy talks to
+/// nothing.
+pub fn with_export_policy(html: &str) -> String {
+    let stripped = strip_policy_tags(html);
+    let mut hashes: Vec<String> = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(open) = find_ci(&stripped, "<script", cursor) {
+        let Some(attrs_end) = stripped[open..].find('>').map(|offset| open + offset) else {
+            break;
+        };
+        let attrs = &stripped[open + "<script".len()..attrs_end];
+        let Some(close) = find_ci(&stripped, "</script>", attrs_end) else {
+            break;
+        };
+        let body = stripped[attrs_end + 1..close].replace("\r\n", "\n");
+        cursor = close + "</script>".len();
+        if has_src_attribute(attrs) {
+            continue;
+        }
+        let digest = Sha256::digest(body.as_bytes());
+        let hash = format!(
+            "'sha256-{}'",
+            base64::engine::general_purpose::STANDARD.encode(digest)
+        );
+        if !hashes.contains(&hash) {
+            hashes.push(hash);
+        }
+    }
+    let script_src = if hashes.is_empty() {
+        "'none'".to_string()
+    } else {
+        hashes.join(" ")
+    };
+    let content = [
+        "default-src 'none'".to_string(),
+        format!("script-src {script_src}"),
+        "style-src 'unsafe-inline'".into(),
+        "img-src data:".into(),
+        "font-src data:".into(),
+        "connect-src 'none'".into(),
+        "worker-src blob:".into(),
+        "base-uri 'none'".into(),
+        "form-action 'none'".into(),
+    ]
+    .join("; ");
+    let tag = format!(
+        "<meta http-equiv=\"Content-Security-Policy\" data-floorplan-policy=\"export\" content=\"{content}\">"
+    );
+
+    let charset = "<meta charset=\"utf-8\">";
+    if let Some(start) = find_ci(&stripped, charset, 0) {
+        let mut end = start + charset.len();
+        if stripped[end..].starts_with('\n') {
+            end += 1;
+        }
+        return format!("{}{tag}\n{}", &stripped[..end], &stripped[end..]);
+    }
+    if let Some(start) = find_ci(&stripped, "<head", 0) {
+        if let Some(offset) = stripped[start..].find('>') {
+            let end = start + offset + 1;
+            return format!("{}\n{tag}\n{}", &stripped[..end], &stripped[end..]);
+        }
+    }
+    format!("{tag}\n{stripped}")
+}
+
+fn strip_policy_tags(html: &str) -> String {
+    const NEEDLE: &str = "<meta http-equiv=\"Content-Security-Policy\" data-floorplan-policy=\"";
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0usize;
+    while let Some(start) = html[cursor..].find(NEEDLE).map(|offset| cursor + offset) {
+        out.push_str(&html[cursor..start]);
+        match html[start..].find('>') {
+            Some(offset) => {
+                let mut end = start + offset + 1;
+                if html[end..].starts_with('\n') {
+                    end += 1;
+                }
+                cursor = end;
+            }
+            None => {
+                cursor = html.len();
+                break;
+            }
+        }
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+
+fn has_src_attribute(attrs: &str) -> bool {
+    let lower = attrs.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(start) = lower[cursor..].find("src").map(|offset| cursor + offset) {
+        let before = lower[..start].chars().next_back();
+        let after = lower[start + 3..].trim_start();
+        if before.map(char::is_whitespace).unwrap_or(start == 0) && after.starts_with('=') {
+            return true;
+        }
+        cursor = start + 3;
+    }
+    false
+}
+
+fn find_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
+    if from > haystack.len() {
+        return None;
+    }
+    haystack[from..]
+        .to_ascii_lowercase()
+        .find(&needle.to_ascii_lowercase())
+        .map(|offset| from + offset)
+}
+
+fn page_shim(base: &str, token: &str, model: &str, project_root: &str) -> String {
+    let auth = if token.is_empty() {
+        String::new()
+    } else {
+        format!("Bearer {token}")
+    };
+    let template = r#"<script>(function(){
+  var base = __BASE__;
+  var auth = __AUTH__;
+  // The viewer keys its "ask" bar off FLOORPLAN_SERVER.cli: setting cli makes
+  // it stream questions to our /api/ask instead of looking for the Claude app.
+  window.FLOORPLAN_SERVER = Object.assign({}, window.FLOORPLAN_SERVER || {}, {
+    apiBase: base,
+    cli: true,
+    change: false,
+    model: __MODEL__,
+    token: __TOKEN__,
+  });
+  var projectRoot = __ROOT__;
+  // The viewer builds its own /api URLs without a project, so every rewritten
+  // call has to carry the project it belongs to.
+  function withProject(url) {
+    if (!projectRoot) return url;
+    if (/[?&]projectRoot=/.test(url)) return url;
+    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "projectRoot=" + encodeURIComponent(projectRoot);
+  }
+  function prefix(url) {
+    if (typeof url !== "string") return url;
+    if (url.indexOf("/api/") === 0 && url.indexOf(base + "/") !== 0) return base + withProject(url);
+    return url;
+  }
+  function withAuth(init) {
+    var next = Object.assign({}, init || {});
+    next.headers = Object.assign({}, next.headers || {});
+    if (auth) {
+      if (next.headers instanceof Headers) next.headers.set("authorization", auth);
+      else next.headers.authorization = auth;
+    }
+    return next;
+  }
+  var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+  if (nativeFetch) {
+    window.fetch = function(input, init) {
+      if (typeof input === "string") {
+        var url = prefix(input);
+        var sameOriginApi = url.indexOf(base + "/") === 0;
+        return nativeFetch(url, sameOriginApi ? withAuth(init) : init);
+      }
+      return nativeFetch(input, init);
+    };
+  }
+  var NativeEventSource = window.EventSource;
+  if (NativeEventSource) {
+    window.EventSource = function(url, config) {
+      return new NativeEventSource(prefix(url), config);
+    };
+    window.EventSource.prototype = NativeEventSource.prototype;
+  }
+  if (navigator.sendBeacon) {
+    var nativeBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = function(url, data) { return nativeBeacon(prefix(url), data); };
+  }
+})();</script>"#;
+    template
+        .replace("__BASE__", &js_string(base))
+        .replace("__AUTH__", &js_string(&auth))
+        .replace("__MODEL__", &js_string(model))
+        .replace("__TOKEN__", &js_string(token))
+        .replace("__ROOT__", &js_string(project_root))
+}
+
+fn js_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn pretty_json(value: &Value) -> String {
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".to_string())
+    )
+}
+
+fn truncate_chars(value: String, max: usize) -> String {
+    if value.chars().count() <= max {
+        return value;
+    }
+    value.chars().take(max).collect()
+}
+
+async fn read_capped<R>(reader: &mut R, max: usize) -> String
+where
+    R: AsyncRead + Unpin,
+{
+    let mut collected = String::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        match reader.read(&mut buffer).await {
+            Ok(0) => return collected,
+            Ok(read) => {
+                if collected.len() < max {
+                    collected.push_str(&String::from_utf8_lossy(&buffer[..read]));
+                }
+            }
+            Err(_) => return collected,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FileStat {
+    size: u64,
+    modified: SystemTime,
+}
+
+async fn stat_or_null(path: &Path) -> Option<FileStat> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some(FileStat {
+        size: meta.len(),
+        modified: meta.modified().unwrap_or(UNIX_EPOCH),
+    })
+}
+
+async fn read_json(path: &Path) -> Option<Value> {
+    let text = tokio::fs::read_to_string(path).await.ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn read_json_sync(path: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_project(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("jait-floorplan-{tag}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn service() -> FloorplanService {
+        FloorplanService::new("/nonexistent/skills/floorplan")
+    }
+
+    #[test]
+    fn paths_live_under_the_project_map_dir() {
+        let project = Path::new("/tmp/demo");
+        let paths = service().paths(project);
+        assert_eq!(paths.root, PathBuf::from("/tmp/demo"));
+        assert_eq!(paths.map_dir, PathBuf::from("/tmp/demo/floorplan"));
+        assert_eq!(paths.scan_file, PathBuf::from("/tmp/demo/floorplan/.cache/scan.json"));
+        assert_eq!(paths.index_file, PathBuf::from("/tmp/demo/floorplan/index.html"));
+        assert_eq!(
+            paths.dismissed_file,
+            PathBuf::from("/tmp/demo/floorplan/health-dismissed.json")
+        );
+    }
+
+    #[test]
+    fn relative_roots_resolve_against_the_working_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(resolve_project_root(Path::new("demo")), cwd.join("demo"));
+        assert_eq!(
+            resolve_project_root(Path::new("demo/../other")),
+            cwd.join("other")
+        );
+    }
+
+    #[test]
+    fn timestamps_use_the_iso_shape_the_viewer_parses() {
+        assert_eq!(iso8601(UNIX_EPOCH), "1970-01-01T00:00:00.000Z");
+        assert_eq!(
+            iso8601(UNIX_EPOCH + Duration::from_millis(1_700_000_000_123)),
+            "2023-11-14T22:13:20.123Z"
+        );
+    }
+
+    #[test]
+    fn script_json_escapes_everything_a_parser_reacts_to() {
+        let value = json!({ "note": "</script><b>&\u{2028}" });
+        let encoded = script_json(&value);
+        assert!(!encoded.contains('<'));
+        assert!(!encoded.contains('>'));
+        assert!(!encoded.contains('&'));
+        assert!(encoded.contains("\\u003c"));
+        assert!(encoded.contains("\\u2028"));
+        assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), value);
+    }
+
+    #[tokio::test]
+    async fn an_unbuilt_project_reports_empty_counts() {
+        let project = temp_project("status");
+        let status = service().status(&project).await;
+        assert_eq!(status["projectRoot"], json!(project.to_string_lossy()));
+        assert_eq!(status["hasScan"], json!(false));
+        assert_eq!(status["hasMap"], json!(false));
+        assert_eq!(status["needsArchitecture"], json!(false));
+        assert_eq!(status["sizeBytes"], json!(0));
+        assert_eq!(status["counts"]["files"], json!(0));
+        assert_eq!(status["title"], Value::Null);
+        std::fs::remove_dir_all(&project).ok();
+    }
+
+    #[tokio::test]
+    async fn a_scan_without_architecture_asks_for_one() {
+        let project = temp_project("scan");
+        let paths = service().paths(&project);
+        std::fs::create_dir_all(paths.scan_file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &paths.scan_file,
+            serde_json::to_string(&json!({
+                "generatedAt": "2024-01-01T00:00:00.000Z",
+                "files": [1, 2, 3],
+                "edges": [1],
+                "routes": [1, 2],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let status = service().status(&project).await;
+        assert_eq!(status["hasScan"], json!(true));
+        assert_eq!(status["scanAt"], json!("2024-01-01T00:00:00.000Z"));
+        assert_eq!(status["needsArchitecture"], json!(true));
+        assert_eq!(status["counts"]["files"], json!(3));
+        assert_eq!(status["counts"]["endpoints"], json!(2));
+        std::fs::remove_dir_all(&project).ok();
+    }
+
+    #[tokio::test]
+    async fn a_built_map_reports_its_shape_and_size() {
+        let project = temp_project("built");
+        let paths = service().paths(&project);
+        std::fs::create_dir_all(&paths.map_dir).unwrap();
+        std::fs::write(
+            &paths.graph_file,
+            serde_json::to_string(&json!({
+                "generatedAt": "2024-02-02T00:00:00.000Z",
+                "subsystems": [1, 2],
+                "modules": [1, 2, 3],
+                "risks": [1],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            &paths.architecture_file,
+            serde_json::to_string(&json!({
+                "title": "Demo",
+                "description": "A demo project",
+                "subsystems": [1],
+                "modules": [1, 2],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(&paths.index_file, "<html></html>").unwrap();
+
+        let status = service().status(&project).await;
+        assert_eq!(status["hasMap"], json!(true));
+        assert_eq!(status["title"], json!("Demo"));
+        assert_eq!(status["description"], json!("A demo project"));
+        assert_eq!(status["builtAt"], json!("2024-02-02T00:00:00.000Z"));
+        assert_eq!(status["counts"]["subsystems"], json!(2));
+        assert_eq!(status["counts"]["modules"], json!(3));
+        assert_eq!(status["counts"]["risks"], json!(1));
+        assert_eq!(status["sizeBytes"], json!(13));
+        std::fs::remove_dir_all(&project).ok();
+    }
+
+    #[tokio::test]
+    async fn page_html_needs_a_built_page_and_points_it_here() {
+        let project = temp_project("page");
+        assert!(service()
+            .page_html(&project, "/api/floorplan", "tok", "Jait")
+            .await
+            .is_none());
+
+        let paths = service().paths(&project);
+        std::fs::create_dir_all(&paths.map_dir).unwrap();
+        std::fs::write(&paths.index_file, "<html><head><title>x</title></head></html>").unwrap();
+        let html = service()
+            .page_html(&project, "/api/floorplan/", "tok", "Jait")
+            .await
+            .unwrap();
+        assert!(html.contains("window.FLOORPLAN_SERVER"));
+        assert!(html.contains("var base = \"/api/floorplan\";"));
+        assert!(html.contains("var auth = \"Bearer tok\";"));
+        assert!(html.contains(&format!(
+            "var projectRoot = {};",
+            js_string(&project.to_string_lossy())
+        )));
+        // The shim lands inside <head>, before the page's own content.
+        let head = html.find("</head>").unwrap();
+        assert!(html.find("window.FLOORPLAN_SERVER").unwrap() < head);
+        std::fs::remove_dir_all(&project).ok();
+    }
+
+    #[tokio::test]
+    async fn flows_and_dismissals_round_trip() {
+        let project = temp_project("stores");
+        let service = service();
+        assert_eq!(service.read_flows(&project), json!({ "flows": [] }));
+        assert!(service.read_dismissed(&project).is_empty());
+
+        let flows = json!({ "flows": [{ "id": "f1", "steps": [] }] });
+        service.write_flows(&project, &flows).await.unwrap();
+        assert_eq!(service.read_flows(&project), flows);
+
+        let dismissed = vec![json!({ "id": "h1", "at": "2024-01-01T00:00:00.000Z" })];
+        service.write_dismissed(&project, &dismissed).await.unwrap();
+        assert_eq!(service.read_dismissed(&project), dismissed);
+        std::fs::remove_dir_all(&project).ok();
+    }
+
+    #[tokio::test]
+    async fn undo_restores_a_kept_architecture_file() {
+        let project = temp_project("undo");
+        let service = service();
+        assert!(!service.undo_plan(&project).await);
+
+        let paths = service.paths(&project);
+        std::fs::create_dir_all(paths.architecture_backup.parent().unwrap()).unwrap();
+        std::fs::write(&paths.architecture_file, "{\"title\":\"new\"}").unwrap();
+        std::fs::write(&paths.architecture_backup, "{\"title\":\"old\"}").unwrap();
+        assert!(service.undo_plan(&project).await);
+        assert_eq!(
+            std::fs::read_to_string(&paths.architecture_file).unwrap(),
+            "{\"title\":\"old\"}"
+        );
+        std::fs::remove_dir_all(&project).ok();
+    }
+
+    fn map_page(data: &str) -> String {
+        format!(
+            "<html><head><meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" data-floorplan-policy=\"view\" content=\"default-src 'none'\">\n</head><body><script>window.FLOORPLAN = {data};</script></body></html>"
+        )
+    }
+
+    #[tokio::test]
+    async fn exports_keep_only_the_chosen_parts() {
+        let project = temp_project("export");
+        let service = service();
+        let paths = service.paths(&project);
+        std::fs::create_dir_all(&paths.map_dir).unwrap();
+        std::fs::write(
+            &paths.index_file,
+            map_page(&script_json(&json!({
+                "flows": [{ "id": "saved" }],
+                "notes": { "a": 1 },
+                "recent": [1],
+                "health": { "findings": [] },
+                "meta": { "root": "/secret", "repos": [{ "name": "r", "remote": "git@x" }] },
+            }))),
+        )
+        .unwrap();
+
+        let page = service
+            .export_page(&project, &["flows".into()], &[json!({ "id": "extra" })])
+            .await
+            .unwrap();
+        assert_eq!(page.file_name, format!(
+            "{}-map.html",
+            project.file_name().unwrap().to_string_lossy()
+        ));
+        assert!(!page.html.contains("Content-Security-Policy\" data-floorplan-policy=\"view\""));
+        assert!(page.html.contains("data-floorplan-policy=\"export\""));
+        assert!(page.html.contains("connect-src 'none'"));
+        let start = page.html.find(DATA_START).unwrap() + DATA_START.len();
+        let end = page.html[start..].find(";</script>").unwrap() + start;
+        let data: Value = serde_json::from_str(&page.html[start..end]).unwrap();
+        assert_eq!(data["flows"].as_array().unwrap().len(), 2);
+        assert!(data.get("notes").is_none());
+        assert!(data.get("recent").is_none());
+        assert!(data.get("health").is_none());
+        assert_eq!(data["meta"]["root"], Value::Null);
+        assert!(data["meta"]["exports"].is_null());
+        assert!(data["meta"]["repos"][0].get("remote").is_none());
+        std::fs::remove_dir_all(&project).ok();
+    }
+
+    #[tokio::test]
+    async fn export_declines_a_page_without_map_data() {
+        let project = temp_project("export-empty");
+        let service = service();
+        let paths = service.paths(&project);
+        std::fs::create_dir_all(&paths.map_dir).unwrap();
+        assert!(service.export_page(&project, &[], &[]).await.is_none());
+        std::fs::write(&paths.index_file, "<html></html>").unwrap();
+        assert!(service.export_page(&project, &[], &[]).await.is_none());
+        std::fs::remove_dir_all(&project).ok();
+    }
+
+    #[test]
+    fn export_policy_hashes_each_inline_script() {
+        let html = "<html><head><meta charset=\"utf-8\">\n</head><body>\
+<script>var a = 1;</script><script src=\"x.js\"></script><script>var b = 2;</script>\
+</body></html>";
+        let exported = with_export_policy(html);
+        let tag = exported
+            .split("content=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let hashes: Vec<&str> = tag.matches("'sha256-").collect();
+        assert_eq!(hashes.len(), 2, "one hash per inline script, none for src");
+        assert!(tag.contains("connect-src 'none'"));
+        assert!(exported.contains("<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\""));
+    }
+
+    #[test]
+    fn export_policy_falls_back_when_there_is_no_charset() {
+        let exported = with_export_policy("<html><head></head></html>");
+        assert!(exported.contains("<head>\n<meta http-equiv=\"Content-Security-Policy\""));
+        let bare = with_export_policy("just text");
+        assert!(bare.starts_with("<meta http-equiv=\"Content-Security-Policy\""));
+    }
+
+    #[test]
+    fn script_src_attributes_are_recognised() {
+        assert!(has_src_attribute(" src=\"x.js\""));
+        assert!(has_src_attribute("src=x.js"));
+        assert!(has_src_attribute(" type=\"module\" data-src = \"x\""));
+        assert!(!has_src_attribute(""));
+        assert!(!has_src_attribute(" type=\"module\""));
+    }
+}

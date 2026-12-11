@@ -1,4 +1,4 @@
-import { executionSessionsFor } from "../services/execution-sessions.js";
+import { executionSessionsFor, MAX_RESTART_ATTEMPTS } from "../services/execution-sessions.js";
 import { ChatSessionTurns, type DurableActiveTurn } from "../services/chat-session-turns.js";
 import { sessionTeamHandoffAuthority } from "../services/team-handoff-authority.js";
 import { grantChatAttachmentAccess } from "../security/chat-attachment-access.js";
@@ -3165,20 +3165,72 @@ export function registerChatRoutes(
   const executionSessions = executionSessionsFor(app, config.nodeEnv !== "test");
   const chatTurns = sessionStateService ? new ChatSessionTurns(sessionStateService) : undefined;
   const recoveryToken = randomUUID();
+  // Persist a restart notice exactly once per interrupted turn. The
+  // deterministic id keeps repeated recovery sweeps idempotent; a failed write
+  // is logged, because an interruption nobody can see is what leaves a chat
+  // looking frozen with no explanation.
+  const persistChatInterruptionNotice = (sessionId: string, noticeId: string, notice: string): void => {
+    if (db) {
+      try {
+        db.insert(messagesTable).values({
+          id: noticeId,
+          sessionId,
+          role: "assistant",
+          content: notice,
+          segments: JSON.stringify([{ type: "error", content: notice }]),
+          createdAt: new Date().toISOString(),
+        }).onConflictDoNothing().run();
+      } catch (error) {
+        app.log.error({ error, sessionId, noticeId }, "Failed to persist chat interruption notice");
+      }
+    }
+    try {
+      sessionService?.updateChatError(sessionId, notice);
+    } catch {
+      // Best effort: the list icon is cosmetic.
+    }
+  };
+
   const recoverInterruptedChatTurns = executionSessions.register("chat", {
     concurrency: 2,
     pending: () => chatTurns?.pending() ?? [],
+    // Retry on the periodic sweep: one declined attempt (a live turn still
+    // finishing, a provider registry that is not ready yet) must not strand a
+    // chat until the next gateway restart.
+    periodic: true,
     recover: async ({ id: sessionId, marker, attempts }, exhausted) => {
-      if (!db || !chatTurns || !sessionStateService || !sessionService || !userService
-        || isChatTurnActive(sessionId) || !chatTurns.isCurrent(sessionId, marker.turnId)) return false;
+      if (!db || !chatTurns || !sessionStateService || !sessionService || !userService) return false;
+      if (isChatTurnActive(sessionId)) {
+        app.log.debug({ sessionId, turnId: marker.turnId }, "Interrupted turn is waiting for the live turn to finish");
+        return false;
+      }
+      if (!chatTurns.isCurrent(sessionId, marker.turnId)) {
+        app.log.debug({ sessionId, turnId: marker.turnId }, "Interrupted turn was superseded by a newer turn");
+        return false;
+      }
       const session = sessionService.getById(sessionId);
-      if (!session || session.status !== "active" || !session.userId) {
-        chatTurns.finish(sessionId, marker.turnId);
+      if (!session) {
+        app.log.warn({ sessionId, turnId: marker.turnId }, "Interrupted turn belongs to a chat that no longer exists");
+        chatTurns.finish(sessionId, marker.turnId, "interrupted");
+        return true;
+      }
+      if (session.status !== "active" || !session.userId) {
+        app.log.warn(
+          { sessionId, turnId: marker.turnId, status: session.status },
+          "Interrupted turn belongs to a chat that is not active",
+        );
+        persistChatInterruptionNotice(
+          sessionId,
+          `gateway-interruption-${marker.turnId}`,
+          "Gateway process terminated while this chat was running. The chat is no longer active, so the unfinished turn was stopped.",
+        );
+        chatTurns.finish(sessionId, marker.turnId, "interrupted");
         return true;
       }
       const user = userService.findById(session.userId);
       if (!user) {
-        chatTurns.finish(sessionId, marker.turnId);
+        app.log.warn({ sessionId, turnId: marker.turnId }, "Interrupted turn belongs to a user that no longer exists");
+        chatTurns.finish(sessionId, marker.turnId, "interrupted");
         return true;
       }
 
@@ -3186,6 +3238,7 @@ export function registerChatRoutes(
       // recorded for this chat. Build the continuation up front so the message
       // we persist never promises an automatic continuation we will not start.
       let continuation: ReturnType<typeof buildBackgroundCommandContinuationPayload> | null = null;
+      let recoveryFailed = false;
       // A turn started for a persona runs on the provider+model the user saved
       // on that persona, so resuming it honors the user's choice instead of
       // inventing one. Without a persona (or without a saved model) the turn
@@ -3209,38 +3262,28 @@ export function registerChatRoutes(
           sessionMetadata: session.metadata,
         });
       } catch (error) {
-        if (!(error instanceof LoopSelectionRequiredError)) throw error;
-        app.log.warn({ sessionId }, "Interrupted turn not resumed: no user-selected provider/model");
+        if (error instanceof LoopSelectionRequiredError) {
+          app.log.warn({ sessionId }, "Interrupted turn not resumed: no user-selected provider/model");
+        } else {
+          // A transient failure (provider registry not ready, unreadable
+          // credentials) is retried on the next sweep, but a permanent one must
+          // end in a visible notice instead of retrying quietly forever.
+          app.log.warn({ error, sessionId, attempts }, "Interrupted turn recovery attempt failed");
+          if (attempts + 1 < MAX_RESTART_ATTEMPTS) {
+            chatTurns.recordRecoveryAttempt(sessionId, marker, attempts + 1);
+            return false;
+          }
+          recoveryFailed = true;
+        }
       }
-      const interruptionMessage = exhausted
+      const notResumedMessage = exhausted || recoveryFailed
         ? "Gateway process terminated while this chat was running. Partial progress was checkpointed, but automatic recovery stopped after repeated gateway failures. Send Continue to resume manually."
-        : !continuation
-          ? "Gateway process terminated while this chat was running. Partial progress was checkpointed. Choose a provider and model for this chat, then send Continue to resume."
-          : "Gateway process terminated while this chat was running. Partial progress was checkpointed. Jait is automatically continuing from the saved conversation and current workspace state.";
-      try {
-        db.insert(messagesTable).values({
-          id: `gateway-interruption-${marker.turnId}`,
-          sessionId,
-          role: "assistant",
-          content: interruptionMessage,
-          segments: JSON.stringify([{ type: "error", content: interruptionMessage }]),
-          createdAt: new Date().toISOString(),
-        }).run();
-      } catch {
-        // Deterministic id makes restart recovery idempotent.
-      }
-      // The interruption is the session's last message part, so flag it for the
-      // chat/project list icon. An automatic continuation that succeeds clears
-      // the marker on its own finalization.
-      try {
-        sessionService.updateChatError(sessionId, interruptionMessage);
-      } catch {
-        // Best effort: the list icon is cosmetic.
-      }
+        : "Gateway process terminated while this chat was running. Partial progress was checkpointed. Choose a provider and model for this chat, then send Continue to resume.";
 
-      if (exhausted || !continuation) {
+      if (exhausted || recoveryFailed || !continuation) {
+        persistChatInterruptionNotice(sessionId, `gateway-interruption-${marker.turnId}`, notResumedMessage);
         chatTurns.finish(sessionId, marker.turnId, "interrupted");
-        if (!continuation && !exhausted) {
+        if (!continuation && !exhausted && !recoveryFailed) {
           notifyLoopAttention(
             sessionId,
             "Turn not resumed",
@@ -3250,7 +3293,22 @@ export function registerChatRoutes(
         return true;
       }
       const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
-      if (executionSessions.isClosed || isChatTurnActive(sessionId) || !chatTurns.isCurrent(sessionId, marker.turnId)) return false;
+      if (executionSessions.isClosed) return false;
+      if (isChatTurnActive(sessionId)) {
+        app.log.debug({ sessionId, turnId: marker.turnId }, "Interrupted turn is waiting for the live turn to finish");
+        return false;
+      }
+      if (!chatTurns.isCurrent(sessionId, marker.turnId)) {
+        app.log.debug({ sessionId, turnId: marker.turnId }, "Interrupted turn was superseded by a newer turn");
+        return false;
+      }
+      // Written right before the resume request: the notice lands ahead of the
+      // resumed output, and a sweep that declines never leaves a promise behind.
+      persistChatInterruptionNotice(
+        sessionId,
+        `gateway-interruption-${marker.turnId}`,
+        "Gateway process terminated while this chat was running. Partial progress was checkpointed. Jait is automatically continuing from the saved conversation and current workspace state.",
+      );
       chatTurns.recordRecoveryAttempt(sessionId, marker, attempts + 1);
       const response = await app.inject({
         method: "POST",
@@ -3272,11 +3330,23 @@ export function registerChatRoutes(
         },
       });
       if (response.statusCode >= 400) {
-        chatTurns.finish(sessionId, marker.turnId, "interrupted");
         app.log.error(
           { sessionId, statusCode: response.statusCode, body: response.body.slice(0, 500) },
           "Failed to automatically recover interrupted chat turn",
         );
+        // The persisted notice already promised a continuation. Replace that
+        // promise with what actually happened instead of leaving it dangling.
+        persistChatInterruptionNotice(
+          sessionId,
+          `gateway-interruption-${marker.turnId}-failed`,
+          "Jait could not restart the interrupted turn. Partial progress was checkpointed. Send Continue to resume from the saved conversation.",
+        );
+        notifyLoopAttention(
+          sessionId,
+          "Turn not resumed",
+          "Automatic recovery could not restart this turn. Send Continue to resume from the saved conversation.",
+        );
+        chatTurns.finish(sessionId, marker.turnId, "interrupted");
       }
       return response.statusCode < 400;
     },
@@ -6180,7 +6250,18 @@ export function registerChatRoutes(
     try {
       const interrupted = sessionAbortControllers.get(sessionId)?.signal.aborted;
       const outcome = turnErrorMessage || loopErrorMessage ? "failed" : interrupted || turnCancelledOrErrored ? "interrupted" : "completed";
-      chatTurns?.finish(sessionId, activeTurnId, outcome);
+      // A turn aborted by gateway shutdown is not finished: keep the durable
+      // marker so the next process resumes it instead of leaving the chat
+      // looking frozen with a half-written answer. A turn the user cancelled
+      // still clears its marker.
+      if (executionSessions.isClosed && interrupted) {
+        app.log.info(
+          { sessionId, turnId: activeTurnId },
+          "Turn aborted by shutdown; keeping durable marker for restart recovery",
+        );
+      } else {
+        chatTurns?.finish(sessionId, activeTurnId, outcome);
+      }
     } catch (error) {
       app.log.error({ error, sessionId }, "Failed to clear durable active-turn marker");
     }

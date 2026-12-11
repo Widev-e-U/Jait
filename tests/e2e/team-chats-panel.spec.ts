@@ -78,7 +78,8 @@ for (const mobile of [false, true]) {
     await expect(mentionComposer).toHaveText('@Developer please review')
     await mentionComposer.fill('')
     await page.getByTestId('chat-composer').getByRole('textbox').fill('Unsent implementation draft')
-    await page.getByRole('button', { name: 'New team chat', exact: true }).click()
+    // The sidebar section header now offers the same button, so scope to the panel.
+    await page.getByRole('complementary', { name: 'Team chats panel' }).getByRole('button', { name: 'New team chat', exact: true }).click()
     await dialog.getByLabel('Chat name').fill('Investigation')
     await dialog.getByLabel('Search agents').fill('Research')
     await dialog.getByRole('button', { name: 'Researcher', exact: true }).click()
@@ -198,6 +199,9 @@ for (const width of [1440, 390, 320]) {
     } else {
       await page.getByRole('button', { name: 'Projects & Chats', exact: true }).click()
     }
+    // Team Chats left the rail, and creating one moved into this section's header.
+    await expect(page.getByRole('button', { name: 'Team Chats', exact: true })).toHaveCount(0)
+    await expect(chatList.getByRole('button', { name: 'New team chat', exact: true })).toHaveCount(1)
     await expect(chatList.locator('[data-dnd-key]')).toHaveCount(4)
     await expect(chatList.getByRole('button', { name: 'Design team', exact: true }).locator('[data-member-id]')).toHaveCount(3)
     const personalChats = page.getByRole('region', { name: 'Chats', exact: true })

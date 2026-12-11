@@ -50,3 +50,22 @@ and admission failure. `gateway_rust_core_io` checks forwarding of the new wait
 parameter and exact tool metadata; `gateway_rust_prompts` checks updated guidance.
 The complete terminal engine is not yet native and gains no migration credit
 from these tests.
+
+## Program status in the terminal
+
+The interactive terminal understands [OSC 7501 program status reports](https://www.superlogical.com/rex/docs/build/program-status).
+Programs can report progress, completion, failure, and requests for input. Open
+**Terminal program status** above the console to see individual task reports.
+For example, run this in the terminal and press Ctrl+C when finished:
+
+```sh
+printf '\033]7501;state=working:app=demo:progress=65\007'; sleep 60
+```
+
+A shell prompt or terminal exit clears active reports. Completed and failed
+reports remain until replaced, cleared, or reset. An attached interactive view
+answers capability queries. Console history can restore reports still present in
+the replay buffer. `jait chat` also reports its turn status to compatible terminals.
+
+Programs supply their own status text. Any permissions or input they request
+still go through the terminal or Jait's existing approval controls.

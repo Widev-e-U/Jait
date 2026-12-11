@@ -25,6 +25,7 @@ export default defineConfig({
       'src/e2e-fixtures/sidebar-overflow.tsx',
       'src/e2e-fixtures/meeting-recording.tsx',
       'src/e2e-fixtures/session-selector-show-more.tsx',
+      'src/e2e-fixtures/session-question-order.tsx',
       'src/e2e-fixtures/message-attachment-regressions.tsx',
       'src/e2e-fixtures/message-send-status.tsx',
       'src/e2e-fixtures/persona-message-bubble.tsx',

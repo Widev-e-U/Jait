@@ -1,15 +1,14 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentRuntimeState, TeamRoom } from '@jait/shared'
-import { ArrowLeft, Check, MessagesSquare, Plus, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, MessagesSquare, Plus, Search, Trash2 } from 'lucide-react'
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { agentsApi } from '@/lib/agents-api'
 import { teamChatApi } from '@/lib/team-chat-api'
 import { teamMembers } from '@/lib/agent-organization'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AgentAvatar } from './agent-avatar'
+import { TeamChatCreateDialog } from './team-chat-create-dialog'
 import { TeamAvatar } from './team-avatar'
 import { TeamRoomView } from './team-room'
 
@@ -20,13 +19,9 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
-  const [name, setName] = useState('')
-  const [memberIds, setMemberIds] = useState<string[]>([])
   const [search, setSearch] = useUrlSearchState('chat', 'teamQ')
   const [agentSearch, setAgentSearch] = useUrlSearchState('chat', 'agentQ')
   useEffect(() => { if (agentSearch) setCreating(true) }, [agentSearch])
-  const [saving, setSaving] = useState(false)
-  const [createError, setCreateError] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const confirm = useConfirmDialog()
   const drafts = useRef(new Map<string, string>())
@@ -40,16 +35,12 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])
-  const create = async () => {
-    if (saving || !name.trim() || !memberIds.length) return
-    setSaving(true); setCreateError(null)
-    try {
-      const { room } = await teamChatApi.create({ name: name.trim(), memberIds })
-      setRooms(existing => [room, ...existing]); setSelectedId(room.id); setCreating(false)
-    } catch (error) { setCreateError(error instanceof Error ? error.message : 'Could not create team chat') }
-    finally { setSaving(false) }
+  const openCreate = () => { setAgentSearch(''); setCreating(true) }
+  const handleCreated = (room: TeamRoom) => {
+    setRooms(existing => [room, ...existing])
+    setSelectedId(room.id)
+    setAgentSearch('')
   }
-  const openCreate = () => { setName(''); setMemberIds([]); setAgentSearch(''); setCreateError(null); setCreating(true) }
   const removeRoom = async (room: TeamRoom) => {
     if (deletingId) return
     const confirmed = await confirm({
@@ -97,25 +88,12 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
     {selected && <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <TeamRoomView key={selected.id} roomId={selected.id} initialIdentity={{ id: selected.id, name: selected.name, members: membersFor(selected) }} onBack={() => setSelectedId('')} backLabel="Back to team chats" initialInput={drafts.current.get(selected.id) ?? ''} onInputChange={text => drafts.current.set(selected.id, text)} onRuntimeChange={setRuntime} />
     </div>}
-    <Dialog open={creating} onOpenChange={open => { if (!saving) setCreating(open) }}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader><DialogTitle>Create team chat</DialogTitle><DialogDescription>Name the chat and select the agents you want to include.</DialogDescription></DialogHeader>
-        <label className="space-y-1 text-sm font-medium">Chat name<input autoFocus maxLength={100} value={name} onChange={event => setName(event.target.value)} className="block h-9 w-full rounded-md border bg-background px-3" /></label>
-        <fieldset className="min-w-0"><legend className="mb-2 text-sm font-medium">Agents · {memberIds.length} selected</legend>
-          <input aria-label="Search agents" placeholder="Search agents" value={agentSearch} onChange={event => setAgentSearch(event.target.value)} className="mb-3 h-9 w-full rounded-md border bg-background px-3 text-sm" />
-          <div className="grid max-h-[40vh] grid-cols-3 gap-2 overflow-y-auto p-1 sm:grid-cols-4">
-            {agents.filter(agent => agent.name.toLowerCase().includes(agentSearch.toLowerCase())).map(agent => {
-              const checked = memberIds.includes(agent.id)
-              return <button type="button" key={agent.id} aria-label={agent.name} aria-pressed={checked} onClick={() => setMemberIds(ids => checked ? ids.filter(id => id !== agent.id) : [...ids, agent.id])} className={`relative flex min-w-0 flex-col items-center gap-2 rounded-lg border p-3 hover:bg-accent ${checked ? 'border-primary bg-accent ring-1 ring-primary' : ''}`}>
-                {checked && <Check className="absolute right-1 top-1 h-3 w-3 text-primary" />}<AgentAvatar avatar={agent.avatar} className="h-10 w-10" /><span className="w-full truncate text-center text-xs font-medium">{agent.name}</span>
-              </button>
-            })}
-          </div>
-          {!agents.length && <p className="text-sm text-muted-foreground">Create agents on the Agents page first.</p>}
-        </fieldset>
-        {createError && <p role="alert" className="text-sm text-destructive">{createError}</p>}
-        <DialogFooter><Button variant="outline" disabled={saving} onClick={() => setCreating(false)}>Cancel</Button><Button disabled={saving || !name.trim() || !memberIds.length || memberIds.length > 50} onClick={() => void create()}>{saving ? 'Creating…' : 'Create team chat'}</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <TeamChatCreateDialog
+      open={creating}
+      onOpenChange={next => { setCreating(next); if (!next) setAgentSearch('') }}
+      agents={agents}
+      initialAgentSearch={agentSearch}
+      onCreated={handleCreated}
+    />
   </section>
 }

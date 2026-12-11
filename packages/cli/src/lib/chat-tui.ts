@@ -3,7 +3,7 @@ import {
   Container, Editor, Loader, Markdown, ProcessTerminal, Spacer, Text, TuiMainScreen,
   matchesKey, truncateToWidth, visibleWidth,
 } from "@earendil-works/pi-tui";
-import type { AutocompleteItem, MarkdownTheme } from "@earendil-works/pi-tui";
+import type { AutocompleteItem, MarkdownTheme, ProgramStatus } from "@earendil-works/pi-tui";
 
 interface ChatContext {
   sessionId: string;
@@ -133,6 +133,9 @@ export function createChatTui({ context, clean, completions, interrupt }: ChatTu
   return {
     input,
     start() { tui.start(); },
+    reportProgramStatus(status: Omit<ProgramStatus, "app">) {
+      terminal.setProgramStatus({ ...status, app: "jait" });
+    },
     close() { loader.stop(); input.push(null); tui.stop(); },
     prompt(value: ChatContext) {
       context = value;

@@ -920,6 +920,9 @@ export class WsControlPlane {
             }
           }
         }
+        if (termId && this.canAccessTerminal?.(termId, client.userId) && this.isTerminalClosed?.(termId)) {
+          this.sendTerminalExit(client, termId, null);
+        }
         break;
       }
       case "terminal.unsubscribe": {
@@ -1528,6 +1531,25 @@ export class WsControlPlane {
     }
   }
 
+  private sendTerminalExit(client: ConnectedClient, terminalId: string, exitCode: number | null) {
+    this.send(client.ws, {
+      type: "surface.connected",
+      sessionId: client.sessionId ?? "",
+      timestamp: new Date().toISOString(),
+      payload: { type: "terminal.exit", terminalId, exitCode },
+    });
+  }
+
+  broadcastTerminalExit(terminalId: string, exitCode: number | null) {
+    for (const client of this.clients.values()) {
+      if (this.hasAuthority(client) && this.canAccessTerminal?.(terminalId, client.userId)
+          && client.terminalSubscriptions.has(terminalId) && client.ws.readyState === 1) {
+        this.sendTerminalExit(client, terminalId, exitCode);
+      }
+    }
+  }
+
+  isTerminalClosed?: (terminalId: string) => boolean;
   isValidUser?: (userId: string) => boolean;
   canAccessTerminal?: (terminalId: string, userId: string | null) => boolean;
   canAccessConsent?: (requestId: string, userId: string | null) => boolean;

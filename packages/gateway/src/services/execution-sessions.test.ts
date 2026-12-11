@@ -1,0 +1,90 @@
+import type { FastifyInstance } from "fastify";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ExecutionSessions } from "./execution-sessions.js";
+
+/** Minimal Fastify stand-in: only the lifecycle hooks the engine registers. */
+function fakeApp(): { app: FastifyInstance; fire: (name: string) => Promise<void> } {
+  const hooks = new Map<string, () => Promise<void> | void>();
+  const app = {
+    addHook: (name: string, handler: () => Promise<void> | void) => {
+      hooks.set(name, handler);
+    },
+  } as unknown as FastifyInstance;
+  return {
+    app,
+    fire: async (name: string) => {
+      await hooks.get(name)?.();
+    },
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("execution session recovery sweeps", () => {
+  it("retries a recovery that declines instead of waiting for the next restart", async () => {
+    vi.useFakeTimers();
+    const { app, fire } = fakeApp();
+    const sessions = new ExecutionSessions(app, true);
+    const recover = vi.fn(async () => false);
+    sessions.register("chat", {
+      concurrency: 1,
+      periodic: true,
+      pending: () => [{ id: "chat-1", attempts: 0 }],
+      recover,
+    });
+
+    await fire("onReady");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recover).toHaveBeenCalledTimes(1);
+
+    // A single declined attempt must not strand the session until a restart.
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(recover).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(recover).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps adapters that did not opt in to periodic retries on the startup sweep", async () => {
+    vi.useFakeTimers();
+    const { app, fire } = fakeApp();
+    const sessions = new ExecutionSessions(app, true);
+    const recover = vi.fn(async () => false);
+    sessions.register("thread", {
+      concurrency: 1,
+      pending: () => [{ id: "thread-1", attempts: 0 }],
+      recover,
+    });
+
+    await fire("onReady");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recover).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops retrying once the gateway starts closing", async () => {
+    vi.useFakeTimers();
+    const { app, fire } = fakeApp();
+    const sessions = new ExecutionSessions(app, true);
+    const recover = vi.fn(async () => false);
+    sessions.register("chat", {
+      concurrency: 1,
+      periodic: true,
+      pending: () => [{ id: "chat-1", attempts: 0 }],
+      recover,
+    });
+
+    await fire("onReady");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recover).toHaveBeenCalledTimes(1);
+
+    await fire("preClose");
+    expect(sessions.isClosed).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+});

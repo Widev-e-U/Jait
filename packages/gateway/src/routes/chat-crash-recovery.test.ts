@@ -415,4 +415,50 @@ describe("gateway crash chat recovery", () => {
       await app.close();
     }
   });
+
+  it("explains an interruption instead of clearing it silently when the chat is no longer active", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const userService = new UserService(db);
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const user = userService.createUser("archived-chat-user", "password123");
+    const session = sessionService.create({ userId: user.id, name: "Archived mid-turn" });
+    sessionState.set(session.id, {
+      "chat.activeTurn": {
+        turnId: "turn-archived",
+        startedAt: "2026-08-31T08:21:00.000Z",
+        mode: "agent",
+        responseStyle: "normal",
+        recoveryAttempts: 0,
+      },
+    });
+    // Archiving or deleting a chat during a turn must not freeze it, but the
+    // stranded marker still has to be closed out with a message the user can see.
+    sessionService.archive(session.id);
+
+    const app = await createServer(testConfig, {
+      db,
+      sqlite,
+      userService,
+      sessionService,
+      sessionState,
+    });
+
+    try {
+      await (app as typeof app & {
+        recoverInterruptedChatTurns: () => Promise<number>;
+      }).recoverInterruptedChatTurns();
+
+      expect(sessionState.get(session.id, ["chat.activeTurn"])["chat.activeTurn"]).toBeUndefined();
+      const notice = db.select().from(messages)
+        .where(eq(messages.id, "gateway-interruption-turn-archived"))
+        .get();
+      expect(notice?.content).toContain("no longer active");
+      expect(notice?.content).toContain("unfinished turn was stopped");
+    } finally {
+      await app.close();
+    }
+  });
 });

@@ -546,6 +546,10 @@ mod tests {
             Some(8_520_000)
         );
         assert_eq!(
+            parse_retry_after_text_ms(Some("quota resets in 2h22m25s")),
+            Some(8_545_000)
+        );
+        assert_eq!(
             parse_retry_after_text_ms(Some("Please retry after 1.5 seconds")),
             Some(1_500)
         );
@@ -584,6 +588,12 @@ mod tests {
         let overloaded = classify(Some(503), None).unwrap();
         assert_eq!(overloaded.reason, ProviderRetryReason::Overloaded);
         assert_eq!(overloaded.detail, "The provider is overloaded.");
+
+        let overloaded_529 = classify(Some(529), Some("model is at capacity")).unwrap();
+        assert_eq!(overloaded_529.reason, ProviderRetryReason::Overloaded);
+
+        let rate_limit_error = classify(None, Some("provider returned rate_limit_error")).unwrap();
+        assert_eq!(rate_limit_error.reason, ProviderRetryReason::RateLimit);
 
         let blip = classify(Some(502), None).unwrap();
         assert_eq!(blip.reason, ProviderRetryReason::ServerError);

@@ -268,3 +268,11 @@ describe('AgentChatList ordering and drag', () => {
     expect(markup).toContain('animate-spin')
   })
 })
+
+describe('team chat creation in the sidebar', () => {
+  it('keeps the new team chat button in the Agents & Team Chats section header', () => {
+    const markup = renderList()
+    expect(markup).toContain('Agents &amp; Team Chats')
+    expect(markup).toContain('aria-label="New team chat"')
+  })
+})

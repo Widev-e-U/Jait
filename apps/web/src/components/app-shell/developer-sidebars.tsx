@@ -1,4 +1,4 @@
-import { Boxes, FolderOpen, GitBranch, Globe, MessagesSquare, PanelsTopLeft, Terminal as TerminalIcon } from 'lucide-react'
+import { Boxes, FolderOpen, GitBranch, Globe, PanelsTopLeft, Terminal as TerminalIcon } from 'lucide-react'
 import type { FocusEvent, ReactNode, RefObject } from 'react'
 
 import { SessionSelector, type RecentChat } from '@/components/chat/session-selector'
@@ -20,7 +20,6 @@ import {
 } from '@/lib/developer-sidebar'
 
 interface DeveloperSidebarsProps {
-  onOpenTeamChats: () => void
   renderAgentChats?: (query: string) => ReactNode
   recentChats?: readonly RecentChat[]
   onSelectRecentAgent?: (agentId: string) => void
@@ -90,7 +89,6 @@ interface DeveloperSidebarsProps {
 }
 
 export function DeveloperSidebars({
-  onOpenTeamChats,
   renderAgentChats,
   recentChats,
   onSelectRecentAgent,
@@ -175,7 +173,6 @@ export function DeveloperSidebars({
               { id: 'files', label: 'Files', icon: FolderOpen, active: showSidebar && sidebarView === 'files', onSelect: () => onSelectSidebarView('files') },
               { id: 'git', label: 'Source Control', icon: GitBranch, active: showSidebar && sidebarView === 'git', badge: changedFilesCount, onSelect: () => onSelectSidebarView('git') },
             ] : []),
-            { id: 'team-chats', label: 'Team Chats', icon: MessagesSquare, onSelect: onOpenTeamChats },
             { id: 'terminal', label: 'Terminal', icon: TerminalIcon, active: showTerminal, onSelect: onToggleTerminal },
             ...((activeProjectId || activeProject) ? [
               { id: 'preview', label: 'Preview', icon: Globe, active: previewOpen, disabled: authLoading || projectsLoading, onSelect: onTogglePreview },

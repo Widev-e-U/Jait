@@ -353,7 +353,7 @@ export function SessionSelector({
   // a project is complete only once its full record is loaded in `projects`.
   const sessionOrderCompleteRef = useRef(new Set<string>())
   // A chat known to its container but missing from the order ids is a priority
-  // chat (running/unread), which already floats to the top on its own.
+  // chat (running, awaiting an answer, or unread), which already floats to the top on its own.
   const isKnownSession = (sessionId: string, projectId: string | null) => {
     const container = projectId === null
       ? personalSessions
@@ -808,13 +808,15 @@ export function SessionSelector({
   const holdActiveChat = activeSessionId === heldSessionId || (activeChat && hasPriority(activeChat))
   const nextHeldSessionId = holdActiveChat ? activeSessionId ?? null : null
   if (nextHeldSessionId !== heldSessionId) setHeldSessionId(nextHeldSessionId)
-  const chatPriorityTime = (session: ProjectSession) => {
-    if (isRunning(session)) return session.createdAt
-    if (session.id === nextHeldSessionId || isSessionUnread(session)) return session.lastActiveAt || session.createdAt
+  const chatPriority = (session: ProjectSession) => {
+    if (isRunning(session)) return { rank: 3, time: session.createdAt }
+    const time = session.lastActiveAt || session.createdAt
+    if (questionSessionIds?.has(session.id)) return { rank: 2, time }
+    if (session.id === nextHeldSessionId || isSessionUnread(session)) return { rank: 1, time }
     return null
   }
 
-  const personalOrderIds = orderedPersonalSessions.filter((session) => chatPriorityTime(session) === null).map((session) => session.id)
+  const personalOrderIds = orderedPersonalSessions.filter((session) => chatPriority(session) === null).map((session) => session.id)
   const filteredPersonalSessions = useMemo(() => {
     const sessions = normalizedSearchQuery ? [...displayedPersonalSessions].sort(newestChatFirst) : orderedPersonalSessions
     return sessions.filter((session) => matchesStatus(session) && (
@@ -827,7 +829,7 @@ export function SessionSelector({
     normalizedSearchQuery ? undefined : visiblePersonalSessions,
     normalizedSearchQuery ? undefined : manualOrder['sessions:personal'],
     showChatBranchesExpanded ? undefined : collapsedChats,
-    chatPriorityTime,
+    chatPriority,
   )
   sessionOrderIdsRef.current.set('sessions:personal', personalOrderIds)
   // personalOrderIds always covers the full personal list, search or not.
@@ -840,7 +842,7 @@ export function SessionSelector({
   const expandedProjectSessions = (searchMatchesProject || activeProjectChatStatus ? fullExpandedProject : undefined)?.sessions ?? expandedProject?.sessions ?? []
   const projectSessionsByCreation = [...expandedProjectSessions].sort(newestChatFirst)
   const orderedProjectSessions = orderSidebarItems(projectSessionsByCreation, projectSessionOrder)
-  const orderedProjectSessionIds = orderedProjectSessions.filter((session) => chatPriorityTime(session) === null).map((session) => session.id)
+  const orderedProjectSessionIds = orderedProjectSessions.filter((session) => chatPriority(session) === null).map((session) => session.id)
   if (expandedProject) {
     // Order ids always describe the project's full list (with the saved
     // manual order applied), even while a search is showing only the
@@ -852,7 +854,7 @@ export function SessionSelector({
     const fullOrderedProjectSessionIds = orderSidebarItems(
       [...fullProjectSessions].sort(newestChatFirst),
       manualOrder[projectSessionOrderKey],
-    ).filter((session) => chatPriorityTime(session) === null).map((session) => session.id)
+    ).filter((session) => chatPriority(session) === null).map((session) => session.id)
     sessionOrderIdsRef.current.set(projectSessionOrderKey, fullOrderedProjectSessionIds)
     if (fullExpandedProject) sessionOrderCompleteRef.current.add(projectSessionOrderKey)
     else sessionOrderCompleteRef.current.delete(projectSessionOrderKey)
@@ -869,7 +871,7 @@ export function SessionSelector({
     normalizedSearchQuery ? undefined : projectSessionLimit,
     projectSessionOrder,
     showProjectChatBranchesExpanded ? undefined : collapsedChats,
-    chatPriorityTime,
+    chatPriority,
   )
   const getProjectRow = useCallback((projectId: string) => (
     sidebarScrollRef.current?.querySelector(`[data-dnd-key="${CSS.escape(`project:${projectId}`)}"]`)

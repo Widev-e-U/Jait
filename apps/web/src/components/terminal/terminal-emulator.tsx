@@ -10,6 +10,8 @@ import { detectTouchDevice } from '@/lib/device-layout'
 import { shouldAcceptTerminalOutput, type TerminalOutputPayload } from './terminal-stream'
 import { subscribeSoftKeyboardOpen } from './soft-keyboard'
 import { TerminalSoftKeyBar } from './terminal-soft-key-bar'
+import { ProgramStatusPanel } from './program-status-panel'
+import { installProgramStatus, type ProgramStatusRecord } from './program-status'
 import {
   authHeaders,
   buildTerminalSubscribeMessage,
@@ -118,6 +120,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   const [pasteCapture, setPasteCapture] = useState(false)
   const pasteCaptureRef = useRef<HTMLInputElement>(null)
   const [contentHeight, setContentHeight] = useState<number | null>(null)
+  const [programRecords, setProgramRecords] = useState<ProgramStatusRecord[]>([])
   const autoHeight = minRows != null && maxRows != null
   // Mobile soft-keyboard accessory bar (arrow keys, Ctrl/C, copy/paste, …).
   const sendInputRef = useRef<((data: string) => void) | null>(null)
@@ -154,6 +157,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     let isStatic = !!contentConfigRef.current.staticOutput
     let renderedText = ''
     let resetOnOutput = true
+    let replySocket: WebSocket | null = null
 
     const term = new Terminal({
       cursorBlink: !readOnly && !isStatic,
@@ -327,6 +331,15 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     const MAX_RECONNECT_DELAY = 30000
     const lastSeqByStream = new Map<string, number>()
 
+    setProgramRecords([])
+    const programStatus = installProgramStatus(term, setProgramRecords, data => {
+      // Reply only on the current writable connection. Replayed output and
+      // queued writes from a previous socket must never send input.
+      if (readOnly || isStatic || !replySocket || replySocket !== ws
+        || replySocket.readyState !== WebSocket.OPEN) return
+      replySocket.send(JSON.stringify({ type: 'terminal.input', terminalId, data }))
+    })
+
     function clearReconnectTimer() {
       if (reconnectTimer) {
         clearTimeout(reconnectTimer)
@@ -352,8 +365,9 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
       if (!terminalId) return
       const subscribedTerminalId = terminalId
       const query = token ? `?token=${encodeURIComponent(token)}` : ''
-      ws = new WebSocket(`${WS_URL}${query}`)
-      wsRef.current = ws
+      const socket = new WebSocket(`${WS_URL}${query}`)
+      ws = socket
+      wsRef.current = socket
 
       ws.onopen = () => {
         reconnectDelay = 1000 // reset on successful connect
@@ -366,12 +380,20 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
       ws.onmessage = (e) => {
         try {
           const msg = JSON.parse(e.data as string) as { type?: string; payload?: TerminalOutputPayload }
+          if ((msg.type === 'terminal.exit' || msg.payload?.type === 'terminal.exit')
+            && msg.payload?.terminalId === subscribedTerminalId) {
+            term.write('', programStatus.endActivity)
+            return
+          }
           if (shouldAcceptTerminalOutput(lastSeqByStream, subscribedTerminalId, msg.payload, outputEndOffset)) {
             const data = msg.payload.data ?? ''
             if (data) {
               // Replace the authored command with the authoritative PTY replay
               // atomically, without replacing xterm or duplicating the echo.
-              term.write((resetOnOutput ? '\x1bc' : '') + data)
+              // xterm consumes writes asynchronously. Set the reply target in its
+              // queue so replay and output from a previous socket stay inert.
+              term.write('', () => { replySocket = msg.payload?.replay ? null : socket })
+              term.write((resetOnOutput ? '\x1bc' : '') + data, () => { replySocket = null })
               resetOnOutput = false
               term.options.cursorBlink = !readOnly
               renderedText = ''
@@ -420,12 +442,9 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
         closeSocket()
         lastSeqByStream.clear()
         resetOnOutput = true
-        if (isStatic) {
-          term.write('\x1bc')
-          renderedText = ''
-        } else {
-          connect()
-        }
+        term.write('\x1bc')
+        renderedText = ''
+        if (!isStatic) connect()
       } else if (boundsChanged && terminalId && ws?.readyState === WebSocket.OPEN) {
         lastSeqByStream.clear()
         resetOnOutput = true
@@ -543,6 +562,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
       if (!readOnly) rootEl.removeEventListener('paste', handlePaste, { capture: true })
       closeSocket()
       updateContentRef.current = null
+      programStatus.dispose()
       term.dispose()
       termRef.current = null
       fitRef.current = null
@@ -628,6 +648,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
       }}
     >
       <div className="flex h-full w-full flex-col">
+        {!autoHeight && !staticOutput && <ProgramStatusPanel key={terminalId} records={programRecords} />}
         <div ref={containerRef} className="min-h-0 w-full flex-1" style={{ minHeight: 0 }} />
         {showSoftKeyBar && (
           <TerminalSoftKeyBar

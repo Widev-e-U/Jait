@@ -33,7 +33,7 @@ const isFunctionNode = (node) => ts.isArrowFunction(node) || ts.isFunctionExpres
 export const ROUTE_SITES = [
   { key: 'routes/agent-control.ts|registerAgentControlRoutes', count: 3 },
   { key: 'routes/agent-github-apps.ts|registerAgentGithubAppRoutes', count: 12 },
-  { key: 'routes/architecture.ts|registerArchitectureRoutes', count: 2 },
+  { key: 'routes/floorplan.ts|registerFloorplanRoutes', count: 13 },
   { key: 'routes/assistant-profiles.ts|registerAssistantProfileRoutes', count: 5 },
   { key: 'routes/auth-methods.ts|registerAuthMethodRoutes', count: 11 },
   { key: 'routes/auth.ts|registerAuthRoutes', count: 13 },
@@ -102,7 +102,6 @@ export const PLUGIN_SITES = [
   { key: 'server.ts|createServer|fastifyStatic', count: 1, serves: ['GET /'], reason: 'the built web UI under prefix /; the SPA fallback set on the same instance is not a route row' },
   { key: 'server.ts|createServer|registerAgentControlRoutes', count: 1 },
   { key: 'server.ts|createServer|registerAgentGithubAppRoutes', count: 1 },
-  { key: 'server.ts|createServer|registerArchitectureRoutes', count: 1 },
   { key: 'server.ts|createServer|registerAssistantProfileRoutes', count: 1 },
   { key: 'server.ts|createServer|registerAuthRoutes', count: 1 },
   { key: 'server.ts|createServer|registerBrowserAssetRoutes', count: 1 },
@@ -116,6 +115,7 @@ export const PLUGIN_SITES = [
   { key: 'server.ts|createServer|registerEmailRoutes', count: 1 },
   { key: 'server.ts|createServer|registerEnvironmentRoutes', count: 1 },
   { key: 'server.ts|createServer|registerFilesystemRoutes', count: 1 },
+  { key: 'server.ts|createServer|registerFloorplanRoutes', count: 1 },
   { key: 'server.ts|createServer|registerGitRoutes', count: 1 },
   { key: 'server.ts|createServer|registerHealthRoutes', count: 1 },
   { key: 'server.ts|createServer|registerHookRoutes', count: 1 },
@@ -174,9 +174,16 @@ function templatePaths(node, info) {
   }
   const values = binding ? loopValues(bound[index], binding.text, info) : [''];
   if (!values) return null;
+  // A span held in a constant (`${apiPrefix}/scan`) is the literal that constant resolves to. Anything else, such as a
+  // request parameter, stays a named placeholder.
+  const constant = node.templateSpans.map(({ expression }, i) => {
+    if (bound[i] || !ts.isIdentifier(expression)) return undefined;
+    const resolved = identifierValues(expression, info);
+    return resolved && resolved.length === 1 ? resolved[0] : undefined;
+  });
   return values.map((value) => {
     const suffix = node.templateSpans.map(({ expression, literal }, i) => {
-      const segment = bound[i] ? value : `:${ts.isIdentifier(expression) ? expression.text : 'param'}`;
+      const segment = bound[i] ? value : constant[i] ?? `:${ts.isIdentifier(expression) ? expression.text : 'param'}`;
       return segment + literal.text;
     }).join('');
     return node.head.text + suffix;
@@ -205,8 +212,26 @@ function valuesOf(node, info) {
 function identifierValues(id, info) {
   const loop = loopBinding(id);
   if (loop) return loopValues(loop, id.text, info);
-  const initializer = info.consts.get(id.text);
+  const initializer = scopedConst(id) ?? info.consts.get(id.text);
   return initializer ? valuesOf(initializer, info) : null;
+}
+
+// The const an identifier names in the nearest enclosing block. A route file that keeps `const apiPrefix = "/api/x"`
+// inside its registration function must resolve the same way as one that hoists it to the top of the file, and two
+// functions may each declare their own prefix, so the innermost declaration wins.
+function scopedConst(id) {
+  for (let p = id.parent; p; p = p.parent) {
+    if (!ts.isSourceFile(p) && !ts.isBlock(p)) continue;
+    for (const statement of p.statements) {
+      if (!ts.isVariableStatement(statement)) continue;
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && declaration.name.text === id.text && declaration.initializer) {
+          return declaration.initializer;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 // The for-of statement whose declaration binds the identifier, or null.
@@ -380,11 +405,17 @@ function scanCall(call, info, index, out) {
     if (first.text.startsWith('/')) routeSite(call, info, out, [{ method, path: first.text }]);
     return;
   }
-  if (ts.isTemplateExpression(first)) {
-    if (!first.head.text.startsWith('/')) return;
-  } else if (!isFastifyReceiver(callee.expression) || call.arguments.length < 2) return;
+  const template = ts.isTemplateExpression(first);
+  if (!template && (!isFastifyReceiver(callee.expression) || call.arguments.length < 2)) return;
   const paths = valuesOf(first, info);
-  if (!paths || paths.some((path) => !path.startsWith('/'))) {
+  if (!paths) {
+    // An unresolvable interpolation is only an error where the call is plainly a Fastify route registration; a
+    // template handed to some other object is not a route site.
+    if (template && !first.head.text.startsWith('/') && !isFastifyReceiver(callee.expression) && call.arguments.length < 2) return;
+    throw new Error(`unexpanded route path in ${file} (${enclosingName(call)}): ${first.getText(info.sf)}`);
+  }
+  if (paths.some((path) => !path.startsWith('/'))) {
+    if (template) return;
     throw new Error(`unexpanded route path in ${file} (${enclosingName(call)}): ${first.getText(info.sf)}`);
   }
   routeSite(call, info, out, paths.map((path) => ({ method, path })));

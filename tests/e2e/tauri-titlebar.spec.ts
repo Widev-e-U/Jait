@@ -138,7 +138,14 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
   const captionCalls = ['drag', 'drag', 'minimize', 'maximize', 'restore', 'close']
   expect(await windowCalls()).toEqual(captionCalls)
 
-  await sidebar.getByRole('button', { name: 'Team Chats', exact: true }).click()
+  // Team Chats is no longer a sidebar rail entry; the panel still opens from the
+  // `panel` parameter, which is what the catalog's "Open Team Chats" link uses.
+  await page.evaluate(() => {
+    const url = new URL(location.href)
+    url.searchParams.set('panel', 'team-chats')
+    history.pushState(null, '', url)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
   const teamChats = page.getByRole('complementary', { name: 'Team chats panel' })
   await expect(teamChats).toBeVisible()
   expect((await teamChats.boundingBox())?.y).toBe(0)

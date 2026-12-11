@@ -28,6 +28,7 @@ const shells = [{ shell: 'bash', label: 'Bash' }, { shell: 'zsh', label: 'Zsh' }
 const sampleOutput = 'jakob@workspace:~/jait$ bun run test\r\nRunning terminal and workspace tests…\r\n✓ Terminal selection\r\n✓ Workspace layout\r\n'
 
 function TerminalHeaderFixture() {
+  const live = new URLSearchParams(location.search).has('live')
   const [terminals, setTerminals] = useState(initialTerminals)
   const [active, setActive] = useState<string | null>(initialTerminals[1].id)
   const [panelOpen, setPanelOpen] = useState(true)
@@ -55,7 +56,9 @@ function TerminalHeaderFixture() {
         onClosePanel={() => setPanelOpen(false)}
         isMobile={isMobile}
       />
-      {active && <TerminalView className="min-h-0 flex-1" readOnly staticOutput={sampleOutput} />}
+      {active && (live
+        ? <TerminalView className="min-h-0 flex-1" terminalId={active} />
+        : <TerminalView className="min-h-0 flex-1" readOnly staticOutput={sampleOutput} />)}
     </main>
   )
 }

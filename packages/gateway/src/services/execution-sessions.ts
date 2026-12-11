@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 
-const MAX_RESTART_ATTEMPTS = 3;
+export const MAX_RESTART_ATTEMPTS = 3;
 const RETRY_INTERVAL_MS = 15_000;
 
 export interface InterruptedSession {
@@ -13,6 +13,9 @@ interface SessionRecovery<T extends InterruptedSession> {
   pending: () => readonly T[];
   recover: (session: T, exhausted: boolean) => Promise<boolean>;
   maintain?: () => void;
+  /** Retry this kind on the periodic sweep even without a reconcile hook, so a
+   * recovery that declines once is retried instead of waiting for the next boot. */
+  periodic?: boolean;
   concurrency: number;
 }
 
@@ -23,6 +26,7 @@ export class ExecutionSessions {
     prepare?: () => void;
     run: () => Promise<number>;
     maintain?: () => void;
+    periodic?: boolean;
   }>();
   private closed = false;
 
@@ -33,7 +37,7 @@ export class ExecutionSessions {
       app.addHook("onReady", async () => {
         for (const adapter of this.recovery.values()) adapter.prepare?.();
         startup = setImmediate(() => this.sweep(false));
-        if ([...this.recovery.values()].some((adapter) => adapter.maintain)) {
+        if ([...this.recovery.values()].some((adapter) => adapter.maintain || adapter.periodic)) {
           interval = setInterval(() => this.sweep(true), RETRY_INTERVAL_MS);
           interval.unref();
         }
@@ -74,14 +78,14 @@ export class ExecutionSessions {
         running = false;
       }
     };
-    this.recovery.set(kind, { prepare: adapter.prepare, maintain: adapter.maintain, run });
+    this.recovery.set(kind, { prepare: adapter.prepare, maintain: adapter.maintain, periodic: adapter.periodic, run });
     return run;
   }
 
   private sweep(periodic: boolean): void {
     if (this.closed) return;
-    for (const [kind, { run, maintain }] of this.recovery) {
-      if (periodic && !maintain) continue;
+    for (const [kind, { run, maintain, periodic: retry }] of this.recovery) {
+      if (periodic && !maintain && !retry) continue;
       void run().catch((error) => this.app.log.error({ error, kind }, "Session recovery scan failed"));
       if (periodic) {
         try {

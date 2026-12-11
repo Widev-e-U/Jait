@@ -907,8 +907,19 @@ describe("WsControlPlane", () => {
       expect(streamed.payload.seq).toBe(1);
       expect(streamed.payload.outputOffset).toBe(7);
 
+      plane.broadcastTerminalExit("term-sync", 0);
+      expect((await subscribed.collector.next()).payload).toMatchObject({
+        type: "terminal.exit", terminalId: "term-sync", exitCode: 0,
+      });
+
       const noStream = await observer.collector.maybeNext(500);
       expect(noStream).toBeNull();
+
+      plane.isTerminalClosed = (terminalId) => terminalId === "term-sync";
+      observer.ws.send(JSON.stringify({ type: "terminal.subscribe", terminalId: "term-sync" }));
+      expect((await observer.collector.next()).payload).toMatchObject({ subscribed: true });
+      expect((await observer.collector.next()).payload).toMatchObject({ type: "terminal.output", replay: true });
+      expect((await observer.collector.next()).payload).toMatchObject({ type: "terminal.exit", terminalId: "term-sync" });
 
       subscribed.ws.close();
       observer.ws.close();

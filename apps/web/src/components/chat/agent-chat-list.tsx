@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState, type DragEvent } from 'react'
-import { GripVertical, MessagesSquare } from 'lucide-react'
+import { GripVertical, MessagesSquare, Plus } from 'lucide-react'
 import { isSessionUnread, readChatLoop, type AgentChatSummary, type AgentRuntimeState, type SessionWait, type TeamRoom } from '@jait/shared'
 import { SessionRow } from '@/components/chat/session-row'
 import { AgentAvatar } from '@/components/manager/agent-avatar'
+import { TeamChatCreateDialog } from '@/components/manager/team-chat-create-dialog'
+import { Button } from '@/components/ui/button'
 import { TeamAvatar, type TeamAvatarMember } from '@/components/manager/team-avatar'
 import { teamMembers } from '@/lib/agent-organization'
 import { SidebarSectionToggle, useSidebarSection } from '@/components/chat/sidebar-section'
@@ -50,6 +52,8 @@ interface AgentChatListProps {
   activeRoomId: string | null
   onSelectAgent: (id: string) => void
   onSelectRoom: (id: string) => void
+  /** Shows a room the user just created, which this list cannot add on its own. */
+  onTeamChatCreated?: (room: TeamRoom) => void
   /**
    * Overrides mobile detection, mirroring `SessionSelector`. On desktop the
    * row itself is draggable and the grip is only a visual affordance; on
@@ -126,7 +130,7 @@ export function sortAgentsByUsageDate<T extends Pick<AgentListItem, 'id' | 'chat
 }
 
 export function AgentChatList({
-  agents, sessions, rooms, query, activeAgentId, activeRoomId, onSelectAgent, onSelectRoom,
+  agents, sessions, rooms, query, activeAgentId, activeRoomId, onSelectAgent, onSelectRoom, onTeamChatCreated,
   streamingSessionIds, approvalSessionIds, questionSessionIds, sessionWaits, isMobile: isMobileProp, agentThreads,
 }: AgentChatListProps) {
   const detectedMobile = useIsMobile()
@@ -134,6 +138,7 @@ export function AgentChatList({
   // Height share of the sidebar column; null keeps the content-sized default.
   const section = useSidebarSection(Boolean(query))
   const searching = Boolean(query.trim())
+  const [creatingTeamChat, setCreatingTeamChat] = useState(false)
 
   // Manual order saved by dragging a grip, in the same localStorage object as
   // the project/chat orders. Until the user drags, agents keep usage-date
@@ -313,8 +318,11 @@ export function AgentChatList({
       </div>
     )}
     <nav aria-label="Agents & Team Chats">
-      <div className="flex min-h-8 items-center pl-1 pr-2 transition-colors hover:bg-muted/30">
+      <div className="flex min-h-8 items-center pl-1 pr-1 transition-colors hover:bg-muted/30">
         <SidebarSectionToggle {...section.toggleProps}>Agents &amp; Team Chats</SidebarSectionToggle>
+        <Button variant="ghost" size="icon" className="size-7 shrink-0 text-muted-foreground" aria-label="New team chat" title="New team chat" onClick={() => setCreatingTeamChat(true)}>
+          <Plus className="size-4" />
+        </Button>
       </div>
       <div {...section.contentProps} className="space-y-0.5 px-1.5 pb-1.5">
         {matchingEntries.map(entry => {
@@ -361,6 +369,15 @@ export function AgentChatList({
         })}
       </div>
     </nav>
+    <TeamChatCreateDialog
+      open={creatingTeamChat}
+      onOpenChange={setCreatingTeamChat}
+      agents={agents}
+      onCreated={room => {
+        onTeamChatCreated?.(room)
+        onSelectRoom(room.id)
+      }}
+    />
     </>
   )
 }

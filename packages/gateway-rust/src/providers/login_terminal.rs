@@ -6,13 +6,14 @@
 //!
 //! Terminals are owned by the user who started the login. A terminal id is only
 //! resolvable by its owner, so a leaked id cannot be read, driven or closed by another
-//! user. Everything else here (output cap, idle timeout, status transitions) mirrors the
-//! reference implementation so the web UI behaves identically.
+//! user. Everything else here (output cap, the absolute login deadline, status
+//! transitions) mirrors the reference implementation so the web UI behaves identically.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,8 +22,12 @@ use std::time::{Duration, Instant};
 
 /// Screen bytes retained for cursor reads. The reference keeps 64 KiB.
 pub const OUTPUT_LIMIT: usize = 64 * 1024;
-/// A login that stays idle this long is killed so a forgotten tab cannot pin a process.
-pub const IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// A login is killed this long after it starts. This is an absolute deadline: polling or
+/// resizing must not extend it, matching the reference's `setTimeout` at construction.
+pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const REAPER_INTERVAL: Duration = Duration::from_secs(1);
+const CLOSE_MESSAGE: &str = "OpenCode login was closed.";
+const TIMEOUT_MESSAGE: &str = "OpenCode login timed out. Start a new login to try again.";
 
 pub const STATUS_RUNNING: &str = "running";
 pub const STATUS_COMPLETED: &str = "completed";
@@ -83,7 +88,7 @@ impl Screen {
     /// Append pty output, dropping the oldest bytes once the cap is reached. `cursor` is
     /// an absolute write position, so trimming the front has to advance it as well.
     fn append(&mut self, chunk: &[u8]) {
-        if chunk.is_empty() {
+        if chunk.is_empty() || self.status != STATUS_RUNNING {
             return;
         }
         self.data.extend_from_slice(chunk);
@@ -125,7 +130,7 @@ pub struct LoginTerminal {
     master: Mutex<File>,
     child: Mutex<Option<Child>>,
     screen: Mutex<Screen>,
-    last_touch: Mutex<Instant>,
+    started_at: Mutex<Instant>,
     settled: Mutex<bool>,
     /// Set once a finished login has been announced over the websocket, so a UI that
     /// polls for the final screen does not trigger repeated `provider.auth.changed`
@@ -152,18 +157,14 @@ impl LoginTerminal {
         &self.label
     }
 
-    fn touch(&self) {
-        *self.last_touch.lock().unwrap() = Instant::now();
-    }
-
     /// Read the buffered screen. `cursor` is the value the caller got last time, so a
-    /// completed read-only poll returns just the new bytes.
+    /// completed read-only poll returns just the new bytes. Reading does not extend the
+    /// login deadline; the reference timer is fixed when the terminal is created.
     pub fn read(&self, cursor: Option<usize>) -> LoginTerminalUpdate {
-        self.touch();
         self.screen.lock().unwrap().update(cursor)
     }
 
-    /// Status without advancing the idle clock; used by the cleanup sweep.
+    /// Status without reading the screen; used by the cleanup sweep.
     #[cfg(test)]
     fn snapshot(&self) -> LoginTerminalUpdate {
         let screen = self.screen.lock().unwrap();
@@ -185,17 +186,15 @@ impl LoginTerminal {
         if data.is_empty() || !self.is_running() {
             return false;
         }
-        self.touch();
         let mut master = self.master.lock().unwrap();
         master.write_all(data.as_bytes()).is_ok() && master.flush().is_ok()
     }
 
-    /// Forward a terminal resize to the pty.
+    /// Forward a terminal resize to the pty while the login is still running.
     pub fn resize(&self, cols: u16, rows: u16) -> bool {
-        if cols == 0 || rows == 0 {
+        if cols == 0 || rows == 0 || !self.is_running() {
             return false;
         }
-        self.touch();
         let master = self.master.lock().unwrap();
         set_window_size(master.as_raw_fd(), cols, rows).is_ok()
     }
@@ -215,7 +214,12 @@ impl LoginTerminal {
 
     /// Kill the login process (and its process group) and mark the terminal closed.
     pub fn close(self: &Arc<Self>) {
-        self.finish(STATUS_ERROR, Some("Login terminal closed.".into()), true);
+        self.finish(STATUS_ERROR, Some(CLOSE_MESSAGE.into()), true);
+        self.clear_output();
+    }
+
+    fn clear_output(&self) {
+        self.screen.lock().unwrap().data.clear();
     }
 
     fn finish(&self, status: &'static str, message: Option<String>, kill: bool) {
@@ -336,7 +340,25 @@ impl LoginTerminals {
     /// so a single registry is simpler and equivalent to the per-provider map in Node.
     pub fn global() -> &'static LoginTerminals {
         static STORE: OnceLock<LoginTerminals> = OnceLock::new();
-        STORE.get_or_init(LoginTerminals::default)
+        let store = STORE.get_or_init(LoginTerminals::default);
+        Self::ensure_reaper(store);
+        store
+    }
+
+    /// One reaper per process. `sweep()` on `start` alone would leave an abandoned login
+    /// running forever when nobody opens another login, unlike the reference timer.
+    fn ensure_reaper(store: &'static LoginTerminals) {
+        static STARTED: OnceLock<()> = OnceLock::new();
+        STARTED.get_or_init(|| {
+            let _ = std::thread::Builder::new()
+                .name("login-timeout".into())
+                .spawn(move || {
+                    loop {
+                        std::thread::sleep(REAPER_INTERVAL);
+                        store.sweep();
+                    }
+                });
+        });
     }
 
     /// Start a login terminal for `owner` and return its id.
@@ -410,7 +432,7 @@ impl LoginTerminals {
             ),
             child: Mutex::new(Some(child)),
             screen: Mutex::new(Screen::new()),
-            last_touch: Mutex::new(Instant::now()),
+            started_at: Mutex::new(Instant::now()),
             settled: Mutex::new(false),
             reported: Mutex::new(false),
         });
@@ -438,22 +460,29 @@ impl LoginTerminals {
                             Err(_) => break,
                         }
                     }
-                    let code = terminal
+                    let exit = terminal
                         .child
                         .lock()
                         .unwrap()
                         .as_mut()
-                        .and_then(|child| child.wait().ok())
-                        .and_then(|status| status.code());
-                    let (status, message) = match code {
-                        Some(0) => (STATUS_COMPLETED, None),
-                        Some(code) => (
-                            STATUS_ERROR,
-                            Some(format!("Login command exited with code {code}.")),
-                        ),
+                        .and_then(|child| child.wait().ok());
+                    let (status, message) = match exit {
+                        Some(status) if status.success() => (STATUS_COMPLETED, None),
+                        Some(status) => {
+                            let message = match status.code() {
+                                Some(code) => {
+                                    format!("OpenCode login ended with exit code {code}.")
+                                }
+                                None => format!(
+                                    "OpenCode login ended with signal {}.",
+                                    status.signal().unwrap_or(0)
+                                ),
+                            };
+                            (STATUS_ERROR, Some(message))
+                        }
                         None => (
                             STATUS_ERROR,
-                            Some("Login command was terminated by a signal.".into()),
+                            Some("OpenCode login ended with exit code unknown.".into()),
                         ),
                     };
                     terminal.finish(status, message, false);
@@ -490,25 +519,23 @@ impl LoginTerminals {
         self.terminals.lock().unwrap().remove(terminal_id)
     }
 
-    /// Drop terminals that finished long enough ago, or that have been idle for too long.
+    /// Drop terminals that finished long enough ago, or whose absolute login deadline
+    /// has passed.
     pub fn sweep(&self) {
         let expired: Vec<Arc<LoginTerminal>> = {
             let terminals = self.terminals.lock().unwrap();
             terminals
                 .values()
                 .filter(|terminal| {
-                    let idle = terminal.last_touch.lock().unwrap().elapsed();
-                    terminal.is_running() && idle >= IDLE_LIMIT
+                    let started = terminal.started_at.lock().unwrap();
+                    terminal.is_running() && started.elapsed() >= LOGIN_TIMEOUT
                 })
                 .cloned()
                 .collect()
         };
         for terminal in expired {
-            terminal.finish(
-                STATUS_ERROR,
-                Some("OpenCode login timed out. Start a new login to try again.".to_string()),
-                true,
-            );
+            terminal.finish(STATUS_ERROR, Some(TIMEOUT_MESSAGE.to_string()), true);
+            terminal.clear_output();
         }
     }
 
@@ -585,12 +612,14 @@ mod tests {
         let mut screen = Screen::new();
         screen.append(b"screen");
         screen.status = STATUS_ERROR;
-        screen.message = Some("Login command exited with code 1.".into());
+        screen.message = Some("OpenCode login ended with exit code 1.".into());
+        screen.append(b"late");
         let update = screen.update(None);
         assert_eq!(update.status, STATUS_ERROR);
+        assert_eq!(update.output, "screen");
         assert_eq!(
             update.message.as_deref(),
-            Some("Login command exited with code 1.")
+            Some("OpenCode login ended with exit code 1.")
         );
     }
 
@@ -680,15 +709,18 @@ mod tests {
         terminal.close();
         assert!(!terminal.is_running());
         assert!(!terminal.write("ignored\n"));
+        assert!(!terminal.resize(120, 40));
+        let update = terminal.read(None);
+        assert_eq!(update.output, "");
         assert_eq!(
-            terminal.read(None).message.as_deref(),
-            Some("Login terminal closed.")
+            update.message.as_deref(),
+            Some("OpenCode login was closed.")
         );
         store.shutdown_all();
     }
 
     #[test]
-    fn sweep_times_out_idle_logins() {
+    fn sweep_times_out_login_after_absolute_deadline() {
         let store = store();
         let id = store
             .start(
@@ -701,15 +733,35 @@ mod tests {
             )
             .expect("start");
         let terminal = store.get("opencode", "user-1", &id).expect("owned");
-        *terminal.last_touch.lock().unwrap() = Instant::now() - IDLE_LIMIT;
+        *terminal.started_at.lock().unwrap() = Instant::now() - LOGIN_TIMEOUT;
+        // A poll at the deadline must not reset the clock as the old idle timer did.
+        assert_eq!(terminal.read(None).status, STATUS_RUNNING);
         store.sweep();
         assert!(!terminal.is_running());
-        assert!(
-            terminal
-                .read(None)
-                .message
-                .unwrap_or_default()
-                .contains("timed out")
+        let update = terminal.read(None);
+        assert_eq!(update.output, "");
+        assert_eq!(update.message.as_deref(), Some(TIMEOUT_MESSAGE));
+        store.shutdown_all();
+    }
+
+    #[test]
+    fn nonzero_exit_uses_the_reference_message() {
+        let store = store();
+        let id = store
+            .start(
+                "opencode",
+                "user-1",
+                LoginSpec {
+                    args: vec!["-c".into(), "exit 7".into()],
+                    ..spec()
+                },
+            )
+            .expect("start");
+        let terminal = store.get("opencode", "user-1", &id).expect("owned");
+        wait_for_status(&terminal, STATUS_ERROR);
+        assert_eq!(
+            terminal.read(None).message.as_deref(),
+            Some("OpenCode login ended with exit code 7.")
         );
         store.shutdown_all();
     }

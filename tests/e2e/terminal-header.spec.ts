@@ -77,3 +77,57 @@ test('desktop terminal tabs keep their labels in a narrow pane', async ({ page }
   await lastTab.getByRole('button', { name: 'Close terminal' }).press('Enter')
   await expect(lastTab).toHaveCount(0)
 })
+
+test('terminal displays OSC 7501 reports and answers only live queries', async ({ page }) => {
+  const terminalId = 'term-d02f6b82'
+  const inputs: string[] = []
+  const osc = (pairs: string, end = '\x1b\\') => `\x1b]7501;${pairs}${end}`
+  const text = (value: string) => Buffer.from(value).toString('base64')
+  await page.setViewportSize({ width: 480, height: 420 })
+  await page.routeWebSocket('**/*', socket => {
+    let seq = 0
+    const output = (data: string, replay = false) => socket.send(JSON.stringify({
+      type: 'surface.connected',
+      payload: { type: 'terminal.output', terminalId, data, replay, seq: ++seq, streamId: terminalId },
+    }))
+    socket.onMessage(raw => {
+      const message = JSON.parse(String(raw))
+      if (message.type === 'terminal.subscribe') {
+        output('~/workspace $ deploy staging\r\nPreparing rollout…\r\n' + osc('?'), true)
+        output(osc('state=working:app=deploy:progress=65') + '\x1b]75')
+        output(`01;state=blocked:id=review:kind=permission:title=${text('Staging deploy')}:msg=${text('Approve the rollout in the terminal.')}` + '\x07')
+        output(osc('?', '\x07') + '\x1b[c')
+      }
+      if (message.type !== 'terminal.input') return
+      inputs.push(message.data)
+      if (message.data === 'p') output('\x1b]133;A\x07')
+      if (message.data === 'd') output(osc('state=done:app=deploy:msg=' + text('Rollout complete.')))
+      if (message.data === 'w') output(osc('state=working:id=verify'))
+      if (message.data === 'e') socket.send(JSON.stringify({ type: 'surface.connected', payload: { type: 'terminal.exit', terminalId } }))
+      if (message.data === 'r') output('\x1bc')
+    })
+  })
+  await page.goto(`${fixture}?live`)
+  const summary = page.getByRole('button', { name: 'Terminal program status' })
+  await expect(summary).toContainText('Waiting for input')
+  await expect(summary).toContainText('Staging deploy')
+  await expect.poll(() => inputs.filter(data => data.startsWith('\x1b]7501;'))).toEqual([osc('?')])
+  await expect.poll(() => inputs.findIndex(data => data.startsWith('\x1b[?'))).toBeGreaterThan(0)
+  await summary.click()
+  await expect(page.getByRole('list', { name: 'Program reports from this terminal' })).toContainText('Permission')
+  await expect(page.getByText('65%', { exact: true })).toBeVisible()
+  if (process.env.JAIT_OSC_SCREENSHOT) {
+    await page.screenshot({ path: process.env.JAIT_OSC_SCREENSHOT })
+  }
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.press('p')
+  await expect(summary).toHaveCount(0)
+  await page.keyboard.press('d')
+  await expect(summary).toContainText('Rollout complete.')
+  await page.keyboard.press('w')
+  await expect(summary).toContainText('Working')
+  await page.keyboard.press('e')
+  await expect(summary).toContainText('Rollout complete.')
+  await page.keyboard.press('r')
+  await expect(summary).toHaveCount(0)
+})

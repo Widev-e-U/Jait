@@ -51,8 +51,18 @@ pub enum TeamChatError {
     InvalidGoal,
     InvalidCompletionEvidence,
     IndependentVerificationRequired,
+    NoActiveGoal,
+    StaleGoalRevision,
+    InvalidCriterion,
+    InvalidMilestoneStatus,
+    MilestoneUnknownMember,
+    MilestoneOwnerMissing,
+    MilestoneAssignDenied,
+    MilestoneUpdateDenied,
+    MilestoneMetDenied,
+    MilestoneEvidenceRequired,
+    MilestoneBlockedNeedsReason,
 }
-
 impl TeamChatError {
     pub fn message(&self) -> &'static str {
         match self {
@@ -87,6 +97,31 @@ impl TeamChatError {
             }
             TeamChatError::IndependentVerificationRequired => {
                 "An independent team member must post verification before completion."
+            }
+            TeamChatError::NoActiveGoal => "There is no active team goal to update.",
+            TeamChatError::StaleGoalRevision => {
+                "The team goal changed since you read it. Re-read the goal and retry with its current revision."
+            }
+            TeamChatError::InvalidCriterion => "Choose a valid criterion index for this goal.",
+            TeamChatError::InvalidMilestoneStatus => "Choose a valid milestone status.",
+            TeamChatError::MilestoneUnknownMember => "Agent is not a saved team member.",
+            TeamChatError::MilestoneOwnerMissing => {
+                "The milestone owner must be an active member of this team."
+            }
+            TeamChatError::MilestoneAssignDenied => {
+                "Only the coordinator or a manager above the assignee can assign this milestone."
+            }
+            TeamChatError::MilestoneUpdateDenied => {
+                "Only the milestone owner or a manager above them can update this milestone."
+            }
+            TeamChatError::MilestoneMetDenied => {
+                "Only the coordinator or a manager above the owner can mark a milestone met. Report evidence and wait for verification."
+            }
+            TeamChatError::MilestoneEvidenceRequired => {
+                "Marking a milestone met requires evidence."
+            }
+            TeamChatError::MilestoneBlockedNeedsReason => {
+                "A blocked milestone needs evidence or a reason."
             }
         }
     }
@@ -163,6 +198,17 @@ pub struct TeamSender {
     pub source_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_thread_id: Option<String>,
+}
+
+/// One criterion update passed to [`TeamChatService::update_milestone`].
+#[derive(Debug, Clone, Default)]
+pub struct MilestoneUpdate {
+    pub criterion: Option<i64>,
+    pub status: Option<String>,
+    pub evidence: Vec<String>,
+    pub owner_id: Option<String>,
+    pub blocked_reason: Option<String>,
+    pub expected_revision: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,6 +386,160 @@ pub fn team_root(agent_id: &str, agents: &[PersonaAgentProfile]) -> TeamChatResu
     Ok(current.id.clone())
 }
 
+/// Statuses accepted for a stored milestone, in reference order.
+pub const MILESTONE_STATUSES: [&str; 4] = ["pending", "active", "met", "blocked"];
+
+/// Normalize a stored goal into one live milestone per acceptance criterion.
+///
+/// Older goals only carry an `evidence` array, so each criterion becomes a
+/// milestone owned by the room coordinator that is pending, or met when the
+/// goal is completed or already has legacy evidence for that criterion.
+pub fn team_goal_milestones(goal: &Value, root_agent_id: &str) -> Vec<Value> {
+    let revision = goal.get("revision").and_then(Value::as_u64).unwrap_or(1);
+    let stored = goal
+        .get("milestones")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let criteria = goal
+        .get("criteria")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let legacy_evidence = goal
+        .get("evidence")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let completed = goal.get("status").and_then(Value::as_str) == Some("completed");
+    criteria
+        .iter()
+        .enumerate()
+        .map(|(index, criterion)| {
+            let existing = stored
+                .iter()
+                .find(|milestone| milestone.get("criterion").and_then(Value::as_u64) == Some(index as u64));
+            let legacy = legacy_evidence
+                .get(index)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string);
+            let stored_evidence = existing
+                .and_then(|milestone| milestone.get("evidence"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let evidence = if stored_evidence.is_empty() {
+                legacy
+                    .clone()
+                    .map(|text| vec![Value::String(text)])
+                    .unwrap_or_default()
+            } else {
+                stored_evidence
+            };
+            let status = existing
+                .and_then(|milestone| milestone.get("status"))
+                .and_then(Value::as_str)
+                .filter(|status| MILESTONE_STATUSES.contains(status))
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    if completed || legacy.is_some() {
+                        "met".to_string()
+                    } else {
+                        "pending".to_string()
+                    }
+                });
+            let id = existing
+                .and_then(|milestone| milestone.get("id"))
+                .cloned()
+                .unwrap_or_else(|| Value::String(format!("criterion:{revision}:{index}")));
+            let owner_id = existing
+                .and_then(|milestone| milestone.get("ownerId"))
+                .cloned()
+                .unwrap_or_else(|| Value::String(root_agent_id.to_string()));
+            let mut milestone = serde_json::json!({
+                "id": id,
+                "criterion": index,
+                "title": criterion,
+                "status": status,
+                "ownerId": owner_id,
+                "evidence": evidence,
+            });
+            for key in ["assignedBy", "blockedReason", "updatedAt", "updatedBy"] {
+                if let Some(value) = existing.and_then(|stored| stored.get(key)).filter(|value| !value.is_null()) {
+                    milestone[key] = value.clone();
+                }
+            }
+            milestone
+        })
+        .collect()
+}
+
+/// Return `goal` with its live milestones and criterion evidence reconciled.
+pub fn normalize_team_goal(goal: &Value, root_agent_id: &str) -> Value {
+    let milestones = team_goal_milestones(goal, root_agent_id);
+    let evidence: Vec<Value> = milestones
+        .iter()
+        .map(|milestone| {
+            if milestone.get("status").and_then(Value::as_str) == Some("met") {
+                milestone
+                    .get("evidence")
+                    .and_then(Value::as_array)
+                    .and_then(|items| items.last())
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(String::new()))
+            } else {
+                Value::String(String::new())
+            }
+        })
+        .collect();
+    match goal.as_object() {
+        Some(map) => {
+            let mut normalized = map.clone();
+            normalized.insert(
+                "revision".to_string(),
+                serde_json::json!(goal.get("revision").and_then(Value::as_u64).unwrap_or(1)),
+            );
+            normalized.insert("milestones".to_string(), Value::Array(milestones));
+            if evidence
+                .iter()
+                .any(|item| item.as_str().map(|text| !text.is_empty()).unwrap_or(false))
+            {
+                normalized.insert("evidence".to_string(), Value::Array(evidence));
+            }
+            Value::Object(normalized)
+        }
+        None => goal.clone(),
+    }
+}
+
+/// Reporting chain from the root coordinator to the agent, inclusive.
+pub fn team_reporting_chain(agent_id: &str, agents: &[PersonaAgentProfile]) -> Vec<PersonaAgentProfile> {
+    let mut chain: Vec<PersonaAgentProfile> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut current = agents.iter().find(|agent| agent.id == agent_id).cloned();
+    while let Some(agent) = current {
+        if !seen.insert(agent.id.clone()) {
+            break;
+        }
+        current = agent
+            .reports_to_id
+            .as_ref()
+            .and_then(|id| agents.iter().find(|candidate| candidate.id == *id))
+            .cloned();
+        chain.insert(0, agent);
+    }
+    chain
+}
+
+/// True when `manager_id` is an ancestor of `agent_id` in the saved hierarchy.
+pub fn is_manager_above(manager_id: &str, agent_id: &str, agents: &[PersonaAgentProfile]) -> bool {
+    team_reporting_chain(agent_id, agents)
+        .iter()
+        .any(|agent| agent.id == manager_id)
+}
+
 /// Decodes the `teamWork` blob stored on a session/thread metadata string.
 pub fn read_team_work(metadata: Option<&str>) -> Option<TeamWorkContext> {
     let raw = metadata.unwrap_or("{}");
@@ -459,6 +659,14 @@ fn now_iso() -> String {
         .unwrap_or_default()
         .as_millis();
     iso_timestamp(millis)
+}
+
+/// Truncate on a character boundary, mirroring the reference `slice(0, limit)`.
+fn truncate_for_notice(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    text.chars().take(limit).collect()
 }
 
 fn dedupe(ids: &[String]) -> Vec<String> {
@@ -853,10 +1061,23 @@ impl<'a> TeamChatService<'a> {
             return Err(TeamChatError::InvalidGoal);
         }
         let history = self.history(user_id, room_id)?;
-        room.goal = Some(serde_json::json!({
-            "description": description.trim(), "criteria": criteria, "status": "active",
-            "verificationAfterId": history.last().map(|message| message.id.as_str()).unwrap_or("")
-        }));
+        let revision = room
+            .goal
+            .as_ref()
+            .and_then(|goal| goal.get("revision"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            + 1;
+        let goal = serde_json::json!({
+            "description": description.trim(),
+            "criteria": criteria,
+            "status": "active",
+            "revision": revision,
+            "verificationAfterId": history.last().map(|message| message.id.as_str()).unwrap_or(""),
+            "updatedAt": now_iso(),
+            "updatedBy": sender.id,
+        });
+        room.goal = Some(normalize_team_goal(&goal, &room.root_agent_id));
         self.store.update_room(&room);
         Ok(room)
     }
@@ -898,12 +1119,292 @@ impl<'a> TeamChatService<'a> {
         {
             return Err(TeamChatError::IndependentVerificationRequired);
         }
+        let now = now_iso();
         let mut goal = goal.clone();
+        let mut milestones = team_goal_milestones(&goal, &room.root_agent_id);
+        for (index, milestone) in milestones.iter_mut().enumerate() {
+            milestone["status"] = Value::String("met".into());
+            if let Some(item) = evidence.get(index) {
+                let item = item.trim();
+                if !item.is_empty() {
+                    milestone["evidence"] = serde_json::json!([item]);
+                }
+            }
+            milestone["updatedAt"] = Value::String(now.clone());
+            milestone["updatedBy"] = Value::String(sender.id.clone());
+        }
         goal["status"] = Value::String("completed".into());
         goal["evidence"] = serde_json::json!(evidence);
-        room.goal = Some(goal);
+        goal["milestones"] = Value::Array(milestones);
+        goal["updatedAt"] = Value::String(now);
+        goal["updatedBy"] = Value::String(sender.id.clone());
+        room.goal = Some(normalize_team_goal(&goal, &room.root_agent_id));
         self.store.update_room(&room);
         Ok(room)
+    }
+
+    /// Update one criterion's live progress without replacing the goal.
+    ///
+    /// The owner reports active or blocked progress with evidence; only the
+    /// coordinator or an ancestor manager marks a criterion met after
+    /// verification. A status transition wakes the parent above the reporter.
+    pub fn update_milestone(
+        &mut self,
+        user_id: &str,
+        room_id: &str,
+        input: &MilestoneUpdate,
+        sender: &TeamSender,
+    ) -> TeamChatResult<TeamRoom> {
+        let mut room = self.get(user_id, room_id)?;
+        let goal = room.goal.clone().ok_or(TeamChatError::NoActiveGoal)?;
+        if goal.get("status").and_then(Value::as_str) != Some("active") {
+            return Err(TeamChatError::NoActiveGoal);
+        }
+        let revision = goal.get("revision").and_then(Value::as_u64).unwrap_or(1);
+        if input
+            .expected_revision
+            .is_some_and(|expected| expected != revision)
+        {
+            return Err(TeamChatError::StaleGoalRevision);
+        }
+        let criterion_count = goal
+            .get("criteria")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let criterion = input.criterion.ok_or(TeamChatError::InvalidCriterion)?;
+        if criterion < 0 || criterion as usize >= criterion_count {
+            return Err(TeamChatError::InvalidCriterion);
+        }
+        let status = input
+            .status
+            .as_deref()
+            .ok_or(TeamChatError::InvalidMilestoneStatus)?;
+        if !MILESTONE_STATUSES.contains(&status) {
+            return Err(TeamChatError::InvalidMilestoneStatus);
+        }
+        let members = self.room_members(user_id, &room.id)?;
+        let agents = self.agents(user_id);
+        let actor = (sender.kind == "agent")
+            .then(|| self.agent(&sender.id, user_id))
+            .flatten();
+        if sender.kind == "agent" && actor.is_none() {
+            return Err(TeamChatError::MilestoneUnknownMember);
+        }
+        if sender.kind == "agent" && !members.iter().any(|member| member.id == sender.id) {
+            return Err(TeamChatError::SenderNotMember);
+        }
+        let mut milestones = team_goal_milestones(&goal, &room.root_agent_id);
+        let target = milestones
+            .get_mut(criterion as usize)
+            .ok_or(TeamChatError::InvalidCriterion)?;
+        let previous_status = target
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("pending")
+            .to_string();
+        let assigned_owner = target
+            .get("ownerId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| room.root_agent_id.clone());
+        let owner_id = input.owner_id.clone().unwrap_or_else(|| assigned_owner.clone());
+        if !members.iter().any(|member| member.id == owner_id) {
+            return Err(TeamChatError::MilestoneOwnerMissing);
+        }
+        let is_coordinator = sender.kind == "user"
+            || actor
+                .as_ref()
+                .is_some_and(|agent| agent.id == room.root_agent_id);
+        let is_owner = actor.as_ref().is_some_and(|agent| agent.id == assigned_owner);
+        let is_ancestor = actor.as_ref().is_some_and(|agent| {
+            is_manager_above(&agent.id, &assigned_owner, &agents)
+        });
+        if let Some(requested) = input.owner_id.as_deref()
+            && requested != assigned_owner
+        {
+            let may_assign = is_coordinator
+                || actor
+                    .as_ref()
+                    .is_some_and(|agent| is_manager_above(&agent.id, requested, &agents));
+            if !may_assign {
+                return Err(TeamChatError::MilestoneAssignDenied);
+            }
+            target["ownerId"] = Value::String(requested.to_string());
+            target["assignedBy"] = Value::String(sender.id.clone());
+        }
+        if !is_coordinator && !is_owner && !is_ancestor {
+            return Err(TeamChatError::MilestoneUpdateDenied);
+        }
+        if status == "met" && !is_coordinator && !is_ancestor {
+            return Err(TeamChatError::MilestoneMetDenied);
+        }
+        let evidence: Vec<String> = input
+            .evidence
+            .iter()
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect();
+        let blocked_reason = input
+            .blocked_reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .map(str::to_string);
+        if status == "met" && evidence.is_empty() {
+            return Err(TeamChatError::MilestoneEvidenceRequired);
+        }
+        if status == "blocked" && evidence.is_empty() && blocked_reason.is_none() {
+            return Err(TeamChatError::MilestoneBlockedNeedsReason);
+        }
+        let now = now_iso();
+        target["status"] = Value::String(status.to_string());
+        target["ownerId"] = Value::String(owner_id);
+        if !evidence.is_empty() {
+            let mut merged: Vec<Value> = target
+                .get("evidence")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for item in evidence {
+                let value = Value::String(item);
+                if !merged.contains(&value) {
+                    merged.push(value);
+                }
+            }
+            target["evidence"] = Value::Array(merged);
+        }
+        if status == "blocked" {
+            if let Some(reason) = blocked_reason {
+                target["blockedReason"] = Value::String(reason);
+            }
+        } else {
+            if let Some(map) = target.as_object_mut() {
+                map.remove("blockedReason");
+            }
+        }
+        target["updatedAt"] = Value::String(now.clone());
+        target["updatedBy"] = Value::String(sender.id.clone());
+        let changed = target.clone();
+        let mut updated_goal = goal.clone();
+        updated_goal["milestones"] = Value::Array(milestones);
+        updated_goal["updatedAt"] = Value::String(now);
+        updated_goal["updatedBy"] = Value::String(sender.id.clone());
+        room.goal = Some(normalize_team_goal(&updated_goal, &room.root_agent_id));
+        self.store.update_room(&room);
+        if previous_status != status {
+            self.notify_milestone_change(user_id, &room, &changed, sender);
+        }
+        Ok(room)
+    }
+
+    /// Wake the parent above a reporter once per milestone status transition.
+    ///
+    /// Reference parity note: the TS reference may also resume the manager's
+    /// existing thread by setting `targetSessionId`, but only after re-checking
+    /// `postAuthority` (runtime mode and allowed tools). This port omits the
+    /// resume target until Rust models that authority check, so the parent is
+    /// notified without reusing a thread it may no longer be allowed to run.
+    fn notify_milestone_change(
+        &mut self,
+        user_id: &str,
+        room: &TeamRoom,
+        milestone: &Value,
+        sender: &TeamSender,
+    ) {
+        if sender.kind != "agent" {
+            return;
+        }
+        let Some(source_session_id) = sender.source_session_id.as_deref() else {
+            return;
+        };
+        let Some(worker) = self.agent(&sender.id, user_id) else {
+            return;
+        };
+        let Some(manager) = worker
+            .reports_to_id
+            .as_deref()
+            .and_then(|id| self.agent(id, user_id))
+        else {
+            return;
+        };
+        if manager.paused
+            || worker.id == room.root_agent_id
+            || self
+                .room_members(user_id, &room.id)
+                .map(|members| !members.iter().any(|member| member.id == manager.id))
+                .unwrap_or(true)
+        {
+            return;
+        }
+        let Some(work) = self.work_for_session(user_id, source_session_id, None) else {
+            return;
+        };
+        if work.room_id != room.id {
+            return;
+        }
+        let evidence = milestone
+            .get("evidence")
+            .and_then(Value::as_array)
+            .and_then(|items| items.last())
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let status = milestone.get("status").and_then(Value::as_str).unwrap_or("");
+        let blocked_reason = milestone.get("blockedReason").and_then(Value::as_str);
+        let mut details: Vec<String> = Vec::new();
+        if status == "blocked"
+            && let Some(reason) = blocked_reason
+        {
+            details.push(format!("Blocker: {}", truncate_for_notice(reason, 1000)));
+        }
+        if !evidence.is_empty() {
+            details.push(format!("Evidence: {}", truncate_for_notice(evidence, 1000)));
+        }
+        let criterion = milestone
+            .get("criterion")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let title = milestone
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let content = format!(
+            "Hey @{}, milestone #{} \"{}\" is now {}.{}",
+            manager.name,
+            criterion + 1,
+            truncate_for_notice(&title, 160),
+            status,
+            if details.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", details.join(" "))
+            }
+        );
+        let revision = room
+            .goal
+            .as_ref()
+            .and_then(|goal| goal.get("revision"))
+            .and_then(Value::as_u64)
+            .unwrap_or(1);
+        let sender_source_thread = sender.source_thread_id.clone();
+        let _ = self.post(
+            user_id,
+            &room.id,
+            PostInput {
+                content,
+                attachments: None,
+                sender: sender.clone(),
+                kind: Some("review".to_string()),
+                recipient_ids: Some(vec![manager.id]),
+                routing_decision: None,
+                client_key: format!("goal:{revision}:milestone:{criterion}:{status}"),
+                parent_message_id: Some(work.message_id),
+                work_session_id: Some(source_session_id.to_string()),
+                work_thread_id: sender_source_thread,
+                target_session_id: None,
+            },
+        );
     }
 
     pub fn profile_for_session(

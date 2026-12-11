@@ -51,7 +51,7 @@ describe("terminal chat", () => {
     const hooks = { ...options(), onContent: vi.fn(), provider: "codex", model: "configured-model" };
     await expect(gateway.send(session, "Hello", hooks)).resolves.toEqual({ kind: "answer", content: "Grüße!\n[redacted]", truncated: false });
     expect(hooks.onAdmitted).toHaveBeenCalledOnce();
-    expect(hooks.onStatus.mock.calls).toEqual([["tool"], ["requires-input"]]);
+    expect(hooks.onStatus.mock.calls).toEqual([["tool"], ["permission"], ["responding"]]);
     expect(hooks.onContent.mock.calls).toEqual([["Old text"], [""], ["Grüße!\n"], ["Grüße!\n[redacted]"]]);
     assertRequest(fetch.mock.calls[0]![0], fetch.mock.calls[0]![1], "/api/sessions", { name: "Terminal chat" });
     assertRequest(fetch.mock.calls[1]![0], fetch.mock.calls[1]![1], "/api/chat", {

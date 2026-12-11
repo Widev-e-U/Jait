@@ -3,6 +3,8 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
+import { ProgramStatusPanel } from './program-status-panel'
+import { installProgramStatus, type ProgramStatusRecord } from './program-status'
 import { Button } from '@/components/ui/button'
 import { agentsApi, type ProviderId } from '@/lib/agents-api'
 
@@ -15,6 +17,7 @@ export default function ProviderLoginTerminalView({ providerId, terminalId, onCo
   const sendInputRef = useRef<(data: string) => void>(() => {})
   const onCompleteRef = useRef(onComplete)
   onCompleteRef.current = onComplete
+  const [programRecords, setProgramRecords] = useState<ProgramStatusRecord[]>([])
   const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(null)
 
   useEffect(() => {
@@ -47,6 +50,8 @@ export default function ProviderLoginTerminalView({ providerId, terminalId, onCo
       })
     }
 
+    setProgramRecords([])
+    const programStatus = installProgramStatus(terminal, setProgramRecords, data => update({ data }))
     sendInputRef.current = data => update({ data })
     terminal.onData(sendInputRef.current)
     terminal.onResize(({ cols, rows }) => update({ cols, rows }))
@@ -65,12 +70,14 @@ export default function ProviderLoginTerminalView({ providerId, terminalId, onCo
           return
         }
         terminal.options.disableStdin = true
+        terminal.write('', programStatus.endActivity)
         const ok = result.status === 'completed'
         setStatus({ ok, message: ok ? 'OpenCode login completed.' : result.message ?? 'OpenCode login failed.' })
         if (ok) onCompleteRef.current()
       } catch (error) {
         if (signal.aborted) return
         terminal.options.disableStdin = true
+        terminal.write('', programStatus.endActivity)
         setStatus({ ok: false, message: error instanceof Error ? error.message : 'OpenCode login failed.' })
       }
     }
@@ -81,6 +88,7 @@ export default function ProviderLoginTerminalView({ providerId, terminalId, onCo
       window.clearTimeout(timer)
       sendInputRef.current = () => {}
       observer.disconnect()
+      programStatus.dispose()
       terminal.dispose()
     }
   }, [providerId, terminalId])
@@ -88,6 +96,7 @@ export default function ProviderLoginTerminalView({ providerId, terminalId, onCo
   return (
     <div className="min-w-0 space-y-2">
       <div className="rounded-md border bg-[#101216] p-2">
+        <ProgramStatusPanel key={terminalId} records={programRecords} />
         <div ref={containerRef} className="h-[min(15rem,38dvh)]" />
       </div>
       {status && (

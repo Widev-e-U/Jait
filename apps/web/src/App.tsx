@@ -3355,6 +3355,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (isMobile) handleMobileChatClick()
   }
 
+  // The sidebar renders rooms from this directory, so a room created in the
+  // section header must be added here before it can be selected.
+  const addTeamChatRoom = (room: TeamRoom) => {
+    if (!token) return
+    setTeamChatDirectory(current => ({
+      token,
+      rooms: [room, ...(current && current.token === token ? current.rooms : []).filter(existing => existing.id !== room.id)],
+    }))
+  }
+
   const renderAgentChats = (query: string) => (
     <AgentChatList
       agents={agentControl.members}
@@ -3371,6 +3381,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       activeRoomId={activeTeamRoomId}
       onSelectAgent={id => { void openAgentChat(id) }}
       onSelectRoom={selectTeamRoom}
+      onTeamChatCreated={addTeamChatRoom}
     />
   )
 
@@ -6072,7 +6083,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 <div className={isMobile ? 'contents' : chatCollapsed ? 'relative flex min-h-0 flex-1 min-w-0' : 'relative flex min-h-0 shrink-0'}>
                   {viewMode === 'developer' && (
                     <DeveloperSidebars
-                      onOpenTeamChats={openTeamChats}
                       renderAgentChats={renderAgentChats}
                       recentChats={recentChats}
                       onSelectRecentAgent={id => { void openAgentChat(id) }}

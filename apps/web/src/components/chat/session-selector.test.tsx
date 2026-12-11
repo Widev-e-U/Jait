@@ -96,6 +96,25 @@ describe('SessionSelector', () => {
     expect(markup).not.toContain('data-dnd-key="session:')
   })
 
+  it('sorts the chat waiting on a question directly below the running chat', () => {
+    const markup = renderToStaticMarkup(
+      <SessionSelector
+        projects={[createProject()]}
+        activeProjectId="project-1"
+        streamingSessionIds={new Set(['session-1'])}
+        questionSessionIds={new Set(['session-5'])}
+        onCreateProject={() => {}}
+        onRemoveProject={() => {}}
+        onChangeDirectory={() => {}}
+      />,
+    )
+
+    const order = [...markup.matchAll(/data-dnd-key="session:([^"]+)"/g)].map((match) => match[1])
+    expect(order.slice(0, 2)).toEqual(['session-1', 'session-5'])
+    // Everything else keeps the newest-first order.
+    expect(order).toEqual(['session-1', 'session-5', 'session-2', 'session-3', 'session-4', 'session-6'])
+  })
+
   it('renders projects and root chats in one combined list', () => {
     const markup = renderToStaticMarkup(
       <SessionSelector

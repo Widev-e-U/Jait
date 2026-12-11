@@ -200,6 +200,14 @@ impl WsTerminalReplay for TerminalStreams {
             }
             hub.send_to_terminal_subscriber(client_id, terminal_id, "surface.connected", payload);
         }
+        if stream.exited {
+            hub.send_to_terminal_subscriber(
+                client_id,
+                terminal_id,
+                "surface.connected",
+                json!({ "type": "terminal.exit", "terminalId": terminal_id }),
+            );
+        }
         true
     }
 }

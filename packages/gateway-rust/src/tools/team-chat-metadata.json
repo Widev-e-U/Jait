@@ -7,7 +7,7 @@
   "source": "builtin",
   "risk": "medium",
   "defaultConsentLevel": "once",
-  "description": "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. Set a goal with criteria and close it only with evidence and independent verification.",
+  "description": "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. Set a goal with criteria, then update each criterion's milestone with action=milestone (owner, evidence, blocked reason) so every manager follows the goal inherited from above; close it only with evidence and independent verification.",
   "discovery": {
     "aliases": [
       "team room",
@@ -31,6 +31,7 @@
           "get",
           "send",
           "goal",
+          "milestone",
           "complete"
         ]
       },
@@ -82,10 +83,36 @@
       },
       "evidence": {
         "type": "array",
-        "description": "Required for action=complete: evidence supporting independent verification.",
+        "description": "Evidence for action=milestone, or one entry per criterion for action=complete.",
         "items": {
           "type": "string"
         }
+      },
+      "criterionIndex": {
+        "type": "integer",
+        "description": "Required for action=milestone: zero-based index of the acceptance criterion to update."
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "active",
+          "met",
+          "blocked"
+        ],
+        "description": "Required for action=milestone: the criterion's current status. Only the coordinator or a manager above the owner may mark it met."
+      },
+      "ownerId": {
+        "type": "string",
+        "description": "Optional for action=milestone: the team member accountable for this criterion."
+      },
+      "blockedReason": {
+        "type": "string",
+        "description": "Optional for action=milestone status=blocked: what external action or decision is needed."
+      },
+      "revision": {
+        "type": "integer",
+        "description": "Optional for action=milestone: the goal revision read from status. Rejects stale updates after the goal is replaced."
       }
     },
     "required": [
@@ -129,6 +156,27 @@
               }
             }
           }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "milestone"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "then": {
+          "required": [
+            "criterionIndex",
+            "status"
+          ]
         }
       },
       {

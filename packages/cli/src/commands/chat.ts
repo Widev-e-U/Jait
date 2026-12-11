@@ -117,6 +117,7 @@ async function runChat(options: ChatOptions): Promise<void> {
     if (ui) {
       prompt();
       ui.start();
+      ui.reportProgramStatus({ state: "idle" });
     } else {
       printStatus(`Session ${sessionId}`);
       prompt();
@@ -192,6 +193,7 @@ async function runChat(options: ChatOptions): Promise<void> {
         message = `/${invocation[1]}${content.slice(invocation[0].length)}`;
       }
       ui?.begin(content);
+      ui?.reportProgramStatus({ state: "working", message: "Waiting for the Jait response." });
       const current = { controller: new AbortController(), admitted: false, cancellation: undefined as Promise<void> | undefined };
       turn = current;
       const deadline = AbortSignal.timeout(10 * 60_000);
@@ -203,29 +205,37 @@ async function runChat(options: ChatOptions): Promise<void> {
           onAdmitted: () => { current.admitted = true; },
           onContent: ui?.preview,
           onStatus: (status) => {
-            const label = status === "tool" ? "Working with tools…" : "Open this session in Jait to provide input.";
+            const kind = status === "permission" || status === "question" ? status : undefined;
+            const label = kind ? "Open this session in Jait to provide input."
+              : status === "tool" ? "Working with tools…" : "Receiving the Jait response.";
+            ui?.reportProgramStatus({ state: kind ? "blocked" : "working", message: label, kind });
             if (ui) ui.updateActivity(label);
             else printStatus(label);
           },
         });
         if (result.kind === "answer") {
+          ui?.reportProgramStatus({ state: "done", message: "Response ready." });
           if (ui) ui.preview(result.content);
           else if (result.content) process.stdout.write(`${result.content}\n`);
           if (result.truncated) printStatus("Response truncated. Open the session in Jait for the full answer.");
         } else if (result.kind === "queued") {
+          ui?.reportProgramStatus({ state: "idle", message: "Prompt queued in Jait." });
           printStatus("Prompt queued. Follow the session in Jait.");
         } else {
+          ui?.reportProgramStatus({ state: "idle" });
           printStatus("Turn cancelled.");
         }
       } catch (error) {
         if (!current.cancellation) {
           const message = deadline.aborted ? "Timed out waiting for the turn. Check the session in Jait."
             : error instanceof Error ? error.message : "Terminal chat failed";
+          ui?.reportProgramStatus({ state: "error", message: "Turn failed. Check the session in Jait." });
           printStatus(message);
           if (!ui && !readlineTerminal) process.exitCode = 1;
         }
       } finally {
         await current.cancellation;
+        if (current.cancellation) ui?.reportProgramStatus({ state: "idle" });
         turn = undefined;
         ui?.finish();
       }
