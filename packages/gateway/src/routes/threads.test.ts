@@ -395,6 +395,141 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
+  it("continues a quota-failed persona thread on a newly picked provider with the user's message", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const threadService = new ThreadService(db);
+    // The agent profile still points at the exhausted provider: the pick
+    // sent with the user's message, not the profile, decides the switch.
+    threadService.savePersonaAgent("user-1", { id: "agent-1", name: "Builder", providerId: "codex", model: null, requiresApproval: true });
+    const thread = threadService.create({ userId: "user-1", personaAgentId: "agent-1", title: "Fix parser", providerId: "codex", model: "old-model", workingDirectory: process.cwd(), branch: "fix/parser" });
+    threadService.addActivity(thread.id, "message", "Fix parser", { role: "user", content: "Fix parser without changing the public API." });
+    threadService.addActivity(thread.id, "message", "Progress", { role: "assistant", content: "Parser patched. Remaining: test the fix." });
+    threadService.markError(thread.id, "Usage limit reached");
+    const provider = new MockThreadProvider("claude-code");
+    const registry = new ProviderRegistry();
+    registry.register(provider);
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const, jwtSecret: "resume-secret" };
+    registerThreadRoutes(app, config, { threadService, providerRegistry: registry });
+    try {
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers, payload: {
+        message: "Continue with the new provider please", providerId: "claude-code", model: "new-model", titleTask: "",
+      } });
+      expect(response.statusCode).toBe(200);
+      await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+      expect(provider.startSessionCalls).toHaveLength(1);
+      expect(provider.startSessionCalls[0]?.model).toBe("new-model");
+      const sent = (provider.sendTurn.mock.calls as unknown as Array<[string, string]>)[0]![1];
+      expect(sent).toContain("Fix parser without changing the public API.");
+      expect(sent).toContain("Remaining: test the fix.");
+      expect(sent).toContain("Continue with the new provider please");
+      expect(threadService.getById(thread.id)).toMatchObject({
+        providerId: "claude-code", model: "new-model", personaAgentId: "agent-1",
+        branch: "fix/parser", status: "running", title: "Fix parser",
+      });
+    } finally { await app.close(); sqlite.close(); }
+  });
+
+  it("stops the old provider session when continuing a completed thread on a new provider", async () => {
+    const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    service.savePersonaAgent("user-1", { id: "agent-1", name: "Builder", providerId: "codex", model: null, requiresApproval: true });
+    const thread = service.create({ userId: "user-1", personaAgentId: "agent-1", title: "Parser work", providerId: "codex", model: "old-model", workingDirectory: process.cwd(), branch: "fix/parser" });
+    const codex = new MockThreadProvider("codex");
+    const stopSession = vi.spyOn(codex, "stopSession");
+    const claude = new MockThreadProvider("claude-code");
+    const registry = new ProviderRegistry(); registry.register(codex); registry.register(claude);
+    const app = Fastify(); const config = { ...loadConfig(), nodeEnv: "test" as const, jwtSecret: "switch-secret" };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry });
+    try {
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      const first = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/start`, headers,
+        payload: { message: "Remember the parser accepts UTF-8", titleTask: "" } });
+      expect(first.statusCode).toBe(200);
+      await waitFor(() => codex.sendTurn.mock.calls.length === 1);
+      const sessionId = service.getById(thread.id)!.providerSessionId!;
+      codex.emit({ type: "turn.completed", sessionId });
+      await waitFor(() => service.getById(thread.id)?.status === "completed");
+      const switched = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Continue on the new provider", providerId: "claude-code", model: "new-model", titleTask: "" } });
+      expect(switched.statusCode).toBe(200);
+      await waitFor(() => claude.sendTurn.mock.calls.length === 1);
+      expect(stopSession).toHaveBeenCalledWith(sessionId);
+      expect(claude.startSessionCalls).toHaveLength(1);
+      expect(claude.startSessionCalls[0]?.model).toBe("new-model");
+      const sent = (claude.sendTurn.mock.calls as unknown as Array<[string, string]>)[0]![1];
+      expect(sent).toContain("Remember the parser accepts UTF-8");
+      expect(sent).toContain("Continue on the new provider");
+      expect(service.getById(thread.id)).toMatchObject({
+        providerId: "claude-code", model: "new-model", personaAgentId: "agent-1", status: "running",
+      });
+    } finally { await app.close(); sqlite.close(); }
+  });
+
+  it("resumes a quota-failed persona thread on the provider picked with the resume request", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const threadService = new ThreadService(db);
+    // The saved agent still points at the exhausted provider; the pick
+    // sent with the resume request, not the profile, decides the switch.
+    threadService.savePersonaAgent("user-1", { id: "agent-1", name: "Builder", providerId: "codex", model: "old-agent-model", requiresApproval: true });
+    const thread = threadService.create({ userId: "user-1", personaAgentId: "agent-1", title: "Fix parser", providerId: "codex", model: "old-model", workingDirectory: process.cwd(), branch: "fix/parser" });
+    threadService.addActivity(thread.id, "message", "Fix parser", { role: "user", content: "Fix parser without changing the public API." });
+    threadService.markError(thread.id, "Usage limit reached");
+    const provider = new MockThreadProvider("claude-code");
+    const registry = new ProviderRegistry();
+    registry.register(provider);
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const, jwtSecret: "resume-pick-secret" };
+    registerThreadRoutes(app, config, { threadService, providerRegistry: registry });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/threads/${thread.id}/resume`,
+        headers: await authHeader(config.jwtSecret, "user-1"),
+        payload: {
+          message: "Use the new provider and finish the parser fix",
+          displayContent: "Use the new provider and finish the parser fix",
+          providerId: "claude-code",
+          model: "new-model",
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
+      const sent = String(provider.sendTurn.mock.calls[0]?.[1] ?? "");
+      expect(sent).toContain("Use the new provider and finish the parser fix");
+      expect(threadService.getById(thread.id)).toMatchObject({
+        providerId: "claude-code",
+        model: "new-model",
+        personaAgentId: "agent-1",
+        branch: "fix/parser",
+      });
+    } finally { await app.close(); sqlite.close(); }
+  });
+
+  it("keeps the previous provider when the newly picked provider is unavailable", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    service.savePersonaAgent("user-1", { id: "agent-1", name: "Builder", providerId: "codex", model: null, requiresApproval: true });
+    const thread = service.create({ userId: "user-1", personaAgentId: "agent-1", title: "Fix", providerId: "codex", model: "old-model", workingDirectory: process.cwd() });
+    service.markError(thread.id, "Usage limit reached");
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const, jwtSecret: "switch-secret" };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: new ProviderRegistry() });
+    try {
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers: await authHeader(config.jwtSecret, "user-1"), payload: {
+        message: "Continue please", providerId: "claude-code", model: "new-model", titleTask: "",
+      } });
+      expect(response.statusCode).toBe(400);
+      expect(service.getById(thread.id)).toMatchObject({
+        status: "error", error: "Usage limit reached", providerId: "codex", model: "old-model", personaAgentId: "agent-1",
+      });
+    } finally { await app.close(); sqlite.close(); }
+  });
+
   it("keeps failed work stopped when the newly selected provider is unavailable", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
@@ -1319,6 +1454,57 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
+  it("preserves a queued intervention message when its flush send fails", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("claude-code");
+    providerRegistry.register(provider);
+
+    registerThreadRoutes(app, config, {
+      threadService,
+      providerRegistry,
+    });
+
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/threads",
+      headers,
+      payload: { title: "Claude helper", providerId: "claude-code", kind: "delegation" },
+    });
+    const thread = createResponse.json() as { id: string };
+
+    const startResponse = await app.inject({
+      method: "POST",
+      url: `/api/threads/${thread.id}/start`,
+      headers,
+      payload: { message: "inspect ui", titleTask: "" },
+    });
+    expect(startResponse.statusCode).toBe(200);
+    await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
+
+    const note = "User completed intervention on browser session bs_123. Note: Continue from the current page.";
+    const resume = await interventionRunResumeRegistry.resumeThread(thread.id, note);
+    expect(resume).toEqual({ status: "queued" });
+
+    provider.sendTurn.mockRejectedValueOnce(new Error("Session mock-session-1 not found"));
+    provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+
+    await waitFor(() => threadService.getById(thread.id)?.status === "error");
+    // Like /send, the intervention message must survive the failed dispatch
+    // in thread history instead of vanishing with the shifted queue entry.
+    const activities = threadService.getActivities(thread.id);
+    expect(activities.some((activity) => activity.kind === "message"
+      && (activity.payload as { content?: string } | undefined)?.content === note)).toBe(true);
+
+    await app.close();
+    sqlite.close();
+  });
   it("wakes an already-completed thread via /send when a background command finishes late", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
@@ -1451,6 +1637,128 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
+  it("drains a queued message with its picked provider instead of reverting to the stored one", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const sessionState = new SessionStateService(db);
+    const users = new UserService(db);
+    const user = users.createUser("queued-switch-user", "secret");
+    const providerRegistry = new ProviderRegistry();
+    const codex = new MockThreadProvider("codex");
+    const claude = new MockThreadProvider("claude-code");
+    providerRegistry.register(codex);
+    providerRegistry.register(claude);
+
+    registerThreadRoutes(app, config, {
+      threadService,
+      providerRegistry,
+      sessionState,
+      userService: users,
+    });
+
+    const sessionId = "session-with-queued-switch";
+    const headers = await authHeader(config.jwtSecret, user.id);
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/threads",
+      headers,
+      payload: { title: "Queued thread", providerId: "codex", model: "old-model", sessionId },
+    });
+    const thread = createResponse.json() as { id: string };
+
+    const startResponse = await app.inject({
+      method: "POST",
+      url: `/api/threads/${thread.id}/start`,
+      headers,
+      payload: { message: "first message", titleTask: "" },
+    });
+    expect(startResponse.statusCode).toBe(200);
+    await waitFor(() => codex.sendTurn.mock.calls.length >= 1);
+
+    sessionState.set(sessionId, {
+      queued_thread_messages: {
+        [thread.id]: [
+          {
+            id: "queued-1",
+            content: "second message on the new provider",
+            fullContent: "second message on the new provider",
+            displayContent: "second message on the new provider",
+            providerId: "claude-code",
+            model: "new-model",
+            queuedAt: Date.now(),
+          },
+        ],
+      },
+    });
+
+    codex.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+
+    await waitFor(() => claude.sendTurn.mock.calls.length >= 1);
+    expectThreadTurnMessage(claude.sendTurn.mock.calls[0]?.[1], "second message on the new provider");
+    expect(threadService.getById(thread.id)).toMatchObject({
+      providerId: "claude-code",
+      model: "new-model",
+    });
+    expect(sessionState.get(sessionId, ["queued_thread_messages"])["queued_thread_messages"]).toBeUndefined();
+
+    await app.close();
+    sqlite.close();
+  });
+
+  it("does not reject the queued-message drain when storage fails", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const sessionState = new SessionStateService(db);
+    const users = new UserService(db);
+    const user = users.createUser("drain-failure-user", "secret");
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(new MockThreadProvider("codex"));
+
+    registerThreadRoutes(app, config, {
+      threadService,
+      providerRegistry,
+      sessionState,
+      userService: users,
+    });
+
+    const sessionId = "session-drain-failure";
+    const headers = await authHeader(config.jwtSecret, user.id);
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/threads",
+      headers,
+      payload: { title: "Queued thread", providerId: "codex", sessionId },
+    });
+    const thread = createResponse.json() as { id: string };
+    sessionState.set(sessionId, {
+      queued_thread_messages: {
+        [thread.id]: [{
+          id: "queued-1",
+          content: "second message",
+          fullContent: "second message",
+          displayContent: "second message",
+          providerId: "codex",
+          queuedAt: Date.now(),
+        }],
+      },
+    });
+
+    // Turn completion drains fire-and-forget (void): a storage failure must
+    // be logged, not surface as an unhandled rejection.
+    sqlite.close();
+    const drain = (app as unknown as { drainQueuedThreadMessages: (id?: string) => Promise<void> }).drainQueuedThreadMessages;
+    await expect(drain(sessionId)).resolves.toBeUndefined();
+
+    await app.close();
+  });
   it("lists threads with a bounded page and hasMore", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

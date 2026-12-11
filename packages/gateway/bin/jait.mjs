@@ -4,7 +4,7 @@
  * Jait Gateway CLI — the single entry point for `npm install -g @jait/gateway`.
  *
  * Usage:
- *   jait                     Start the gateway with defaults
+ *   jait                     Open terminal chat in an interactive shell
  *   jait node [gateway-url]  Connect this computer as a headless node
  *   jait chat                Chat in the terminal
  *   jait start               Start the gateway in the background
@@ -74,7 +74,8 @@ function printBanner() {
 
 function printHelp() {
   printBanner();
-  console.log(`Usage: jait [options]
+  console.log(`Usage: jait                         Open terminal chat in an interactive shell
+       jait [options]
        jait <command> [options]
 
 Commands:
@@ -944,7 +945,9 @@ function parseSubcommandFlags(startIdx) {
 }
 
 // Cross-platform top-level commands
-if (args[0] === "chat") {
+// Existing services can invoke the launcher with no flags and without a terminal.
+const interactiveDefault = args.length === 0 && process.stdin.isTTY === true && process.stdout.isTTY === true;
+if (interactiveDefault || args[0] === "chat") {
   try {
     const { createChatCommand } = await import("../dist/terminal-chat.js");
     await createChatCommand().name("jait chat").parseAsync(args.slice(1), { from: "user" });

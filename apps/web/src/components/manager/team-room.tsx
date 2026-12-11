@@ -27,6 +27,8 @@ import { UserMessageImages } from '@/components/chat/user-message-images'
 import { ConversationHeader } from '@/components/chat/conversation-header'
 import { ConversationComposer } from '@/components/chat/chat-composer-surface'
 import { LoopGoalCard } from '@/components/chat/loop-goal-card'
+import { SessionChatIcon } from '@/components/chat/session-chat-icon'
+import { formatAgo } from '@/lib/relative-time'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import type { ChatLoop } from '@jait/shared'
 
@@ -71,19 +73,104 @@ const TRANSCRIPT_PADDING_PX = 16 // Shared desktop transcript inset.
 
 /** Present a team goal through the loop chat goal card: criteria are its milestones. */
 export function teamGoalAsLoop(roomId: string, goal: TeamGoal): ChatLoop {
-  const evidence = goal.evidence ?? []
-  const firstOpen = goal.criteria.findIndex((_, index) => !evidence[index])
+  const milestones = goal.milestones ?? []
+  const milestoneFor = (index: number) => milestones.find(milestone => milestone.criterion === index)
+  const states = goal.criteria.map((_, index) => milestoneFor(index)?.status
+    ?? (goal.evidence?.[index] ? 'met' : 'pending'))
+  const evidence = goal.criteria.map((_, index) => {
+    const milestone = milestoneFor(index)
+    if (milestone?.status === 'blocked') return milestone.blockedReason || milestone.evidence.at(-1) || goal.evidence?.[index] || ''
+    return milestone?.evidence.at(-1) || goal.evidence?.[index] || ''
+  })
+  const firstOpen = states.findIndex(state => state !== 'met')
   return {
     id: 'team-goal:' + roomId, goal: goal.description, criteria: goal.criteria,
-    completedMilestones: goal.status === 'completed' ? goal.criteria.length : firstOpen < 0 ? goal.criteria.length : firstOpen,
+    completedMilestones: goal.status === 'completed' ? goal.criteria.length : firstOpen < 0 ? goal.criteria.length : states.filter(state => state === 'met').length,
     status: goal.status === 'completed' ? 'completed' : goal.status === 'active' ? 'running' : 'paused',
     iteration: 0, revision: 0, checkedIteration: -1, summary: '', nextMessage: '', evidence, updatedAt: '',
   }
 }
 
 export function TeamGoalCard({ roomId, goal, mobile }: { roomId: string; goal: TeamGoal; mobile: boolean }) {
+  const states = goal.criteria.map((_, index) => goal.milestones?.find(milestone => milestone.criterion === index)?.status
+    ?? (goal.evidence?.[index] ? 'met' : 'pending'))
+  const blocked = states.filter(state => state === 'blocked').length
   return <LoopGoalCard key={roomId} sessionId={'team-room:' + roomId} loop={teamGoalAsLoop(roomId, goal)} mobile={mobile}
-    horizontalMilestones={false} statusLabel={goal.status} showEvidence ariaLabel="Team goal" />
+    horizontalMilestones={false} statusLabel={goal.status === 'active' && blocked ? 'active · ' + blocked + ' blocked' : goal.status}
+    showEvidence milestoneStates={states} ariaLabel="Team goal" />
+}
+
+export interface TeamWorkingAgentMember extends TeamAvatarMember {
+  providerId?: string
+  model?: string | null | undefined
+  chatThreadId?: unknown
+  chatSessionId?: unknown
+}
+
+/**
+ * Right-gutter card for a team chat: only this room's members whose work is
+ * in flight (the same active set as TeamActivity: running, waiting, halted
+ * or queued). Rows mirror the agent list (SessionRow): spinning avatar for
+ * running agents, name, latest-message preview and time, provider icon.
+ * Renders nothing when no member is working.
+ */
+const WORKING_AGENT_STATES = new Set<AgentRuntimeState>(['running', 'waiting', 'halted', 'queued'])
+const WORKING_AGENT_STATE_ORDER: Partial<Record<AgentRuntimeState, number>> = { running: 0, waiting: 1, halted: 2, queued: 3 }
+
+export function TeamWorkingAgentsCard({ members, memberStates, messages = [], deliveries = [] }: {
+  members: readonly TeamWorkingAgentMember[]
+  memberStates: ReadonlyMap<string, AgentRuntimeState>
+  messages?: readonly TeamRoomMessage[]
+  deliveries?: readonly TeamDelivery[]
+}) {
+  const latestByMember = new Map<string, TeamRoomMessage>()
+  for (const message of messages) {
+    if (message.sender.kind !== 'agent') continue
+    const current = latestByMember.get(message.sender.id)
+    if (!current || Date.parse(message.createdAt) >= Date.parse(current.createdAt)) latestByMember.set(message.sender.id, message)
+  }
+  const rows = members.flatMap(member => {
+    const state = memberStates.get(member.id)
+    return state && WORKING_AGENT_STATES.has(state)
+      ? [{ member, state, presentation: agentLiveStatePresentation(state), latest: latestByMember.get(member.id) }]
+      : []
+  }).sort((a, b) =>
+    (WORKING_AGENT_STATE_ORDER[a.state] ?? 4) - (WORKING_AGENT_STATE_ORDER[b.state] ?? 4)
+    || (Date.parse(b.latest?.createdAt ?? '') || 0) - (Date.parse(a.latest?.createdAt ?? '') || 0)
+    || a.member.name.localeCompare(b.member.name))
+  if (!rows.length) return null
+  const destinationFor = (member: TeamWorkingAgentMember) => {
+    const delivery = [...deliveries].reverse().find(item => item.agentId === member.id && item.status === 'running')
+    if (delivery?.threadId) return '/threads?threadId=' + encodeURIComponent(delivery.threadId)
+    if (delivery?.sessionId) return '/?sessionId=' + encodeURIComponent(delivery.sessionId)
+    if (typeof member.chatThreadId === 'string' && member.chatThreadId) return '/threads?threadId=' + encodeURIComponent(member.chatThreadId)
+    if (typeof member.chatSessionId === 'string' && member.chatSessionId) return '/?sessionId=' + encodeURIComponent(member.chatSessionId)
+    return null
+  }
+  return <section aria-label="Working agents" data-testid="team-working-agents" className="min-h-0 overflow-y-auto rounded-xl border bg-card/95 p-1.5 shadow-sm backdrop-blur-sm">
+    <p className="px-1.5 pb-1 pt-1 text-xs font-medium">Working agents</p>
+    <ul className="space-y-0.5">
+      {rows.map(({ member, state, presentation, latest }) => {
+        const snippet = latest?.content.replace(/\s+/g, ' ').trim()
+        const href = destinationFor(member)
+        const content = <>
+          <span className="flex w-6 shrink-0 items-center justify-center">
+            <AgentAvatar avatar={member.avatar || 'Nova'} running={state === 'running'} className="size-6 shrink-0" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-compact-label">{member.name}</span>
+            <span className="block truncate text-2xs text-muted-foreground">{snippet ? `${presentation.label} · ${snippet}` : presentation.label}</span>
+          </span>
+          <SessionChatIcon metadata={null} fallback={member.providerId ? { provider: member.providerId, model: member.model ?? null, reasoningEffort: null } : undefined} />
+          <span className="w-14 shrink-0 truncate text-start text-2xs tabular-nums text-muted-foreground">{latest && <time dateTime={latest.createdAt}>{formatAgo(latest.createdAt)}</time>}</span>
+        </>
+        const rowClass = `flex items-center gap-1 rounded-md px-1.5 py-1.5 text-sm${href ? ' transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring' : ''}`
+        return <li key={member.id} data-member-id={member.id} data-member-state={state}>
+          {href ? <a href={href} className={rowClass} aria-label={`${member.name}, ${presentation.label}`}>{content}</a> : <div className={rowClass}>{content}</div>}
+        </li>
+      })}
+    </ul>
+  </section>
 }
 
 export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false, initialInput = '', onInputChange, onRuntimeChange, backLabel = 'Back to agents', showBack = true }: {
@@ -238,9 +325,12 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
     return () => observer.disconnect()
   }, [])
   // Like loop chats: float the goal in the left gutter when the centered
-  // transcript leaves room, otherwise dock it above the conversation.
-  const goalGutterWidth = (transcriptAreaWidth - 2 * TRANSCRIPT_PADDING_PX - TRANSCRIPT_MAX_WIDTH_PX) / 2
-  const goalInGutter = !mobile && goalGutterWidth >= 136
+  // transcript leaves room, otherwise dock it above the conversation. The
+  // working-agents card floats in the right gutter under the same rule, but
+  // only once the gutter is wide enough for agent-list rows to stay legible.
+  const transcriptGutterWidth = (transcriptAreaWidth - 2 * TRANSCRIPT_PADDING_PX - TRANSCRIPT_MAX_WIDTH_PX) / 2
+  const goalInGutter = !mobile && transcriptGutterWidth >= 136
+  const workingAgentsInGutter = !mobile && transcriptGutterWidth >= 200
   const goal = snapshot?.room.goal ? <TeamGoalCard roomId={roomId} goal={snapshot.room.goal} mobile={mobile} /> : null
   const activeMembers = (identity?.members ?? []).filter(member => { const state = memberStates.get(member.id); return state && state !== 'idle' })
   const activeLabel = activeMembers.map(member => `${member.name} · ${agentLiveStatePresentation(memberStates.get(member.id)).label}`).join(' · ')
@@ -260,7 +350,11 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
     {goal && !goalInGutter && <div data-testid="team-goal-overlay" className="relative z-10 mx-2 mt-2 flex max-h-[40%] min-h-0 shrink-0 flex-col">{goal}</div>}
     <div ref={transcriptAreaRef} className="relative flex min-h-0 flex-1 flex-col">
       {goal && goalInGutter && <div data-testid="team-goal-overlay" className="pointer-events-none absolute left-2 top-2 z-10 flex max-h-[calc(100%-1rem)] min-h-0 flex-col"
-        style={{ width: Math.min(goalGutterWidth, 240) }}>{goal}</div>}
+        style={{ width: Math.min(transcriptGutterWidth, 240) }}>{goal}</div>}
+      {workingAgentsInGutter && <div data-testid="team-working-agents-overlay" className="absolute right-2 top-2 z-10 flex max-h-[calc(100%-1rem)] min-h-0 flex-col"
+        style={{ width: Math.min(transcriptGutterWidth, 280) }}>
+        <TeamWorkingAgentsCard members={identity?.members ?? []} memberStates={memberStates} messages={messages ?? []} deliveries={snapshot?.deliveries ?? []} />
+      </div>}
       {listError && <p role="alert" className="px-3 py-2 text-sm text-destructive">{listError}</p>}
       {messages?.length === 0 && <p className="px-3 py-10 text-center text-sm text-muted-foreground">Tell the team what you want to accomplish. The team will route your message to the right agent.</p>}
       <Conversation key={roomId} variant="messenger" animateAppends mobile={mobile} logLabel="Team conversation"
@@ -329,8 +423,8 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
     <ConversationComposer>
       {activeMembers.length > 0 && <ConversationTypingIndicator className="mb-1.5" label={activeLabel} />}
       <PromptInput key={roomId} ref={composer} layout="compact" draftStateKey={`team-room:${roomId}`} value={input} onChange={changeInput} onSubmit={(_files, attachments, segments) => { void send(attachments, segments) }}
-        disabled={!snapshot || sending} submitLoading={sending} placeholder="Message the team…" showSendTargetSelector={false} />
-      {!embedded && <p className="mt-2 text-xs text-muted-foreground">The team chooses who responds based on roles and conversation context.</p>}
+        mentionMembers={identity?.members ?? []} disabled={!snapshot || sending} submitLoading={sending} placeholder="Message the team…" showSendTargetSelector={false} />
+      {!embedded && <p className="mt-2 text-xs text-muted-foreground">Use @ to mention a team member directly; otherwise the team chooses who responds based on roles and conversation context.</p>}
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     </ConversationComposer>
   </div>

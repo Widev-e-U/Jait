@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { segmentTeamMentions, type TeamMentionMember } from '@/lib/team-mentions'
+import { filterTeamMentionMembers, segmentTeamMentions, type TeamMentionMember } from '@/lib/team-mentions'
 
 const captain = { id: 'agent-captain', name: 'Captain Standup', avatar: 'Nova' }
 const lady = { id: 'agent-lady', name: 'Lady Merge-a-Lot', avatar: 'Ember' }
@@ -112,5 +112,46 @@ describe('segmentTeamMentions — text preservation and non-matches', () => {
     const content = '@assistant please leave @SomeUnknownName alone'
     expect(mentionsOf(content)).toEqual([])
     expect(textOf(content)).toBe(content)
+  })
+})
+
+describe('filterTeamMentionMembers', () => {
+  const namesOf = (list: readonly { name: string }[]) => list.map(member => member.name)
+
+  it('lists every member for an empty query, preserving caller order', () => {
+    expect(namesOf(filterTeamMentionMembers(members, ''))).toEqual(['Captain Standup', 'Lady Merge-a-Lot', 'Gandalf the Git', 'Bugzilla'])
+    expect(namesOf(filterTeamMentionMembers(members, '  '))).toEqual(['Captain Standup', 'Lady Merge-a-Lot', 'Gandalf the Git', 'Bugzilla'])
+  })
+
+  it('narrows by a single-token prefix or substring, case-insensitively', () => {
+    expect(namesOf(filterTeamMentionMembers(members, 'cap'))).toEqual(['Captain Standup'])
+    expect(namesOf(filterTeamMentionMembers(members, 'STANDUP'))).toEqual(['Captain Standup'])
+    expect(namesOf(filterTeamMentionMembers(members, 'merge'))).toEqual(['Lady Merge-a-Lot'])
+    expect(namesOf(filterTeamMentionMembers(members, 'the git'))).toEqual(['Gandalf the Git'])
+  })
+
+  it('narrows multi-word names by token prefixes across spaces', () => {
+    expect(namesOf(filterTeamMentionMembers(members, 'cap st'))).toEqual(['Captain Standup'])
+    expect(namesOf(filterTeamMentionMembers(members, 'gand git'))).toEqual(['Gandalf the Git'])
+    expect(namesOf(filterTeamMentionMembers(members, 'lady merge-a'))).toEqual(['Lady Merge-a-Lot'])
+  })
+
+  it('ranks a name starting with the query ahead of a substring-only match', () => {
+    const list = [
+      { id: 'a', name: 'Bugzilla' },
+      { id: 'b', name: 'Zilla Scout' },
+    ]
+    expect(namesOf(filterTeamMentionMembers(list, 'zilla'))).toEqual(['Zilla Scout', 'Bugzilla'])
+  })
+
+  it('returns nothing when no member matches and honours the limit', () => {
+    expect(filterTeamMentionMembers(members, 'nobody')).toEqual([])
+    expect(filterTeamMentionMembers(members, 'cap please')).toEqual([])
+    expect(filterTeamMentionMembers(members, '', 2)).toHaveLength(2)
+  })
+
+  it('ignores blank member names and tolerates an empty room', () => {
+    expect(filterTeamMentionMembers([{ id: 'x', name: '  ' }, captain], '')).toEqual([captain])
+    expect(filterTeamMentionMembers([], 'cap')).toEqual([])
   })
 })

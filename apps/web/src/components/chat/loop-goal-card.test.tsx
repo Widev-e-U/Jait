@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatLoop } from '@jait/shared'
 import { describe, expect, it } from 'vitest'
-import { LoopGoalCard } from './loop-goal-card'
+import { ChatLoopGoalPlacement, LoopGoalCard } from './loop-goal-card'
 import { TeamGoalCard, teamGoalAsLoop } from '@/components/manager/team-room'
 
 const loop: ChatLoop = {
@@ -49,6 +49,26 @@ describe('team goals', () => {
     expect(loop.completedMilestones).toBe(1)
     expect(teamGoalAsLoop('room', { ...teamGoal, status: 'completed' }).completedMilestones).toBe(3)
   })
+  it('uses live per-milestone states even when criteria complete out of order', () => {
+    const goal: Parameters<typeof teamGoalAsLoop>[1] = {
+      ...teamGoal,
+      criteria: ['Issue closed', 'Board updated', 'Merged'],
+      evidence: [],
+      milestones: [
+        { id: 'm0', criterion: 0, title: 'Issue closed', status: 'pending', evidence: [] },
+        { id: 'm1', criterion: 1, title: 'Board updated', status: 'met', evidence: ['board link'] },
+        { id: 'm2', criterion: 2, title: 'Merged', status: 'blocked', evidence: [], blockedReason: 'Waiting for maintainer' },
+      ],
+    }
+    const loop = teamGoalAsLoop('room', goal)
+    expect(loop.completedMilestones).toBe(1)
+    const html = renderTeam(goal)
+    expect(html).toContain('1/3')
+    expect(html).toContain('(blocked)')
+    expect(html).toContain('lucide-ban')
+    expect(html).toContain('Waiting for maintainer')
+    expect(html).toContain('active · 1 blocked')
+  })
   it('lays team milestones out vertically with a centered arrow below each step', () => {
     const html = renderToStaticMarkup(createElement(TeamGoalCard, { roomId: 'room', goal: teamGoal, mobile: true }))
     expect(html).not.toContain('line-clamp-3')
@@ -66,6 +86,20 @@ describe('team goals', () => {
     // Mobile keeps the compact collapsed peek; desktop gets more height.
     expect(html).toContain('max-h-44')
   })
+  it('pins milestone numbers to the top-left so text wraps around them', () => {
+    const html = renderTeam(teamGoal)
+    // The badge floats at the start of the row, so the first lines of the
+    // milestone text shorten beside it and later lines use the full width.
+    expect(html).toContain('float-left me-2 mt-0.5 rtl:float-right')
+    expect(html).not.toContain('flex min-h-8 items-center')
+    expect(html).toContain('leading-none')
+  })
+  it('centers milestone numbers in the horizontal strip', () => {
+    const html = render(true)
+    expect(html).toContain('self-center')
+    expect(html).toContain('items-center justify-center')
+    expect(html).not.toContain('float-left')
+  })
   it('gives desktop milestones a taller capped viewport', () => {
     expect(renderTeam(teamGoal)).toContain('max-h-[min(22rem,45vh)]')
   })
@@ -77,6 +111,60 @@ describe('team goals', () => {
     expect(html).toContain('closed in abc')
     expect(html).not.toContain('goal loop')
     expect(html).not.toContain('turns')
+  })
+})
+
+describe('goal placement in the desktop gutter', () => {
+  const renderPlacement = (placement: Parameters<typeof ChatLoopGoalPlacement>[0]) =>
+    renderToStaticMarkup(createElement(ChatLoopGoalPlacement, placement, createElement('div', null, 'Milestones')))
+
+  it('uses the goal panel width while limiting only the milestones', () => {
+    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40, composerHeight: 120 })
+    expect(html).toContain('width:240px')
+    expect(html).toContain('[--chat-milestones-max-width:8rem]')
+  })
+
+  it('centers the whole stack vertically between header offset and composer', () => {
+    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40, composerHeight: 120 })
+    // Stretched from the top offset to just above the composer, with the
+    // flex column centering its content on the vertical (main) axis.
+    expect(html).toContain('top:48px')
+    expect(html).toContain('bottom:128px')
+    expect(html).toContain('justify-center')
+    expect(html).not.toContain('left-2')
+  })
+
+  it('centers the goal panel horizontally in the space left of the transcript', () => {
+    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40, composerHeight: 120 })
+    expect(html).toContain('left:156px')
+    const narrow = renderPlacement({ mobile: false, panelWidth: 1440, top: 48, headerHeight: 40, composerHeight: 120 })
+    expect(narrow).toContain('width:240px')
+    expect(narrow).toContain('left:16px')
+  })
+
+  it('shrinks to the gutter when the gutter is narrower than the cap', () => {
+    // 1200px panel: transcript column starts at 152px, so the gutter is 136px
+    // and the card fills it exactly, starting at the 8px panel inset.
+    const html = renderPlacement({ mobile: false, panelWidth: 1200, top: 8, headerHeight: 0, composerHeight: 100 })
+    expect(html).toContain('width:136px')
+    expect(html).toContain('left:8px')
+    expect(html).toContain('bottom:108px')
+  })
+
+  it('keeps each vertical milestone text row at the full card width', () => {
+    const html = render(false)
+    expect(html).toContain('block w-full px-2.5 py-2 text-left')
+    expect(html).toContain('flex w-full flex-col"')
+    expect(html).not.toContain('w-fit max-w-full')
+    expect(html).not.toContain('flex w-full flex-col items-center')
+  })
+
+  it('keeps the in-flow placement on mobile', () => {
+    const html = renderPlacement({ mobile: true, panelWidth: 390, top: 56, headerHeight: 40, composerHeight: 120 })
+    expect(html).toContain('relative mx-2 mb-2 shrink-0')
+    expect(html).not.toContain('justify-center')
+    expect(html).not.toContain('bottom:')
+    expect(html).toContain('max-height:40%')
   })
 })
 

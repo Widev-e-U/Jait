@@ -34,9 +34,9 @@ export function IntegrationConnectionsProvider({ children }: { children: ReactNo
         setAccounts(previous => ({ owner, connections: {
           ...(previous?.owner === owner ? previous.connections : {}),
           ...(email.status === 'fulfilled' ? {
-            email: email.value.length > 0, outlook: email.value.some(account => account.provider === 'outlook'),
+            email: (email.value ?? []).length > 0, outlook: (email.value ?? []).some(account => account.provider === 'outlook'),
           } : {}),
-          ...(calendar.status === 'fulfilled' ? { calendar: calendar.value.length > 0 } : {}),
+          ...(calendar.status === 'fulfilled' ? { calendar: (calendar.value ?? []).length > 0 } : {}),
         } }))
       })
     }

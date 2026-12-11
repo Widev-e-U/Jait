@@ -73,7 +73,21 @@ export type ProviderEvent =
   // The Jait provider's agent loop discarded a generation after streaming
   // (runaway repetition / replayed-reasoning loop); the receiving chat route
   // should truncate its token accumulator to these post-rollback lengths.
-  | { type: "content_rollback"; sessionId: string; contentLength: number; segments: number };
+  | { type: "content_rollback"; sessionId: string; contentLength: number; segments: number }
+  // A retryable provider failure (rate limit, overloaded) is being waited out
+  // and the same turn re-issued. `attempt` is the retry number (1-based),
+  // `retryAt` the epoch-ms deadline the UI counts down to.
+  | {
+      type: "provider_retry";
+      sessionId: string;
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      retryAt: number;
+      reason: import("./provider-retry.js").ProviderRetryReason;
+      message: string;
+      detail?: string;
+    };
 
 // ── Provider interface ───────────────────────────────────────────────
 
@@ -113,6 +127,9 @@ export interface CliProviderAdapter {
    * the CLI process alive to complete the login in the background.
    */
   startLogin?(): Promise<ProviderLoginResult>;
+
+  /** Access only the private terminal belonging to this login attempt. */
+  getLoginTerminal?(id: string): import("./provider-login-terminal.js").ProviderLoginTerminal | null;
 
   /**
    * Log out from the provider CLI.

@@ -5,7 +5,7 @@ import { messages } from "../db/schema.js";
 import { ThreadService } from "./threads.js";
 import { SessionService } from "./sessions.js";
 import { SessionStateService } from "./session-state.js";
-import { TeamChatService, rankTeamRecipients } from "./team-chat.js";
+import { TeamChatService, isHarnessFailure, isRetryableDispatchFailure, rankTeamRecipients } from "./team-chat.js";
 import { createUserNotifyTool, threadCompletionNotificationId } from "../tools/user-notify-tool.js";
 import { createTeamChatTool } from "../tools/team-chat-tools.js";
 import { personaAgentProfileSchema, type TeamSender, type TeamRoom } from "@jait/shared";
@@ -256,6 +256,133 @@ describe("persistent team coordination", () => {
     expect(service.context(owner, delivery.sessionId)).toContain(selected.id);
   });
 
+  it("updates one milestone with owner, evidence and revision without replacing the goal", () => {
+    service.setGoal(owner, room.id, "Ship", ["Implementation", "Review"], human);
+    const initial = service.get(owner, room.id).goal!;
+    expect(initial.revision).toBe(1);
+    expect(initial.milestones).toHaveLength(2);
+    expect(initial.milestones?.[0]).toMatchObject({ criterion: 0, status: "pending", ownerId: "Scrum" });
+
+    const active = service.updateMilestone(owner, room.id, {
+      criterion: 0, status: "active", ownerId: "Developer", evidence: ["Started"], expectedRevision: 1,
+    }, sender("Scrum"));
+    expect(active.goal?.milestones?.[0]).toMatchObject({
+      status: "active", ownerId: "Developer", assignedBy: "Scrum", evidence: ["Started"],
+    });
+
+    const met = service.updateMilestone(owner, room.id, {
+      criterion: 0, status: "met", evidence: ["Tests pass"], expectedRevision: 1,
+    }, sender("Scrum"));
+    expect(met.goal?.revision).toBe(1);
+    expect(met.goal?.milestones?.[0]).toMatchObject({
+      status: "met", evidence: ["Started", "Tests pass"],
+    });
+    expect(met.goal?.evidence?.[0]).toBe("Tests pass");
+    expect(() => service.updateMilestone(owner, room.id, {
+      criterion: 1, status: "active", expectedRevision: 0,
+    }, sender("Scrum"))).toThrow(/changed/);
+  });
+
+  it("lets an owner report evidence but requires a manager to mark a milestone met", () => {
+    service.setGoal(owner, room.id, "Ship", ["Implementation"], human);
+    expect(() => service.updateMilestone(owner, room.id, {
+      criterion: 0, status: "active",
+    }, sender("Research"))).toThrow(/member/);
+    service.updateMilestone(owner, room.id, {
+      criterion: 0, status: "active", ownerId: "Developer", evidence: ["Started"],
+    }, sender("Scrum"));
+    const developer = { ...sender("Developer"), sourceSessionId: undefined };
+    expect(() => service.updateMilestone(owner, room.id, {
+      criterion: 0, status: "met", evidence: ["My work is done"],
+    }, developer)).toThrow(/manager above/);
+
+    const blocked = service.updateMilestone(owner, room.id, {
+      criterion: 0, status: "blocked", evidence: ["CI is unavailable"],
+    }, developer);
+    expect(blocked.goal?.milestones?.[0]).toMatchObject({
+      status: "blocked", evidence: ["Started", "CI is unavailable"],
+    });
+
+    const met = service.updateMilestone(owner, room.id, {
+      criterion: 0, status: "met", evidence: ["CI is green"],
+    }, sender("Scrum"));
+    expect(met.goal?.milestones?.[0]?.status).toBe("met");
+    expect(met.goal?.status).toBe("active");
+  });
+
+  it("wakes the manager on a milestone status change without duplicating the same wakeup", () => {
+    service.setGoal(owner, room.id, "Ship", ["Implementation"], human);
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "active", ownerId: "Developer", evidence: ["Started"] }, sender("Scrum"));
+    post("Implement", "milestone-cascade", ["Developer"]);
+    const work = service.deliveries(owner, room.id).find(delivery => delivery.agentId === "Developer")!;
+    const worker = { ...sender("Developer"), sourceSessionId: work.sessionId };
+
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "blocked", evidence: ["CI is unavailable"] }, worker);
+    expect(service.deliveries(owner, room.id).filter(delivery => delivery.agentId === "Scrum")).toHaveLength(1);
+    const progress = service.history(owner, room.id).find(message => message.coordinationEvent?.kind === "progress")!;
+    expect(progress.content).toContain("milestone #1");
+    expect(progress.content).toContain("CI is unavailable");
+    expect(progress.recipientIds).toEqual(["Scrum"]);
+
+    // Same status is an evidence-only update: no second interrupt.
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "blocked", evidence: ["Still unavailable"] }, worker);
+    expect(service.deliveries(owner, room.id).filter(delivery => delivery.agentId === "Scrum")).toHaveLength(1);
+
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "active", evidence: ["CI is back"] }, worker);
+    expect(service.deliveries(owner, room.id).filter(delivery => delivery.agentId === "Scrum")).toHaveLength(2);
+  });
+
+  it("gives each agent the goal chain and its inherited milestone from the manager", () => {
+    service.setGoal(owner, room.id, "Ship the provider", ["Provider branch", "Independent review"], human);
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "active", ownerId: "Developer" }, sender("Scrum"));
+    post("Implement the provider branch", "goal-chain", ["Developer"]);
+    const work = service.deliveries(owner, room.id).find(delivery => delivery.agentId === "Developer")!;
+    const context = service.context(owner, work.sessionId)!;
+    expect(context).toContain("Goal chain (the user is the root): User -> Scrum -> Developer.");
+    expect(context).toContain("Your manager: Scrum");
+    expect(context).toContain("Your milestone(s): #1 Provider branch [active, owner Developer]");
+    expect(context).toContain("treat your manager's goal as your goal");
+    expect(context).toContain("revision 1");
+  });
+
+  it("cascades the same goal through the Captain hierarchy without the user relaying it", () => {
+    profiles.savePersonaAgent(owner, profile("Captain Standup"));
+    profiles.savePersonaAgent(owner, profile("Sir Push-a-Lot", "Captain Standup"));
+    profiles.savePersonaAgent(owner, profile("Lady Merge-a-Lot", "Sir Push-a-Lot"));
+    const captainRoom = service.ensureRoom(owner, "Lady Merge-a-Lot");
+    service.setGoal(owner, captainRoom.id, "Ship the release", ["Branch is merged"], human);
+    service.updateMilestone(owner, captainRoom.id, {
+      criterion: 0, status: "active", ownerId: "Sir Push-a-Lot",
+    }, sender("Captain Standup"));
+    service.post(owner, captainRoom.id, { content: "Coordinate the merge", clientKey: "captain-lead",
+      sender: human, recipientIds: ["Sir Push-a-Lot"] });
+    const leadWork = service.deliveries(owner, captainRoom.id).find(delivery => delivery.agentId === "Sir Push-a-Lot")!;
+    const leadContext = service.context(owner, leadWork.sessionId)!;
+    expect(leadContext).toContain("Goal chain (the user is the root): User -> Captain Standup -> Sir Push-a-Lot.");
+    expect(leadContext).toContain("Your milestone(s): #1 Branch is merged [active, owner Sir Push-a-Lot]");
+
+    service.updateMilestone(owner, captainRoom.id, {
+      criterion: 0, status: "active", ownerId: "Lady Merge-a-Lot",
+    }, sender("Sir Push-a-Lot"));
+    service.post(owner, captainRoom.id, { content: "Merge the branch", clientKey: "lead-worker",
+      sender: human, recipientIds: ["Lady Merge-a-Lot"] });
+    const workerWork = service.deliveries(owner, captainRoom.id).find(delivery => delivery.agentId === "Lady Merge-a-Lot")!;
+    const workerContext = service.context(owner, workerWork.sessionId)!;
+    expect(workerContext).toContain("Goal chain (the user is the root): User -> Captain Standup -> Sir Push-a-Lot -> Lady Merge-a-Lot.");
+    expect(workerContext).toContain("Your manager: Sir Push-a-Lot");
+    expect(workerContext).toContain("Your milestone(s): #1 Branch is merged [active, owner Lady Merge-a-Lot]");
+    expect(workerContext).toContain("The goal you inherit from your manager: #1 Branch is merged [active, owner Lady Merge-a-Lot]");
+  });
+
+  it("marks every milestone met when the coordinator closes the goal with evidence", () => {
+    service.setGoal(owner, room.id, "Ship", ["Implementation", "Review"], human);
+    service.completeGoal(owner, room.id, ["PR opened", "Review passed"], human);
+    const goal = service.get(owner, room.id).goal!;
+    expect(goal.status).toBe("completed");
+    expect(goal.milestones?.map(milestone => milestone.status)).toEqual(["met", "met"]);
+    expect(goal.milestones?.map(milestone => milestone.evidence.at(-1))).toEqual(["PR opened", "Review passed"]);
+  });
+
   it("keeps manager handoffs conversational while delivering the full review instructions", async () => {
     service.setGoal(owner, room.id, "Ship", ["PR merged"], human);
     const evidence = "Tests pass; PR not merged. See the evidence in the task thread.";
@@ -270,6 +397,41 @@ describe("persistent team coordination", () => {
     expect(dispatcher.mock.calls[1]?.[2]).toContain("Verify the reported outcome");
     expect(dispatcher.mock.calls[1]?.[2]).toContain(evidence);
     expect(service.get(owner, room.id).goal?.status).toBe("active");
+  });
+
+  it("asks the manager to open the next goal when the finished task has none", async () => {
+    service.setGoal(owner, room.id, "Ship the old sprint", ["Ship it"], human);
+    service.completeGoal(owner, room.id, ["Shipped"], human);
+    const dispatcher = vi.fn(async (_delivery, agent) => ({
+      content: agent.id === "Developer" ? "Provider branch is green." : "I will set the goal.",
+    }));
+    service.setDispatcher(dispatcher);
+    post("Implement the provider branch", "no-active-goal", ["Developer"]);
+    await vi.waitFor(() => expect(dispatcher).toHaveBeenCalledTimes(2));
+    const review = service.history(owner, room.id).find(message => message.coordinationEvent?.kind === "completion")!;
+    expect(review.recipientIds).toEqual(["Scrum"]);
+    expect(review.content).toContain("the team goal is completed");
+    expect(review.content).toContain("team.chat action=goal");
+    expect(dispatcher.mock.calls[1]?.[2]).toContain("If no active goal covers this work");
+    // The wakeup asks for a goal; it never closes the finished one on the worker's behalf.
+    expect(service.get(owner, room.id).goal?.status).toBe("completed");
+  });
+
+  it("wakes the manager once for the same finished task without an active goal", async () => {
+    service.setGoal(owner, room.id, "Ship the old sprint", ["Ship it"], human);
+    service.completeGoal(owner, room.id, ["Shipped"], human);
+    const dispatcher = vi.fn(async (_delivery, agent) => ({
+      content: agent.id === "Developer" ? "Provider branch is green." : "I will set the goal.",
+    }));
+    service.setDispatcher(dispatcher);
+    post("Implement the provider branch", "repeated-outcome", ["Developer"]);
+    await vi.waitFor(() => expect(dispatcher).toHaveBeenCalledTimes(2));
+    const work = service.deliveries(owner, room.id).find(delivery => delivery.agentId === "Developer")!;
+    for (const key of ["repeat-verification-a", "repeat-verification-b"]) {
+      service.post(owner, room.id, { sender: { ...sender("Developer"), sourceSessionId: work.sessionId },
+        kind: "verification", content: "Still green", clientKey: key, recipientIds: [] });
+    }
+    expect(service.history(owner, room.id).filter(message => message.coordinationEvent?.kind === "completion")).toHaveLength(1);
   });
 
   it("keeps detailed final reports in the task thread without claiming success in the room", async () => {
@@ -318,6 +480,15 @@ describe("persistent team coordination", () => {
     expect(service.context(owner, "", profile("Developer", "Scrum"))).toContain("Team room: " + room.id);
   });
 
+  it("leaves plain-language rules to the general agent prompt, keeping only team addressing", () => {
+    const teamContext = service.context(owner, "", profile("Developer", "Scrum"))!;
+    expect(teamContext).not.toContain("human teammate speaking");
+    expect(teamContext).not.toContain("1–3 short");
+    expect(teamContext).not.toContain("in plain language");
+    expect(teamContext).toContain("@display name in the text and their listed ID in recipientIds");
+    expect(teamContext).toContain("post your room update with team.chat");
+  });
+
   it("requires root coordinators and intermediate managers to verify completion", () => {
     profiles.savePersonaAgent(owner, profile("Junior", "Developer"));
     const rootContext = service.context(owner, "", profile("Scrum"))!;
@@ -325,7 +496,7 @@ describe("persistent team coordination", () => {
     const juniorContext = service.context(owner, "", profile("Junior", "Developer"))!;
     expect(rootContext).toContain("Leadership completion check:");
     expect(managerContext).toContain("Leadership completion check:");
-    expect(managerContext).toContain("met, not-yet-met or blocked");
+    expect(managerContext).toContain("team.chat action=milestone");
     expect(managerContext).toContain("Only the room coordinator");
     expect(juniorContext).not.toContain("Leadership completion check:");
   });
@@ -424,6 +595,57 @@ describe("persistent team coordination", () => {
     } finally { restored.close(); }
   });
 
+  it.each([
+    "A turn is already in progress for this Jait session.",
+    "Unknown ACP session: 01abc",
+    "Provider request failed: tool schema nested too deeply",
+    "Individual quota reached. Please upgrade your subscription to increase your limits.",
+    "You have hit your usage limit. Try again later.",
+    "Session 01abc not found",
+    "Remote session 01abc is no longer tracked on device node-1",
+    "Previous compaction is still stopping",
+  ])("does not ask the same backend to recover a harness failure: %s", async (failure) => {
+    const dispatcher = vi.fn(async (_delivery, agent) => {
+      if (agent.id === "Developer") throw new Error(failure);
+      return { content: "I'll check the failure." };
+    });
+    service.setDispatcher(dispatcher);
+    post("Run the checks", "harness-failure-" + failure.length, ["Developer"]);
+    await vi.waitFor(() => expect(service.deliveries(owner, room.id)[0]?.status).toBe("failed"));
+    // Let any recovery dispatch settle: the manager shares Developer's
+    // provider and model, so its review turn would hit the same fault.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(dispatcher).toHaveBeenCalledTimes(1);
+    const history = service.history(owner, room.id);
+    expect(history.some(message => message.kind === "review")).toBe(false);
+    expect(history.some(message => message.kind === "blocked" && message.content.includes(failure.slice(0, 20)))).toBe(true);
+  });
+
+  it("fails a delivery whose room row vanishes instead of leaking its running slot", async () => {
+    // Queue the delivery before a dispatcher exists so pump has not claimed it.
+    post("Run the checks", "orphaned-delivery", ["Developer"]);
+    const delivery = service.deliveries(owner, room.id)[0]!;
+    expect(delivery.status).toBe("queued");
+    opened.sqlite.prepare("DELETE FROM team_rooms WHERE id = ?").run(room.id);
+    service.setDispatcher(vi.fn(async () => ({ content: "done" })));
+    await service.pump();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const status = (opened.sqlite.prepare("SELECT status FROM team_room_deliveries WHERE id = ?").get(delivery.id) as { status: string }).status;
+    expect(status).toBe("failed");
+    expect((service as unknown as { running: Set<string> }).running.has(delivery.id)).toBe(false);
+  });
+  it("classifies stale-session faults as retryable dispatches", () => {
+    for (const failure of [
+      "A turn is already in progress for this Jait session.",
+      "Session 01abc not found",
+      "Remote session 01abc is no longer tracked on device node-1",
+      "Previous compaction is still stopping",
+    ]) {
+      expect(isRetryableDispatchFailure(failure), failure).toBe(true);
+      expect(isHarnessFailure(failure), failure).toBe(true);
+    }
+    expect(isRetryableDispatchFailure("The worker reported missing acceptance evidence.")).toBe(false);
+  });
   it("does not associate an older outcome with a later turn in a reused thread", async () => {
     service.setGoal(owner, room.id, "Ship", ["Acceptance passes"], human);
     post("Implement", "old-turn", ["Developer"]);
@@ -498,7 +720,7 @@ describe("persistent team coordination", () => {
     expect(service.deliveries(owner, room.id)).toHaveLength(0);
   });
 
-  it("does not wake leaders for untracked claims, paused managers or completed goals", () => {
+  it("does not wake leaders for untracked claims or paused managers, but reopens a completed goal", () => {
     service.setGoal(owner, room.id, "Ship", ["Acceptance passes"], human);
     service.post(owner, room.id, { sender: sender("Developer"), kind: "result",
       content: "Claim", recipientIds: [], clientKey: "untracked" });
@@ -513,7 +735,12 @@ describe("persistent team coordination", () => {
     profiles.savePersonaAgent(owner, profile("Scrum"));
     service.completeGoal(owner, room.id, ["User accepted"], human);
     service.post(owner, room.id, { ...outcome, clientKey: "completed" });
-    expect(service.deliveries(owner, room.id)).toHaveLength(1);
+    // The finished goal cannot absorb the work, so the parent is asked for the
+    // next one instead of staying idle behind a closed goal.
+    const request = service.history(owner, room.id).find(message => message.content.includes("the team goal is completed"))!;
+    expect(request.recipientIds).toEqual(["Scrum"]);
+    expect(request.content).toContain("team.chat action=goal");
+    expect(service.get(owner, room.id).goal?.status).toBe("completed");
   });
 
   it("runs assignments in persona threads without creating ordinary chats", () => {

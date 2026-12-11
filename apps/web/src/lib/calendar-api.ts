@@ -67,7 +67,7 @@ export const calendarApi = {
   async accounts(): Promise<CalendarAccount[]> {
     const response = await apiFetch(`${API_URL}/api/calendar/accounts`)
     const data = await asJson<{ accounts: CalendarAccount[] }>(response)
-    return data.accounts
+    return data.accounts ?? []
   },
 
   async connectUrl(): Promise<{ authUrl: string; redirectUri: string }> {

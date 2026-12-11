@@ -137,8 +137,6 @@ export interface AcpSpecialistTurnOptions {
   projectRoot: string;
   runtimeMode?: string;
   model?: string;
-  /** Parent turn effort; the ACP provider applies it when supported. */
-  reasoningEffort?: string | null;
   /**
    * Whether the agent also gets Jait's own MCP tools. Defaults to true. Workflow
    * workers pass false, so their only tools are the agent's own, and each one is
@@ -221,7 +219,6 @@ export async function runAcpSpecialistTurn(opts: AcpSpecialistTurnOptions): Prom
       workingDirectory: opts.projectRoot,
       mode: runtimeMode,
       model: opts.model,
-      reasoningEffort: opts.reasoningEffort ?? undefined,
       mcpServers,
     });
   } catch (err) {

@@ -19,11 +19,11 @@ import { copyTextToClipboard } from '@/lib/clipboard'
 import type { RepositoryRuntimeInfo } from '@/lib/automation-repositories'
 import { decodeJaitModelId, formatProviderLabel, providerTypeFromId } from '@jait/shared'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { useAuth, type JaitBackend } from '@/hooks/useAuth'
+import { useAuth, type JaitBackend, type ReasoningEffort } from '@/hooks/useAuth'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { useProviders } from '@/hooks/useProviders'
 import { formatModelDisplayLabel } from '@/components/icons/model-icons'
-import { resolveActiveModel, resolveReasoningEffortOptions, effortSupportedByModel, isNativeReasoningEffort } from '@/lib/reasoning-effort-options'
+import { resolveActiveModel, resolveReasoningEffortOptions, effortSupportedByModel } from '@/lib/reasoning-effort-options'
 import { GATEWAY_NODE_ID, resolveScopedProviderSelection, scopeProviders } from '@/lib/provider-scope'
 import {
   readProjectReasoningEffortSelection,
@@ -37,6 +37,7 @@ import {
   toggleModelFavorite,
   type ModelFavorite,
 } from './model-favorites'
+import { ProviderLoginDialog, type ProviderLoginDialogState } from '@/components/terminal/provider-login-dialog'
 import { ModelPickerRail, type ModelPickerRailSection } from './model-picker-rail'
 
 interface ModelDef {
@@ -61,6 +62,10 @@ function effortIcon(value: string | null | undefined) {
     case 'ultra': case 'xhigh': return Rocket
     default: return Brain
   }
+}
+
+function isNativeReasoningEffort(value: string): value is ReasoningEffort {
+  return value === 'minimal' || value === 'low' || value === 'medium' || value === 'high'
 }
 
 interface ProviderDef {
@@ -397,6 +402,7 @@ export function ProviderModelSelector({
   const [modelError, setModelError] = useState<string | null>(null)
   const [currentBackend, setCurrentBackend] = useState<string | null>(null)
   const [authBusyProvider, setAuthBusyProvider] = useState<ProviderId | null>(null)
+  const [terminalLogin, setTerminalLogin] = useState<ProviderLoginDialogState | null>(null)
   const [loginDialog, setLoginDialog] = useState<{
     providerId: ProviderId
     label: string
@@ -461,6 +467,11 @@ export function ProviderModelSelector({
     })
     try {
       const result = await agentsApi.startProviderLogin(providerId)
+      if (result.terminalId) {
+        setLoginDialog(null)
+        setTerminalLogin({ providerId, label, terminalId: result.terminalId })
+        return
+      }
       const copied = result.userCode
         ? await copyTextToClipboard(result.userCode)
         : false
@@ -1641,6 +1652,11 @@ export function ProviderModelSelector({
           {effortControl}
         </>
       )}
+      <ProviderLoginDialog
+        login={terminalLogin}
+        onClose={() => setTerminalLogin(null)}
+        onComplete={() => refreshProviders({ fresh: true, force: true })}
+      />
       <Dialog open={Boolean(loginDialog)} onOpenChange={(next) => { if (!next) setLoginDialog(null) }}>
         <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md">
           <DialogHeader>
@@ -1648,7 +1664,9 @@ export function ProviderModelSelector({
             <DialogDescription>
               {loginDialog?.tone === 'loading'
                 ? loginDialog.message
-                : 'Use the device code below on the provider login page.'}
+                : loginDialog?.userCode
+                  ? 'Use the device code below on the provider login page.'
+                  : 'Sign in to your provider account.'}
             </DialogDescription>
           </DialogHeader>
           {loginDialog && (

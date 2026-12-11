@@ -1,4 +1,4 @@
-import { withJaitDestination, type TeamMessageKind } from "@jait/shared";
+import { withJaitDestination, type TeamGoalMilestoneStatus, type TeamMessageKind } from "@jait/shared";
 import { type TeamChatService } from "../services/team-chat.js";
 import type { SessionService } from "../services/sessions.js";
 import type { ToolDefinition } from "./contracts.js";
@@ -6,7 +6,7 @@ import { uuidv7 } from "../db/uuidv7.js";
 import { validateToolInput } from "./validate.js";
 
 interface TeamChatInput {
-  action: "list" | "get" | "send" | "goal" | "complete";
+  action: "list" | "get" | "send" | "goal" | "milestone" | "complete";
   roomId?: string;
   agentId?: string;
   content?: string;
@@ -16,26 +16,46 @@ interface TeamChatInput {
   targetSessionId?: string;
   criteria?: string[];
   evidence?: string[];
+  criterionIndex?: number;
+  status?: TeamGoalMilestoneStatus;
+  ownerId?: string;
+  blockedReason?: string;
+  revision?: number;
 }
 export function createTeamChatTool(service: TeamChatService, _sessions: SessionService): ToolDefinition<TeamChatInput> {
   return {
     name: "team.chat", displayName: "Team group chat", page: "agents", tier: "standard", category: "agent", source: "builtin",
     risk: "medium", defaultConsentLevel: "once",
-    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. To ask a saved agent working in an existing thread for a reply in this normal chat, find the thread and use kind=question with that targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. Set a goal with criteria and close it only with evidence and independent verification. Talking to a single agent never creates a team chat: from a direct agent chat, reply there instead of posting to a new room, and a relay addressed only to a solo agent (an agent with no team) is delivered into that agent's direct chat.",
+    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. To ask a saved agent working in an existing thread for a reply in this normal chat, find the thread and use kind=question with that targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. The user is the root parent: set the goal with criteria before delegating, then update each criterion's milestone with action=milestone (owner, evidence, blocked reason) so every manager follows the goal inherited from above. Close the goal only with evidence and independent verification. Talking to a single agent never creates a team chat: from a direct agent chat, reply there instead of posting to a new room, and a relay addressed only to a solo agent (an agent with no team) is delivered into that agent's direct chat.",
     discovery: { aliases: ["team room", "group chat", "handoff", "tell the team", "relay to agents"], examples: ["Tell the developer team what Jakob asked", "Ask QA to review my implementation"] },
     parameters: { type: "object", properties: {
-      action: { type: "string", enum: ["list", "get", "send", "goal", "complete"] },
+      action: { type: "string", enum: ["list", "get", "send", "goal", "milestone", "complete"] },
       roomId: { type: "string" }, agentId: { type: "string", description: "A member of a multi-agent hierarchy, used to find or create its persistent room. For a solo agent with no team, relays go to the agent's direct chat and no room is created." },
       content: { type: "string", description: "Message body in your own words. Sender and source attribution are stored separately; no username or chat-title prefix is added." }, recipientIds: { type: "array", items: { type: "string" }, description: "Addressed members to wake. Omit on user relays to choose the best member automatically; use [] for a passive update." },
       kind: { type: "string", enum: ["discussion", "assignment", "question", "review", "result", "verification", "blocked", "relay"] },
       targetSessionId: { type: "string", description: "Steer this existing thread or legacy work chat instead of creating new execution. Recipient must own that work in this room." },
       clientKey: { type: "string", description: "Retain this key on retries to avoid duplicate messages and handoffs." },
-      criteria: { type: "array", description: "Required for action=goal: 1–20 nonblank acceptance criteria, at most 2000 characters each.", items: { type: "string" } }, evidence: { type: "array", description: "Required for action=complete: evidence supporting independent verification.", items: { type: "string" } },
+      criteria: { type: "array", description: "Required for action=goal: 1–20 nonblank acceptance criteria, at most 2000 characters each.", items: { type: "string" } },
+      evidence: { type: "array", description: "Evidence for action=milestone, or one entry per criterion for action=complete.", items: { type: "string" } },
+      criterionIndex: { type: "integer", description: "Required for action=milestone: zero-based index of the acceptance criterion to update." },
+      status: { type: "string", enum: ["pending", "active", "met", "blocked"], description: "Required for action=milestone: the criterion's current status. Only the coordinator or a manager above the owner may mark it met." },
+      ownerId: { type: "string", description: "Optional for action=milestone: the team member accountable for this criterion." },
+      blockedReason: { type: "string", description: "Optional for action=milestone status=blocked: what external action or decision is needed." },
+      revision: { type: "integer", description: "Optional for action=milestone: the goal revision read from status. Rejects stale updates after the goal is replaced." },
     }, required: ["action"], allOf: [
       { if: { properties: { action: { type: "string", enum: ["goal"] } }, required: ["action"] },
         then: { required: ["content", "criteria"], properties: {
           content: { type: "string", minLength: 1, pattern: "\\S" },
           criteria: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 2000, pattern: "\\S" } },
+        } } },
+      { if: { properties: { action: { type: "string", enum: ["milestone"] } }, required: ["action"] },
+        then: { required: ["criterionIndex", "status"], properties: {
+          criterionIndex: { type: "integer" },
+          status: { type: "string", enum: ["pending", "active", "met", "blocked"] },
+          evidence: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 2000, pattern: "\\S" } },
+          ownerId: { type: "string", minLength: 1 },
+          blockedReason: { type: "string", minLength: 1, maxLength: 2000 },
+          revision: { type: "integer" },
         } } },
       { if: { properties: { action: { type: "string", enum: ["send"] } }, required: ["action"] },
         then: { required: ["content"], properties: { content: { type: "string", minLength: 1, pattern: "\\S" } } } },
@@ -100,6 +120,10 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
         }
         const destination = { teamRoom: roomId };
         if (input.action === "goal") return { ok: true, message: "Team goal recorded.", changeFields: ["goal", "criteria"], data: withJaitDestination({ room: service.setGoal(userId, roomId, input.content ?? "", input.criteria ?? [], sender) }, "agents.team", destination, "View team goal") };
+        if (input.action === "milestone") return { ok: true, message: "Milestone updated.", changeFields: ["goal", "milestones"], data: withJaitDestination({ room: service.updateMilestone(userId, roomId, {
+          criterion: input.criterionIndex!, status: input.status!, evidence: input.evidence,
+          ownerId: input.ownerId, blockedReason: input.blockedReason, expectedRevision: input.revision,
+        }, sender) }, "agents.team", destination, "View team milestone") };
         if (input.action === "complete") return { ok: true, message: "Team goal completed with verification.", changeFields: ["goalStatus", "verificationEvidence"], data: withJaitDestination({ room: service.completeGoal(userId, roomId, input.evidence ?? [], sender) }, "agents.team", destination, "View completed team goal") };
         if (input.action !== "send") return { ok: false, message: "Unknown team chat action." };
         if (!input.content?.trim()) return { ok: false, message: "Message content is required." };

@@ -1,6 +1,6 @@
 import { coalesceQuestionCalls } from './user-question-calls'
 import { formatTerminalCommandNotice } from './terminal-command-notice'
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { AlertTriangle, ArrowRight, Loader2, RotateCcw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -93,6 +93,53 @@ export function SystemNoticeLine({ content }: { content: string }) {
       <span className="min-w-0 max-w-[85%] select-text break-words text-right text-[11px] leading-relaxed text-muted-foreground/70 [overflow-wrap:anywhere]">
         {formatTerminalCommandNotice(content)}
       </span>
+    </div>
+  )
+}
+
+type ProviderRetrySegment = Extract<MessageSegment, { type: 'provider_retry' }>
+
+const RETRY_REASON_LEADS: Record<string, string> = {
+  rate_limit: 'Rate limited',
+  overloaded: 'Provider overloaded',
+  server_error: 'Provider error',
+  transport: 'Model connection dropped',
+}
+
+/**
+ * Amber notice shown while Jait waits out a retryable provider failure and
+ * re-issues the turn. While the wait is live (streaming and `retryAt` still
+ * ahead) the seconds count down; afterwards the notice settles into the
+ * transcript as the record of the pause. The ticking text is aria-hidden and
+ * a visually-hidden live region carries the same message once per attempt,
+ * so screen readers hear the retry without a per-tick announcement.
+ */
+export function ProviderRetryNotice({ seg, isStreaming = false }: { seg: ProviderRetrySegment; isStreaming?: boolean }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!isStreaming) return
+    const timer = setInterval(() => setNow(Date.now()), 250)
+    return () => clearInterval(timer)
+  }, [isStreaming, seg.retryAt])
+  const remainingMs = seg.retryAt - now
+  const countingDown = isStreaming && remainingMs > 0
+  const lead = RETRY_REASON_LEADS[seg.reason] ?? 'Retrying'
+  const visibleText = countingDown
+    ? `${lead} — retrying in ${Math.ceil(remainingMs / 1000)}s (attempt ${seg.attempt} of ${seg.maxAttempts})…`
+    : seg.content
+  return (
+    <div
+      data-provider-retry
+      className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300"
+    >
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <div className="flex min-w-0 flex-col items-start gap-0.5">
+        <span aria-hidden="true" className="min-w-0 break-words">{visibleText}</span>
+        <span className="sr-only" aria-live="polite">{seg.content}</span>
+        {seg.detail && !seg.content.includes(seg.detail) ? (
+          <span aria-hidden="true" className="min-w-0 break-words text-xs opacity-80">{seg.detail}</span>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -190,6 +237,8 @@ export function AssistantBody({
               </div>
             </div>
           )
+        } else if (seg.type === 'provider_retry') {
+          node = <ProviderRetryNotice seg={seg} isStreaming={!!isStreaming && i === segments.length - 1} />
         } else if (seg.type === 'terminal_notice') {
           node = <SystemNoticeLine content={seg.content} />
         } else if (seg.type === 'steering') {

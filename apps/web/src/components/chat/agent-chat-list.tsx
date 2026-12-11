@@ -58,7 +58,7 @@ interface AgentChatListProps {
   isMobile?: boolean
 }
 
-const rowClass = 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent aria-[current=page]:bg-accent'
+const rowClass = 'flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-sm transition-colors hover:bg-muted/40 aria-[current=page]:bg-primary/15'
 
 /** Sidebar-order key for the manual agent order, beside `projects` and `sessions:*`. */
 const AGENTS_ORDER_KEY = 'agents'
@@ -330,9 +330,9 @@ export function AgentChatList({
                 <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center">
                   {members.length ? <TeamAvatar members={members} memberStates={memberStates} size={24} /> : <MessagesSquare className="size-4" />}
                 </span>
-                <span className="min-w-0 flex-1 truncate" title={room.name}>{room.name}</span>
+                <span className="min-w-0 flex-1 truncate text-compact-label" title={room.name}>{room.name}</span>
                 {runningCount > 0 && <span className="relative flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true"><span className="absolute inset-0 rounded-full border-2 border-primary/20 border-t-primary animate-spin motion-reduce:animate-none" /></span>}
-                <span className="shrink-0 text-xs text-muted-foreground">Team</span>
+                <span className="shrink-0 text-2xs text-muted-foreground">Team</span>
               </button>
             )
           }

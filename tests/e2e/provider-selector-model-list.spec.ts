@@ -279,3 +279,64 @@ test('mobile chat shows supported reasoning modes beside the provider', async ({
   await page.getByRole('option', { name: /Third model/ }).click()
   await expect(effort).toHaveCount(0)
 })
+
+test('opens an interactive OpenCode login from the provider picker', async ({ page }) => {
+  const providerId = 'opencode-fixture'
+  const loginUrl = `**/api/providers/${providerId}/auth/login`
+  const prompt = '\x1b[90m┌\x1b[0m  Connect an integration\r\n│  ● OpenCode Zen\r\n│  ○ OpenCode Go\r\n└\r\n'
+  let completed = false
+  let closed = false
+  await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {
+    providers: [...providers, {
+      id: providerId, providerType: 'opencode', name: 'OpenCode: Privat', available: true,
+      auth: { login: true, authenticated: completed, logout: false, deviceCode: false },
+    }], remoteProviders: [],
+  } }))
+  await page.route('**/api/providers/*/models*', route => route.fulfill({ json: { models } }))
+  await page.route(loginUrl, route => route.fulfill({ json: {
+    ok: true, status: 'started', providerId, terminalId: 'login-terminal', message: 'OpenCode login started.',
+  } }))
+  await page.route(`${loginUrl}/terminal/login-terminal**`, async (route) => {
+    switch (route.request().method()) {
+      case 'DELETE':
+        closed = true
+        return route.fulfill({ status: 204 })
+      case 'POST':
+        if (route.request().postDataJSON().data === '\r') completed = true
+        return route.fulfill({ status: 204 })
+      default:
+        return route.fulfill({ json: {
+          output: new URL(route.request().url()).searchParams.get('cursor') === '0' ? prompt : '',
+          cursor: prompt.length,
+          status: completed ? 'completed' : 'running',
+        } })
+    }
+  })
+  await page.route(url => url.pathname === '/', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: (await response.text()).replace('/src/main.tsx', '/src/e2e-fixtures/provider-selector-models-layout.tsx') })
+  })
+  await page.route('**/api/auth/refresh', route => route.fulfill({ json: { access_token: 'layout-fixture-token' } }))
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'fixture', username: 'fixture' } }))
+  await page.route('**/api/settings', route => route.fulfill({ json: {} }))
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Provider Jait \(Built-in\), model/ }).click()
+  await page.getByRole('button', { name: 'Login to OpenCode: Privat', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'OpenCode: Privat login' })
+  const terminal = dialog.getByRole('textbox', { name: 'OpenCode login terminal' })
+  await expect(terminal).toBeFocused()
+  await expect(dialog.locator('.xterm-rows')).toContainText('Connect an integration')
+  for (const width of [390, 320, 1280]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(dialog).toBeInViewport({ ratio: 1 })
+    await expect(dialog.locator('.xterm-rows')).toContainText('OpenCode Zen')
+  }
+  if (process.env.JAIT_OPENCODE_LOGIN_SCREENSHOT) {
+    await dialog.screenshot({ path: process.env.JAIT_OPENCODE_LOGIN_SCREENSHOT })
+  }
+  await terminal.press('Enter')
+  await expect(dialog.getByRole('status')).toHaveText('OpenCode login completed.')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => closed).toBe(true)
+})

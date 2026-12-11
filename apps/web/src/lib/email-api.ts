@@ -66,7 +66,7 @@ export const emailApi = {
   async accounts(): Promise<EmailAccount[]> {
     const res = await apiFetch(`${API_URL}/api/email/accounts`)
     const data = await asJson<{ accounts: EmailAccount[] }>(res)
-    return data.accounts
+    return data.accounts ?? []
   },
 
   async connectUrl(provider: OAuthEmailProvider): Promise<string> {

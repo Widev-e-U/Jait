@@ -59,9 +59,9 @@ for (const width of [390, 1280]) {
     expect(state.requests).toEqual(['mxc://test/avatar-v1'])
     const row = page.getByRole('group', { name: 'Conversation Alice' })
     const bounds = await row.boundingBox()
-    expect(bounds!.height).toBeGreaterThanOrEqual(44)
-    // 44px avatar + 20px row padding + 1px divider.
-    expect(bounds!.height).toBeLessThanOrEqual(66)
+    expect(bounds!.height).toBeGreaterThanOrEqual(40)
+    // Two text lines (name + preview) plus 12px row padding; the 24px avatar slot is shorter than the text block.
+    expect(bounds!.height).toBeLessThanOrEqual(48)
     const name = await row.getByText('Alice', { exact: true }).boundingBox()
     // Rows show the provider logo (its alt text is the service name), not a text label.
     const service = await row.getByRole('img', { name: 'WhatsApp', exact: true }).boundingBox()

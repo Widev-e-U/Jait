@@ -98,6 +98,7 @@ export type MessageStreamEvent =
   | { type: 'text'; content: string }
   | { type: 'thinking'; content: string }
   | { type: 'terminal_notice'; content: string }
+  | { type: 'provider_retry'; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: string; detail?: string }
   | {
       type: 'steering'
       content: string
@@ -357,6 +358,26 @@ export function createMessageStream(initial?: Partial<MessageStreamSnapshot>): M
       }
       case 'terminal_notice': {
         segments = [...segments, event]
+        mark()
+        return
+      }
+      case 'provider_retry': {
+        // Consecutive attempts update the trailing notice in place, so the
+        // transcript carries one live "retrying in Xs (attempt N)" line rather
+        // than a stack of stale waits. A replayed notice after a snapshot
+        // hydrate coalesces the same way.
+        const seg: MessageSegment = {
+          type: 'provider_retry',
+          content: event.content,
+          attempt: event.attempt,
+          maxAttempts: event.maxAttempts,
+          delayMs: event.delayMs,
+          retryAt: event.retryAt,
+          reason: event.reason,
+          ...(event.detail ? { detail: event.detail } : {}),
+        }
+        const last = segments[segments.length - 1]
+        segments = last?.type === 'provider_retry' ? [...segments.slice(0, -1), seg] : [...segments, seg]
         mark()
         return
       }

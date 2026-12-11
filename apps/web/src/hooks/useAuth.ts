@@ -14,7 +14,7 @@ export type ChatProvider = string
 export type ChatStreamingAction = 'steer' | 'queue' | 'thread'
 /** Single source of truth lives in @jait/shared — re-exported so the UI can never drift from the gateway's validation. */
 export type { JaitBackend }
-export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high'
 
 interface User {
   id: string
@@ -35,6 +35,8 @@ interface UserSettings {
   project_picker_path: string | null
   project_picker_node_id: string | null
   navigation_order?: string[]
+  model_favorites?: ModelFavorite[]
+  model_recents?: ModelRecent[]
   updated_at: string
 }
 
@@ -63,6 +65,8 @@ const EMPTY_SETTINGS: UserSettings = {
   reasoning_effort: null,
   project_picker_path: null,
   project_picker_node_id: null,
+  model_favorites: [],
+  model_recents: [],
   updated_at: new Date(0).toISOString(),
 }
 
@@ -217,6 +221,8 @@ function useAuthState() {
     project_picker_path?: string | null
     project_picker_node_id?: string | null
     navigation_order?: string[]
+    model_favorites?: ModelFavorite[]
+    model_recents?: ModelRecent[]
   }) => {
     if (!state.token) throw new Error('Not authenticated')
     const response = await fetch(`${API_URL}/api/auth/settings`, {

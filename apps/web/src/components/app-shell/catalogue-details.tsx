@@ -101,10 +101,10 @@ export function CatalogueDetails({ nodes, path, selected, collapsed, focusedPage
               <ul className="space-y-0.5 pb-1" role="list">
                 {entries.map((node) => <li key={node.id}>
                   <button type="button" aria-current={node.id === selectedId ? 'true' : undefined} onClick={(event) => selectFromList(node, event.detail === 0)}
-                    className="flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-3 py-1.5 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:bg-primary/10 aria-[current=true]:font-medium">
+                    className="flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left text-compact-label transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:bg-primary/15 aria-[current=true]:font-medium">
                     <span className="min-w-0 break-words">{kind === 'feature' && node.pageId && `${JAIT_PAGES[node.pageId].title} · `}{node.label}</span>
-                    {node.available === false && <span className="shrink-0 text-xs text-amber-700 dark:text-amber-300">Unavailable</span>}
-                    {node.skill && <span className="shrink-0 text-xs capitalize text-muted-foreground">{node.skill.source}</span>}
+                    {node.available === false && <span className="shrink-0 text-2xs text-amber-700 dark:text-amber-300">Unavailable</span>}
+                    {node.skill && <span className="shrink-0 text-2xs capitalize text-muted-foreground">{node.skill.source}</span>}
                   </button>
                 </li>)}
               </ul>}

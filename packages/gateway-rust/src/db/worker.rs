@@ -159,6 +159,46 @@ impl DatabaseWorker {
             .map_err(|_| DatabaseError::WorkerUnavailable)?
     }
 
+    /// Blocking counterpart of [`Self::run_mut`] for synchronous callers.
+    ///
+    /// Admission is the same non-blocking `try_send`; completion arrives on a
+    /// std channel. The dedicated worker thread makes progress without the
+    /// caller's async runtime, so this is safe from any thread, including a
+    /// current-thread runtime thread where `block_in_place` would panic.
+    pub(crate) fn run_blocking<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection) -> Result<T, OperationError> + Send + 'static,
+    ) -> Result<T, DatabaseError> {
+        let (response, receive) = std::sync::mpsc::channel();
+        let guard = self.job_guard.clone();
+        let job: Job = Box::new(move |connection| {
+            let result = match catch_unwind(AssertUnwindSafe(|| operation(connection))) {
+                Ok(result) => result.map_err(DatabaseError::Operation),
+                Err(_) => Err(DatabaseError::WorkerPanicked),
+            };
+            drop(guard);
+            let _ = response.send(result);
+        });
+        {
+            let sender = self
+                .inner
+                .sender
+                .lock()
+                .map_err(|_| DatabaseError::WorkerUnavailable)?;
+            sender
+                .as_ref()
+                .ok_or(DatabaseError::Closed)?
+                .try_send(job)
+                .map_err(|error| match error {
+                    mpsc::error::TrySendError::Full(_) => DatabaseError::Busy,
+                    mpsc::error::TrySendError::Closed(_) => DatabaseError::WorkerUnavailable,
+                })?;
+        }
+        receive
+            .recv()
+            .map_err(|_| DatabaseError::WorkerUnavailable)?
+    }
+
     #[cfg(test)]
     pub(crate) fn queued_jobs(&self) -> usize {
         let sender = self.inner.sender.lock().unwrap();

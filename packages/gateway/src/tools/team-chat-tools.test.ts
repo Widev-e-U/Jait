@@ -12,7 +12,7 @@ function fixture() {
     roomMembers: vi.fn().mockReturnValue([{ id: "reviewer-1" }]), history: vi.fn().mockReturnValue([]),
     deliveries: vi.fn().mockReturnValue([{ messageId: "message-1", recipientId: "reviewer-1" }]),
     sender: vi.fn().mockReturnValue(sender), setGoal: vi.fn().mockReturnValue(room),
-    completeGoal: vi.fn().mockReturnValue(room),
+    updateMilestone: vi.fn().mockReturnValue(room), completeGoal: vi.fn().mockReturnValue(room),
     postRouted: vi.fn().mockResolvedValue({ id: "message-1" }), threadById: vi.fn().mockReturnValue(null),
   };
   const tool = createTeamChatTool(service as unknown as TeamChatService, {} as SessionService);
@@ -52,6 +52,23 @@ describe("team.chat", () => {
     const f = fixture();
     expect((await f.tool.execute({ action: "goal", roomId: "room-1", content: "Verify tools", criteria: ["Browser passes"] }, context)).ok).toBe(true);
     expect(f.service.setGoal).toHaveBeenCalledWith("owner-1", "room-1", "Verify tools", ["Browser passes"], f.sender);
+  });
+  it("updates one milestone with its owner, evidence and revision", async () => {
+    const f = fixture();
+    const result = await f.tool.execute({ action: "milestone", roomId: "room-1", criterionIndex: 1,
+      status: "active", ownerId: "reviewer-1", evidence: ["Started"], revision: 3 }, context);
+    expect(result.ok).toBe(true);
+    expect(f.service.updateMilestone).toHaveBeenCalledWith("owner-1", "room-1", {
+      criterion: 1, status: "active", evidence: ["Started"], ownerId: "reviewer-1",
+      blockedReason: undefined, expectedRevision: 3,
+    }, f.sender);
+  });
+  it("rejects a milestone update without a criterion and status", async () => {
+    const f = fixture();
+    const result = await f.tool.execute({ action: "milestone", roomId: "room-1", evidence: ["Started"] } as never, context);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("criterionIndex");
+    expect(f.service.updateMilestone).not.toHaveBeenCalled();
   });
   it("requires service verification before reporting a goal complete", async () => {
     const f = fixture();

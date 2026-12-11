@@ -33,13 +33,13 @@ function StatusIcon({ status }: { status: string }) {
   switch (status) {
     case 'A':
     case '?':
-      return <FilePlus className="h-3.5 w-3.5 text-green-500 shrink-0" />
+      return <FilePlus className="size-icon-sm text-green-500 shrink-0" />
     case 'D':
-      return <FileX className="h-3.5 w-3.5 text-red-500 shrink-0" />
+      return <FileX className="size-icon-sm text-red-500 shrink-0" />
     case 'R':
-      return <FileEdit className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+      return <FileEdit className="size-icon-sm text-blue-500 shrink-0" />
     default:
-      return <FileCode className="h-3.5 w-3.5 text-yellow-500 shrink-0" />
+      return <FileCode className="size-icon-sm text-yellow-500 shrink-0" />
   }
 }
 
@@ -155,17 +155,17 @@ export function GitDiffViewer({ cwd, baseBranch, branch, onClose, threadId }: Gi
         ) : (
           <div className={cn('flex-1 flex min-h-0', isNarrow && 'flex-col')}>
             {/* File list sidebar */}
-            <div className={cn('border-r flex flex-col shrink-0 bg-muted/20', isNarrow ? 'w-full border-r-0 border-b max-h-40' : 'w-56')}>
-              <div className="px-3 py-2 border-b">
+            <div className={cn('flex flex-col shrink-0 border-r border-border/60 bg-background', isNarrow ? 'w-full border-b max-h-40' : 'w-56')}>
+              <div className="flex h-[35px] shrink-0 items-center border-b px-3">
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Files</span>
               </div>
-              <div className="flex-1 overflow-y-auto">
+              <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
                 {files.map((f, i) => (
                   <TooltipHint key={f.path} content={`${f.path} (${statusLabel(f.status)})`}>
                   <button
                     className={cn(
-                      'flex items-center gap-2 w-full px-3 py-1.5 text-left text-xs hover:bg-accent/50 transition-colors',
-                      i === selectedIndex && 'bg-accent',
+                      'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-compact-label transition-colors hover:bg-muted/40',
+                      i === selectedIndex && 'bg-primary/15',
                     )}
                     onClick={() => { setSelectedIndex(i); setSelection(null) }}
                   >

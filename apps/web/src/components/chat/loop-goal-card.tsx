@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, Check, ChevronDown, Infinity as InfinityIcon, Pause, Play } from 'lucide-react'
-import type { ChatLoop } from '@jait/shared'
+import { ArrowDown, ArrowRight, Ban, Check, ChevronDown, Infinity as InfinityIcon, Pause, Play } from 'lucide-react'
+import type { ChatLoop, TeamGoalMilestoneStatus } from '@jait/shared'
 import { getChatTranscriptColumnLeft } from './floating-indicator-layout'
 import { Button } from '@/components/ui/button'
 import { getApiUrl } from '@/lib/gateway-url'
@@ -9,7 +9,7 @@ import { getApiUrl } from '@/lib/gateway-url'
 const GOAL_TRANSITION = '[transition-duration:180ms] [transition-timing-function:cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none'
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
-export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horizontalMilestones = mobile, statusLabel, showEvidence, ariaLabel = 'Chat loop goal' }: {
+export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horizontalMilestones = mobile, statusLabel, showEvidence, milestoneStates, ariaLabel = 'Chat loop goal' }: {
   loop: ChatLoop
   /** Scopes the saved collapsed state. */
   sessionId: string
@@ -21,6 +21,8 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
   statusLabel?: string
   /** Show per-criterion evidence before completion. */
   showEvidence?: boolean
+  /** Per-milestone statuses for goals that can complete criteria out of order. */
+  milestoneStates?: TeamGoalMilestoneStatus[]
   ariaLabel?: string
 }) {
   const contentId = useId()
@@ -71,8 +73,12 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
   const milestoneViewportRef = useRef<HTMLDivElement>(null)
   const milestones = loop.milestones ?? loop.criteria
   const MilestoneArrow = horizontalMilestones ? ArrowRight : ArrowDown
-  const completedMilestones = completed ? milestones.length : loop.completedMilestones ?? 0
-  const focusedMilestone = Math.min(completedMilestones, milestones.length - 1)
+  const completedMilestones = completed
+    ? milestones.length
+    : milestoneStates ? milestoneStates.filter(state => state === 'met').length : loop.completedMilestones ?? 0
+  const firstActive = milestoneStates?.findIndex(state => state === 'active' || state === 'blocked') ?? -1
+  const firstOpen = milestoneStates?.findIndex(state => state !== 'met') ?? -1
+  const focusedMilestone = Math.min(firstActive >= 0 ? firstActive : firstOpen >= 0 ? firstOpen : completedMilestones, milestones.length - 1)
   const [selection, setSelection] = useState<{ loopId: string; completedMilestones: number; index: number }>()
   const explicitIndex = selection?.loopId === loop.id && selection.completedMilestones === completedMilestones
     && selection.index < milestones.length ? selection.index : undefined
@@ -115,6 +121,28 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
       card?.removeEventListener('scroll', place)
     }
   }, [popupOpen, selectedIndex])
+
+  // Clicking anywhere other than the milestone list dismisses the detail
+  // popup. The popup is pointer-events-none, so clicks on it land on whatever
+  // is behind it and close it too. Milestone buttons are exempt (their click
+  // handler toggles or switches the selection); a click on the composer or
+  // transcript still goes through because this handler does not prevent it.
+  useEffect(() => {
+    if (!popupOpen) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (milestoneViewportRef.current?.contains(event.target as Node)) return
+      setSelection(undefined)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelection(undefined)
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick, true)
+    document.addEventListener('keydown', closeOnEscape, true)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick, true)
+      document.removeEventListener('keydown', closeOnEscape, true)
+    }
+  }, [popupOpen])
 
   useIsomorphicLayoutEffect(() => {
     const content = contentRef.current
@@ -166,22 +194,24 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
             </div>
           </div>
           <div ref={milestoneViewportRef} role="region" aria-label="Goal milestones" tabIndex={0}
-            className={`relative mt-1 overscroll-contain rounded-md focus-visible:outline-2 focus-visible:outline-ring ${horizontalMilestones ? 'overflow-x-auto overflow-y-hidden' : `${mobile ? 'max-h-44' : 'max-h-[min(22rem,45vh)]'} overflow-x-hidden overflow-y-auto`}`}>
+            className={`relative mx-auto mt-1 max-w-[var(--chat-milestones-max-width,100%)] overscroll-contain rounded-md focus-visible:outline-2 focus-visible:outline-ring ${horizontalMilestones ? 'overflow-x-auto overflow-y-hidden' : `${mobile ? 'max-h-44' : 'max-h-[min(22rem,45vh)]'} overflow-x-hidden overflow-y-auto`}`}>
             <ol role="list" className={`flex ${horizontalMilestones ? 'w-max min-w-full' : 'flex-col'}`}>
               {milestones.map((milestone, index) => {
-                const done = index < completedMilestones
-                const current = index === completedMilestones
+                const state = milestoneStates?.[index]
+                const done = state ? state === 'met' : index < completedMilestones
+                const current = state ? state === 'active' : index === completedMilestones
+                const blocked = state === 'blocked'
                 const selected = index === selectedIndex
                 return <li key={index} aria-current={current ? 'step' : undefined} className={horizontalMilestones ? 'flex grow' : 'flex w-full flex-col'}>
                   {horizontalMilestones && index > 0 && <MilestoneArrow aria-hidden="true" className="size-3 shrink-0 self-center text-muted-foreground rtl:rotate-180" />}
                   <button type="button" data-scroll-target={selected ? '' : undefined} data-milestone-index={index} onClick={() => selectMilestone(index)}
                     aria-controls={milestoneDetailId} aria-pressed={!collapsed && selected}
-                    className={`flex min-h-8 items-center rounded-md border transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${horizontalMilestones ? 'w-[4.75rem] grow flex-col justify-center gap-1 px-0.5 py-1.5 text-center' : 'w-full gap-2 px-2.5 py-2 text-left'} ${selected ? 'border-primary/50 bg-primary/10 text-foreground hover:bg-primary/15' : done ? 'border-border bg-muted/40 text-foreground hover:bg-muted/55' : 'border-border bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground'} ${current ? 'font-medium' : ''}`}>
-                    <span aria-hidden="true" className={`flex size-[1.125rem] shrink-0 self-center items-center justify-center rounded-full text-[0.625rem] font-semibold ${current ? 'bg-primary text-primary-foreground' : done ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-muted'}`}>
-                      {done ? <Check className="size-3" /> : index + 1}
+                    className={`min-h-8 rounded-md border transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${horizontalMilestones ? 'flex w-[4.75rem] grow flex-col items-center justify-center gap-1 px-0.5 py-1.5 text-center' : 'block w-full px-2.5 py-2 text-left'} ${selected ? 'border-primary/50 bg-primary/10 text-foreground hover:bg-primary/15' : blocked ? 'border-amber-500/40 bg-amber-500/10 text-foreground hover:bg-amber-500/15' : done ? 'border-border bg-muted/40 text-foreground hover:bg-muted/55' : 'border-border bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground'} ${current ? 'font-medium' : ''}`}>
+                    <span aria-hidden="true" className={`flex size-[1.125rem] shrink-0 items-center justify-center rounded-full ${horizontalMilestones ? 'self-center' : 'float-left me-2 mt-0.5 rtl:float-right'} text-[0.625rem] font-semibold leading-none ${blocked ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400' : current ? 'bg-primary text-primary-foreground' : done ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-muted'}`}>
+                      {blocked ? <Ban className="size-3" /> : done ? <Check className="size-3" /> : index + 1}
                     </span>
                     <span className={`min-w-0 leading-tight [overflow-wrap:anywhere] ${horizontalMilestones ? 'line-clamp-3' : ''}`}>
-                      {milestone}{done && <span className="sr-only"> (completed)</span>}
+                      {milestone}{done && <span className="sr-only"> (completed)</span>}{blocked && <span className="sr-only"> (blocked)</span>}
                     </span>
                   </button>
                   {!horizontalMilestones && index < milestones.length - 1 && <span aria-hidden="true" className="flex justify-center py-0.5"><MilestoneArrow className="size-3 text-muted-foreground" /></span>}
@@ -209,7 +239,7 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
             <details className="mt-2 text-muted-foreground">
               <summary className="cursor-pointer">{loop.criteria.length} acceptance {loop.criteria.length === 1 ? 'criterion' : 'criteria'}</summary>
               <ol className="mt-2 list-decimal space-y-1 pl-4">
-                {loop.criteria.map((criterion, index) => <li key={index} className="break-words">{criterion}{(completed || showEvidence) && loop.evidence[index] && <p className="mt-1 text-emerald-600 dark:text-emerald-400">{loop.evidence[index]}</p>}</li>)}
+                {loop.criteria.map((criterion, index) => <li key={index} className="break-words">{criterion}{(completed || showEvidence) && loop.evidence[index] && <p className={milestoneStates?.[index] === 'blocked' ? 'mt-1 text-amber-700 dark:text-amber-400' : 'mt-1 text-emerald-600 dark:text-emerald-400'}>{loop.evidence[index]}</p>}</li>)}
               </ol>
             </details>
             {onControl && <div className="mt-3 flex items-center justify-between gap-2">
@@ -240,12 +270,18 @@ export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, heade
   headerHeight: number
   composerHeight: number
 }) {
-  const gutterWidth = getChatTranscriptColumnLeft(panelWidth, mobile) - 16
+  const columnLeft = getChatTranscriptColumnLeft(panelWidth, mobile)
+  const gutterWidth = columnLeft - 16
   const inGutter = !mobile && gutterWidth >= 136
+  const panelContentWidth = Math.min(gutterWidth, 240)
+  const gutterLeft = Math.max(8, (columnLeft - panelContentWidth) / 2)
   return <div data-testid="chat-goal-overlay"
-    className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? 'absolute left-2' : 'relative mx-2 mb-2 shrink-0'}`}
+    className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? 'absolute justify-center [--chat-milestones-max-width:8rem]' : 'relative mx-2 mb-2 shrink-0'}`}
     style={inGutter
-      ? { width: Math.min(gutterWidth, 240), top, maxHeight: `calc(100% - ${top + composerHeight + 8}px)` }
+      // justify-center on a top-to-bottom stretched flex column centers the
+      // stack; the caller caps its child at max-h-full so a tall stack still
+      // scrolls inside the card instead of overflowing symmetrically.
+      ? { width: panelContentWidth, left: gutterLeft, top, bottom: composerHeight + 8 }
       : { marginTop: top - headerHeight, maxHeight: '40%' }}>
     {children}
   </div>

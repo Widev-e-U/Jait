@@ -40,8 +40,6 @@ export interface ToolContext {
   apiKeys?: Record<string, string>;
   providerId?: string;
   model?: string;
-  /** Parent turn effort; sub-agents inherit it unless they name their own. */
-  reasoningEffort?: string | null;
   jaitBackend?: string;
   runtimeMode?: string;
   /** Effective tool allowlist supplied by the gateway when dispatching a team handoff. */

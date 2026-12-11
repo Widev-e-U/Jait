@@ -25,7 +25,13 @@ use crate::{
         projects::{local_execution_allowed, normalize_root},
         repositories::RepositoryService,
         sessions::{SessionFilter, SessionRecord, SessionService},
-        team_handoff_authority, thread_recovery,
+        team_handoff_authority,
+        thread_defaults::{
+            SessionTurnSelection, StoredTurnSelection, effective_model, effective_provider_id,
+            effective_reasoning_effort, parse_session_turn_selection,
+            session_turn_selection_differs, turn_provider_changed, turn_provider_key,
+        },
+        thread_recovery,
         users::UserService,
     },
 };
@@ -1874,6 +1880,19 @@ struct RestartAdmission<'a> {
     stopped: &'a ProcessCancellation,
 }
 
+/// A validated per-turn selection change, applied in the same transaction
+/// as the status write that starts the turn, so a failed start never leaves
+/// the thread half-switched. Provider/model/effort are the effective values
+/// for the turn; a 'None' runtime mode leaves the stored mode untouched and
+/// the retired provider session is cleared, while the persona agent link,
+/// working directory, branch and saved activities carry over.
+struct ThreadSelectionUpdate {
+    provider_id: Option<String>,
+    model: Option<String>,
+    reasoning_effort: Option<String>,
+    runtime_mode: Option<String>,
+}
+
 async fn write_thread_status(
     auth: &AuthState,
     owner: &str,
@@ -1882,6 +1901,7 @@ async fn write_thread_status(
     error: Option<&str>,
     activity: Option<(&'static str, String, Value)>,
     guard: ThreadStatusGuard,
+    selection_update: Option<ThreadSelectionUpdate>,
 ) -> Result<Option<ThreadStatusUpdate>, ()> {
     let (id, owner, error) = (id.to_owned(), owner.to_owned(), error.map(str::to_owned));
     auth.with_database(move |db| {
@@ -1941,6 +1961,21 @@ async fn write_thread_status(
         )?;
         if changed == 0 {
             return Ok(None);
+        }
+        if let Some(selection) = &selection_update {
+            transaction.execute(
+                &format!(
+                    "UPDATE agent_threads SET provider_id = ?2, model = ?3, reasoning_effort = ?4, runtime_mode = COALESCE(?5, runtime_mode), provider_session_id = NULL, updated_at = {now} WHERE id = ?1 AND user_id = ?6"
+                ),
+                rusqlite::params![
+                    id,
+                    selection.provider_id.as_deref(),
+                    selection.model.as_deref(),
+                    selection.reasoning_effort.as_deref(),
+                    selection.runtime_mode.as_deref(),
+                    owner,
+                ],
+            )?;
         }
         if !(status == "running" && recovering) {
             thread_recovery::clear_recovery(&transaction, &id)?;
@@ -2120,6 +2155,7 @@ impl ChatRoutes {
                     stopped: stopped.clone(),
                     turn: None,
                 },
+                None,
             )
             .await;
             if let (Ok(Some(update)), Some(events)) = (updated, &self.thread_events) {
@@ -2159,13 +2195,34 @@ async fn thread_turn(
     {
         return *error;
     }
+    let parsed = match body(&state, request).await {
+        Ok(value) => value,
+        Err(error) => return *error,
+    };
     let body = if action == ThreadAction::Resume {
-        json!({"message":RESUME_PROMPT,"displayContent":"Continue from where you left off."})
-    } else {
-        match body(&state, request).await {
-            Ok(value) => value,
-            Err(error) => return *error,
+        // An explicit per-turn pick (and message) wins over the defaults, so a
+        // resume after e.g. a quota failure continues the same thread on the
+        // provider the user just picked. Without a pick this keeps the
+        // previous behaviour: the thread's stored selection.
+        let mut resumed = match parsed {
+            Value::Object(object) => Value::Object(object),
+            _ => json!({}),
+        };
+        if resumed["message"]
+            .as_str()
+            .is_none_or(|m| m.trim().is_empty())
+        {
+            resumed["message"] = json!(RESUME_PROMPT);
         }
+        if resumed["displayContent"]
+            .as_str()
+            .is_none_or(|m| m.trim().is_empty())
+        {
+            resumed["displayContent"] = json!("Continue from where you left off.");
+        }
+        resumed
+    } else {
+        parsed
     };
     admit_thread_turn(state, user, id, action, body, None, None).await
 }
@@ -2575,6 +2632,21 @@ async fn admit_thread_turn(
             json!({"error":"VALIDATION_ERROR","details":"message is required"}),
         );
     }
+    // A follow-up may carry a new provider/model/effort/runtime selection
+    // (e.g. the previous provider ran out of quota). Chat and thread are both
+    // sessions, so a thread turn accepts the same per-turn fields as a chat
+    // turn: absent fields keep the thread's stored selection, and a different
+    // selection continues this same thread -- persona agent link, working
+    // directory, branch and saved history preserved -- on a fresh provider
+    // session. Steering reuses the live session and never switches. The new
+    // selection is validated by the turn preparation below before anything
+    // is persisted, so a failed switch keeps the previous provider.
+    let requested_selection = if action == ThreadAction::Steer {
+        SessionTurnSelection::default()
+    } else {
+        parse_session_turn_selection(&body)
+    };
+    let closure_selection = requested_selection.clone();
     let (owner, lookup) = (user.id.clone(), id.clone());
     let row = state
         .auth
@@ -2583,44 +2655,99 @@ async fn admit_thread_turn(
             let row = db
                 .query_row(
                     "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, \
-                     execution_node_id, provider_session_id, working_directory \
-                     FROM agent_threads WHERE id = ?1 AND user_id = ?2",
+                     execution_node_id, provider_session_id, working_directory, persona_agent_id, \
+                     runtime_mode FROM agent_threads WHERE id = ?1 AND user_id = ?2",
                     rusqlite::params![&lookup, &owner],
                     |row| {
                         Ok((
                             row.get::<_, Option<String>>(0)?,
                             row.get::<_, Option<String>>(1)?,
                             row.get::<_, Option<String>>(2)?,
-                            TurnSelection {
-                                provider: row
-                                    .get::<_, Option<String>>(3)?
-                                    .filter(|id| id != "jait"),
-                                model: row.get(4)?,
-                                reasoning_effort: row.get(5)?,
-                                response_style: None,
-                            },
+                            row.get::<_, Option<String>>(3)?,
+                            row.get::<_, Option<String>>(4)?,
+                            row.get::<_, Option<String>>(5)?,
                             row.get::<_, Option<String>>(6)?,
                             row.get::<_, Option<String>>(7)?,
                             row.get::<_, Option<String>>(8)?,
+                            row.get::<_, Option<String>>(9)?,
+                            row.get::<_, Option<String>>(10)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some((session, status, pr, selection, node, provider_session, directory)) = row
+            let Some((
+                session,
+                status,
+                pr,
+                stored_provider,
+                stored_model,
+                stored_effort,
+                node,
+                provider_session,
+                directory,
+                persona,
+                stored_runtime,
+            )) = row
             else {
                 return Ok::<_, DbError>(None);
+            };
+            let stored = StoredTurnSelection {
+                provider_id: stored_provider.as_deref(),
+                model: stored_model.as_deref(),
+                reasoning_effort: stored_effort.as_deref(),
+                runtime_mode: stored_runtime.as_deref(),
+            };
+            let selection_changed = session_turn_selection_differs(&stored, &closure_selection);
+            let provider_changed = turn_provider_changed(stored.provider_id, &closure_selection);
+            let effective_provider = effective_provider_id(stored.provider_id, &closure_selection);
+            let effective_model_value =
+                effective_model(stored.model, provider_changed, &closure_selection);
+            let effective_effort = effective_reasoning_effort(
+                stored.reasoning_effort,
+                provider_changed,
+                &closure_selection,
+            );
+            let selection = TurnSelection {
+                provider: turn_provider_key(effective_provider.as_deref()).map(str::to_owned),
+                model: effective_model_value.clone(),
+                reasoning_effort: effective_effort.clone(),
+                response_style: None,
             };
             let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
             let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {
                 (Some(_), Some(directory)) => thread_repository_device(db, &owner, directory)?,
                 _ => None,
             };
-            let binding = (session, status, pr, selection, node, provider_session);
+            let binding = (
+                session,
+                status,
+                pr,
+                selection,
+                effective_provider,
+                effective_model_value,
+                effective_effort,
+                persona,
+                node,
+                provider_session,
+                selection_changed,
+            );
             Ok(Some((binding, handoff, repository_device)))
         })
         .await;
     let (
-        (session_id, status, pr_state, selection, execution_node, provider_session_id),
+        (
+            session_id,
+            status,
+            pr_state,
+            selection,
+            effective_provider,
+            effective_model_value,
+            effective_effort,
+            persona_agent_id,
+            execution_node,
+            provider_session_id,
+            selection_changed,
+        ),
         handoff,
         repository_device,
     ) = match row {
@@ -2669,6 +2796,12 @@ async fn admit_thread_turn(
     }
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
+    }
+    if selection_changed && remote_node.is_some() {
+        // Switching providers retires the paired provider session. This
+        // gateway cannot open a new paired provider session yet, so refuse
+        // without mutating -- the same 503 as a paired start.
+        return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
     let needs_remote_start =
         remote_node.is_some() && matches!(action, ThreadAction::Start | ThreadAction::Resume);
@@ -2826,6 +2959,23 @@ async fn admit_thread_turn(
         return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
     }
     let activity = thread_message_activity(&body, &message);
+    // The new selection reached this point only after 'prepare' accepted it,
+    // so applying it here -- in the transaction that marks the thread running
+    // -- can never leave the thread switched to a provider that refused it.
+    // Persona threads keep their stored runtime mode, as in the reference.
+    let selection_update = selection_changed.then(|| ThreadSelectionUpdate {
+        provider_id: effective_provider.clone(),
+        model: effective_model_value.clone(),
+        reasoning_effort: effective_effort.clone(),
+        runtime_mode: if persona_agent_id
+            .as_deref()
+            .is_none_or(|persona| persona.trim().is_empty())
+        {
+            requested_selection.runtime_mode.clone()
+        } else {
+            None
+        },
+    });
     let update = match write_thread_status(
         &state.auth,
         &user.id,
@@ -2841,6 +2991,7 @@ async fn admit_thread_turn(
                 turn: Some(cancellation.clone()),
             },
         ),
+        selection_update,
     )
     .await
     {
@@ -2964,6 +3115,7 @@ async fn admit_thread_turn(
             error,
             assistant_activity,
             ThreadStatusGuard::Finish,
+            None,
         )
         .await
         {

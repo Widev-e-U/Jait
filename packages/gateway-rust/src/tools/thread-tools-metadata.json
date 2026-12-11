@@ -40,11 +40,15 @@
       },
       "providerId": {
         "type": "string",
-        "description": "Optional provider override for create/create_many."
+        "description": "Optional provider override for create/create_many/start/send. On start/send an explicit different provider continues the same thread (persona agent link preserved) on a fresh provider session with saved-history replay, instead of failing on the exhausted provider."
       },
       "model": {
         "type": "string",
-        "description": "Optional provider model."
+        "description": "Optional provider model. On start/send, a different model likewise switches the continuing turn."
+      },
+      "reasoningEffort": {
+        "type": "string",
+        "description": "Optional provider reasoning effort for create/start/send."
       },
       "runtimeMode": {
         "type": "string",

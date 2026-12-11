@@ -834,22 +834,51 @@ export function useAutomation(enabled = true) {
       metadata: ThreadMessageMetadata = {},
       repositoryId?: string | null,
     ) => {
-      const {
-        providerId = 'jait',
-        runtimeMode = 'full-access',
-        model,
-        reasoningEffort,
-      } = selection
+      const { model, reasoningEffort } = selection
       if (!text.trim()) return
       const targetThread = threadId
         ? threads.find((thread) => thread.id === threadId) ?? null
         : selectedThread
+      // A caller that names no selection continues the existing thread on
+      // its stored selection; the defaults below only apply to a brand-new
+      // thread. (Defaulting providerId to 'jait' here used to make every
+      // unspecified follow-up look like a provider switch to 'jait'.)
+      const providerId = selection.providerId ?? targetThread?.providerId ?? 'jait'
+      const runtimeMode = selection.runtimeMode ?? targetThread?.runtimeMode ?? 'full-access'
+      const providerChanged = Boolean(
+        targetThread
+        && selection.providerId !== undefined
+        && selection.providerId !== targetThread.providerId,
+      )
+      const effectiveModel = selection.model !== undefined
+        ? selection.model
+        : providerChanged ? null : targetThread?.model ?? null
+      const effectiveReasoningEffort = selection.reasoningEffort !== undefined
+        ? selection.reasoningEffort
+        : providerChanged ? null : targetThread?.reasoningEffort ?? null
+      // A native provider session cannot change provider/model/effort/
+      // runtime mid-session. When the picked selection differs from the
+      // thread's stored one, the turn must restart the thread through
+      // /start (fresh session + saved-history replay on the same thread,
+      // keeping its persona agent link) instead of /send on the old session.
+      const selectionChanged = Boolean(targetThread && (
+        providerChanged
+        || (selection.model !== undefined && selection.model !== (targetThread.model ?? null))
+        || (selection.reasoningEffort !== undefined && selection.reasoningEffort !== (targetThread.reasoningEffort ?? null))
+        || (selection.runtimeMode !== undefined && selection.runtimeMode !== targetThread.runtimeMode)
+      ))
+      const selectionPayload = {
+        providerId: providerId as ProviderId,
+        runtimeMode,
+        model: effectiveModel,
+        reasoningEffort: effectiveReasoningEffort,
+      }
       const repositoryOverride = repositoryId
         ? repositories.find((repository) => repository.id === repositoryId) ?? null
         : null
       const targetRepo = targetThread ? getRepositoryForThread(targetThread) : repositoryOverride ?? selectedRepo
 
-      if (targetThread && targetThread.providerSessionId && targetThread.status !== 'running') {
+      if (targetThread && targetThread.providerSessionId && targetThread.status !== 'running' && !selectionChanged) {
         // Follow-up turn — session is alive and previous turn completed
         setThreads(prev => prev.map(t =>
           t.id === targetThread.id
@@ -859,6 +888,7 @@ export function useAutomation(enabled = true) {
         await agentsApi.sendTurn(targetThread.id, {
           message: text,
           ...metadata,
+          ...selectionPayload,
         })
         void hydrateThreadRuntime(targetThread.id)
         void refresh()
@@ -867,12 +897,19 @@ export function useAutomation(enabled = true) {
         return
       } else if (
         targetThread &&
-        (targetThread.status === 'idle' ||
+        (selectionChanged ||
+          targetThread.status === 'idle' ||
           targetThread.status === 'completed' ||
           targetThread.status === 'error' ||
-          targetThread.status === 'interrupted')
+          targetThread.status === 'blocked' ||
+          targetThread.status === 'interrupted' ||
+          (targetThread.status === 'running' && !targetThread.providerSessionId))
       ) {
-        // Re-start the existing thread (worktree is still available)
+        // Re-start the existing thread (worktree is still available). A
+        // selection change reaches this branch even while an old provider
+        // session id is still recorded; blocked threads and session-less
+        // running threads restart here too instead of falling through to
+        // creating a new thread, which would drop the persona agent link.
         try {
           setThreads(prev => prev.map(t =>
             t.id === targetThread.id
@@ -882,6 +919,10 @@ export function useAutomation(enabled = true) {
           const updated = await agentsApi.startThread(targetThread.id, {
             message: text,
             ...metadata,
+            ...selectionPayload,
+            // A continuation must not retitle the thread (or burn a turn
+            // on title generation with the new provider).
+            ...(selectionChanged ? { titleTask: '' } : {}),
           })
           setThreads(prev => prev.map(t => t.id === updated.id ? updated : t))
           void hydrateThreadRuntime(updated.id)
@@ -900,6 +941,8 @@ export function useAutomation(enabled = true) {
                   cloneToGateway: true,
                   repoUrl: githubUrl,
                   ...metadata,
+                  ...selectionPayload,
+                  ...(selectionChanged ? { titleTask: '' } : {}),
                 })
                 setThreads(prev => prev.map(t => t.id === updated.id ? updated : t))
                 void hydrateThreadRuntime(updated.id)

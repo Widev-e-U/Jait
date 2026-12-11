@@ -72,24 +72,24 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
   const membersFor = (room: TeamRoom) => room.memberIds ? agents.filter(agent => room.memberIds!.includes(agent.id)) : teamMembers(room.rootAgentId, agents)
   const missingRoom = !loading && !error && !!selectedId && !selected
   return <section aria-label="Team chats" className={`flex min-h-0 min-w-0 flex-1 ${isMobile ? 'flex-col' : ''}`}>
-    <aside data-desktop-side-panel aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'max-h-[34%] w-full border-b' : 'w-80 border-r'}`}>
-      <header className="flex min-h-11 items-center gap-2 border-b px-3">
-        {onClose && <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Back to chat" onClick={onClose}><ArrowLeft className="h-4 w-4" /></Button>}
-        <MessagesSquare className="h-4 w-4 text-muted-foreground" /><h1 className="section-title flex-1">Team Chats</h1>
-        <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="New team chat" onClick={openCreate}><Plus className="h-4 w-4" /></Button>
+    <aside data-desktop-side-panel aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'max-h-[34%] w-full border-b border-border/60' : 'w-80 border-r border-border/60'}`}>
+      <header className="flex h-[35px] shrink-0 items-center gap-2 border-b px-3">
+        {onClose && <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Back to chat" onClick={onClose}><ArrowLeft className="size-icon-md" /></Button>}
+        <MessagesSquare className="size-icon-sm text-muted-foreground" /><h1 className="flex-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">Team Chats</h1>
+        <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="New team chat" onClick={openCreate}><Plus className="size-icon-md" /></Button>
       </header>
-      <label data-desktop-no-drag className="relative m-3"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><input aria-label="Search team chats" placeholder="Search team chats" value={search} onChange={event => setSearch(event.target.value)} className="h-9 w-full rounded-md border bg-background pl-8 pr-2 text-sm" /></label>
-      <nav aria-label="Team chat list" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
-        {loading && <p className="px-2 text-sm text-muted-foreground">Loading team chats…</p>}
-        {missingRoom && <p role="status" className="px-2 text-sm text-muted-foreground">This team room is unavailable.</p>}
-        {error && <p role="alert" className="px-2 text-sm text-destructive">{error}</p>}
-        {!loading && !error && !rooms.length && <p className="px-2 text-sm text-muted-foreground">Create a team chat and choose its agents.</p>}
+      <label data-desktop-no-drag className="shrink-0 px-2 py-2"><span className={`flex items-center gap-1.5 rounded-lg bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? 'h-11' : 'h-8'}`}><Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" /><input aria-label="Search team chats" placeholder="Search team chats" value={search} onChange={event => setSearch(event.target.value)} className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-xs leading-normal outline-none placeholder:text-muted-foreground" /></span></label>
+      <nav aria-label="Team chat list" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
+        {loading && <p className="px-1.5 py-1.5 text-xs text-muted-foreground">Loading team chats…</p>}
+        {missingRoom && <p role="status" className="px-1.5 py-1.5 text-xs text-muted-foreground">This team room is unavailable.</p>}
+        {error && <p role="alert" className="px-1.5 py-1.5 text-xs text-destructive">{error}</p>}
+        {!loading && !error && !rooms.length && <p className="px-1.5 py-1.5 text-xs text-muted-foreground">Create a team chat and choose its agents.</p>}
         {rooms.filter(room => room.name.toLowerCase().includes(search.toLowerCase())).map(room => <div key={room.id} className="group relative">
-          <button type="button" aria-current={selectedId === room.id ? 'page' : undefined} onClick={() => setSelectedId(room.id)} className={`flex w-full items-center gap-3 rounded-md px-2 py-2 pr-9 text-left hover:bg-accent ${selectedId === room.id ? 'bg-accent' : ''}`}>
-            <TeamAvatar members={membersFor(room)} memberStates={runtime?.roomId === room.id ? runtime.memberStates : undefined} size={32} />
-            <span className="min-w-0"><span className="block truncate text-sm font-medium">{room.name}</span><span className="block truncate text-xs text-muted-foreground">{membersFor(room).map(agent => agent.name).join(', ') || 'No members'}</span></span>
+          <button type="button" aria-current={selectedId === room.id ? 'page' : undefined} onClick={() => setSelectedId(room.id)} className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 pr-9 text-left transition-colors hover:bg-muted/40 ${selectedId === room.id ? 'bg-primary/15' : ''}`}>
+            <TeamAvatar members={membersFor(room)} memberStates={runtime?.roomId === room.id ? runtime.memberStates : undefined} size={24} />
+            <span className="min-w-0 flex-1"><span className={`block truncate text-compact-label ${selectedId === room.id ? 'font-medium' : 'font-normal'}`}>{room.name}</span><span className="block truncate text-2xs text-muted-foreground">{membersFor(room).map(agent => agent.name).join(', ') || 'No members'}</span></span>
           </button>
-          <Button variant="ghost" size="icon" className="absolute right-1 top-1/2 size-7 -translate-y-1/2 text-muted-foreground hover:text-destructive" aria-label={`Delete ${room.name}`} disabled={deletingId === room.id} onClick={() => void removeRoom(room)}><Trash2 className="size-4" /></Button>
+          <Button variant="ghost" size="icon" className={`absolute right-1 top-1/2 size-7 -translate-y-1/2 text-muted-foreground transition-opacity hover:text-destructive focus-visible:opacity-100 ${selectedId === room.id ? '' : '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100'}`} aria-label={`Delete ${room.name}`} disabled={deletingId === room.id} onClick={() => void removeRoom(room)}><Trash2 className="size-icon-md" /></Button>
         </div>)}
       </nav>
     </aside>

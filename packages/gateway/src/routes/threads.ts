@@ -27,13 +27,13 @@ import type { ThreadService, ThreadActivity } from "../services/threads.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { WsControlPlane } from "../ws.js";
 import { requireAuth, signAuthToken } from "../security/http-auth.js";
-import type { ProviderEvent, ProviderId } from "../providers/contracts.js";
+import type { ProviderEvent, ProviderId, RuntimeMode } from "../providers/contracts.js";
 import { cliSessionIdle } from "../providers/session-idle.js";
 import { extractTodoResultItems } from "../providers/todo-result.js";
 import { RemoteCliProvider } from "../providers/remote-cli-provider.js";
 import { GitService, cleanupWorktreeRemoteAware, type GitStackedAction, type GitStepResult } from "../services/git.js";
 import type { SessionStateService } from "../services/session-state.js";
-import { normalizeReasoningEffort, resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
+import { normalizeReasoningEffort, parseSessionTurnSelection, resolveThreadSelectionDefaults, sessionTurnSelectionDiffers } from "../services/thread-defaults.js";
 import type { UserService } from "../services/users.js";
 import type { RepositoryService } from "../services/repositories.js";
 import { assertOwnership } from "../security/ownership.js";
@@ -58,6 +58,8 @@ function parseSkillIds(value: unknown): string[] | null | undefined {
   const skillIds = [...new Set(value.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter(Boolean))];
   return skillIds;
 }
+
+
 
 function resolveThreadSkills(
   skillRegistry: SkillRegistry | undefined,
@@ -217,8 +219,12 @@ function parseQueuedThreadMessagesState(raw: unknown): QueuedThreadMessagesState
         runtimeMode: record["runtimeMode"] === "supervised" || record["runtimeMode"] === "full-access"
           ? record["runtimeMode"]
           : undefined,
-        model: typeof record["model"] === "string" ? record["model"] : null,
-        reasoningEffort: normalizeReasoningEffort(record["reasoningEffort"]) ?? null,
+        // Absent stays absent (keep the thread's stored selection); only
+        // an explicit null becomes the provider-default marker.
+        model: typeof record["model"] === "string" ? record["model"] : "model" in record ? null : undefined,
+        reasoningEffort: "reasoningEffort" in record
+          ? normalizeReasoningEffort(record["reasoningEffort"]) ?? null
+          : undefined,
         queuedAt: typeof record["queuedAt"] === "number" ? record["queuedAt"] : undefined,
       });
     }
@@ -612,31 +618,54 @@ export function registerThreadRoutes(
           return;
         }
 
-        const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
-        const content = selected.message.fullContent ?? selected.message.content;
-        const payload = {
-          message: content,
-          displayContent: selected.message.displayContent ?? selected.message.content,
-          ...(selected.message.referencedFiles ? { referencedFiles: selected.message.referencedFiles } : {}),
-          ...(selected.message.displaySegments ? { displaySegments: selected.message.displaySegments } : {}),
-          ...(selected.message.attachments ? { attachments: selected.message.attachments } : {}),
-        };
-
-        const response = await app.inject({
-          method: "POST",
-          url: selected.useSendRoute
-            ? `/api/threads/${selected.threadId}/send`
-            : `/api/threads/${selected.threadId}/start`,
-          headers: { authorization: `Bearer ${token}` },
-          payload,
-        });
-
-        if (response.statusCode >= 400) {
+        const requeueSelected = (): void => {
           const latestState = parseQueuedThreadMessagesState(
-            deps.sessionState.get(sessionId, [QUEUED_THREAD_MESSAGES_KEY])[QUEUED_THREAD_MESSAGES_KEY],
+            deps.sessionState!.get(sessionId, [QUEUED_THREAD_MESSAGES_KEY])[QUEUED_THREAD_MESSAGES_KEY],
           );
           latestState[selected.threadId] = [selected.message, ...(latestState[selected.threadId] ?? [])];
           persistQueuedThreadMessagesState(sessionId, normalizeQueuedThreadMessagesState(latestState));
+        };
+
+        let response: Awaited<ReturnType<typeof app.inject>>;
+        try {
+          const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+          const content = selected.message.fullContent ?? selected.message.content;
+          const payload = {
+            message: content,
+            displayContent: selected.message.displayContent ?? selected.message.content,
+            ...(selected.message.referencedFiles ? { referencedFiles: selected.message.referencedFiles } : {}),
+            ...(selected.message.displaySegments ? { displaySegments: selected.message.displaySegments } : {}),
+            ...(selected.message.attachments ? { attachments: selected.message.attachments } : {}),
+            // The selection the user picked when queueing this message rides
+            // along, so a queued follow-up sent after a quota failure still
+            // switches provider instead of reverting to the stored one.
+            ...(selected.message.providerId ? { providerId: selected.message.providerId } : {}),
+            ...(selected.message.model !== undefined ? { model: selected.message.model } : {}),
+            ...(selected.message.reasoningEffort !== undefined ? { reasoningEffort: selected.message.reasoningEffort } : {}),
+            ...(selected.message.runtimeMode ? { runtimeMode: selected.message.runtimeMode } : {}),
+          };
+
+          response = await app.inject({
+            method: "POST",
+            url: selected.useSendRoute
+              ? `/api/threads/${selected.threadId}/send`
+              : `/api/threads/${selected.threadId}/start`,
+            headers: { authorization: `Bearer ${token}` },
+            payload,
+          });
+        } catch (error) {
+          // The head was already removed above; put it back instead of
+          // losing the user's queued message to a dispatch throw.
+          requeueSelected();
+          app.log.warn(
+            { sessionId, threadId: selected.threadId, err: error },
+            "Failed to process queued thread message",
+          );
+          return;
+        }
+
+        if (response.statusCode >= 400) {
+          requeueSelected();
           app.log.warn(
             { sessionId, threadId: selected.threadId, statusCode: response.statusCode },
             "Failed to process queued thread message",
@@ -644,6 +673,12 @@ export function registerThreadRoutes(
           return;
         }
       }
+    } catch (error) {
+      // Completion handlers drain fire-and-forget (void): log and leave the
+      // persisted queue for the next drain instead of rejecting into an
+      // unhandled rejection. A failed all-sessions drain also continues
+      // with the remaining sessions on its next pass.
+      app.log.warn({ sessionId, err: error }, "Queued thread message drain failed; messages remain queued");
     } finally {
       drainingQueuedThreadSessions.delete(sessionId);
     }
@@ -672,28 +707,31 @@ export function registerThreadRoutes(
     providerId: ProviderId,
   ): Promise<boolean> {
     const queued = pendingInterventionMessages.get(threadId);
-    const nextMessage = queued?.shift();
+    const nextMessage = queued?.[0];
     if (!nextMessage) return false;
-    if (queued && queued.length > 0) pendingInterventionMessages.set(threadId, queued);
-    else pendingInterventionMessages.delete(threadId);
 
+    // Peek until dispatch is certain: a stale session handler must not
+    // consume a message that belongs to the thread's current session, and
+    // a missing provider must not drop the whole queue.
     const thread = threadService.getById(threadId);
     if (!thread || thread.status !== "running" || thread.providerSessionId !== providerSessionId) {
       return false;
     }
 
     const provider = remoteProviders.get(threadId) ?? providerRegistry.get(providerId);
-    if (!provider) {
-      pendingInterventionMessages.delete(threadId);
-      return false;
-    }
+    if (!provider) return false;
 
-    await provider.sendTurn(providerSessionId, nextMessage);
+    queued.shift();
+    if (queued.length === 0) pendingInterventionMessages.delete(threadId);
+
+    // Persist the user turn before dispatching, mirroring /send: it must
+    // survive a failed sendTurn instead of vanishing with the queue entry.
     const userActivity = threadService.addActivity(threadId, "message", nextMessage.slice(0, 500), {
       role: "user",
       content: nextMessage,
     });
     broadcastThreadEvent(threadId, "activity", { activity: userActivity });
+    await provider.sendTurn(providerSessionId, nextMessage);
     threadService.update(threadId, { status: "running", error: null });
     broadcastThreadStatus(threadId, "running");
     return true;
@@ -1305,7 +1343,36 @@ export function registerThreadRoutes(
       || (deps.personaChatRuntime?.(authUser.id, thread.personaAgentId, typeof agent?.chatSessionId === "string" ? agent.chatSessionId : undefined)?.count ?? 0) > 0)) {
       return reply.status(409).send({ error: "This agent already has running work" });
     }
-    const providerId = (typeof agent?.providerId === "string" ? agent.providerId : thread.providerId) as ProviderId;
+    const body = (request.body as Record<string, unknown>) ?? {};
+    // An explicit per-turn pick (the same session-turn fields /start and
+    // /send accept) wins over the persona profile's provider: after e.g. a
+    // quota failure the user continues on the provider they just picked,
+    // with their own message, without editing the agent profile or losing
+    // the persona link. Without a pick, resume keeps its previous
+    // behaviour (the saved agent's provider/model, else the thread's
+    // stored selection).
+    const selection = parseSessionTurnSelection(body);
+    const providerId = (selection.providerId ?? (typeof agent?.providerId === "string" ? agent.providerId : thread.providerId)) as ProviderId;
+    const providerChanged = providerId !== thread.providerId;
+    const model = selection.model !== undefined
+      ? selection.model
+      : selection.providerId !== undefined
+        ? agent && providerId === agent.providerId ? (typeof agent.model === "string" ? agent.model : null) : null
+        : agent ? (typeof agent.model === "string" ? agent.model : null) : thread.model;
+    const reasoningEffort = selection.reasoningEffort !== undefined
+      ? selection.reasoningEffort
+      : providerChanged ? null : thread.reasoningEffort;
+    const runtimeMode: RuntimeMode = handoff?.runtimeMode === "supervised"
+      ? "supervised"
+      : agent
+        ? "full-access"
+        : selection.runtimeMode ?? (thread.runtimeMode !== "full-access" ? "supervised" : "full-access");
+    const resumeMessage = typeof body["message"] === "string" && body["message"].trim()
+      ? body["message"]
+      : "Continue the interrupted task from the saved history and current workspace. Preserve completed work, verify side effects before repeating actions, and finish the remaining steps.";
+    const resumeDisplayContent = typeof body["displayContent"] === "string" && body["displayContent"].trim()
+      ? body["displayContent"]
+      : "Continue from where you left off.";
     const available = providerRegistry.getForUser(providerId, authUser.id)
       || ws?.getFsNodes().some(node => node.providers?.includes(providerId));
     if (!available) return reply.status(400).send({ error: `Provider '${providerId}' is not available. Select another provider or model, then press Play.` });
@@ -1323,17 +1390,15 @@ export function registerThreadRoutes(
       unregisterThreadResume(id);
       threadService.clearRecovery(id);
       threadService.update(id, {
-        providerSessionId: null, providerId,
-        model: agent ? typeof agent.model === "string" ? agent.model : null : thread.model,
-        runtimeMode: handoff?.runtimeMode === "supervised" || (!agent && thread.runtimeMode !== "full-access")
-          ? "supervised" : "full-access",
+        providerSessionId: null, providerId, model, reasoningEffort, runtimeMode,
       });
       const response = await app.inject({
         method: "POST", url: `/api/threads/${id}/start`,
         headers: { authorization: request.headers.authorization! },
         payload: {
-          message: "Continue the interrupted task from the saved history and current workspace. Preserve completed work, verify side effects before repeating actions, and finish the remaining steps.",
-          displayContent: "Continue from where you left off.", titleTask: "",
+          message: resumeMessage,
+          displayContent: resumeDisplayContent, titleTask: "",
+          providerId, model, reasoningEffort, runtimeMode,
         },
       });
       if (response.statusCode >= 400) {
@@ -1353,24 +1418,39 @@ export function registerThreadRoutes(
     if (!authUser) return;
     const { id } = request.params as { id: string };
     const body = (request.body as Record<string, unknown>) ?? {};
-    const thread = getOwnedThread(id, authUser.id);
+    let thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
     if (thread.providerSessionId && thread.status === "running") {
       return reply.status(409).send({ error: "Thread already has an active session" });
     }
     if (refuseWhenHalted(reply, authUser.id, "start-thread")) return;
 
+    // A follow-up may carry a new provider/model/effort/runtime selection
+    // (e.g. the previous provider ran out of quota). It is applied below,
+    // after the new provider has been resolved and checked available, by
+    // retiring the old provider session and replaying the saved history
+    // into a fresh one. The thread row itself — persona agent link, working
+    // directory, branch, origin session — is preserved.
+    const selection = parseSessionTurnSelection(body);
+    const selectionChanged = sessionTurnSelectionDiffers(thread, selection);
+
     const recovering = request.headers["x-jait-thread-recovery"] === recoveryToken;
     if (!recovering && request.headers["x-jait-thread-automatic"] !== recoveryToken) {
       cliSessionIdle.recordUserMessage(id);
     }
-    const providerId = thread.providerId as ProviderId;
+    const providerId = (selection.providerId ?? thread.providerId) as ProviderId;
     const handoff = threadService.handoffAuthority(authUser.id, id);
     if (handoff?.allowedTools && providerId !== "jait") {
       return reply.status(403).send({ error: "The provider cannot enforce this team handoff's tool limits." });
     }
-    const runtimeMode = handoff?.runtimeMode === "supervised" || (!thread.personaAgentId && thread.runtimeMode !== "full-access")
-      ? "supervised" : "full-access";
+    // Persona threads always run full-access and a supervised team handoff
+    // always stays supervised, whatever the turn requested; otherwise a
+    // requested runtime mode wins over the thread's stored one.
+    const runtimeMode: RuntimeMode = handoff?.runtimeMode === "supervised"
+      ? "supervised"
+      : thread.personaAgentId
+        ? "full-access"
+        : selection.runtimeMode ?? (thread.runtimeMode !== "full-access" ? "supervised" : "full-access");
     // Resolve working directory — the stored path may come from a
     // different device/OS (e.g. Windows path on a Linux gateway).
     let workingDirectory = thread.workingDirectory ?? process.cwd();
@@ -1473,6 +1553,43 @@ export function registerThreadRoutes(
       return reply.status(503).send({
         error: `Provider '${providerId}' is not available: ${provider.info.unavailableReason}`,
       });
+    }
+
+    // The new provider resolved and is available, so apply a requested
+    // selection change now (never before: a failed switch must leave the
+    // thread on its previous provider). Retire the old provider session
+    // best-effort — it may already be dead, e.g. quota-exhausted — then
+    // point the thread at the new selection. Only provider/model/effort
+    // change; the persona agent link, working directory, branch, and saved
+    // activities carry over, and /start replays that history below.
+    if (selectionChanged) {
+      const providerChanged = providerId !== thread.providerId;
+      const nextModel = selection.model !== undefined
+        ? selection.model
+        : providerChanged ? null : thread.model;
+      const nextReasoningEffort = selection.reasoningEffort !== undefined
+        ? selection.reasoningEffort
+        : providerChanged ? null : thread.reasoningEffort;
+      if (thread.providerSessionId) {
+        try {
+          await resolveThreadStopProvider(thread, authUser.id)?.stopSession(thread.providerSessionId);
+        } catch { /* best effort — the old session may already be gone */ }
+      }
+      const staleUnsub = threadUnsubs.get(id);
+      if (staleUnsub) { staleUnsub(); threadUnsubs.delete(id); }
+      remoteProviders.delete(id);
+      unregisterThreadResume(id);
+      supervisedSessions.delete(id);
+      const switched = threadService.update(id, {
+        providerId,
+        model: nextModel,
+        reasoningEffort: nextReasoningEffort,
+        providerSessionId: null,
+      });
+      if (switched) {
+        thread = switched;
+        broadcastThreadEvent(id, "updated", { thread: switched });
+      }
     }
 
     // A remote CLI may have survived the gateway outage. Stop its old session
@@ -1982,8 +2099,16 @@ export function registerThreadRoutes(
 
     const thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
+    // A follow-up sent with a different provider/model/effort/runtime than
+    // the live session was started with cannot reuse that session: route it
+    // through /start, which retires the old session and replays the saved
+    // history into a fresh one on the new selection (same thread, same
+    // persona agent link). Same-selection follow-ups keep the native
+    // session below.
+    const selection = parseSessionTurnSelection(body);
+    const selectionChanged = sessionTurnSelectionDiffers(thread, selection);
     const handoff = threadService.handoffAuthority(authUser.id, id);
-    if ((handoff?.allowedTools && thread.providerId !== "jait") ||
+    if ((handoff?.allowedTools && (selection.providerId ?? thread.providerId) !== "jait") ||
       (handoff?.runtimeMode === "supervised" && (thread.runtimeMode !== "supervised" ||
         (thread.providerSessionId && supervisedSessions.get(id) !== thread.providerSessionId)))) {
       return reply.status(403).send({ error: "The active thread cannot enforce this team handoff's permissions." });
@@ -1995,7 +2120,7 @@ export function registerThreadRoutes(
     const recordedSessionId = thread.providerSessionId;
     const staleNativeSession = recordedSessionId != null
       && provider && "hasSession" in provider && provider.hasSession?.(recordedSessionId) === false;
-    if (!thread.providerSessionId || staleNativeSession) {
+    if (!thread.providerSessionId || staleNativeSession || (selectionChanged && thread.status !== "running")) {
       if (thread.status === "running") {
         // DB says running but the provider session is provably gone: a zombie
         // left by a dead gateway turn. Retire it so the /start below can

@@ -136,6 +136,8 @@ import type { AutomationRepository } from '@/lib/automation-repositories'
 import { getLatestProjectSessionId, isReadOnlyChatSession } from '@/lib/project-sessions'
 import { shouldAutoTitleSession } from '@/lib/session-title'
 import { agentsApi, type AgentThread, type ProviderId, type RuntimeMode, type ThreadStatus } from '@/lib/agents-api'
+import { jobsApi } from '@/lib/jobs-api'
+import { agentTaskPrompt } from '@/lib/persona-agents'
 import { updateModeProviderSelection, type ModeProviderSelection } from '@/lib/mode-provider-selection'
 import { gitApi, useGitChangeCounts } from '@/lib/git-service'
 import { revokeSystemNotification, setVisibleNotificationSession, acknowledgeSystemNotification } from '@/lib/system-notifications'
@@ -166,7 +168,6 @@ import {
 } from '@/lib/project-model-cache'
 import { isResponseStyle } from '@/lib/response-style'
 import { getSessionSelectionSyncKey, normalizeSessionReasoningEffort, type SessionReasoningEffort } from '@/lib/session-chat-selection'
-import { isNativeReasoningEffort } from '@/lib/reasoning-effort-options'
 import { getNonEmptyMessage } from '@/lib/values'
 import {
   getDeveloperChatProviderLoading,
@@ -396,6 +397,47 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const threadProvider = viewMode === 'manager' ? managerProvider : chatProvider
   const threadCliModel = viewMode === 'manager' ? managerCliModel : cliModel
   const threadReasoningEffort = viewMode === 'manager' ? managerReasoningEffort : chatReasoningEffort
+  // Per-thread provider/model/effort/runtime picks made in a stopped
+  // thread's composer for its next message. Keyed by thread id; an absent
+  // field means "use the thread's stored selection".
+  const [threadSelectionOverrides, setThreadSelectionOverrides] = useState<Record<string, {
+    providerId?: ProviderId
+    model?: string | null
+    reasoningEffort?: string | null
+    runtimeMode?: RuntimeMode
+  }>>({})
+  const updateThreadSelectionOverride = useCallback((threadId: string, patch: {
+    providerId?: ProviderId
+    model?: string | null
+    reasoningEffort?: string | null
+    runtimeMode?: RuntimeMode
+  }) => {
+    setThreadSelectionOverrides((current) => ({
+      ...current,
+      [threadId]: { ...current[threadId], ...patch },
+    }))
+  }, [])
+  const clearThreadSelectionOverride = useCallback((threadId: string) => {
+    setThreadSelectionOverrides((current) => {
+      if (!(threadId in current)) return current
+      const { [threadId]: _cleared, ...rest } = current
+      return rest
+    })
+  }, [])
+  /**
+   * The selection a thread's next message should run with: the composer's
+   * per-thread override while the thread is stopped, otherwise (and for
+   * any field the override does not name) the thread's stored selection.
+   */
+  const resolveEffectiveThreadSelection = useCallback((thread: AgentThread) => {
+    const override = thread.status !== 'running' ? threadSelectionOverrides[thread.id] : undefined
+    return {
+      providerId: override?.providerId ?? thread.providerId,
+      runtimeMode: override?.runtimeMode ?? thread.runtimeMode,
+      model: override && 'model' in override ? override.model : thread.model,
+      reasoningEffort: override && 'reasoningEffort' in override ? override.reasoningEffort : thread.reasoningEffort,
+    }
+  }, [threadSelectionOverrides])
   const [serverHasUsers, setServerHasUsers] = useState<boolean | null>(null)
   const isDesktop = !!(window as any).jaitDesktop
   // @capacitor/core attaches `window.Capacitor` as a module-load side effect even in
@@ -876,6 +918,57 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const chatPersonaAgentId = activeChatAgent?.id
   const composerRuntimeMode: RuntimeMode = activeChatAgent ? 'full-access' : chatProviderRuntimeMode
   const sendTarget = activeChatAgent ? 'agent' : selectedSendTarget
+  // In an agent's own chat, the composer's provider/model ARE the saved
+  // agent profile (same as the Agents page), not the global chat selection:
+  // the gateway runs persona turns on the profile, so showing or saving
+  // anything else here would silently desync the two. A provider pick stays
+  // pending in the picker until a model is chosen; choosing the model saves
+  // the profile (and its scheduled tasks), mirroring the Agents page editor.
+  const [pendingAgentProvider, setPendingAgentProvider] = useState<{ agentId: string; sessionId: string; providerId: ProviderId } | null>(null)
+  const pendingForActiveAgent = activeChatAgent && pendingAgentProvider?.agentId === activeChatAgent.id && pendingAgentProvider?.sessionId === activeSessionId
+    ? pendingAgentProvider.providerId
+    : null
+  const effectiveChatProvider: ProviderId = activeChatAgent
+    ? (pendingForActiveAgent ?? (activeChatAgent.providerId as ProviderId | undefined) ?? chatProvider)
+    : chatProvider
+  const effectiveCliModel: string | null = activeChatAgent
+    ? (pendingForActiveAgent ? null : (activeChatAgent.model ?? null))
+    : cliModel
+  const saveAgentProviderModel = useCallback(async (agentId: string, providerId: string, model: string | null) => {
+    try {
+      const agents = await agentsApi.listPersonaAgents()
+      const agent = agents.find((item) => item.id === agentId)
+      if (!agent) return
+      const saved = await agentsApi.savePersonaAgent({ ...agent, providerId, model, updatedAt: new Date().toISOString() })
+      setAgentChatRevision((revision) => revision + 1)
+      // Keep scheduled tasks on the same provider/model, like the Agents
+      // page editor; the profile is already saved, so this trails behind.
+      void (async () => {
+        try {
+          const skillIds = (saved.usesAllSkills ?? saved.skillIds.length === 0) ? availableSkills.map((skill) => skill.id) : saved.skillIds
+          const colleagues = agents.map((item) => item.id === saved.id ? saved : item)
+          for (const task of saved.tasks ?? []) {
+            if (!task.jobId) continue
+            await jobsApi.updateJob(task.jobId, {
+              name: `${saved.name}: ${task.name}`, prompt: `Task: ${task.name}\n\n${agentTaskPrompt(saved, task.prompt, colleagues)}`,
+              provider: saved.providerId, model: saved.model ?? null,
+              payload: { personaAgentId: saved.id, skillIds, runtimeMode: 'full-access' },
+            })
+          }
+        } catch (error) { toast.error('Agent saved, but scheduled tasks could not be updated: ' + (error instanceof Error ? error.message : 'Try again')) }
+      })()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save agent provider')
+      setAgentChatRevision((revision) => revision + 1)
+    }
+  }, [availableSkills])
+  const flushPendingAgentProvider = useCallback(async () => {
+    if (!activeChatAgent || !pendingForActiveAgent) return
+    const agentId = activeChatAgent.id
+    const providerId = pendingForActiveAgent
+    setPendingAgentProvider(null)
+    await saveAgentProviderModel(agentId, providerId, null)
+  }, [activeChatAgent, pendingForActiveAgent, saveAgentProviderModel])
   const waitForProjectHydration = useCallback(async () => {
     const deadline = Date.now() + 1500
     while (Date.now() < deadline) {
@@ -2541,6 +2634,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const handleChatProviderChange = useCallback((provider: ProviderId) => {
     if (developerChatProviderLoadingRef.current) return
+    if (activeChatAgent) {
+      // Agent chat: a provider pick stays pending in the picker until a
+      // model is chosen; it must not touch the global chat selection.
+      setPendingAgentProvider(provider === activeChatAgent.providerId ? null : { agentId: activeChatAgent.id, sessionId: activeSessionId ?? '', providerId: provider })
+      return
+    }
     chatSelectionEditedKeyRef.current = activeFullStateKey
     setChatProvider(provider)
     const savedReasoningEffort = readProjectReasoningEffortSelection(activeProjectId, provider)
@@ -2553,7 +2652,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (token) {
       void updateSettings({ chat_provider: provider as ChatProvider })
     }
-  }, [activeFullStateKey, activeProjectId, setChatProvider, settings?.reasoning_effort, token, updateSettings],)
+  }, [activeChatAgent, activeFullStateKey, activeProjectId, activeSessionId, setChatProvider, settings?.reasoning_effort, token, updateSettings],)
 
   const handleManagerProviderChange = useCallback((provider: ProviderId) => {
     setManagerProvider(provider)
@@ -2608,13 +2707,22 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const handleCliModelChange = useCallback((model: string | null) => {
     if (developerChatProviderLoadingRef.current) return
+    if (activeChatAgent) {
+      // Agent chat: choosing a model commits provider+model to the saved
+      // agent profile — the same thing the Agents page editor does.
+      const providerId = pendingForActiveAgent ?? (activeChatAgent.providerId as ProviderId | undefined) ?? chatProvider
+      const agentId = activeChatAgent.id
+      setPendingAgentProvider(null)
+      void saveAgentProviderModel(agentId, providerId, model)
+      return
+    }
     chatSelectionEditedKeyRef.current = activeFullStateKey
     setCliModelsByProvider((current) => ({
       ...current,
       [chatProvider]: model,
     }))
     saveProjectModelSelection(activeProjectId, chatProvider, model)
-  }, [activeFullStateKey, activeProjectId, chatProvider],)
+  }, [activeChatAgent, activeFullStateKey, activeProjectId, chatProvider, pendingForActiveAgent, saveAgentProviderModel],)
 
   const handleManagerCliModelChange = useCallback((model: string | null) => {
     setCliModelsByProvider((current) => ({
@@ -2622,6 +2730,54 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       [managerProvider]: model,
     }))
   }, [managerProvider],)
+
+  // Existing-thread composer picks: while a thread is stopped, its
+  // provider/model/effort/runtime picks are held as a per-thread override
+  // for the next message instead of changing the manager draft defaults
+  // used for new threads. With no thread selected (new-thread composer)
+  // the picks keep their draft meaning.
+  const handleThreadComposerProviderChange = useCallback((provider: ProviderId) => {
+    const thread = automation.selectedThread
+    if (thread && thread.status !== 'running') {
+      updateThreadSelectionOverride(thread.id, {
+        providerId: provider,
+        // Mirror the draft pickers: switching provider resets model/effort
+        // to that provider's remembered pick (or its default), never the
+        // old provider's model.
+        model: cliModelsByProvider[provider] ?? null,
+        reasoningEffort: readProjectReasoningEffortSelection(activeProjectId, provider) ?? null,
+      })
+      return
+    }
+    handleManagerProviderChange(provider)
+  }, [activeProjectId, automation.selectedThread, cliModelsByProvider, handleManagerProviderChange, updateThreadSelectionOverride])
+
+  const handleThreadComposerCliModelChange = useCallback((model: string | null) => {
+    const thread = automation.selectedThread
+    if (thread && thread.status !== 'running') {
+      updateThreadSelectionOverride(thread.id, { model })
+      return
+    }
+    handleManagerCliModelChange(model)
+  }, [automation.selectedThread, handleManagerCliModelChange, updateThreadSelectionOverride])
+
+  const handleThreadComposerReasoningEffortChange = useCallback((reasoningEffort: SessionReasoningEffort | null) => {
+    const thread = automation.selectedThread
+    if (thread && thread.status !== 'running') {
+      updateThreadSelectionOverride(thread.id, { reasoningEffort })
+      return
+    }
+    handleManagerReasoningEffortChange(reasoningEffort)
+  }, [automation.selectedThread, handleManagerReasoningEffortChange, updateThreadSelectionOverride])
+
+  const handleThreadComposerRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
+    const thread = automation.selectedThread
+    if (thread && thread.status !== 'running') {
+      updateThreadSelectionOverride(thread.id, { runtimeMode })
+      return
+    }
+    handleManagerProviderRuntimeModeChange(runtimeMode)
+  }, [automation.selectedThread, handleManagerProviderRuntimeModeChange, updateThreadSelectionOverride])
 
   const prevCliModelsPayloadRef = useRef<string | null>(null)
   useEffect(() => {
@@ -2690,7 +2846,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       || !wsFullStateReceivedRef.current
       || loadingChatReasoningEffort
     ) return
-    const nativeReasoningEffort: ReasoningEffort | null = chatReasoningEffort !== null && isNativeReasoningEffort(chatReasoningEffort)
+    const nativeReasoningEffort: ReasoningEffort | null =
+      chatReasoningEffort === 'minimal'
+      || chatReasoningEffort === 'low'
+      || chatReasoningEffort === 'medium'
+      || chatReasoningEffort === 'high'
         ? chatReasoningEffort
         : null
     if (settings?.reasoning_effort === nativeReasoningEffort) return
@@ -4171,15 +4331,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       const displayContent = prepared?.displayContent || getUploadedAttachmentDisplayLabel(fileAttachments) || promptText
       const nextDisplaySegments = mergeAttachmentsIntoSegments(prepared?.displaySegments, fileAttachments)
       const outboundMode: ChatMode = sendTarget === 'swarm' ? 'swarm' : chatMode
+      await flushPendingAgentProvider()
       enqueueMessage({
         content: promptText,
         displayContent,
         personaAgentId: chatPersonaAgentId,
         mode: outboundMode,
-        provider: chatProvider,
+        provider: effectiveChatProvider,
         runtimeMode: chatProviderRuntimeMode,
         responseStyle: chatResponseStyle,
-        model: cliModel ?? undefined,
+        model: effectiveCliModel ?? undefined,
         reasoningEffort: chatReasoningEffort,
         referencedFiles: prepared?.referencedFiles,
         displaySegments: nextDisplaySegments,
@@ -4188,7 +4349,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       setInputValue('')
       setInputSegments(undefined)
     },
-    [chatMode, chatPersonaAgentId, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, chatResponseStyle, cliModel, enqueueMessage, preparePromptSubmission, sendTarget, setInputValue],
+    [chatMode, chatPersonaAgentId, chatProviderRuntimeMode, chatReasoningEffort, chatResponseStyle, effectiveChatProvider, effectiveCliModel, enqueueMessage, flushPendingAgentProvider, preparePromptSubmission, sendTarget, setInputValue],
   )
 
   // Enter while streaming: steer the running agent with the composer content
@@ -4346,9 +4507,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     const nextDisplaySegments = mergeAttachmentsIntoSegments(prepared?.displaySegments, fileAttachments)
     const outboundMode: ChatMode = sendTarget === 'swarm' ? 'swarm' : chatMode
 
+    await flushPendingAgentProvider()
     const sid = activeSessionId
     const shouldAutoTitle = shouldAutoTitleSession(activeSessionRecord?.name)
-    const titleSelection = { provider: chatProvider, model: cliModel ?? undefined }
+    const titleSelection = { provider: effectiveChatProvider, model: effectiveCliModel ?? undefined }
     if (sid && shouldAutoTitle) void generateSessionTitle(sid, displayContent, titleSelection)
 
     if (isLoading || messageQueue.length > 0) {
@@ -4357,10 +4519,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         personaAgentId: chatPersonaAgentId,
         displayContent: prepared?.displayContent || promptText,
         mode: outboundMode,
-        provider: chatProvider,
+        provider: effectiveChatProvider,
         runtimeMode: chatProviderRuntimeMode,
         responseStyle: chatResponseStyle,
-        model: cliModel ?? undefined,
+        model: effectiveCliModel ?? undefined,
         reasoningEffort: chatReasoningEffort,
         referencedFiles: prepared?.referencedFiles,
         displaySegments: nextDisplaySegments,
@@ -4385,10 +4547,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         return session?.id ?? null
       },
       mode: outboundMode,
-      provider: chatProvider,
+      provider: effectiveChatProvider,
       runtimeMode: chatProviderRuntimeMode,
       responseStyle: chatResponseStyle,
-      model: cliModel ?? undefined,
+      model: effectiveCliModel ?? undefined,
       reasoningEffort: chatReasoningEffort,
       onLoginRequired: () => setShowLoginDialog(true),
       attachments: fileAttachments,
@@ -4407,6 +4569,25 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if ((!prepared && !promptWithUploads) || threadComposerDisabled) return false
     const displayContent = prepared?.displayContent || getUploadedAttachmentDisplayLabel(fileAttachments) || promptWithUploads
     const nextDisplaySegments = mergeAttachmentsIntoSegments(prepared?.displaySegments, fileAttachments)
+    // For an existing thread the turn runs on the pick made in its
+    // composer (the per-thread override, only while the thread is stopped)
+    // falling back to the thread's stored selection — never the manager
+    // draft defaults, which only apply to a brand-new thread.
+    const existingThread = automation.selectedThread
+    const usableOverride = existingThread && existingThread.status !== 'running'
+      ? threadSelectionOverrides[existingThread.id]
+      : undefined
+    const effectiveThreadSelection = existingThread ? {
+      providerId: usableOverride?.providerId ?? existingThread.providerId,
+      runtimeMode: usableOverride?.runtimeMode ?? existingThread.runtimeMode,
+      model: usableOverride && 'model' in usableOverride ? usableOverride.model : existingThread.model,
+      reasoningEffort: usableOverride && 'reasoningEffort' in usableOverride ? usableOverride.reasoningEffort : existingThread.reasoningEffort,
+    } : {
+      providerId: threadProvider,
+      runtimeMode: threadProviderRuntimeMode,
+      model: threadCliModel ?? undefined,
+      reasoningEffort: threadReasoningEffort,
+    }
     const selectedThreadQueueLength = automation.selectedThread ? (managerMessageQueues[automation.selectedThread.id]?.length ?? 0) : 0
     if (automation.selectedThread && (automation.selectedThread.status === 'running' || selectedThreadQueueLength > 0)) {
       enqueueManagerMessage(automation.selectedThread.id, {
@@ -4417,10 +4598,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         referencedFiles: prepared?.referencedFiles,
         displaySegments: nextDisplaySegments,
         attachments: prepared?.attachments,
-        providerId: threadProvider,
-        runtimeMode: threadProviderRuntimeMode,
-        model: threadCliModel ?? undefined,
-        reasoningEffort: threadReasoningEffort,
+        providerId: effectiveThreadSelection.providerId,
+        runtimeMode: effectiveThreadSelection.runtimeMode,
+        model: effectiveThreadSelection.model,
+        reasoningEffort: effectiveThreadSelection.reasoningEffort,
         queuedAt: Date.now(),
       })
       setInputValue('')
@@ -4431,12 +4612,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setInputSegments(undefined)
     await automation.handleSend(
       promptWithUploads,
-      {
-        providerId: threadProvider,
-        runtimeMode: threadProviderRuntimeMode,
-        model: threadCliModel ?? undefined,
-        reasoningEffort: threadReasoningEffort,
-      },
+      effectiveThreadSelection,
       {
         displayContent,
         referencedFiles: prepared?.referencedFiles,
@@ -4445,6 +4621,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       },
       threadTargetRepo?.id ?? undefined,
     )
+    // The continuation is on its way with the picked selection; drop the
+    // override so the composer shows the thread's (now updated) stored
+    // selection again. On failure it stays, ready to retry or adjust.
+    if (existingThread) clearThreadSelectionOverride(existingThread.id)
     return true
   }
 
@@ -4826,16 +5006,55 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         referencedFiles: prepared?.referencedFiles,
         displaySegments: nextDisplaySegments,
         attachments: prepared?.attachments,
-        providerId: managerProvider,
-        runtimeMode: managerProviderRuntimeMode,
-        model: managerCliModel ?? undefined,
-        reasoningEffort: managerReasoningEffort,
+        // A queued follow-up continues this thread on its own selection
+        // (override while stopped, stored selection while running), never
+        // the manager draft defaults for new threads.
+        ...resolveEffectiveThreadSelection(thread),
         queuedAt: Date.now(),
       })
       setInputValue('')
       setInputSegments(undefined)
     },
-    [automation.selectedThread, enqueueManagerMessage, managerCliModel, managerProvider, managerProviderRuntimeMode, managerReasoningEffort, preparePromptSubmission, setInputValue],
+    [automation.selectedThread, enqueueManagerMessage, preparePromptSubmission, resolveEffectiveThreadSelection, setInputValue],
+  )
+
+  const handleManagerSteer = useCallback(
+    async (chipFiles?: ReferencedFile[], fileAttachments?: ChatAttachment[], displaySegments?: UserMessageSegment[]) => {
+      const thread = automation.selectedThread
+      if (!thread) return
+      const prepared = await preparePromptSubmission(inputValueRef.current, chipFiles, displaySegments)
+      const promptWithUploads = appendUploadedAttachmentPromptBlock(prepared?.promptWithReferences ?? '', fileAttachments)
+      if (!prepared && !promptWithUploads) return
+      const displayContent = prepared?.displayContent || getUploadedAttachmentDisplayLabel(fileAttachments) || promptWithUploads
+      const nextDisplaySegments = mergeAttachmentsIntoSegments(prepared?.displaySegments, fileAttachments)
+      const queueAsFallback = () => {
+        enqueueManagerMessage(thread.id, {
+          id: `mq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          content: displayContent,
+          displayContent,
+          fullContent: promptWithUploads,
+          referencedFiles: prepared?.referencedFiles,
+          displaySegments: nextDisplaySegments,
+          attachments: prepared?.attachments,
+          ...resolveEffectiveThreadSelection(thread),
+          queuedAt: Date.now(),
+        })
+      }
+      setInputValue('')
+      setInputSegments(undefined)
+      if (thread.status !== 'running') {
+        queueAsFallback()
+        return
+      }
+      try {
+        await agentsApi.steerThread(thread.id, promptWithUploads)
+        toast.success('Steered the running thread')
+      } catch (err) {
+        queueAsFallback()
+        toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer — message queued instead'))
+      }
+    },
+    [automation.selectedThread, enqueueManagerMessage, preparePromptSubmission, resolveEffectiveThreadSelection, setInputValue],
   )
 
   useEffect(() => {
@@ -5472,14 +5691,14 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       onModeChange: setChatMode,
       sendTarget,
       onSendTargetChange: setSendTarget,
-      provider: chatProvider,
+      provider: effectiveChatProvider,
       providerLoading: developerChatProviderLoading,
       onProviderChange: handleChatProviderChange,
       responseStyle: chatResponseStyle,
       onResponseStyleChange: handleChatResponseStyleChange,
       providerRuntimeMode: composerRuntimeMode,
       onProviderRuntimeModeChange: activeChatAgent ? undefined : handleChatProviderRuntimeModeChange,
-      cliModel,
+      cliModel: effectiveCliModel,
       onCliModelChange: handleCliModelChange,
       reasoningEffort: chatReasoningEffort,
       onReasoningEffortChange: handleChatReasoningEffortChange,
@@ -5490,7 +5709,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       projectNodeId: activeProject?.nodeId ?? activeProjectRecord?.nodeId ?? undefined,
       projectId: activeProjectId,
     }),
-    [handleVoiceInput, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, composerRuntimeMode, handleChatProviderRuntimeModeChange, cliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
+    [handleVoiceInput, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, effectiveChatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, composerRuntimeMode, handleChatProviderRuntimeModeChange, cliModel, effectiveCliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
   )
 
   const activityEvents: ActivityEvent[] = [
@@ -5784,12 +6003,13 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       showProject={showProject}
                       threadComposerDisabled={threadComposerDisabled}
                       threadPlaceholder={threadPlaceholder}
+                      threadSelectionOverride={automation.selectedThread ? threadSelectionOverrides[automation.selectedThread.id] ?? null : null}
                       voiceLevels={voiceLevels}
                       voiceRecording={voiceRecording}
                       voiceTranscribing={voiceTranscribing}
                       onAddRepository={() => automation.setFolderPickerOpen(true)}
                       onChangedFileClick={(file) => { setCurrentView('chat'); handleChangedFileClick(file) }}
-                      onCliModelChange={handleManagerCliModelChange}
+                      onCliModelChange={handleThreadComposerCliModelChange}
                       onDeleteThread={automation.handleDelete}
                       onDequeueManagerMessage={dequeueManagerMessage}
                       onHandleInputChange={handleInputChange}
@@ -5797,9 +6017,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onMemorySourceOpen={handleOpenMemorySource}
                       onMoveRepoToGateway={handleMoveRepoToGateway}
                       onOpenMessagePath={(path) => { setCurrentView('chat'); handleOpenMessagePath(path) }}
-                      onProviderChange={handleManagerProviderChange}
-                      onProviderRuntimeModeChange={handleManagerProviderRuntimeModeChange}
-                      onReasoningEffortChange={handleManagerReasoningEffortChange}
+                      onProviderChange={handleThreadComposerProviderChange}
+                      onProviderRuntimeModeChange={handleThreadComposerRuntimeModeChange}
+                      onReasoningEffortChange={handleThreadComposerReasoningEffortChange}
                       onRefreshThreads={() => {
                         void automation.refresh()
                       }}
@@ -5812,6 +6032,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onSetProjectEditorVisible={setShowProjectEditor}
                       onSetProjectVisible={setShowProject}
                       onSteerManagerQueueItem={steerManagerQueueItem}
+                      onSteerManagerMessage={handleManagerSteer}
                       onStopRecording={() => {
                         void stopRecordingAndTranscribe()
                       }}
@@ -6187,10 +6408,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         changedFilesForComposer={changedFilesForComposer}
                         chatCollapsed={primaryChatPanelCollapsed}
                         chatMode={chatMode}
-                        chatProvider={chatProvider}
+                        chatProvider={effectiveChatProvider}
                         chatProviderRuntimeMode={composerRuntimeMode}
                         chatResponseStyle={chatResponseStyle}
-                        cliModel={cliModel}
+                        cliModel={effectiveCliModel}
+                        reconcileProviderModelSelection={!activeChatAgent}
                         reasoningEffort={chatReasoningEffort}
                         contextUsage={contextUsage}
                         defaultStreamingAction={settings.chat_streaming_action ?? 'steer'}

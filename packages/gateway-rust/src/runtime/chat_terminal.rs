@@ -245,6 +245,7 @@ impl ChatTerminals {
                         // status trailer, so, as in Node, the run ends 500 ms later with no exit code.
                         None => {
                             let _ = handle.interrupt();
+                            handle.settle();
                             tokio::time::sleep(DECLINED_SETTLE).await;
                             let output = handle.output_since(output_offset);
                             break Some(Ok(TerminalRunOutcome {
@@ -259,6 +260,10 @@ impl ChatTerminals {
         };
         let stopped = |error: String| {
             let _ = handle.interrupt();
+            // A cancelled command must not outlive its result: the interrupt
+            // only starts a grace-period kill of the command's descendants, so
+            // wait for that kill before reporting cancellation.
+            handle.settle();
             self.forget(&terminal_id);
             self.announce(context, &terminal_id, Value::Null);
             error

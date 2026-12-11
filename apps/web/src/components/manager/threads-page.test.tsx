@@ -14,7 +14,9 @@ vi.mock('@/components/chat', () => ({
     'data-model': props.cliModel ?? '',
     'data-effort': props.reasoningEffort ?? '',
     'data-runtime': props.providerRuntimeMode,
+    'data-runtime-locked': String(Boolean(props.runtimeSelectorDisabled)),
     'data-locked': String(Boolean(props.controlsDisabled)),
+    'data-steer': String(Boolean(props.onSteer)),
   }),
 }))
 vi.mock('@/components/manager/manager-thread-ui', () => ({
@@ -25,7 +27,7 @@ vi.mock('@/components/manager/manager-thread-ui', () => ({
 vi.mock('./thread-approval-notice', () => ({ ThreadApprovalNotice: () => null }))
 import { ThreadsPage } from './threads-page'
 
-function render(selectedThread: Record<string, unknown> | null, messages: unknown[] = []) {
+function render(selectedThread: Record<string, unknown> | null, messages: unknown[] = [], threadSelectionOverride?: Record<string, unknown> | null) {
   return renderToStaticMarkup(createElement(ThreadsPage, {
     automation: { selectedThread, selectedThreadTodos: [], repositories: [], threadPrStates: {}, refreshSelectedThread: mocks.refresh },
     automationMessages: messages, managerThreads: [], selectedManagerQueue: [],
@@ -33,6 +35,8 @@ function render(selectedThread: Record<string, unknown> | null, messages: unknow
     chatProvider: 'jait', cliModel: 'default-model', chatReasoningEffort: 'low',
     chatProviderRuntimeMode: 'full-access', chatResponseStyle: 'normal',
     inputValueRef: { current: '' }, promptInputRef: { current: null }, inputVersion: 0,
+    onSteerManagerMessage: () => {},
+    threadSelectionOverride,
   } as unknown as ComponentProps<typeof ThreadsPage>))
 }
 
@@ -43,13 +47,44 @@ describe('thread composer execution selection', () => {
     expect(html).toContain('data-model="gpt-6"')
     expect(html).toContain('data-effort="high"')
     expect(html).toContain('data-runtime="supervised"')
-    expect(html).toContain('data-locked="true"')
+  })
+
+  it('locks the selection only while the thread is running', () => {
+    const base = { id: 'codex-thread', providerId: 'codex-account', model: 'gpt-6', reasoningEffort: 'high', runtimeMode: 'supervised' }
+    expect(render({ ...base, status: 'running' })).toContain('data-locked="true"')
+    for (const status of ['idle', 'completed', 'error', 'blocked', 'interrupted']) {
+      expect(render({ ...base, status })).toContain('data-locked="false"')
+    }
+  })
+
+  it('shows a stopped thread picked override instead of its stored selection', () => {
+    const html = render(
+      { id: 'codex-thread', status: 'error', providerId: 'codex', model: 'old-model', reasoningEffort: 'low', runtimeMode: 'full-access' },
+      [],
+      { providerId: 'claude-code', model: 'new-model', reasoningEffort: 'high', runtimeMode: 'supervised' },
+    )
+    expect(html).toContain('data-provider="claude-code"')
+    expect(html).toContain('data-model="new-model"')
+    expect(html).toContain('data-effort="high"')
+    expect(html).toContain('data-runtime="supervised"')
+    expect(html).toContain('data-locked="false"')
+  })
+
+  it('locks only the runtime selector for a persona thread', () => {
+    const html = render({ id: 'agent-thread', status: 'error', personaAgentId: 'agent-1', providerId: 'codex', model: null, reasoningEffort: null, runtimeMode: 'full-access' })
+    expect(html).toContain('data-locked="false"')
+    expect(html).toContain('data-runtime-locked="true"')
   })
 
   it('keeps null thread model/effort instead of borrowing defaults', () => {
     const html = render({ id: 'thread', status: 'running', providerId: 'claude-code', model: null, reasoningEffort: null, runtimeMode: 'full-access' })
     expect(html).toContain('data-model=""')
     expect(html).toContain('data-effort=""')
+  })
+
+  it('offers steering only while the thread is running', () => {
+    expect(render({ id: 'thread', status: 'running' })).toContain('data-steer="true"')
+    expect(render({ id: 'thread', status: 'idle' })).toContain('data-steer="false"')
   })
 
   it('uses editable defaults when creating a new thread', () => {

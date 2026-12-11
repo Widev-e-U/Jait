@@ -49,3 +49,27 @@ describe('AssistantBody error retry', () => {
     expect(renderToStaticMarkup(<AssistantBody segments={[error, { type: 'text', content: 'Recovered' }]} onTryContinue={() => {}} />)).not.toContain('Retry</button>')
   })
 })
+
+describe('AssistantBody provider retry notice', () => {
+  it('renders the retry attempt, wait, and provider detail', () => {
+    const markup = renderToStaticMarkup(
+      <AssistantBody
+        isStreaming
+        segments={[{
+          type: 'provider_retry',
+          content: 'Rate limited — retrying in 4s (attempt 3 of 5)…',
+          attempt: 3,
+          maxAttempts: 5,
+          delayMs: 4000,
+          retryAt: Date.now() - 1000,
+          reason: 'rate_limit',
+          detail: 'Rate limit exceeded. Please try again later.',
+        }]}
+      />,
+    )
+    expect(markup).toContain('retrying in 4s')
+    expect(markup).toContain('attempt 3 of 5')
+    expect(markup).toContain('Rate limit exceeded')
+    expect(markup).toContain('data-provider-retry')
+  })
+})

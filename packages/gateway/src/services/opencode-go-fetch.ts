@@ -63,7 +63,6 @@ export function goRequest(body: Json, protocol: "messages" | "responses"): Json 
     system: messages.filter(m => m.role === "system" || m.role === "developer").map(m => text(m.content)).join("\n\n"),
     ...(tools.length ? { tools: tools.map(t => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters })), tool_choice: { type: "auto" } } : {}),
     ...(body.temperature !== undefined ? { temperature: body.temperature } : {}),
-    ...(body.reasoning_effort ? { output_config: { effort: body.reasoning_effort } } : {}),
   };
 }
 function usage(u: Json = {}, protocol: string): Json {

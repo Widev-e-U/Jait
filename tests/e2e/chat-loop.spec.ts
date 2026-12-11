@@ -164,6 +164,15 @@ test('mobile goal keeps horizontal milestones compact while browsing details', a
   expect(await milestones.evaluate(el => ({ height: el.clientHeight, scrollHeight: el.scrollHeight }))).toEqual(compactSize)
   await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-mobile-expanded.png') })
 
+  // Clicking anywhere outside the milestone list closes the opened milestone
+  // popup, but leaves the goal card itself expanded; clicking a milestone
+  // again reopens it.
+  await page.locator('body').click({ position: { x: 5, y: 5 } })
+  await expect(detail).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Collapse goal card' })).toHaveAttribute('aria-expanded', 'true')
+  await next.click()
+  await expect(detail).toHaveText('Milestone 3 of 4Run the regression suite')
+
   await card.getByRole('button', { name: 'Collapse goal card' }).click()
   await expect(trigger).toBeVisible()
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')
@@ -292,8 +301,10 @@ for (const width of [390, 900, 1440]) {
         expect(arrow.x).toBeGreaterThanOrEqual(previous.x + previous.width)
         expect(arrow.x + arrow.width).toBeLessThanOrEqual(step.x)
       } else {
+        // Vertical milestones share a width and have a centered arrow.
         expect(step.x).toBe(first.x)
         expect(step.width).toBe(first.width)
+        expect(Math.abs(arrow.x + arrow.width / 2 - (first.x + first.width / 2))).toBeLessThanOrEqual(2)
         expect(arrow.y).toBeGreaterThanOrEqual(previous.y + previous.height)
         expect(arrow.y + arrow.height).toBeLessThanOrEqual(step.y)
       }
@@ -304,6 +315,21 @@ for (const width of [390, 900, 1440]) {
     if (width === 1440) {
       const composer = (await page.getByTestId('chat-composer').boundingBox())!
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(composer.x)
+      const goalText = await card.getByText('Improve the milestone layout in chat', { exact: true }).boundingBox()
+      expect(bounds.width).toBe(240)
+      expect(goalText!.width).toBe(bounds.width - 24)
+      expect(Math.abs(bounds.x + bounds.width / 2 - 136)).toBeLessThanOrEqual(2)
+      for (let index = 0; index < 4; index++) {
+        const step = (await steps.nth(index).boundingBox())!
+        expect(step.width).toBeLessThanOrEqual(128)
+        expect(step.width).toBeLessThan(goalText!.width)
+        expect(Math.abs(step.x + step.width / 2 - 136)).toBeLessThanOrEqual(2)
+      }
+      await expect.poll(async () => {
+        const cardBox = (await card.boundingBox())!
+        const overlayBox = (await overlay.boundingBox())!
+        return Math.abs(cardBox.y + cardBox.height / 2 - (overlayBox.y + overlayBox.height / 2))
+      }).toBeLessThanOrEqual(2)
     } else {
       expect(bounds.width).toBe(width - 16)
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(transcriptTop)

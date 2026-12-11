@@ -12,22 +12,25 @@
 export const MAX_TOOL_SCHEMA_DEPTH = 8;
 
 export function pruneToolSchemaDepth(schema: unknown, depth = 0): unknown {
-  if (depth > MAX_TOOL_SCHEMA_DEPTH) {
-    if (schema !== null && typeof schema === "object" && !Array.isArray(schema)) {
-      const description = (schema as Record<string, unknown>)["description"];
-      return typeof description === "string" ? { description } : {};
-    }
-    return {};
+  // Scalar leaves (type names, descriptions, enum values, bounds, ...)
+  // carry no nesting of their own and must survive intact at any depth:
+  // replacing them with {} corrupts the schema (e.g. `"type": {}`), which
+  // providers reject as invalid, failing the whole request. Only object
+  // subtrees collapse, and arrays keep their shape so keys such as
+  // `required`, `enum`, or `anyOf` stay arrays of pruned elements.
+  if (schema === null || typeof schema !== "object") {
+    return schema;
   }
   if (Array.isArray(schema)) {
     return schema.map(item => pruneToolSchemaDepth(item, depth + 1));
   }
-  if (schema !== null && typeof schema === "object") {
-    const pruned: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
-      pruned[key] = pruneToolSchemaDepth(value, depth + 1);
-    }
-    return pruned;
+  if (depth > MAX_TOOL_SCHEMA_DEPTH) {
+    const description = (schema as Record<string, unknown>)["description"];
+    return typeof description === "string" ? { description } : {};
   }
-  return schema;
+  const pruned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
+    pruned[key] = pruneToolSchemaDepth(value, depth + 1);
+  }
+  return pruned;
 }

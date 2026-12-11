@@ -532,3 +532,16 @@ it('does not adopt a provisional call from a different indexed slot', () => {
     ['pending-0', 'first'], ['real-1', 'second'],
   ])
 })
+
+describe('provider_retry segments', () => {
+  it('coalesces consecutive retry notices into one updated segment', () => {
+    const stream = createMessageStream()
+    stream.push({ type: 'provider_retry', content: 'Rate limited — retrying in 2s (attempt 1 of 5)…', attempt: 1, maxAttempts: 5, delayMs: 2000, retryAt: 1000, reason: 'rate_limit' })
+    stream.push({ type: 'provider_retry', content: 'Rate limited — retrying in 4s (attempt 2 of 5)…', attempt: 2, maxAttempts: 5, delayMs: 4000, retryAt: 2000, reason: 'rate_limit' })
+    stream.pushText('Recovered')
+    expect(stream.finish().segments).toEqual([
+      { type: 'provider_retry', content: 'Rate limited — retrying in 4s (attempt 2 of 5)…', attempt: 2, maxAttempts: 5, delayMs: 4000, retryAt: 2000, reason: 'rate_limit' },
+      { type: 'text', content: 'Recovered' },
+    ])
+  })
+})

@@ -51,8 +51,33 @@ pub struct UserSettings {
     /// Absent only on the reference's first read, which inserts defaults without this field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub navigation_order: Option<Vec<String>>,
+    /// Models starred in the picker; shared by every device of the user.
+    pub model_favorites: Vec<ModelPin>,
+    /// Recently picked models, newest first, shared by every device of the user.
+    pub model_recents: Vec<ModelRecent>,
     pub updated_at: String,
 }
+
+/// A model starred in the picker. The provider is part of the key because the
+/// same model id can be served by several providers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPin {
+    pub provider: String,
+    pub model_id: String,
+}
+
+/// A recently picked model plus the epoch-millisecond time it was last used.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRecent {
+    pub provider: String,
+    pub model_id: String,
+    #[serde(default)]
+    pub at: i64,
+}
+
+pub(crate) const MODEL_PIN_LIMIT: usize = 50;
 
 /// Distinguish an omitted patch field from an explicit JSON null.
 #[derive(Debug, Clone, Default)]
@@ -83,6 +108,8 @@ pub struct UserSettingsPatch {
     pub project_picker_path: Patch<Option<String>>,
     pub project_picker_node_id: Patch<Option<String>>,
     pub navigation_order: Option<Vec<String>>,
+    pub model_favorites: Option<Vec<ModelPin>>,
+    pub model_recents: Option<Vec<ModelRecent>>,
 }
 fn normalize_username(value: &str) -> String {
     crate::text::js_trim(value).to_lowercase()
@@ -94,6 +121,50 @@ fn strings(value: Option<String>) -> Vec<String> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|v| v.as_str().map(String::from))
+        .collect()
+}
+
+/// Read the `[provider, modelId, at]` triples out of a stored JSON array,
+/// dropping malformed or duplicate entries and capping the list length.
+fn parse_pins(value: Option<String>) -> Vec<(String, String, i64)> {
+    let entries = value
+        .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let mut out: Vec<(String, String, i64)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries {
+        let provider = entry.get("provider").and_then(|v| v.as_str()).unwrap_or("");
+        let model_id = entry.get("modelId").and_then(|v| v.as_str()).unwrap_or("");
+        if provider.is_empty() || model_id.is_empty() {
+            continue;
+        }
+        if !seen.insert(format!("{provider}\u{0}{model_id}")) {
+            continue;
+        }
+        let at = entry
+            .get("at")
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+            .unwrap_or(0);
+        out.push((provider.to_string(), model_id.to_string(), at));
+        if out.len() >= MODEL_PIN_LIMIT {
+            break;
+        }
+    }
+    out
+}
+
+fn model_favorites(value: Option<String>) -> Vec<ModelPin> {
+    parse_pins(value)
+        .into_iter()
+        .map(|(provider, model_id, _)| ModelPin { provider, model_id })
+        .collect()
+}
+
+fn model_recents(value: Option<String>) -> Vec<ModelRecent> {
+    parse_pins(value)
+        .into_iter()
+        .map(|(provider, model_id, at)| ModelRecent { provider, model_id, at })
         .collect()
 }
 fn api_keys(value: Option<String>) -> BTreeMap<String, String> {
@@ -471,7 +542,7 @@ impl<'a> UserService<'a> {
         )? > 0)
     }
     pub fn get_settings(&self, user_id: &str) -> rusqlite::Result<UserSettings> {
-        let row=self.db.query_row("SELECT theme,api_keys,disabled_tools,stt_provider,chat_streaming_action,chat_provider,jait_backend,recent_models,selected_model,reasoning_effort,project_picker_path,project_picker_node_id,updated_at,navigation_order,default_chat_runtime_mode FROM user_settings WHERE user_id=?",[user_id],|r|{
+        let row=self.db.query_row("SELECT theme,api_keys,disabled_tools,stt_provider,chat_streaming_action,chat_provider,jait_backend,recent_models,selected_model,reasoning_effort,project_picker_path,project_picker_node_id,updated_at,navigation_order,default_chat_runtime_mode,model_favorites,model_recents FROM user_settings WHERE user_id=?",[user_id],|r|{
             let stt:String=r.get(3)?;
             let action:String=r.get(4)?;
             let runtime_mode:String=r.get(14)?;
@@ -482,7 +553,8 @@ impl<'a> UserService<'a> {
                 chat_streaming_action:if ["steer","queue","thread"].contains(&action.as_str()){action}else{"steer".into()},
                 chat_provider:fallback(r.get(5)?,"jait"),jait_backend:fallback(r.get(6)?,"openai"),recent_models:strings(r.get(7)?),
                 selected_model:r.get(8)?,reasoning_effort:reasoning.filter(|s|["minimal","low","medium","high"].contains(&s.as_str())),
-                project_picker_path:r.get(10)?,project_picker_node_id:r.get(11)?,navigation_order:Some(strings(r.get(13)?)),updated_at:r.get(12)?})
+                project_picker_path:r.get(10)?,project_picker_node_id:r.get(11)?,navigation_order:Some(strings(r.get(13)?)),
+                model_favorites:model_favorites(r.get(15)?),model_recents:model_recents(r.get(16)?),updated_at:r.get(12)?})
         }).optional()?;
         if let Some(row) = row {
             return Ok(row);
@@ -511,7 +583,9 @@ impl<'a> UserService<'a> {
             chat_streaming_action,
             chat_provider,
             jait_backend,
-            recent_models
+            recent_models,
+            model_favorites,
+            model_recents
         );
         macro_rules! nullable {
             ($($field:ident),*)=>{$(if let Patch::Set(v)=patch.$field {s.$field=v;})*};
@@ -526,8 +600,8 @@ impl<'a> UserService<'a> {
             .navigation_order
             .or(s.navigation_order.take())
             .unwrap_or_default();
-        self.db.execute("UPDATE user_settings SET theme=?,api_keys=?,disabled_tools=?,stt_provider=?,default_chat_runtime_mode=?,chat_streaming_action=?,chat_provider=?,jait_backend=?,recent_models=?,selected_model=?,reasoning_effort=?,project_picker_path=?,project_picker_node_id=?,navigation_order=?,updated_at=? WHERE user_id=?",
-            params![s.theme,serde_json::to_string(&s.api_keys).expect("JSON string map"),serde_json::to_string(&s.disabled_tools).expect("JSON strings"),s.stt_provider,s.default_chat_runtime_mode,s.chat_streaming_action,s.chat_provider,s.jait_backend,serde_json::to_string(&s.recent_models).expect("JSON strings"),s.selected_model,s.reasoning_effort,s.project_picker_path,s.project_picker_node_id,serde_json::to_string(&navigation_order).expect("JSON strings"),self.now()?,user_id])?;
+        self.db.execute("UPDATE user_settings SET theme=?,api_keys=?,disabled_tools=?,stt_provider=?,default_chat_runtime_mode=?,chat_streaming_action=?,chat_provider=?,jait_backend=?,recent_models=?,selected_model=?,reasoning_effort=?,project_picker_path=?,project_picker_node_id=?,navigation_order=?,model_favorites=?,model_recents=?,updated_at=? WHERE user_id=?",
+            params![s.theme,serde_json::to_string(&s.api_keys).expect("JSON string map"),serde_json::to_string(&s.disabled_tools).expect("JSON strings"),s.stt_provider,s.default_chat_runtime_mode,s.chat_streaming_action,s.chat_provider,s.jait_backend,serde_json::to_string(&s.recent_models).expect("JSON strings"),s.selected_model,s.reasoning_effort,s.project_picker_path,s.project_picker_node_id,serde_json::to_string(&navigation_order).expect("JSON strings"),serde_json::to_string(&s.model_favorites).expect("JSON model pins"),serde_json::to_string(&s.model_recents).expect("JSON model recents"),self.now()?,user_id])?;
         self.get_settings(user_id)
     }
     pub fn get_last_selection(

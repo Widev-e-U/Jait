@@ -45,12 +45,12 @@ export function BrowserToolsPanel({ sessionId, authToken }: { sessionId: string;
 
   return (
     <section aria-label="Browser tools" className="flex h-full min-h-0 w-[min(32rem,50%)] shrink-0 flex-col overflow-hidden border-l bg-background text-xs">
-      <div className="flex items-center justify-between border-b px-3 py-1.5">
-        <span className="font-medium">Chrome DevTools</span>
+      <div className="flex h-[35px] shrink-0 items-center justify-between border-b px-3">
+        <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Chrome DevTools</span>
         <TooltipHint content="Reconnect Chrome DevTools">
           <button type="button" aria-label="Reconnect Chrome DevTools"
             className="rounded p-1.5 hover:bg-muted" onClick={() => setRevision(value => value + 1)}>
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="size-icon-sm" />
           </button>
         </TooltipHint>
       </div>

@@ -951,6 +951,112 @@ describe("thread.control tool", () => {
     }
   });
 
+  it("send with a new provider continues the same persona thread on a fresh session", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      const codex = new MockThreadProvider("codex");
+      const claude = new MockThreadProvider("claude-code");
+      providerRegistry.register(codex);
+      providerRegistry.register(claude);
+
+      const threadService = new ThreadService(db);
+      threadService.savePersonaAgent(context.userId, { id: "agent-1", name: "Builder", providerId: "codex", model: null });
+      const thread = threadService.create({
+        userId: context.userId,
+        personaAgentId: "agent-1",
+        title: "Fix parser",
+        providerId: "codex",
+        model: "old-model",
+        workingDirectory: process.cwd(),
+      });
+      threadService.addActivity(thread.id, "message", "Fix parser", { role: "user", content: "Fix parser without changing the public API." });
+      threadService.update(thread.id, {
+        status: "error",
+        providerSessionId: "dead-codex-session",
+        error: "Usage limit reached",
+      });
+
+      const tool = createThreadControlTool({ threadService, providerRegistry, userService, sessionState });
+      const result = await tool.execute(
+        {
+          action: "send",
+          threadId: thread.id,
+          message: "Continue please",
+          providerId: "claude-code",
+          model: "new-model",
+        },
+        { ...context, runtimeMode: "full-access" },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(codex.stopSession).toHaveBeenCalledWith("dead-codex-session");
+      expect(claude.sendTurn).toHaveBeenCalledWith(
+        "mock-session-1",
+        expect.stringContaining("Continue please"),
+        undefined,
+      );
+      expect(threadService.getById(thread.id)).toMatchObject({
+        providerId: "claude-code",
+        model: "new-model",
+        personaAgentId: "agent-1",
+        status: "running",
+        providerSessionId: "mock-session-1",
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("send with a new provider refuses while the thread is running without mutating it", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      const codex = new MockThreadProvider("codex");
+      const claude = new MockThreadProvider("claude-code");
+      providerRegistry.register(codex);
+      providerRegistry.register(claude);
+
+      const threadService = new ThreadService(db);
+      const thread = threadService.create({
+        userId: context.userId,
+        title: "Running thread",
+        providerId: "codex",
+        model: "old-model",
+      });
+      threadService.update(thread.id, { status: "running", providerSessionId: "mock-session-1" });
+
+      const tool = createThreadControlTool({ threadService, providerRegistry, userService, sessionState });
+      const result = await tool.execute(
+        {
+          action: "send",
+          threadId: thread.id,
+          message: "Continue please",
+          providerId: "claude-code",
+          model: "new-model",
+        },
+        context,
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("Stop the thread");
+      expect(claude.sendTurn).not.toHaveBeenCalled();
+      expect(codex.stopSession).not.toHaveBeenCalled();
+      expect(threadService.getById(thread.id)).toMatchObject({
+        providerId: "codex",
+        model: "old-model",
+        status: "running",
+        providerSessionId: "mock-session-1",
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("send marks the thread errored instead of leaving it running when the turn dispatch fails", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

@@ -22,6 +22,8 @@ import { isSessionUnread, readChatLoop, type SessionWait, type SessionWaitKind }
 import { SessionChatIcon } from '@/components/chat/session-chat-icon'
 import { formatAgo } from '@/lib/relative-time'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { sidePanelRowClassName } from '@/components/ui/side-panel'
+import { cn } from '@/lib/utils'
 import { parseSessionChatError, type SessionChatSelection } from '@/lib/session-chat-selection'
 
 /** Minimal shape both ProjectSession and the switcher's session objects satisfy. */
@@ -185,9 +187,7 @@ export function SessionRow({
   const lastActivity = session.lastActiveAt || session.createdAt
   // Agent rows sit tighter to their name: the 24px avatar slot already sets
   // the rhythm, so the name follows it by 4px instead of the chat rows' 6px.
-  const className = `group flex items-center ${avatar ? 'gap-1' : 'gap-1.5'} rounded-md px-1.5 py-1.5 text-sm transition-colors select-none [-webkit-touch-callout:none] ${
-    isActive ? 'bg-primary/15 cursor-default' : 'cursor-pointer hover:bg-muted/40'
-  }${branchDepth > 0 ? ' relative' : ''}`
+  const className = sidePanelRowClassName(isActive, cn(avatar ? 'gap-1' : 'gap-1.5', '[-webkit-touch-callout:none]', isActive ? 'cursor-default' : 'cursor-pointer', branchDepth > 0 && 'relative'))
   const content = (
     <>
       {branchDepth > 0 && (

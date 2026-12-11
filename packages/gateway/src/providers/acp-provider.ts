@@ -1,5 +1,6 @@
 import { compactProviderContext, type ProviderContextState } from "./context-control.js";
 import { parseAcpUsage } from "./usage.js";
+import { classifyProviderRetryableError, formatProviderRetryMessage, MAX_PROVIDER_RETRY_ATTEMPTS, providerRetryDelayMs, waitForProviderRetry } from "./provider-retry.js";
 import { cliSessionIdle } from "./session-idle.js";
 import { resolveAgentSpawnSpec, stopAgentScope } from "./provider-isolation.js";
 import { stopSessionProcess, stopSessionProcessAndWait } from "./session-process.js";
@@ -46,6 +47,7 @@ import {
 } from "@jait/shared";
 import { uuidv7 } from "../db/uuidv7.js";
 import { AcpTerminal } from "./acp-terminal.js";
+import { ProviderLoginTerminal } from "./provider-login-terminal.js";
 import { isPiBasedProvider, provisionPiMcp } from "./pi-mcp-provision.js";
 import { buildOpenCodeConfigContent, providerToolSurfaceKind } from "./tool-surface.js";
 import { backgroundCommandMonitor } from "../services/background-command-monitor.js";
@@ -212,6 +214,8 @@ export interface AcpProviderConfig {
   auth?: AcpProviderAuthKind | false;
   /** Opt in when this agent supports steering via a second session/prompt. */
   concurrentPromptSteering?: boolean;
+  /** Override the backoff before a provider-retry re-issue (tests pass 0). */
+  providerRetryDelayMs?: (attempt: number) => number;
   registry?: AcpProviderRegistryMetadata;
 }
 
@@ -307,6 +311,8 @@ interface AcpSessionState {
   acpSessionId: string;
   /** Provider failures may arrive as notifications before the prompt resolves. */
   turnError?: string;
+  /** Output events emitted for the current prompt attempt; a retry may only re-issue a prompt that produced none. */
+  outputEventsThisPrompt?: number;
   quotaError?: Error;
   promptInFlight?: boolean;
   /** Identity of the turn currently owning the prompt slot; see sendTurn. */
@@ -537,6 +543,7 @@ export class AcpProvider implements CliProviderAdapter {
   private readonly emitter = new EventEmitter();
   private replayableEvents: Array<{ event: ProviderEvent; emittedAt: number }> = [];
   private authLoginProcess: ChildProcess | null = null;
+  private loginTerminal: ProviderLoginTerminal | null = null;
   private cachedModels: ProviderModelInfo[] | null = null;
   private preferLatestPackage = false;
   private cachedAuthStatus: { status: ProviderAuthStatus; expiresAt: number } | null = null;
@@ -880,6 +887,9 @@ export class AcpProvider implements CliProviderAdapter {
     const terminalSpec = resolveTerminalAuthSpec(method);
     if (terminalSpec) {
       probe.child.kill();
+      if (this.providerType === "opencode") {
+        return this.startOpenCodeLogin(terminalSpec, method.id, probe.initialized.agentInfo?.version);
+      }
       const { result, child } = await startDeviceLoginCommand({
         providerId: this.id,
         label: terminalSpec.label,
@@ -929,6 +939,54 @@ export class AcpProvider implements CliProviderAdapter {
       providerId: this.id,
       message: `${method.name} login started through ACP.`,
     };
+  }
+
+  private startOpenCodeLogin(spec: TerminalAuthSpec, methodId: string, version?: string): ProviderLoginResult {
+    this.loginTerminal?.close();
+    this.loginTerminal = null;
+    try {
+      const command = spec.command ?? this.config.command;
+      const agentArgs = this.spawnArgs();
+      let args = spec.command ? spec.args : [...agentArgs, ...spec.args];
+      // OpenCode 2's ACP login starts a managed server on the shared default port.
+      // Its standalone auth command uses the selected account's profile in a private server.
+      if (!spec.command && methodId === "opencode-login" && /^2\./.test(version ?? "")
+        && spec.args.length === 1 && spec.args[0] === "--login") {
+        args = this.openCodeStandaloneLoginArgs(agentArgs) ?? args;
+      }
+      const env = this.childEnv(spec.env);
+      const terminal = new ProviderLoginTerminal(command, args, this.config.env?.HOME ?? process.cwd(), env, () => {
+        this.authenticatedHint = true;
+        this.cachedAuthStatus = null;
+        this.cachedModels = null;
+        void this.checkAvailability();
+      });
+      this.loginTerminal = terminal;
+      return { ok: true, status: "started", providerId: this.id, message: "OpenCode login started.", terminalId: terminal.id };
+    } catch (error) {
+      return {
+        ok: false,
+        status: "error",
+        providerId: this.id,
+        message: `Could not open the OpenCode login terminal: ${extractErrorMessage(error, "Unknown error")}`,
+      };
+    }
+  }
+
+  private openCodeStandaloneLoginArgs(agentArgs: string[]): string[] | undefined {
+    const loginArgs = ["--standalone", "auth", "login"];
+    if (agentArgs.at(-1) === "acp") return [...agentArgs.slice(0, -1), ...loginArgs];
+    if (!this.usesBinaryLauncher() || agentArgs.length !== 2) return undefined;
+
+    // Registry binary arguments are encoded in the launcher's install spec.
+    const binarySpec: unknown = JSON.parse(Buffer.from(agentArgs[1]!, "base64url").toString("utf8"));
+    if (!isRecord(binarySpec) || !Array.isArray(binarySpec.args) || binarySpec.args.at(-1) !== "acp") return undefined;
+    const args = [...binarySpec.args.slice(0, -1), ...loginArgs];
+    return [agentArgs[0]!, Buffer.from(JSON.stringify({ ...binarySpec, args })).toString("base64url")];
+  }
+
+  getLoginTerminal(id: string): ProviderLoginTerminal | null {
+    return this.loginTerminal?.id === id ? this.loginTerminal : null;
   }
 
   private async startCliDeviceLogin(label: string, commandLine: string, args: string[]): Promise<ProviderLoginResult> {
@@ -1064,6 +1122,8 @@ export class AcpProvider implements CliProviderAdapter {
   }
 
   async logout(): Promise<ProviderLogoutResult> {
+    this.loginTerminal?.close();
+    this.loginTerminal = null;
     if (this.providerType === "opencode" && hasOpenCodeGoCredential(this.config.env)) {
       setOpenCodeGoCredential(null, this.config.env);
       this.cachedModels = null;
@@ -1452,33 +1512,74 @@ export class AcpProvider implements CliProviderAdapter {
         }
       }
       if (state.turnInterrupted) throw new Error("Turn cancelled");
-      const primaryPrompt = state.connection.prompt({ sessionId: state.acpSessionId, prompt });
-      state.acceptingSteering = true;
-      this.emitEvent({ type: "turn.started", sessionId });
-      let result: Awaited<typeof primaryPrompt>;
-      try {
-        result = await primaryPrompt;
-        const usage = parseAcpUsage(result.usage, uuidv7());
-        if (usage) this.emitEvent({ type: "usage", sessionId, usage });
-      } finally {
-        state.acceptingSteering = false;
-        // A steer can still be awaiting acknowledgment or streaming updates
-        // after the original prompt resolves. Keep its owning turn open.
-        await state.pendingSteering?.catch(() => undefined);
+      // Retryable provider failures (rate limit, overloaded/capacity) that
+      // arrive BEFORE any output are waited out and the prompt re-issued on
+      // the same ACP session, with a visible `provider_retry` notice per
+      // attempt. Once tokens or tool calls have streamed, re-sending could
+      // duplicate side effects, so those failures keep the turn-ending error
+      // path below (the chat UI offers a manual Retry there). Quota/auth
+      // failures never classify as retryable and fail immediately.
+      let promptRetries = 0;
+      let turnStartedEmitted = false;
+      while (true) {
+        state.outputEventsThisPrompt = 0;
+        state.turnError = undefined;
+        try {
+          const primaryPrompt = state.connection.prompt({ sessionId: state.acpSessionId, prompt });
+          state.acceptingSteering = true;
+          if (!turnStartedEmitted) {
+            turnStartedEmitted = true;
+            this.emitEvent({ type: "turn.started", sessionId });
+          }
+          let result: Awaited<typeof primaryPrompt>;
+          try {
+            result = await primaryPrompt;
+            const usage = parseAcpUsage(result.usage, uuidv7());
+            if (usage) this.emitEvent({ type: "usage", sessionId, usage });
+          } finally {
+            state.acceptingSteering = false;
+            // A steer can still be awaiting acknowledgment or streaming updates
+            // after the original prompt resolves. Keep its owning turn open.
+            await state.pendingSteering?.catch(() => undefined);
+          }
+          if (state.quotaError) throw state.quotaError;
+          const failure = state.turnError ?? readAcpSessionFailure(result._meta);
+          if (failure) throw new Error(failure);
+          if (result.stopReason === "cancelled") {
+            releasePromptTurn();
+            this.emitEvent({ type: "session.error", sessionId, error: "Turn cancelled" });
+          }
+          await this.trackDanglingTerminals(state);
+          // Release before emitting (as in JaitProvider): a handler may start the
+          // next turn synchronously from turn.completed, and this turn's finally
+          // must not then clear the newer turn's in-flight marker.
+          releasePromptTurn();
+          this.emitEvent({ type: "turn.completed", sessionId });
+          break;
+        } catch (attemptError) {
+          if (state.quotaError || state.turnInterrupted || state.outputEventsThisPrompt !== 0 || promptRetries >= MAX_PROVIDER_RETRY_ATTEMPTS) throw attemptError;
+          const failureText = attemptError instanceof Error ? attemptError.message : String(attemptError);
+          const classification = classifyProviderRetryableError({ message: failureText });
+          if (!classification) throw attemptError;
+          promptRetries++;
+          const delayMs = this.config.providerRetryDelayMs?.(promptRetries) ?? providerRetryDelayMs(promptRetries, classification.retryAfterMs);
+          this.emitEvent({
+            type: "provider_retry",
+            sessionId,
+            attempt: promptRetries,
+            maxAttempts: MAX_PROVIDER_RETRY_ATTEMPTS,
+            delayMs,
+            retryAt: Date.now() + delayMs,
+            reason: classification.reason,
+            message: formatProviderRetryMessage({ reason: classification.reason, attempt: promptRetries, maxAttempts: MAX_PROVIDER_RETRY_ATTEMPTS, delayMs, detail: classification.detail }),
+            detail: classification.detail,
+          });
+          const waited = await waitForProviderRetry(delayMs, () => !!state.turnInterrupted || !this.sessions.has(sessionId));
+          if (!waited) throw new Error("Turn cancelled");
+          state.session.status = "running";
+          state.session.error = undefined;
+        }
       }
-      if (state.quotaError) throw state.quotaError;
-      const failure = state.turnError ?? readAcpSessionFailure(result._meta);
-      if (failure) throw new Error(failure);
-      if (result.stopReason === "cancelled") {
-        releasePromptTurn();
-        this.emitEvent({ type: "session.error", sessionId, error: "Turn cancelled" });
-      }
-      await this.trackDanglingTerminals(state);
-      // Release before emitting (as in JaitProvider): a handler may start the
-      // next turn synchronously from turn.completed, and this turn's finally
-      // must not then clear the newer turn's in-flight marker.
-      releasePromptTurn();
-      this.emitEvent({ type: "turn.completed", sessionId });
     } catch (error) {
       const turnError = state.quotaError ?? error;
       const messageText = turnError instanceof Error ? turnError.message : "ACP prompt failed";
@@ -1592,6 +1693,8 @@ export class AcpProvider implements CliProviderAdapter {
   }
 
   async dispose(): Promise<void> {
+    this.loginTerminal?.close();
+    this.loginTerminal = null;
     if (this.authLoginProcess) {
       killAuthChildTree(this.authLoginProcess);
       this.authLoginProcess = null;
@@ -1632,6 +1735,10 @@ export class AcpProvider implements CliProviderAdapter {
   }
 
   emitEvent(event: ProviderEvent): void {
+    if (event.type === "token" || event.type === "thinking" || event.type === "tool.start" || event.type === "tool.output" || event.type === "tool.result" || event.type === "message") {
+      const state = this.sessions.get(event.sessionId);
+      if (state) state.outputEventsThisPrompt = (state.outputEventsThisPrompt ?? 0) + 1;
+    }
     if (isReplayableStartupEvent(event)) {
       this.replayableEvents.push({ event, emittedAt: Date.now() });
       this.pruneReplayableEvents();

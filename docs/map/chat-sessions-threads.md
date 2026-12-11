@@ -58,6 +58,18 @@ the differences are bindings and tooling on top of it.
 4. Starting or continuing a thread is ordinary chat tooling
    (thread.control actions create/start/send), available to plain chats,
    loop chats, and agent chats alike. No loop tool is involved in delegation.
+5. Provider/model/effort/runtime are per-turn session fields, not identity.
+   A chat or thread turn may carry a new selection (`parseSessionTurnSelection` in [thread defaults](../../packages/gateway/src/services/thread-defaults.ts));
+   bindings on the session — persona agent link, working directory, origin
+   chat, saved history — survive the switch. A native provider session
+   cannot change selection mid-session, so a differing follow-up restarts
+   the provider session on the same record with the saved history replayed
+   (thread `/send` falls through to `/start`; the thread composer unlocks
+   its picker while the thread is stopped). This is how a thread whose
+   provider ran out of quota continues: write the next message, pick the
+   new provider, send — the agent link is not removed. Persona threads
+   still always run full-access and a supervised team handoff still wins
+   over any requested runtime mode (invariant 3).
 
 ### Audit against this model (2026-12-11)
 
@@ -69,6 +81,7 @@ the differences are bindings and tooling on top of it.
 | Agent chats cannot use loop tools | Did not hold - fixed: tools.list/tools.search hide loop.* in persona sessions, execution is rejected at the gateway chokepoint and in the loop tools themselves, and auto-continuation pauses (invariants 1-2) |
 | Agents/loops can tell threads to continue | Holds via thread.control (start/send); no loop tool involved |
 | Threads are chats without approval | Holds (invariant 3); supervised survives only as an inherited consent ceiling |
+| Thread follow-up can switch provider/model per turn like chat, keeping its agent link | Did not hold - fixed: thread composer unlocks while stopped, /send + /start + /resume, the queued-message drain and thread.control start/send all apply the turn's selection through one session restart with history replay; only selection fields change (invariant 5) |
 | Rust gateway parity | Rust loop tools mirror the thread-worker guard only; the agent-chat block is TS-gateway behaviour to mirror at cutover |
 
 

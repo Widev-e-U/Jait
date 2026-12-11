@@ -1194,8 +1194,8 @@ const TreeNodeRow = memo(function TreeNodeRow({
     return (
       <>
         <div
-          className={`group flex items-center gap-1.5 rounded px-1 cursor-pointer hover:bg-muted active:bg-muted ${
-            isMobile ? 'py-2 text-sm' : 'py-1 [font-size:0.9rem]'
+          className={`group flex items-center gap-1.5 rounded-md px-1.5 cursor-pointer hover:bg-muted/40 active:bg-muted/40 ${
+            isMobile ? 'py-2 text-sm' : 'py-1.5 text-compact-label'
           } ${(dragOver || mobileDragTargetPath === node.path) ? 'bg-primary/15 ring-1 ring-primary/40' : ''}`}
           style={{ paddingLeft }}
           data-tree-path={node.path}
@@ -1300,10 +1300,10 @@ const TreeNodeRow = memo(function TreeNodeRow({
   const matchedStatus = normStatusMap?.get(node.name) ?? normStatusMap?.get(node.path) ?? normStatusMap?.get(relPath)
   return (
     <div
-      className={`group flex items-center gap-1.5 rounded px-1 cursor-pointer ${
-        isMobile ? 'py-2 text-sm' : 'py-1 [font-size:0.9rem]'
+      className={`group flex items-center gap-1.5 rounded-md px-1.5 cursor-pointer ${
+        isMobile ? 'py-2 text-sm' : 'py-1.5 text-compact-label'
       } ${
-        isActive ? 'bg-primary/15 text-foreground' : 'hover:bg-muted active:bg-muted'
+        isActive ? 'bg-primary/15 text-foreground' : 'hover:bg-muted/40 active:bg-muted/40'
       }`}
       style={{ paddingLeft: paddingLeft + (isMobile ? 12 : 14) }}
       data-tree-path={node.path}
@@ -4926,10 +4926,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
 
   const getSourceControlRowClassName = useCallback((isActive: boolean, mobile = false) => cn(
     'group w-full rounded-md text-left transition-colors',
-    mobile ? 'text-sm' : 'text-xs',
+    mobile ? 'text-sm' : 'text-compact-label',
     isActive
-      ? 'bg-accent text-accent-foreground'
-      : 'hover:bg-accent/60 hover:text-accent-foreground',
+      ? 'bg-primary/15'
+      : 'hover:bg-muted/40',
   ), [])
 
   const renderSourceControlTreeNodes = useCallback((
@@ -5522,8 +5522,8 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                     <div
                       key={file.id}
                       onClick={() => handleSelectExtFileMobile(file.id)}
-                      className={`group flex items-center gap-1.5 rounded px-1 py-2 cursor-pointer text-sm ${
-                        !activeNativePath && activeFileId === file.id ? 'bg-primary/15 text-foreground' : 'hover:bg-muted active:bg-muted'
+                      className={`group flex items-center gap-1.5 rounded-md px-1.5 py-2 cursor-pointer text-sm ${
+                        !activeNativePath && activeFileId === file.id ? 'bg-primary/15 text-foreground' : 'hover:bg-muted/40 active:bg-muted/40'
                       }`}
                       style={{ paddingLeft: 18 }}
                     >
@@ -6166,8 +6166,8 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                     key={file.id}
                     onClick={() => handleSelectExtFile(file.id)}
                     onContextMenu={(e) => { e.preventDefault(); onReferenceFile(file) }}
-                    className={`group flex items-center gap-1 rounded px-1 py-1 cursor-pointer text-xs ${
-                      !activeNativePath && activeFileId === file.id ? 'bg-primary/15 text-foreground' : 'hover:bg-muted'
+                    className={`group flex items-center gap-1.5 rounded-md px-1.5 py-1.5 cursor-pointer text-compact-label ${
+                      !activeNativePath && activeFileId === file.id ? 'bg-primary/15 text-foreground' : 'hover:bg-muted/40'
                     }`}
                     style={{ paddingLeft: 22 }}
                   >

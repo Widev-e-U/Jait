@@ -46,6 +46,7 @@ import { getGatewayProviderAccounts, shouldShowProviderLoginAction } from './pro
 import { getVsCodeThemeSearchTerms } from '@/lib/vscode-theme'
 import { importVsCodeThemeFromText, removeVsCodeTheme, setActiveVsCodeTheme, useVsCodeThemeStore } from '@/lib/vscode-theme-store'
 import { agentsApi, type ProviderAccount, type ProviderAccountType, type ProviderId } from '@/lib/agents-api'
+import { ProviderLoginDialog, type ProviderLoginDialogState } from '@/components/terminal/provider-login-dialog'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import {
   formatProviderLabel,
@@ -576,6 +577,7 @@ export function SettingsPage({
   const [omniRouteResult, setOmniRouteResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [providerLogoutBusy, setProviderLogoutBusy] = useState<ProviderId | null>(null)
   const [providerLoginBusy, setProviderLoginBusy] = useState<ProviderId | null>(null)
+  const [terminalLogin, setTerminalLogin] = useState<ProviderLoginDialogState | null>(null)
   const [providerLoginInstructions, setProviderLoginInstructions] = useState<{
     providerId: ProviderId
     message: string
@@ -961,7 +963,9 @@ export function SettingsPage({
       ?? formatProviderLabel(providerId)
     let loginWindow: Window | null = null
     try {
-      loginWindow = window.open('about:blank', '_blank')
+      if (configuredAccount?.providerType !== 'opencode' && providerId !== 'opencode') {
+        loginWindow = window.open('about:blank', '_blank')
+      }
     } catch {
       loginWindow = null
     }
@@ -974,6 +978,11 @@ export function SettingsPage({
     setProviderLoginCode('')
     try {
       const result = await agentsApi.startProviderLogin(providerId)
+      if (result.terminalId) {
+        loginWindow?.close()
+        setTerminalLogin({ providerId, label, terminalId: result.terminalId })
+        return
+      }
       const copied = result.userCode
         ? await copyTextToClipboard(result.userCode, loginWindow && !loginWindow.closed ? loginWindow : window)
         : false
@@ -2602,6 +2611,11 @@ const providerAccountsCard = (
           </div>
         )}
       </Tabs>
+      <ProviderLoginDialog
+        login={terminalLogin}
+        onClose={() => setTerminalLogin(null)}
+        onComplete={() => { void loadProviderAccounts() }}
+      />
     </div>
   )
 }

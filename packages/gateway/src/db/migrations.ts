@@ -1944,4 +1944,11 @@ export const migrations: Migration[] = [
       db.exec("CREATE INDEX idx_meeting_attachments_meeting ON meeting_attachments(user_id, meeting_id, created_at)");
     },
   },
+  {
+    id: 94, name: "model_pins",
+    run(db) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN model_favorites TEXT");
+      db.exec("ALTER TABLE user_settings ADD COLUMN model_recents TEXT");
+    },
+  },
 ];

@@ -111,6 +111,8 @@ export const userSettings = sqliteTable("user_settings", {
   projectPickerPath: text("project_picker_path"),
   projectPickerNodeId: text("project_picker_node_id"),
   navigationOrder: text("navigation_order"), // JSON string[] of page ids in the user's preferred sidebar order
+  modelFavorites: text("model_favorites"), // JSON [{ provider, modelId }] starred in the model picker, synced across devices
+  modelRecents: text("model_recents"), // JSON [{ provider, modelId, at }] most recently picked models, synced across devices
   // Explicit "last selected" project/session, set only when the user picks
   // one in the UI. Distinct from sessions.lastActiveAt, which is bumped by
   // any activity (including background automation) and must not be used to

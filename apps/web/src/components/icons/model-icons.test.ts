@@ -5,26 +5,6 @@ describe('model display labels', () => {
   it('formats reasoning effort suffixes consistently', () => {
     expect(formatModelDisplayLabel('gpt-5.5[medium]')).toBe('gpt-5.5 (medium)')
   })
-
-  it('never shows raw %23 for an encoded jait #max model id', () => {
-    // Saved profile/thread model ids URI-encode the model segment, so the
-    // OpenCode-style `#max` variant arrives as `%23max`. Display must decode
-    // it (and keep the variant visible) instead of leaking the raw encoding.
-    const label = formatModelDisplayLabel('jait://opencode-go/opencode-go/muse-ember-1.1-free%23max')
-    expect(label).toBe('muse-ember-1.1-free (max)')
-    expect(label).not.toContain('%23')
-    expect(label).not.toContain('jait://')
-  })
-
-  it('renders a plain #variant suffix as an effort label', () => {
-    expect(formatModelDisplayLabel('muse-ember-1.1-free#max')).toBe('muse-ember-1.1-free (max)')
-    expect(formatModelDisplayLabel('muse-ember-1.1-free%23max')).toBe('muse-ember-1.1-free (max)')
-    expect(formatModelDisplayLabel('muse-ember-1.1-free#high')).toBe('muse-ember-1.1-free (high)')
-  })
-
-  it('leaves a plain jait model id without a variant untouched', () => {
-    expect(formatModelDisplayLabel('jait://ollama/gpu/qwen3:32b')).toBe('qwen3:32b')
-  })
 })
 
 

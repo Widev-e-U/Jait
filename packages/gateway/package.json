@@ -23,7 +23,7 @@
     "copy-assets": "node scripts/copy-shell-integration.mjs",
     "embed-shell-integration": "node scripts/embed-shell-integration.mjs",
     "dev": "bun run --filter @jait/web build && bun --watch src/index.ts",
-    "start": "node ./bin/jait.mjs",
+    "start": "node ./bin/jait.mjs start --foreground",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [

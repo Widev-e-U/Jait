@@ -67,6 +67,19 @@ export function normalizeMessageSegments(raw: unknown): MessageSegment[] {
     if (type === 'text' || type === 'thinking' || type === 'error') {
       const content = (seg as { content?: unknown }).content
       out.push({ type, content: typeof content === 'string' ? content : String(content ?? '') })
+    } else if (type === 'provider_retry') {
+      const num = (v: unknown, fallback: number) => typeof v === 'number' && Number.isFinite(v) ? v : fallback
+      const content = (seg as { content?: unknown }).content
+      out.push({
+        type: 'provider_retry',
+        content: typeof content === 'string' ? content : String(content ?? ''),
+        attempt: num((seg as { attempt?: unknown }).attempt, 1),
+        maxAttempts: num((seg as { maxAttempts?: unknown }).maxAttempts, 5),
+        delayMs: num((seg as { delayMs?: unknown }).delayMs, 0),
+        retryAt: num((seg as { retryAt?: unknown }).retryAt, 0),
+        reason: typeof (seg as { reason?: unknown }).reason === 'string' ? (seg as { reason: string }).reason : 'rate_limit',
+        ...(typeof (seg as { detail?: unknown }).detail === 'string' && (seg as { detail?: unknown }).detail ? { detail: (seg as { detail: string }).detail } : {}),
+      })
     } else if (type === 'terminal_notice') {
       const content = (seg as { content?: unknown }).content
       if (typeof content === 'string' && content) out.push({ type, content })

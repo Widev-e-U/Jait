@@ -104,6 +104,10 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   const [chatFullscreen, setChatFullscreen] = useState(false)
   const [chatLoading, setChatLoading] = useState(false)
   const [conversationThreadId, setConversationThreadId] = useState<string | null>(null)
+  // Provider picks stay pending (picker-only) until a model is chosen;
+  // committing the model is what saves the profile / starts a new chat.
+  const [pendingProfileProvider, setPendingProfileProvider] = useState<{ agentId: string; providerId: string } | null>(null)
+  const [pendingChatProvider, setPendingChatProvider] = useState<{ agentId: string; providerId: string } | null>(null)
   const [chatActivities, setChatActivities] = useState<ThreadActivity[]>([])
   const [chatStatus, setChatStatus] = useState<string | null>(null)
   const [taskName, setTaskName] = useState('')
@@ -338,8 +342,15 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     const displaySegments = mergeAttachmentsIntoSegments(segments, attachments)
     setBusy(true)
     try {
+      // A provider picked in the composer but not yet committed with a model
+      // still applies to this message (with that provider's default model).
+      const pendingProviderId = pendingChatProvider?.agentId === selected.id ? pendingChatProvider.providerId : null
+      const chatAgent = pendingProviderId && pendingProviderId !== selected.providerId
+        ? { ...selected, providerId: pendingProviderId, model: null, updatedAt: new Date().toISOString() }
+        : selected
+      if (chatAgent !== selected) { setPendingChatProvider(null); save(chatAgent); syncSchedules(chatAgent) }
       await saveQueue.current
-      if (!conversationThreadId && (activeChatSessionId || !selected.chatThreadId)) {
+      if (!conversationThreadId && (activeChatSessionId || !chatAgent.chatThreadId)) {
         let sessionId = activeChatSessionId
         if (!sessionId) {
           const response = await fetch(`${getApiUrl()}/api/sessions`, {
@@ -350,11 +361,11 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           sessionId = (await response.json() as { id: string }).id
           const createdId: string = sessionId
           // Commit the new session before sending so useChat attaches its event stream.
-          flushSync(() => save({ ...selected, chatSessionId: createdId, updatedAt: new Date().toISOString() }))
+          flushSync(() => save({ ...chatAgent, chatSessionId: createdId, updatedAt: new Date().toISOString() }))
         }
-        const result = await sessionChat.sendMessage(activeChatSessionId && sessionChat.messages.length > 0 ? expandedMessage : agentTaskPrompt(selected, expandedMessage, agents), {
-          sessionId, personaAgentId: selected.id, mode: 'agent', provider: selected.providerId,
-          model: selected.model, runtimeMode: 'full-access',
+        const result = await sessionChat.sendMessage(activeChatSessionId && sessionChat.messages.length > 0 ? expandedMessage : agentTaskPrompt(chatAgent, expandedMessage, agents), {
+          sessionId, personaAgentId: chatAgent.id, mode: 'agent', provider: chatAgent.providerId,
+          model: chatAgent.model, runtimeMode: 'full-access',
           displayContent, displaySegments: displaySegments?.length ? displaySegments : [{ type: 'text', text: displayContent }],
           attachments,
         })
@@ -362,7 +373,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
       } else if (activeChatThreadId) {
         const thread = await agentsApi.getThread(activeChatThreadId)
         if (thread.providerSessionId) await agentsApi.sendTurn(activeChatThreadId, { message: prompt, displayContent, displaySegments })
-        else await agentsApi.startThread(activeChatThreadId, { message: agentTaskPrompt(selected, prompt, agents), displayContent, displaySegments })
+        else await agentsApi.startThread(activeChatThreadId, { message: agentTaskPrompt(chatAgent, prompt, agents), displayContent, displaySegments })
         setChatActivities(await agentsApi.getActivities(activeChatThreadId))
       }
       if (!activeChatSessionId) setChatStatus('running')
@@ -501,7 +512,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           </Conversation>
           <div className="shrink-0 px-3 pb-3 pt-2 sm:px-6"><div className="mx-auto max-w-4xl">
             <div className="mb-2 flex flex-wrap justify-end gap-2">{builderMode === 'task' && latestAssistant && activeChatStatus !== 'running' && <Button variant="secondary" size="sm" onClick={() => { setTaskName('New task'); setTaskPrompt(latestAssistant.content); setTaskCron(''); setEditingTaskId(null); setBuilderMode(null); setTab('runs') }}>Review as task</Button>}{builderMode === 'skill' && latestAssistant && activeChatStatus !== 'running' && <Button variant="ghost" size="sm" onClick={() => { onRefreshSkills(); setTab('skills') }}>View skills</Button>}{(activeChatSessionId || activeChatThreadId) && <Button variant="ghost" size="sm" onClick={() => startNewChat()}><Plus className="mr-1 h-4 w-4" /> New chat</Button>}</div>
-            <PromptInput key={selected!.id} availableSkills={availableSkills.filter((skill) => skillIdsFor(selected!).includes(skill.id))} value={chatInput} syncKey={chatInputVersion} onChange={setChatInput} onSubmit={(chipFiles, attachments, segments) => { void askAgent(chipFiles, attachments, segments) }} onStop={() => { void stopAgent() }} isLoading={activeChatStatus === 'running'} disabled={busy || activeChatStatus === 'running' || sessionChat.isLoadingHistory} submitLoading={busy} placeholder={`Message ${selected!.name}…`} draftStateKey={`agent:${selected!.id}:${activeChatSessionId ?? activeChatThreadId ?? 'new'}`} footerLeadingContent={<span className="px-1 text-xs font-medium text-muted-foreground">Agent</span>} provider={selected!.providerId} cliModel={selected!.model ?? null} onProviderChange={(providerId) => startNewChat({ providerId, model: null })} onCliModelChange={(model) => startNewChat({ model })} chatId={activeChatSessionId ?? activeChatThreadId} allowPersonalChatNode={Boolean(activeChatSessionId)} />
+            <PromptInput key={selected!.id} availableSkills={availableSkills.filter((skill) => skillIdsFor(selected!).includes(skill.id))} value={chatInput} syncKey={chatInputVersion} onChange={setChatInput} onSubmit={(chipFiles, attachments, segments) => { void askAgent(chipFiles, attachments, segments) }} onStop={() => { void stopAgent() }} isLoading={activeChatStatus === 'running'} disabled={busy || activeChatStatus === 'running' || sessionChat.isLoadingHistory} submitLoading={busy} placeholder={`Message ${selected!.name}…`} draftStateKey={`agent:${selected!.id}:${activeChatSessionId ?? activeChatThreadId ?? 'new'}`} footerLeadingContent={<span className="px-1 text-xs font-medium text-muted-foreground">Agent</span>} provider={pendingChatProvider?.agentId === selected!.id ? pendingChatProvider.providerId : selected!.providerId} cliModel={pendingChatProvider?.agentId === selected!.id ? null : (selected!.model ?? null)} reconcileProviderModelSelection={false} onProviderChange={(providerId) => setPendingChatProvider(providerId === selected!.providerId ? null : { agentId: selected!.id, providerId })} onCliModelChange={(model) => { const pendingId = pendingChatProvider?.agentId === selected!.id ? pendingChatProvider.providerId : selected!.providerId; setPendingChatProvider(null); startNewChat({ providerId: pendingId, model }) }} chatId={activeChatSessionId ?? activeChatThreadId} allowPersonalChatNode={Boolean(activeChatSessionId)} />
           </div></div>
         </div> : <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mx-auto max-w-4xl">
             {tab === 'runs' && <div className="space-y-6"><AgentRunsOverview key={selected!.id} agent={selected!} threads={agentThreads} onOpenThread={onOpenThread} onChat={() => { setConversationThreadId(null); setTab('chat') }} onDiscuss={(id) => { setConversationThreadId(id); setTab('chat') }} /><div><h2 className="font-semibold">Tasks & runs</h2><p className="text-sm text-muted-foreground">Tasks describe outcomes. Add a schedule when you want the agent to run one automatically.</p><Button variant="secondary" size="sm" className="mt-3" onClick={() => prepareBuilderChat('task')}><Bot className="mr-2 h-4 w-4" />Plan a task with AI</Button></div>
@@ -535,7 +546,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
             }}>
               <SelectTrigger className="h-9 min-w-0 mt-1 w-full"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="__jait_empty_selection__">No manager (top level)</SelectItem>{availableManagers(selected!.id, agents).map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}{agent.role ? ` · ${agent.role}` : ''}</SelectItem>)}</SelectContent>
-            </Select></label><div className="rounded-lg border p-3 text-sm"><strong>Direct reports</strong><p className="mt-1 text-muted-foreground">{agents.filter((agent) => agent.reportsToId === selected!.id).map((agent) => agent.name).join(', ') || 'None yet'}</p></div><label className="block text-sm font-medium">Role and responsibilities<textarea value={selected!.persona} onChange={(event) => change({ persona: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" /></label><div><span className="mb-2 block text-sm font-medium">Provider and model</span><ProviderModelSelector provider={selected!.providerId} model={selected!.model ?? null} onProviderChange={(providerId) => change({ providerId, model: null })} onModelChange={(model) => change({ model })} tooltipSide="bottom" /></div><fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={selected!.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${selected!.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!selected!.paused} disabled={busy} onChange={(event) => void setPaused(!event.target.checked)} />Enable scheduled tasks</label><AgentGithubConnection agentId={selected!.id} agentName={selected!.name} /></div>}
+            </Select></label><div className="rounded-lg border p-3 text-sm"><strong>Direct reports</strong><p className="mt-1 text-muted-foreground">{agents.filter((agent) => agent.reportsToId === selected!.id).map((agent) => agent.name).join(', ') || 'None yet'}</p></div><label className="block text-sm font-medium">Role and responsibilities<textarea value={selected!.persona} onChange={(event) => change({ persona: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" /></label><div><span className="mb-2 block text-sm font-medium">Provider and model</span><ProviderModelSelector provider={pendingProfileProvider?.agentId === selected!.id ? pendingProfileProvider.providerId : selected!.providerId} model={pendingProfileProvider?.agentId === selected!.id ? null : (selected!.model ?? null)} reconcileSelection={false} onProviderChange={(providerId) => setPendingProfileProvider(providerId === selected!.providerId ? null : { agentId: selected!.id, providerId })} onModelChange={(model) => { const pendingId = pendingProfileProvider?.agentId === selected!.id ? pendingProfileProvider.providerId : selected!.providerId; setPendingProfileProvider(null); change({ providerId: pendingId, model }) }} tooltipSide="bottom" /></div><fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={selected!.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${selected!.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!selected!.paused} disabled={busy} onChange={(event) => void setPaused(!event.target.checked)} />Enable scheduled tasks</label><AgentGithubConnection agentId={selected!.id} agentName={selected!.name} /></div>}
         </div></div>}
       </>}
     </aside>}

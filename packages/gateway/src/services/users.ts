@@ -11,9 +11,9 @@ export type ChatProvider = string;
 /** Re-exported from @jait/shared so gateway and web validate the same set. */
 export type { JaitBackend };
 /** Reasoning effort levels for reasoning-capable models (OpenAI o-series / GPT-5, etc). */
-export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high";
 
-export const REASONING_EFFORT_VALUES = new Set<ReasoningEffort>(["minimal", "low", "medium", "high", "xhigh", "max"]);
+export const REASONING_EFFORT_VALUES = new Set<ReasoningEffort>(["minimal", "low", "medium", "high"]);
 
 /** Composer action while the agent is streaming: steer the run, queue the message, or start a thread. */
 export type ChatStreamingAction = "steer" | "queue" | "thread";
@@ -49,6 +49,8 @@ export interface UserSettingsRecord {
   projectPickerPath: string | null;
   projectPickerNodeId: string | null;
   navigationOrder?: string[];
+  modelFavorites?: ModelPinRecord[];
+  modelRecents?: ModelRecentRecord[];
   updatedAt: string;
 }
 
@@ -79,6 +81,49 @@ function parseStringArray(raw: string | null): string[] {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((v): v is string => typeof v === "string");
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A model the user starred or picked recently in the model picker. Provider is
+ * part of the key because the same model id can be served by several providers.
+ */
+export interface ModelPinRecord {
+  provider: string;
+  modelId: string;
+}
+
+export interface ModelRecentRecord extends ModelPinRecord {
+  /** Unix epoch milliseconds of the most recent pick. */
+  at: number;
+}
+
+const MODEL_PIN_LIMIT = 50;
+
+function parseModelPins<T extends ModelPinRecord>(raw: string | null, withTimestamp: boolean): T[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: T[] = [];
+    const seen = new Set<string>();
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== "object") continue;
+      const { provider, modelId, at } = entry as Record<string, unknown>;
+      if (typeof provider !== "string" || !provider || typeof modelId !== "string" || !modelId) continue;
+      const key = `${provider}\u0000${modelId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        provider,
+        modelId,
+        ...(withTimestamp ? { at: typeof at === "number" && Number.isFinite(at) ? at : 0 } : {}),
+      } as T);
+      if (out.length >= MODEL_PIN_LIMIT) break;
+    }
+    return out;
   } catch {
     return [];
   }
@@ -291,6 +336,8 @@ export class UserService {
       projectPickerPath: typeof (row as any).projectPickerPath === "string" ? (row as any).projectPickerPath : null,
       projectPickerNodeId: typeof (row as any).projectPickerNodeId === "string" ? (row as any).projectPickerNodeId : null,
       navigationOrder: parseStringArray((row as any).navigationOrder ?? null),
+      modelFavorites: parseModelPins<ModelPinRecord>((row as any).modelFavorites ?? null, false),
+      modelRecents: parseModelPins<ModelRecentRecord>((row as any).modelRecents ?? null, true),
       updatedAt: row.updatedAt,
     };
   }
@@ -312,6 +359,8 @@ export class UserService {
       projectPickerPath?: string | null;
       projectPickerNodeId?: string | null;
       navigationOrder?: string[];
+      modelFavorites?: ModelPinRecord[];
+      modelRecents?: ModelRecentRecord[];
     },
   ): UserSettingsRecord {
     const existing = this.getSettings(userId);
@@ -336,6 +385,8 @@ export class UserService {
       ? patch.projectPickerNodeId
       : existing.projectPickerNodeId;
     const navigationOrder = patch.navigationOrder ?? existing.navigationOrder ?? [];
+    const modelFavorites = patch.modelFavorites ?? existing.modelFavorites ?? [];
+    const modelRecents = patch.modelRecents ?? existing.modelRecents ?? [];
     const now = new Date().toISOString();
     this.db
       .update(userSettings)
@@ -354,6 +405,8 @@ export class UserService {
         projectPickerPath,
         projectPickerNodeId,
         navigationOrder: JSON.stringify(navigationOrder),
+        modelFavorites: JSON.stringify(modelFavorites),
+        modelRecents: JSON.stringify(modelRecents),
         updatedAt: now,
       } as any)
       .where(eq(userSettings.userId, userId))

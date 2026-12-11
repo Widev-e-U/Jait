@@ -32,6 +32,7 @@ import type {
   ProviderId,
   ProviderInfo,
   ProviderLoginResult,
+  ProviderLoginTerminalUpdate,
   ProviderLogoutResult,
   ProviderModelInfo,
   ProviderUpdateResult,
@@ -39,6 +40,7 @@ import type {
   ReminderRecord,
   ReminderSnapshot,
   RepoProposal,
+  RuntimeMode,
   ThreadActivity,
   UpdateJaitTodoRequest,
   UpdatePlanRequest,
@@ -155,7 +157,20 @@ export interface ThreadMessageMetadata {
   displaySegments?: UserMessageSegment[]
 }
 
-export interface StartThreadOptions {
+/**
+ * Provider/model/effort/runtime a thread turn should run with. Sent only
+ * when continuing an existing thread with a selection picked in its
+ * composer; an explicit null model/effort means that provider's default.
+ * Omitting the fields keeps the thread's stored selection.
+ */
+export interface ThreadTurnSelectionFields {
+  providerId?: ProviderId
+  model?: string | null
+  reasoningEffort?: string | null
+  runtimeMode?: RuntimeMode
+}
+
+export interface StartThreadOptions extends ThreadTurnSelectionFields {
   message?: string
   titlePrefix?: string
   titleTask?: string
@@ -394,6 +409,31 @@ export class AgentsApi {
       throw new Error(message)
     }
     return data as ProviderLoginResult
+  }
+
+  private loginTerminalUrl(providerId: ProviderId, terminalId: string): string {
+    return `${API_URL}/api/providers/${encodeURIComponent(providerId)}/auth/login/terminal/${encodeURIComponent(terminalId)}`
+  }
+
+  async readProviderLoginTerminal(providerId: ProviderId, terminalId: string, cursor: number, signal: AbortSignal): Promise<ProviderLoginTerminalUpdate> {
+    const res = await fetch(`${this.loginTerminalUrl(providerId, terminalId)}?cursor=${cursor}`, {
+      headers: this.getHeaders(), signal,
+    })
+    if (!res.ok) throw new Error('The OpenCode login terminal is unavailable. Close it and try again.')
+    return res.json() as Promise<ProviderLoginTerminalUpdate>
+  }
+
+  async updateProviderLoginTerminal(providerId: ProviderId, terminalId: string, update: { data: string } | { cols: number; rows: number }, signal: AbortSignal): Promise<void> {
+    const res = await fetch(this.loginTerminalUrl(providerId, terminalId), {
+      method: 'POST', headers: this.getHeaders(true), body: JSON.stringify(update), signal,
+    })
+    if (!res.ok) throw new Error('Could not send input to OpenCode.')
+  }
+
+  async closeProviderLoginTerminal(providerId: ProviderId, terminalId: string): Promise<void> {
+    await fetch(this.loginTerminalUrl(providerId, terminalId), {
+      method: 'DELETE', headers: this.getHeaders(), keepalive: true,
+    })
   }
 
   async updateProvider(providerId: ProviderId): Promise<ProviderUpdateResult> {
@@ -687,9 +727,13 @@ export class AgentsApi {
 
   // ── Lifecycle ──────────────────────────────────────────────────
 
-  async resumeThread(id: string): Promise<AgentThread> {
+  async resumeThread(
+    id: string,
+    options?: ThreadTurnSelectionFields & { message?: string; displayContent?: string },
+  ): Promise<AgentThread> {
     const res = await fetch(`${API_URL}/api/threads/${id}/resume`, {
       method: 'POST', headers: this.getHeaders(true),
+      body: JSON.stringify(options ?? {}),
     })
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
@@ -717,7 +761,7 @@ export class AgentsApi {
     return res.json() as Promise<AgentThread>
   }
 
-  async sendTurn(id: string, options: string | ({ message: string } & ThreadMessageMetadata)): Promise<void> {
+  async sendTurn(id: string, options: string | ({ message: string } & ThreadMessageMetadata & ThreadTurnSelectionFields)): Promise<void> {
     const body = typeof options === 'string'
       ? { message: options }
       : options

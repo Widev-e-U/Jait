@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   DEFAULT_REASONING_EFFORTS,
-  isNativeReasoningEffort,
   resolveActiveModel,
   resolveReasoningEffortOptions,
 } from './reasoning-effort-options'
@@ -90,26 +89,6 @@ describe('resolveReasoningEffortOptions', () => {
 })
 
 import { effortSupportedByModel } from './reasoning-effort-options'
-
-describe('isNativeReasoningEffort', () => {
-  it('preserves the jait max/xhigh variants instead of clearing them to null', () => {
-    // Regression (round 2): the selector's 4-value ladder cleared a saved
-    // `…#max` (profile muse-ember-1.1-free%23max) selection to null before it
-    // reached updateSettings, losing the max effort on thread create/display.
-    expect(isNativeReasoningEffort('max')).toBe(true)
-    expect(isNativeReasoningEffort('xhigh')).toBe(true)
-    expect(isNativeReasoningEffort('minimal')).toBe(true)
-    expect(isNativeReasoningEffort('low')).toBe(true)
-    expect(isNativeReasoningEffort('medium')).toBe(true)
-    expect(isNativeReasoningEffort('high')).toBe(true)
-  })
-
-  it('rejects values outside the native ladder', () => {
-    expect(isNativeReasoningEffort('ultra')).toBe(false)
-    expect(isNativeReasoningEffort('')).toBe(false)
-    expect(isNativeReasoningEffort('MAX')).toBe(false)
-  })
-})
 
 describe('effort when changing models', () => {
   it('keeps supported choices and resets unsupported or unavailable choices', () => {

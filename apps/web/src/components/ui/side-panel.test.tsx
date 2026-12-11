@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { SidePanel, SidePanelRow } from './side-panel'
+import { SidePanel, SidePanelRow, sidePanelRowClassName } from './side-panel'
 
 describe('SidePanel', () => {
   it('renders the labelled panel, header title, actions, and rows', () => {
@@ -16,6 +16,32 @@ describe('SidePanel', () => {
     expect(markup).toContain('>Add</button>')
     expect(markup).toContain('title="Barkeeper PC"')
     expect(markup).toContain('>main</span>')
+  })
+
+  it('renders the 35px panel header shared with the chat panel sections', () => {
+    const markup = renderToStaticMarkup(
+      <SidePanel label="Repositories" title="Repositories" />,
+    )
+
+    expect(markup).toContain('h-[35px]')
+  })
+
+  it('renders a muted preview line under the label when description is given', () => {
+    const markup = renderToStaticMarkup(
+      <SidePanel label="Conversations">
+        <SidePanelRow label="Ada" description="See you at five" />
+      </SidePanel>,
+    )
+
+    expect(markup).toContain('>See you at five</span>')
+    expect(markup).toContain('text-2xs text-muted-foreground')
+  })
+
+  it('shares the chat-row chrome through sidePanelRowClassName', () => {
+    expect(sidePanelRowClassName(true)).toContain('bg-primary/15')
+    expect(sidePanelRowClassName(true)).toContain('rounded-md px-1.5 py-1.5')
+    expect(sidePanelRowClassName(false)).toContain('hover:bg-muted/40')
+    expect(sidePanelRowClassName(false, 'gap-1')).toContain('gap-1')
   })
 
   it('reveals row actions on hover for unselected rows', () => {

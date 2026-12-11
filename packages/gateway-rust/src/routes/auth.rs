@@ -12,7 +12,7 @@ use crate::{
         http_auth::{self, AuthUser},
         request_origin,
     },
-    services::users::{Patch, UserService, UserSettings, UserSettingsPatch},
+    services::users::{ModelPin, ModelRecent, Patch, UserService, UserSettings, UserSettingsPatch},
 };
 use axum::{
     Extension, Json, Router,
@@ -436,7 +436,8 @@ fn settings_response(s: UserSettings) -> Value {
         "chat_streaming_action":s.chat_streaming_action,"chat_provider":s.chat_provider,"jait_backend":s.jait_backend,
         "recent_models":s.recent_models,"selected_model":s.selected_model,"reasoning_effort":s.reasoning_effort,
         "project_picker_path":s.project_picker_path,"project_picker_node_id":s.project_picker_node_id,
-        "navigation_order":s.navigation_order.unwrap_or_default(),"updated_at":s.updated_at})
+        "navigation_order":s.navigation_order.unwrap_or_default(),
+        "model_favorites":s.model_favorites,"model_recents":s.model_recents,"updated_at":s.updated_at})
 }
 fn trimmed(body: &Value, key: &str) -> String {
     crate::text::js_trim(body[key].as_str().unwrap_or("")).into()
@@ -540,7 +541,59 @@ fn settings_patch(body: &Value) -> UserSettingsPatch {
         project_picker_path: nullable_patch(body, "project_picker_path"),
         project_picker_node_id: nullable_patch(body, "project_picker_node_id"),
         navigation_order: navigation_order(body),
+        model_favorites: model_favorite_pins(body),
+        model_recents: model_recent_pins(body),
     }
+}
+/// First occurrence of each well-formed pin, at most 50, matching the reference route.
+fn model_pin_pairs(body: &Value, key: &str) -> Option<Vec<(String, String, Value)>> {
+    let mut out: Vec<(String, String, Value)> = Vec::new();
+    for item in body[key].as_array()? {
+        let provider = crate::text::js_trim(item["provider"].as_str().unwrap_or("")).to_string();
+        let model_id = crate::text::js_trim(item["modelId"].as_str().unwrap_or("")).to_string();
+        if provider.is_empty()
+            || model_id.is_empty()
+            || provider.encode_utf16().count() > 64
+            || model_id.encode_utf16().count() > 512
+        {
+            continue;
+        }
+        if out.iter().any(|(p, m, _)| *p == provider && *m == model_id) {
+            continue;
+        }
+        out.push((provider, model_id, item.get("at").cloned().unwrap_or(Value::Null)));
+        if out.len() >= 50 {
+            break;
+        }
+    }
+    Some(out)
+}
+fn model_favorite_pins(body: &Value) -> Option<Vec<ModelPin>> {
+    Some(
+        model_pin_pairs(body, "model_favorites")?
+            .into_iter()
+            .map(|(provider, model_id, _)| ModelPin { provider, model_id })
+            .collect(),
+    )
+}
+fn model_recent_pins(body: &Value) -> Option<Vec<ModelRecent>> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    Some(
+        model_pin_pairs(body, "model_recents")?
+            .into_iter()
+            .map(|(provider, model_id, at)| ModelRecent {
+                provider,
+                model_id,
+                at: at
+                    .as_i64()
+                    .or_else(|| at.as_f64().map(|f| f as i64))
+                    .unwrap_or(now),
+            })
+            .collect(),
+    )
 }
 /// First occurrence of each 1-64 UTF-16 unit string, at most 50, as the reference route keeps.
 fn navigation_order(body: &Value) -> Option<Vec<String>> {

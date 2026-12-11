@@ -68,7 +68,7 @@ function loadNodePty() {
   };
 }
 
-function spawnPty(shell: string, shellArgs: string[], opts: SpawnPtyOptions): PTYInstance {
+export function spawnPty(shell: string, shellArgs: string[], opts: SpawnPtyOptions): PTYInstance {
   // Bun runtime path. Fall back to node-pty when bun-pty is not installed.
   if (typeof Bun !== "undefined") {
     try {

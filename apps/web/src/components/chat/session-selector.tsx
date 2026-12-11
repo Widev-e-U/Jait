@@ -9,6 +9,7 @@ import { CenteredBadgeText } from '@/components/ui/centered-badge-text'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { SidePanel } from '@/components/ui/side-panel'
 import { Tooltip, TooltipContent, TooltipTrigger , TooltipHint } from '@/components/ui/tooltip'
 import {
   DropdownMenu,
@@ -927,7 +928,7 @@ export function SessionSelector({
   const hasProjectFolders = projects.some((project) => project.parentId)
 
   return (
-    <div className="flex flex-col h-full">
+    <SidePanel label={view === 'projects' ? 'Projects' : view === 'chats' ? 'Personal chats' : 'Chats and projects'} className="h-full flex-none" scroll={false}>
       {touchDrag.active && (
         <div
           className="pointer-events-none fixed z-[100] max-w-[70vw] truncate rounded-md border bg-popover px-2 py-1 text-xs shadow-lg"
@@ -1171,7 +1172,7 @@ export function SessionSelector({
                     <div
                       data-dnd-key={`project:${project.id}`}
                       style={orderTarget?.kind === 'project' && orderTarget.id === project.id ? { boxShadow: `inset 0 ${orderTarget.after ? '-2px' : '2px'} 0 hsl(var(--primary))` } : undefined}
-                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] cursor-pointer rounded-md hover:bg-muted/40 ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject || isExpanded ? 'bg-muted/55' : ''}`}
+                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] cursor-pointer rounded-md hover:bg-muted/40 ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject ? 'bg-primary/15' : isExpanded ? 'bg-muted/55' : ''}`}
                       // Workspaces stay draggable as a project *reference* (the
                       // existing prompt-attachment gesture). Every row is also
                       // draggable as a move within the sidebar.
@@ -1843,6 +1844,6 @@ export function SessionSelector({
           </Dialog>
         </>
       )}
-    </div>
+    </SidePanel>
   )
 }

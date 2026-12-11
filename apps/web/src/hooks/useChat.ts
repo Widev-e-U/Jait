@@ -355,6 +355,8 @@ export type MessageSegment =
   | { type: 'toolGroup'; callIds: string[] }
   | { type: 'error'; content: string }
   | { type: 'terminal_notice'; content: string }
+  /** A provider retry notice (rate limit / overloaded) anchored where the wait happened. */
+  | { type: 'provider_retry'; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: string; detail?: string }
   /** A user message injected into a running turn via steering, anchored at the point it was received. */
   | {
       type: 'steering'
@@ -1321,6 +1323,19 @@ export function useChat(
             }
           }
         }
+      } else if (data.type === 'provider_retry') {
+        if (!ensureStreamingAssistant()) return
+        stream.push({
+          type: 'provider_retry',
+          content: typeof data.message === 'string' ? data.message : '',
+          attempt: typeof data.attempt === 'number' ? data.attempt : 1,
+          maxAttempts: typeof data.maxAttempts === 'number' ? data.maxAttempts : 5,
+          delayMs: typeof data.delayMs === 'number' ? data.delayMs : 0,
+          retryAt: typeof data.retryAt === 'number' ? data.retryAt : Date.now(),
+          reason: typeof data.reason === 'string' ? data.reason : 'rate_limit',
+          ...(typeof data.detail === 'string' && data.detail ? { detail: data.detail } : {}),
+        })
+        applyStreamSnapshot()
       } else if (data.type === 'terminal_notice') {
         if (typeof data.content !== 'string' || !ensureStreamingAssistant()) return
         stream.push({ type: 'terminal_notice', content: data.content })
@@ -1393,7 +1408,7 @@ export function useChat(
           finalSnapshot.content.length === 0 &&
           finalSnapshot.thinking.length === 0 &&
           finalSnapshot.toolCalls.length === 0 &&
-          !finalSnapshot.segments.some(segment => segment.type === 'terminal_notice')
+          !finalSnapshot.segments.some(segment => segment.type === 'terminal_notice' || segment.type === 'provider_retry')
         setState(prev => {
           // Only signal completion if this was an active chat response, not the
           // tail of a history-only replay. The same guard protects the todo

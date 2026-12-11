@@ -431,6 +431,8 @@ pub static USER_SETTINGS: Table = Table {
         Column::text("lastSelectedProjectId", "last_selected_project_id").doc("Explicit \"last selected\" project/session, set only when the user picks one in the UI. Distinct from sessions.lastActiveAt, which is bumped by any activity (including background automation) and must not be used to decide what reopens on reload."),
         Column::text("lastSelectedSessionId", "last_selected_session_id"),
         Column::text("lastSelectedAt", "last_selected_at"),
+        Column::text("modelFavorites", "model_favorites").doc("JSON [{ provider, modelId }] starred in the model picker, synced across devices"),
+        Column::text("modelRecents", "model_recents").doc("JSON [{ provider, modelId, at }] most recently picked models, synced across devices"),
         Column::text("updatedAt", "updated_at").not_null(),
     ],
     extra: &[],

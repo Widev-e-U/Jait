@@ -1264,6 +1264,7 @@ interface StreamingAccumulator {
     | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[] }
     | { type: "error"; content: string }
     | { type: "terminal_notice"; content: string }
+    | { type: "provider_retry"; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: string; detail?: string }
   >;
   thinking: string;
 }
@@ -1493,7 +1494,10 @@ function rollbackAccumulator(
   const rebuilt: StreamingAccumulator["segments"] = [];
   for (const seg of acc.segments) {
     // Terminal completions belong to the chat, even when generation is retried.
-    if (seg.type === "terminal_notice") {
+    // Provider-retry notices likewise sit outside the loop's own segment
+    // accounting (the loop emits them around a round, not inside it), so
+    // preserving them keeps a rollback from eating into real segments.
+    if (seg.type === "terminal_notice" || seg.type === "provider_retry") {
       rebuilt.push(seg);
       continue;
     }
@@ -1553,6 +1557,21 @@ function accumulateSteering(sessionId: string, content: string, displayContent?:
 function accumulateError(sessionId: string, content: string): void {
   const acc = getOrCreateAccumulator(sessionId);
   acc.segments.push({ type: "error", content });
+  notifyStreamDirty(sessionId);
+}
+
+type ProviderRetrySegment = Extract<StreamingAccumulator["segments"][number], { type: "provider_retry" }>;
+
+/**
+ * Record a provider-retry notice at its live position. Consecutive attempts
+ * coalesce into the trailing segment, mirroring the agent loop, so a reload
+ * during the wait shows the latest attempt instead of a stack of stale ones.
+ */
+function accumulateProviderRetry(sessionId: string, segment: ProviderRetrySegment): void {
+  const acc = getOrCreateAccumulator(sessionId);
+  const last = acc.segments[acc.segments.length - 1];
+  if (last?.type === "provider_retry") acc.segments[acc.segments.length - 1] = segment;
+  else acc.segments.push(segment);
   notifyStreamDirty(sessionId);
 }
 
@@ -1861,6 +1880,7 @@ type StreamEvent =
   | { type: "token"; content: string }
   | { type: "thinking"; content: string }
   | { type: "terminal_notice"; content: string }
+  | { type: "provider_retry"; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: string; message: string; detail?: string }
   | { type: "tool_call_delta"; call_id: string; index: number; name_delta?: string; args_delta?: string }
   | { type: "tool_start"; tool: string; args: unknown; call_id: string; parent_call_id?: string }
   | { type: "tool_output"; call_id: string; content: string }
@@ -3418,37 +3438,50 @@ export function registerChatRoutes(
         sessionStateService.set(sessionId, { queued_messages: rest.length > 0 ? rest : null });
         broadcastQueuedMessagesState(sessionId, rest.length > 0 ? rest : null);
 
-        const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
-        const response = await app.inject({
-          method: "POST",
-          url: "/api/chat",
-          headers: getInternalChatRequestHeaders(config, token),
-          payload: {
-            content: nextMessage.content,
-            sessionId,
-            ...(nextMessage.mode ? { mode: nextMessage.mode } : {}),
-            provider: queuedProvider,
-            model: queuedModel,
-            ...(nextMessage.personaAgentId !== undefined ? { personaAgentId: nextMessage.personaAgentId } : {}),
-            ...(nextMessage.runtimeMode ? { runtimeMode: nextMessage.runtimeMode } : {}),
-            ...(nextMessage.responseStyle ? { responseStyle: nextMessage.responseStyle } : {}),
-            ...(Object.prototype.hasOwnProperty.call(nextMessage, "reasoningEffort")
-              ? { reasoningEffort: nextMessage.reasoningEffort ?? null }
-              : {}),
-            ...(nextMessage.displaySegments ? { displaySegments: nextMessage.displaySegments } : {}),
-            ...(nextMessage.attachments?.length ? { attachments: nextMessage.attachments } : {}),
-            _queuedDrain: true,
-            _queuedMessageId: nextMessage.id,
-          },
-        });
-
-        if (response.statusCode >= 400) {
-          // The message was restored to the queue, so it can be retried — forget
-          // its id so a later drain attempt does not treat it as already sent.
+        // The message was already removed from the persisted queue and its
+        // id marked consumed above. Any failure to dispatch it — a throw
+        // here, not just an HTTP error below — must put it back and forget
+        // the consumed marker, or the user's message is lost for good.
+        const restoreQueuedMessage = (): void => {
           if (nextMessage.id) tracked.delete(nextMessage.id);
           const restoredQueue = [nextMessage, ...rest];
           sessionStateService.set(sessionId, { queued_messages: restoredQueue });
           broadcastQueuedMessagesState(sessionId, restoredQueue);
+        };
+
+        let response: Awaited<ReturnType<typeof app.inject>>;
+        try {
+          const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+          response = await app.inject({
+            method: "POST",
+            url: "/api/chat",
+            headers: getInternalChatRequestHeaders(config, token),
+            payload: {
+              content: nextMessage.content,
+              sessionId,
+              ...(nextMessage.mode ? { mode: nextMessage.mode } : {}),
+              provider: queuedProvider,
+              model: queuedModel,
+              ...(nextMessage.personaAgentId !== undefined ? { personaAgentId: nextMessage.personaAgentId } : {}),
+              ...(nextMessage.runtimeMode ? { runtimeMode: nextMessage.runtimeMode } : {}),
+              ...(nextMessage.responseStyle ? { responseStyle: nextMessage.responseStyle } : {}),
+              ...(Object.prototype.hasOwnProperty.call(nextMessage, "reasoningEffort")
+                ? { reasoningEffort: nextMessage.reasoningEffort ?? null }
+                : {}),
+              ...(nextMessage.displaySegments ? { displaySegments: nextMessage.displaySegments } : {}),
+              ...(nextMessage.attachments?.length ? { attachments: nextMessage.attachments } : {}),
+              _queuedDrain: true,
+              _queuedMessageId: nextMessage.id,
+            },
+          });
+        } catch (err) {
+          restoreQueuedMessage();
+          app.log.warn({ err, sessionId, queuedMessageId: nextMessage.id }, "Failed to process queued chat message");
+          return;
+        }
+
+        if (response.statusCode >= 400) {
+          restoreQueuedMessage();
           app.log.warn({ sessionId, statusCode: response.statusCode }, "Failed to process queued chat message");
           return;
         }
@@ -5065,6 +5098,7 @@ export function registerChatRoutes(
           | { type: "toolGroup"; callIds: string[] }
           | { type: "error"; content: string }
           | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[] }
+          | { type: "provider_retry"; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: string; detail?: string }
         > = [];
         /** Error message from a session.error event — persisted instead of normal content. */
         let sessionError: string | null = null;
@@ -5301,6 +5335,42 @@ export function registerChatRoutes(
                 lastSegmentWasText = false;
               }
               break;
+            case "provider_retry": {
+              // The provider is waiting out a retryable failure and will
+              // re-issue this same turn. Show the wait where it happens and
+              // keep it in the persisted segments, mirroring the native loop.
+              flushToolGroup();
+              flushTextSegment();
+              const retrySegment: ProviderRetrySegment = {
+                type: "provider_retry",
+                content: event.message,
+                attempt: event.attempt,
+                maxAttempts: event.maxAttempts,
+                delayMs: event.delayMs,
+                retryAt: event.retryAt,
+                reason: event.reason,
+                ...(event.detail ? { detail: event.detail } : {}),
+              };
+              const lastCliSegment = cliSegments[cliSegments.length - 1];
+              if (lastCliSegment?.type === "provider_retry") cliSegments[cliSegments.length - 1] = retrySegment;
+              else cliSegments.push(retrySegment);
+              accumulateProviderRetry(sessionId, retrySegment);
+              const retryStreamEvent: StreamEvent = {
+                type: "provider_retry",
+                attempt: event.attempt,
+                maxAttempts: event.maxAttempts,
+                delayMs: event.delayMs,
+                retryAt: event.retryAt,
+                reason: event.reason,
+                message: event.message,
+                ...(event.detail ? { detail: event.detail } : {}),
+              };
+              safeWrite(`data: ${JSON.stringify(retryStreamEvent)}
+
+`);
+              emitToSubscribers(sessionId, retryStreamEvent);
+              break;
+            }
             case "session.error":
               sessionError = normalizeProviderSessionError(event.error);
               markTurnErrored(sessionError);
@@ -5760,6 +5830,18 @@ export function registerChatRoutes(
           // call's output accumulator so reload snapshots don't mix the two.
           else if (event.type === "tool_output") accumulateToolOutput(sessionId, event.call_id, event.content, event.channel);
           else if (event.type === "tool_result") accumulateToolResult(sessionId, event.call_id, event.ok, event.message, event.data);
+          else if (event.type === "provider_retry") {
+            accumulateProviderRetry(sessionId, {
+              type: "provider_retry",
+              content: event.message,
+              attempt: event.attempt,
+              maxAttempts: event.maxAttempts,
+              delayMs: event.delayMs,
+              retryAt: event.retryAt,
+              reason: event.reason,
+              ...(event.detail ? { detail: event.detail } : {}),
+            });
+          }
           // A turn-ending failure (rate limit, spent quota, unreachable backend).
           // The loop returns rather than throws after emitting this, so the
           // post-loop fallback below is what persists the turn.

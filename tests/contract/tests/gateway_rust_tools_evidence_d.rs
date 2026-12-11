@@ -172,7 +172,7 @@ mod thread_tools {
     #[test]
     fn thread_control_exposes_the_full_payload_key_set() {
         let md = th::metadata();
-        assert_eq!(prop_keys(md).len(), 33);
+        assert_eq!(prop_keys(md).len(), 34);
         assert_eq!(
             prop_keys(md),
             vec![
@@ -199,6 +199,7 @@ mod thread_tools {
                 "prUrl",
                 "prompt",
                 "providerId",
+                "reasoningEffort",
                 "requestId",
                 "runtimeMode",
                 "sessionId",

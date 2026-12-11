@@ -14,6 +14,9 @@ function Fixture() {
   const [starting, setStarting] = useState(new URLSearchParams(location.search).has('starting'))
   const [fail, setFail] = useState(false)
   const [branchCollapsed, setBranchCollapsed] = useState(false)
+  // Narrow widths reproduce the desktop gutter card, where milestone text wraps
+  // tightly around the numbered badge.
+  const width = new URLSearchParams(location.search).get('width')
   return <TooltipProvider><main className="mx-auto max-w-5xl p-4">
     <div className="mb-6 max-w-64">
       <SessionRow
@@ -32,7 +35,7 @@ function Fixture() {
         />
       )}
     </div>
-    <div className="max-w-[26rem]">
+    <div className="max-w-[26rem]" style={width ? { width } : undefined}>
       <div className="mb-2 rounded-md border px-2 py-1 text-xs text-muted-foreground">2 files changed</div>
       <LoopGoalCard key={sessionId} sessionId={sessionId} loop={loop} mobile={isMobile} onControl={async action => {
         if (fail) throw new Error('Gateway unavailable. Try again.')

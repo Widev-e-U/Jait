@@ -557,12 +557,14 @@ impl NativeChannelHost {
         T: Send + 'static,
         F: FnOnce(&rusqlite::Connection) -> Result<T, String> + Send + 'static,
     {
-        tokio::task::block_in_place(|| {
-            self.runtime.block_on(self.db.run(move |conn| {
+        // The worker thread progresses independently of any async runtime, so
+        // a blocking submission is safe on multi-thread and current-thread
+        // runtimes alike (unlike `block_in_place`, which panics on the latter).
+        self.db
+            .run_blocking(move |conn| {
                 job(conn).map_err(Box::<dyn std::error::Error + Send + Sync>::from)
-            }))
-        })
-        .map_err(|error| ChannelError::Message(error.to_string()))
+            })
+            .map_err(|error| ChannelError::Message(error.to_string()))
     }
 
     fn read_config_sync(&self, id: &str) -> ChannelResult<ChannelFields> {

@@ -19,6 +19,7 @@ import {
 } from '@/lib/email-api'
 import { cn } from '@/lib/utils'
 import { MessageLink } from '@/components/ui/message-link'
+import { SidePanelRow } from '@/components/ui/side-panel'
 import { EmailContent } from './email-content'
 
 interface EmailPageProps {
@@ -289,13 +290,13 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
     <div className="flex h-full min-h-0 min-w-0 w-full">
       {/* Sidebar: account + folders */}
       {(!isMobile && (
-        <aside className="flex w-52 shrink-0 flex-col border-r">
-          <div className="p-3">
+        <aside data-desktop-side-panel aria-label="Folders" className="flex w-52 shrink-0 flex-col border-r border-border/60 bg-background">
+          <div className="px-2 py-2">
             <Button className="w-full justify-start gap-2" onClick={() => setCompose({ accountId: activeAccount?.id, to: '', subject: '', body: '' })}>
-              <Pencil className="h-4 w-4" /> Compose
+              <Pencil className="size-icon-md" /> Compose
             </Button>
           </div>
-          <div className="px-3 pb-2">
+          <div className="px-2 pb-2">
             <Select value={activeAccount?.id} onValueChange={changeAccount}>
               <SelectTrigger aria-label="Email account" className="h-8 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -305,28 +306,27 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               </SelectContent>
             </Select>
           </div>
-          <nav className="flex-1 overflow-y-auto px-2">
-            {[{ id: 'inbox', name: 'Inbox' }, ...folders.filter((f) => f.name.toLowerCase() !== 'inbox')].map((f) => (
-              <button
-                key={f.id}
-                onClick={() => { if (linkedMessageId) setLinkedMessageId(''); setActiveFolder(f.id === 'inbox' ? 'inbox' : f.id); setSelectedId(null); setOpenMessage(null) }}
-                className={cn(
-                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent',
-                  (activeFolder === f.id || (activeFolder === 'inbox' && f.id === 'inbox')) && 'bg-accent font-medium',
-                )}
-              >
-                {f.id === 'inbox' ? <Inbox className="h-4 w-4" /> : <Mail className="h-4 w-4" />}
-                <span className="truncate">{f.name}</span>
-              </button>
-            ))}
+          <nav aria-label="Email folders" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
+            {[{ id: 'inbox', name: 'Inbox' }, ...folders.filter((f) => f.name.toLowerCase() !== 'inbox')].map((f) => {
+              const selected = activeFolder === f.id || (activeFolder === 'inbox' && f.id === 'inbox')
+              return (
+                <SidePanelRow
+                  key={f.id}
+                  label={f.name}
+                  icon={f.id === 'inbox' ? <Inbox className={`size-icon-sm ${selected ? 'text-primary' : 'text-muted-foreground'}`} /> : <Mail className={`size-icon-sm ${selected ? 'text-primary' : 'text-muted-foreground'}`} />}
+                  selected={selected}
+                  onSelect={() => { if (linkedMessageId) setLinkedMessageId(''); setActiveFolder(f.id === 'inbox' ? 'inbox' : f.id); setSelectedId(null); setOpenMessage(null) }}
+                />
+              )
+            })}
           </nav>
-          <div className="border-t p-2"><Button variant="ghost" size="sm" className="w-full justify-start gap-2" asChild><MessageLink className="no-underline" href={EMAIL_SETTINGS_HREF}><Settings2 className="h-4 w-4" />Email settings</MessageLink></Button></div>
+          <div className="border-t p-2"><Button variant="ghost" size="sm" className="w-full justify-start gap-2" asChild><MessageLink className="no-underline" href={EMAIL_SETTINGS_HREF}><Settings2 className="size-icon-md" />Email settings</MessageLink></Button></div>
         </aside>
       ))}
 
       {/* Message list */}
       {(!isMobile || selectedId === null) && (
-        <section className={cn('flex min-h-0 min-w-0 flex-col border-r', isMobile ? 'flex-1' : 'w-80 shrink-0')}>
+        <section data-desktop-side-panel aria-label="Messages" className={cn('flex min-h-0 min-w-0 flex-col border-r border-border/60 bg-background', isMobile ? 'flex-1' : 'w-80 shrink-0')}>
           {isMobile && <div className="flex min-w-0 items-center gap-2 border-b p-2">
             <Select value={activeAccount?.id} onValueChange={changeAccount}>
               <SelectTrigger aria-label="Email account" className="min-w-0 flex-1 text-xs"><SelectValue /></SelectTrigger>
@@ -334,15 +334,15 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
             </Select>
             <Button size="icon" variant="ghost" asChild><MessageLink aria-label="Email settings" href={EMAIL_SETTINGS_HREF}><Settings2 className="h-4 w-4" /></MessageLink></Button>
           </div>}
-          <div className="flex items-center gap-2 border-b p-2">
+          <div className="flex items-center gap-1.5 px-2 py-2">
             <div className="relative min-w-0 flex-1">
-              <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Search className="absolute left-2 top-1/2 size-icon-sm -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') submitSearch() }}
                 placeholder="Search mail"
-                className="h-8 pl-7 text-sm"
+                className="h-8 pl-7 text-xs"
               />
             </div>
             <Button variant="ghost" size="icon" className="h-8 w-8" disabled={loadingList}
@@ -355,30 +355,29 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               </Button>
             )}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
             {messages.length === 0 && !loadingList && (
-              <div className="p-6 text-center text-sm text-muted-foreground">No messages</div>
+              <div className="px-1.5 py-4 text-center text-xs text-muted-foreground">No messages</div>
             )}
             {messages.map((m) => (
               <button
                 key={m.id}
                 onClick={() => { if (linkedMessageId) setLinkedMessageId(''); void openMsg(m.id) }}
                 className={cn(
-                  'flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left hover:bg-accent/50',
-                  selectedId === m.id && 'bg-accent',
-                  m.unread && 'bg-primary/5',
+                  'flex w-full flex-col gap-0.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/40',
+                  selectedId === m.id && 'bg-primary/15',
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={cn('truncate text-sm', m.unread && 'font-semibold')}>{senderName(m.from)}</span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">{formatDate(m.date)}</span>
+                  <span className={cn('min-w-0 flex-1 truncate text-compact-label', m.unread && 'font-bold')}>{senderName(m.from)}</span>
+                  <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{formatDate(m.date)}</span>
                 </div>
                 <div className="flex items-center gap-1">
-                  {m.labels.some((l) => l.toLowerCase() === 'starred') && <Star className="h-3 w-3 shrink-0 fill-yellow-400 text-yellow-400" />}
-                  <span className={cn('truncate text-xs', m.unread ? 'font-medium' : 'text-muted-foreground')}>{m.subject || '(no subject)'}</span>
-                  {m.hasAttachments && <Paperclip className="ml-auto h-3 w-3 shrink-0 text-muted-foreground" />}
+                  {m.labels.some((l) => l.toLowerCase() === 'starred') && <Star className="size-icon-xs shrink-0 fill-yellow-400 text-yellow-400" />}
+                  <span className={cn('truncate text-2xs', m.unread ? 'font-medium text-foreground' : 'text-muted-foreground')}>{m.subject || '(no subject)'}</span>
+                  {m.hasAttachments && <Paperclip className="ml-auto size-icon-xs shrink-0 text-muted-foreground" />}
                 </div>
-                <span className="truncate text-[11px] text-muted-foreground">{m.snippet}</span>
+                <span className="truncate text-2xs text-muted-foreground">{m.snippet}</span>
               </button>
             ))}
           </div>

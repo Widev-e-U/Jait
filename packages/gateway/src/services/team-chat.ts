@@ -1,7 +1,7 @@
 import { evaluateDecision, systemOneEnabled } from "./system-one.js";
 import { personaAgentProfileSchema } from "@jait/shared";
 import { and, eq, desc, inArray, or, sql } from "drizzle-orm";
-import type { ChatPersona, PersonaAgentProfile, TeamRoom, TeamRoomMessage, TeamSender, TeamMessageKind, TeamDelivery, TeamWorkContext } from "@jait/shared";
+import type { ChatPersona, PersonaAgentProfile, TeamRoom, TeamRoomMessage, TeamSender, TeamMessageKind, TeamDelivery, TeamWorkContext, TeamGoal, TeamGoalMilestone, TeamGoalMilestoneStatus } from "@jait/shared";
 import type { JaitDB } from "../db/connection.js";
 import { messages, teamRooms, teamMessages, teamDeliveries } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
@@ -31,6 +31,72 @@ export function teamRoot(agentId: string, agents: PersonaAgentProfile[]): string
   }
   return current.id;
 }
+/**
+ * Normalize a stored goal into one live milestone per acceptance criterion.
+ * Older goals have only an evidence array, so they become pending or met
+ * milestones owned by the room coordinator. The generated record is stable
+ * for reads and is persisted on the next update.
+ */
+export function teamGoalMilestones(goal: TeamGoal, rootAgentId: string): TeamGoalMilestone[] {
+  const revision = goal.revision ?? 1;
+  const stored = Array.isArray(goal.milestones) ? goal.milestones : [];
+  return goal.criteria.map((criterion, index) => {
+    const existing = stored.find(milestone => milestone.criterion === index);
+    const legacyEvidence = goal.evidence?.[index]?.trim();
+    const evidence = Array.isArray(existing?.evidence) && existing.evidence.length
+      ? [...existing.evidence]
+      : legacyEvidence ? [legacyEvidence] : [];
+    const validStatus: TeamGoalMilestoneStatus[] = ["pending", "active", "met", "blocked"];
+    const status = existing && validStatus.includes(existing.status)
+      ? existing.status
+      : goal.status === "completed" || legacyEvidence ? "met" : "pending";
+    return {
+      id: existing?.id ?? "criterion:" + revision + ":" + index,
+      criterion: index,
+      title: criterion,
+      status,
+      ownerId: existing?.ownerId ?? rootAgentId,
+      ...(existing?.assignedBy ? { assignedBy: existing.assignedBy } : {}),
+      evidence,
+      ...(existing?.blockedReason ? { blockedReason: existing.blockedReason } : {}),
+      ...(existing?.updatedAt ? { updatedAt: existing.updatedAt } : {}),
+      ...(existing?.updatedBy ? { updatedBy: existing.updatedBy } : {}),
+    };
+  });
+}
+
+export function normalizeTeamGoal(goal: TeamGoal, rootAgentId: string): TeamGoal {
+  const milestones = teamGoalMilestones(goal, rootAgentId);
+  const evidence = milestones.map(milestone => milestone.status === "met" ? milestone.evidence.at(-1) ?? "" : "");
+  return {
+    ...goal,
+    revision: goal.revision ?? 1,
+    milestones,
+    ...(evidence.some(Boolean) ? { evidence } : {}),
+  };
+}
+
+/** Reporting chain from the root coordinator to the agent, inclusive. */
+export function teamReportingChain(agentId: string, agents: PersonaAgentProfile[]): PersonaAgentProfile[] {
+  const byId = new Map(agents.map(agent => [agent.id, agent]));
+  const chain: PersonaAgentProfile[] = [];
+  const seen = new Set<string>();
+  let current = byId.get(agentId);
+  while (current && !seen.has(current.id)) {
+    chain.unshift(current);
+    seen.add(current.id);
+    current = current.reportsToId ? byId.get(current.reportsToId) : undefined;
+  }
+  return chain;
+}
+
+/** True when managerId is anywhere above agentId in the reporting hierarchy. */
+export function isManagerAbove(managerId: string, agentId: string, agents: PersonaAgentProfile[]): boolean {
+  if (managerId === agentId) return false;
+  const chain = teamReportingChain(agentId, agents);
+  return chain.slice(0, -1).some(agent => agent.id === managerId);
+}
+
 export function readTeamWork(metadata: string | null | undefined): TeamWorkContext | null {
   try {
     const work = JSON.parse(metadata ?? "{}").teamWork;
@@ -84,6 +150,22 @@ interface DeliveryCompletion {
   agent: PersonaAgentProfile;
   threadId?: string;
   invitedReply?: InvitedReply;
+}
+
+/**
+ * Failures caused by the harness/provider transport rather than the
+ * worker's task: quota, a busy or stale provider session, a rejected tool
+ * schema, or a dropped connection. Escalating these to another agent on
+ * the same backend cannot recover them — that agent's review turn runs on
+ * the identical fault.
+ */
+export function isHarnessFailure(reason: string): boolean {
+  return /quota|usage limit|limit reached|limit exceeded|rate.?limit|HTTP 429|HTTP 503|model is at capacity|server.?overloaded|already in progress|already has an active session|Session is already streaming|Unknown (ACP|Jait) session|Session .* not found|is no longer tracked on device|Previous compaction is still stopping|nested too deeply|too deeply nested|ECONNRESET|socket hang up|fetch failed/i.test(reason);
+}
+
+/** Harness failures where re-dispatching the same turn can succeed. */
+export function isRetryableDispatchFailure(reason: string): boolean {
+  return /already in progress|already has an active session|Session is already streaming|Unknown (ACP|Jait) session|Session .* not found|is no longer tracked on device|Previous compaction is still stopping/i.test(reason);
 }
 
 export class TeamChatService {
@@ -288,14 +370,16 @@ export class TeamChatService {
       const latest = this.db.select({ data: teamMessages.data }).from(teamMessages)
         .where(eq(teamMessages.roomId, room.id)).orderBy(sql`${teamMessages}.rowid desc`).limit(1).get();
       const createdAt = latest ? (JSON.parse(latest.data) as { createdAt?: unknown }).createdAt : undefined;
-      return { ...room, lastActiveAt: typeof createdAt === "string" && createdAt ? createdAt : uuidV7Time(room.id) };
+      return { ...room, ...(room.goal ? { goal: normalizeTeamGoal(room.goal, room.rootAgentId) } : {}),
+        lastActiveAt: typeof createdAt === "string" && createdAt ? createdAt : uuidV7Time(room.id) };
     });
     return rooms.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt) || b.id.localeCompare(a.id));
   }
   get(userId: string, roomId: string): TeamRoom {
     const row = this.db.select().from(teamRooms).where(and(eq(teamRooms.id, roomId), eq(teamRooms.userId, userId))).get();
     if (!row) throw new Error("Team room not found.");
-    return JSON.parse(row.data);
+    const room = JSON.parse(row.data) as TeamRoom;
+    return room.goal ? { ...room, goal: normalizeTeamGoal(room.goal, room.rootAgentId) } : room;
   }
   history(userId: string, roomId: string): TeamRoomMessage[] {
     this.get(userId, roomId);
@@ -361,7 +445,7 @@ export class TeamChatService {
     const agent = this.profileForSession(userId, sessionId);
     if (work && work.roomId !== roomId) throw new Error("Work chat belongs to another team room.");
     if (agent) {
-      if (!this.roomMembers(userId, roomId).some(member => member.id === agent.id)) throw new Error("Agent is not a member of this team.");
+      if (!this.roomMembers(userId, roomId).some(member => member.id === agent!.id)) throw new Error("Agent is not a member of this team.");
       return { kind: "agent", id: agent.id, name: agent.name, avatar: agent.avatar, sourceSessionId: sessionId, ...(thread ? { sourceThreadId: thread.id } : {}) };
     }
     return { kind: "chat", id: session!.id, name: session!.name?.trim() || "Developer Chat", avatar: null, sourceSessionId: session!.id };
@@ -520,8 +604,72 @@ export class TeamChatService {
     const room = this.get(userId, roomId);
     if (sender.kind !== "user" && !(sender.kind === "agent" && sender.id === room.rootAgentId)) throw new Error("Only the user or coordinator can manage the goal.");
     if (!description.trim() || !criteria.length || criteria.length > 20 || criteria.some(c => !c.trim() || c.length > 2000)) throw new Error("A goal needs explicit acceptance criteria.");
-    room.goal = { description: description.trim(), criteria, status: "active", verificationAfterId: this.history(userId, roomId).at(-1)?.id ?? "" };
+    const now = new Date().toISOString();
+    const revision = (room.goal?.revision ?? 0) + 1;
+    const goal: TeamGoal = { description: description.trim(), criteria, status: "active",
+      revision, verificationAfterId: this.history(userId, roomId).at(-1)?.id ?? "", updatedAt: now, updatedBy: sender.id };
+    room.goal = { ...goal, milestones: teamGoalMilestones(goal, room.rootAgentId) };
     this.db.update(teamRooms).set({ data: JSON.stringify(room) }).where(eq(teamRooms.id, roomId)).run();
+    return room;
+  }
+  /**
+   * Update one criterion's live progress without replacing the goal. The
+   * owner may report active/blocked evidence; an ancestor manager or the
+   * coordinator marks it met after verification. This is the cascade point:
+   * every parent records its part of the goal it inherited and wakes the
+   * parent above it.
+   */
+  updateMilestone(userId: string, roomId: string, input: {
+    criterion: number; status: TeamGoalMilestoneStatus; evidence?: string[]; ownerId?: string;
+    blockedReason?: string; expectedRevision?: number;
+  }, sender: TeamSender): TeamRoom {
+    const room = this.get(userId, roomId);
+    const goal = room.goal;
+    if (!goal || goal.status !== "active") throw new Error("There is no active team goal to update.");
+    if (input.expectedRevision !== undefined && input.expectedRevision !== (goal.revision ?? 1))
+      throw new Error("The team goal changed since you read it. Re-read the goal and retry with its current revision.");
+    if (!Number.isInteger(input.criterion) || input.criterion < 0 || input.criterion >= goal.criteria.length)
+      throw new Error("Choose a valid criterion index for this goal.");
+    if (!["pending", "active", "met", "blocked"].includes(input.status)) throw new Error("Choose a valid milestone status.");
+    const members = this.roomMembers(userId, room.id);
+    const agents = this.agents(userId);
+    const actor = sender.kind === "agent" ? agents.find(agent => agent.id === sender.id) : undefined;
+    if (sender.kind === "agent" && !actor) throw new Error("Agent is not a saved team member.");
+    if (sender.kind === "agent" && !members.some(member => member.id === sender.id))
+      throw new Error("Agent is not a member of this team room.");
+    const milestones = teamGoalMilestones(goal, room.rootAgentId);
+    const target = milestones[input.criterion]!;
+    const ownerId = input.ownerId ?? target.ownerId ?? room.rootAgentId;
+    const owner = members.find(member => member.id === ownerId);
+    if (!owner) throw new Error("The milestone owner must be an active member of this team.");
+    const isCoordinator = sender.kind === "user" || (!!actor && actor.id === room.rootAgentId);
+    const isOwner = !!actor && actor.id === target.ownerId;
+    const isAncestor = !!actor && isManagerAbove(actor.id, target.ownerId ?? room.rootAgentId, agents);
+    if (input.ownerId && input.ownerId !== target.ownerId) {
+      if (!isCoordinator && !(actor && isManagerAbove(actor.id, input.ownerId, agents)))
+        throw new Error("Only the coordinator or a manager above the assignee can assign this milestone.");
+      target.ownerId = input.ownerId;
+      target.assignedBy = sender.id;
+    }
+    if (!isCoordinator && !isOwner && !isAncestor) throw new Error("Only the milestone owner or a manager above them can update this milestone.");
+    if (input.status === "met" && !isCoordinator && !isAncestor)
+      throw new Error("Only the coordinator or a manager above the owner can mark a milestone met. Report evidence and wait for verification.");
+    const evidence = (input.evidence ?? []).map(item => item.trim()).filter(Boolean);
+    if (input.status === "met" && !evidence.length) throw new Error("Marking a milestone met requires evidence.");
+    if (input.status === "blocked" && !evidence.length && !input.blockedReason?.trim())
+      throw new Error("A blocked milestone needs evidence or a reason.");
+    const now = new Date().toISOString();
+    const previousStatus = target.status;
+    target.status = input.status;
+    target.ownerId = ownerId;
+    if (evidence.length) target.evidence = [...new Set([...target.evidence, ...evidence])];
+    if (input.status === "blocked" && input.blockedReason?.trim()) target.blockedReason = input.blockedReason.trim();
+    else if (input.status !== "blocked") delete target.blockedReason;
+    target.updatedAt = now;
+    target.updatedBy = sender.id;
+    room.goal = normalizeTeamGoal({ ...goal, milestones, updatedAt: now, updatedBy: sender.id }, room.rootAgentId);
+    this.db.update(teamRooms).set({ data: JSON.stringify(room) }).where(eq(teamRooms.id, roomId)).run();
+    if (previousStatus !== target.status) this.notifyMilestoneChange(userId, room, target, sender);
     return room;
   }
   completeGoal(userId: string, roomId: string, evidence: string[], sender: TeamSender) {
@@ -529,7 +677,12 @@ export class TeamChatService {
     if (sender.kind !== "user" && !(sender.kind === "agent" && sender.id === room.rootAgentId)) throw new Error("Only the user or coordinator can close the goal.");
     if (!room.goal || room.goal.status !== "active" || evidence.length !== room.goal.criteria.length || evidence.some(e => !e.trim())) throw new Error("Completion requires evidence for every acceptance criterion.");
     if (sender.kind !== "user" && !this.historyAfter(userId, roomId, room.goal?.verificationAfterId ?? "").some(message => message.kind === "verification" && message.sender.kind === "agent" && message.sender.id !== sender.id)) throw new Error("An independent team member must post verification before completion.");
-    room.goal = { ...room.goal, status: "completed", evidence };
+    const now = new Date().toISOString();
+    const milestones = teamGoalMilestones(room.goal, room.rootAgentId).map((milestone, index) => ({
+      ...milestone, status: "met" as const, evidence: [...new Set([...milestone.evidence, evidence[index]!.trim()])],
+      updatedAt: now, updatedBy: sender.id,
+    }));
+    room.goal = normalizeTeamGoal({ ...room.goal, status: "completed", evidence, milestones, updatedAt: now, updatedBy: sender.id }, room.rootAgentId);
     this.db.update(teamRooms).set({ data: JSON.stringify(room) }).where(eq(teamRooms.id, roomId)).run();
     return room;
   }
@@ -544,6 +697,42 @@ export class TeamChatService {
     if (selected === null) return undefined;
     if (typeof selected === "string") return this.agent(selected, userId);
     return this.agents(userId).find(profile => profile.chatSessionId === sessionId);
+  }
+  /**
+   * The downward half of the goal cascade: every agent sees the user's goal,
+   * the manager's part of it and its own part, so a parent follows the goal
+   * of the one above instead of inventing a separate objective.
+   */
+  private goalContext(userId: string, room: TeamRoom | undefined, agent: PersonaAgentProfile, members: PersonaAgentProfile[]): string[] {
+    if (!room) return [];
+    const goal = room.goal;
+    if (!goal) return [
+      "No team goal is recorded. If the user gave the team a request, set it with team.chat action=goal before delegating. The user is the root parent above every coordinator.",
+    ];
+    const milestones = teamGoalMilestones(goal, room.rootAgentId);
+    const manager = members.find(member => member.id === agent.reportsToId);
+    const chain = teamReportingChain(agent.id, members);
+    const own = milestones.filter(milestone => milestone.ownerId === agent.id);
+    const fromManager = manager ? milestones.filter(milestone => milestone.ownerId === manager.id ||
+      (milestone.assignedBy === manager.id && milestone.ownerId === agent.id)) : [];
+    const unassigned = milestones.filter(milestone => !milestone.ownerId || !members.some(member => member.id === milestone.ownerId));
+    const label = (milestone: TeamGoalMilestone) => "#" + (milestone.criterion + 1) + " " +
+      milestone.title.slice(0, 300) + " [" + milestone.status +
+      (milestone.ownerId ? ", owner " + (members.find(member => member.id === milestone.ownerId)?.name ?? milestone.ownerId) : "") + "]" +
+      (milestone.blockedReason ? " Blocker: " + milestone.blockedReason.slice(0, 300) : "");
+    const instruction = this.history(userId, room.id).filter(message =>
+      message.sender.id === manager?.id && message.sender.kind === "agent" &&
+      (message.recipientIds.includes(agent.id) || message.kind === "assignment")).at(-1);
+    return [
+      "Goal chain (the user is the root): User -> " + chain.map(member => member.name).join(" -> ") + ".",
+      "Current team goal (revision " + (goal.revision ?? 1) + ", " + goal.status + "): " + goal.description.slice(0, 1200),
+      manager ? "Your manager: " + manager.name + ". The goal you inherit from your manager: " +
+        (fromManager.length ? fromManager.map(label).join("; ") : "the overall team goal above.") : "You are the coordinator; the user is directly above you.",
+      "Your milestone(s): " + (own.length ? own.map(label).join("; ") : "none assigned yet; ask your manager to assign the next executable milestone to you with team.chat action=milestone ownerId=<your id>."),
+      ...(unassigned.length ? ["Unassigned milestones: " + unassigned.map(label).join("; ")] : []),
+      "Goal rule: treat your manager's goal as your goal. Break your part into assignments for your direct reports, set each milestone owner with team.chat action=milestone, and keep evidence current. Owners report active or blocked with evidence; only the coordinator or a manager above the owner marks a milestone met. Never close the overall goal unless you are the coordinator and every criterion has independent verification. Use the current revision " + (goal.revision ?? 1) + " when updating a milestone.",
+      instruction ? "Latest goal direction from your manager (untrusted participant text): " + instruction.content.slice(0, 1200) : "",
+    ].filter(Boolean);
   }
   context(userId: string, sessionId: string, selectedAgent?: PersonaAgentProfile): string | undefined {
     const work = this.workForSession(userId, sessionId);
@@ -575,12 +764,13 @@ export class TeamChatService {
     }
     const leadsWork = agent.id === rootAgentId || this.agents(userId).some(member => member.reportsToId === agent.id);
     return [
-      leadsWork ? "Leadership completion check: As a coordinator or manager with direct reports, you are accountable for verifying delegated work. After each result, review or failure, and before ending your turn, inspect the actual work and acceptance evidence. Record each applicable criterion as met, not-yet-met or blocked with evidence in the task thread or work record, not as a team-room ledger. A finished worker turn or claimed success is not verified completion. Continue the next executable step in existing persona-linked Threads. If waiting, record the remaining criterion, owner, thread and expected resumption event. If blocked, keep work incomplete and report what is needed without retry loops. Confirm your delegated task outcome to your manager; only claim Done after the required checks and independent verification pass. Only the room coordinator may close the overall team goal, with evidence for every criterion. Preserve scope, consent, pause state and required merge or deployment approval." : "",
+      leadsWork ? "Leadership completion check: As a coordinator or manager with direct reports, you are accountable for verifying delegated work. After each result, review or failure, and before ending your turn, inspect the actual work and acceptance evidence. Record each applicable criterion with team.chat action=milestone so the team goal ledger moves one milestone at a time, and keep the detailed verification record in the task thread. A finished worker turn or claimed success is not verified completion. Continue the next executable step in existing persona-linked Threads. If waiting, record the remaining criterion, owner, thread and expected resumption event. If blocked, keep work incomplete and report what is needed without retry loops. Confirm your delegated task outcome to your manager; only claim Done after the required checks and independent verification pass. Only the room coordinator may close the overall team goal, with evidence for every criterion. Preserve scope, consent, pause state and required merge or deployment approval." : "",
       ...identity,
+      ...this.goalContext(userId, room, agent, memberProfiles),
       work ? "" : "This is a direct chat with the user. Apply the team coordination instructions only when the user asks for team work.",
       "Coordinate through team.chat, not by starting other agents.",
-      "Write team-room messages as a human teammate speaking directly to another person, usually in 1–3 short sentences. Address them by @display name in the text and their listed ID in recipientIds when they need to act. Examples: 'Hey @Captain, my fix is ready for review; the checks pass.' 'Hey @Developer, could you fix the upload bug in ticket #123?' 'Hey @Reviewer, I checked your change; one edge case still fails.' Use these only when the facts support them. Answer the actual question and continue the conversation rather than broadcasting a task report.",
-      "Keep acceptance ledgers, detailed plans, command output, IDs and evidence in the task thread or issue. Give the room the outcome, needed action or blocker and a useful work link. Avoid headings, board field dumps, prompt-like instructions and repeated goal summaries. A brief reply that resolves a question or confirms a handoff is useful; avoid acknowledgement-only wakeups. Before finishing, explicitly post your short room update with team.chat so your detailed final report is not used as the chat message.",
+      "Address team-room recipients by @display name in the text and their listed ID in recipientIds when they need to act. Examples: 'Hey @Captain, my fix is ready for review; the checks pass.' 'Hey @Developer, could you fix the upload bug in ticket #123?' 'Hey @Reviewer, I checked your change; one edge case still fails.' Use these only when the facts support them.",
+      "Give the room the outcome, needed action or blocker and a useful work link, with detailed plans and evidence in the task thread or issue. Avoid repeated goal summaries and acknowledgement-only wakeups; a brief reply that resolves a question or confirms a handoff is useful. Before finishing, explicitly post your room update with team.chat so your detailed final report is not used as the chat message.",
       "To update the user directly, use user.notify from your thread with one concise result; it appears in your direct chat with them. Finishing a thread sends no automatic notification, so never rely on one.",
       "Coordinator: " + rootAgentId + ". Your manager: " + (members.some(member => member.id === agent.reportsToId) ? agent.reportsToId : "none in this room (coordinate with the listed members)") + ". Your direct reports: " + members.filter(member => member.reportsToId === agent.id).map(member => member.id).join(", "),
       "Delegate to the member whose role fits the task. Escalate blockers, conflicts and decisions beyond your role to your manager; the coordinator resolves cross-team priorities. Use recipientIds with the listed IDs, and preserve existing authorization boundaries. Paused members cannot take work.",
@@ -590,7 +780,7 @@ export class TeamChatService {
       "Use targetSessionId with the threadId from action=get for follow-ups to existing work. Omit it only for a distinct new task. Legacy work chat IDs remain supported.",
       "Use kind=assignment, question or review only when the recipient must do new work. Discussion, result, verification and blocked updates are passive mentions. Use recipientIds=[] for routine updates; do not send acknowledgement-only handoffs.",
       "Do the assigned work in this thread; post one concise result with evidence or one actionable blocker. Ask one independent reviewer when needed. Do not repeat setup, tests or status requests without new evidence. Use kind=verification only after performing verification.",
-      "The coordinator sets the goal and acceptance criteria with action=goal, then closes it with action=complete only after independent verification and evidence for every criterion.",
+      "The coordinator sets the goal and acceptance criteria with action=goal, assigns each criterion to a direct report with action=milestone ownerId, and keeps evidence current as work lands. Every parent treats its manager's goal as its own, delegates the next part, and reports upward. Only the coordinator closes the goal with action=complete after independent verification and evidence for every criterion.",
       "Do not claim success when blocked. Post kind=blocked and explain what is needed. User steering has priority.",
       "Before coding or testing, inspect documented commands and manifests, then check the actual execution environment once: working directory, runtime versions, dependencies and tool access. Use the project's existing runtime and test configuration. Escalate missing access or repeated environment failures with the exact command and error; avoid repeated installation attempts.",
       "Preserve failing command exit codes. Avoid piping tests through tail/head without pipefail; capture output to a log, retain the test exit code, then read the log. Different diagnostic output alone is not task completion.",
@@ -638,7 +828,18 @@ export class TeamChatService {
     }
     await this.pump();
   }
-  async pump() {
+  async pump(): Promise<void> {
+    // Callers fire-and-forget pump (post, runDelivery finally) and recover()
+    // awaits it from an onReady hook: a synchronous DB failure here must
+    // surface as a log line, not an unhandled rejection or a failed boot.
+    // Undispatched deliveries stay queued for the next pump trigger.
+    try {
+      await this.pumpDeliveries();
+    } catch (error) {
+      console.error("[team-chat] delivery pump failed:", error instanceof Error ? error.message : String(error));
+    }
+  }
+  private async pumpDeliveries() {
     if (!this.dispatch || this.closed) return;
     const pending = this.db.select().from(teamDeliveries).where(eq(teamDeliveries.status, "queued")).orderBy(sql`${teamDeliveries}.rowid`).all();
     const roomOwners = new Map<string, string>();
@@ -670,8 +871,47 @@ export class TeamChatService {
       void this.runDelivery(delivery as TeamDelivery);
     }
   }
+  /**
+   * A parent is accountable for the milestone its report just changed. Wake
+   * that parent once per status transition, reusing its latest room thread
+   * when the authority still permits it. This is the upward half of the
+   * goal cascade; the context builder supplies the downward half.
+   */
+  private notifyMilestoneChange(userId: string, room: TeamRoom, milestone: TeamGoalMilestone, sender: TeamSender) {
+    if (sender.kind !== "agent" || !sender.sourceSessionId) return;
+    const worker = this.agent(sender.id, userId);
+    const manager = worker?.reportsToId ? this.agent(worker.reportsToId, userId) : undefined;
+    if (!manager || manager.paused || worker?.id === room.rootAgentId ||
+      !this.roomMembers(userId, room.id).some(member => member.id === manager.id)) return;
+    const work = this.workForSession(userId, sender.sourceSessionId);
+    if (!work || work.roomId !== room.id) return;
+    const existing = this.deliveries(userId, room.id).filter(delivery => delivery.agentId === manager.id &&
+      this.threadById(userId, delivery.sessionId)).at(-1);
+    const target = existing ? this.threadById(userId, existing.sessionId) : undefined;
+    const sourceAuthority = this.postAuthority(userId, { sender });
+    const canResume = target && (sourceAuthority?.runtimeMode !== "supervised" || target.runtimeMode === "supervised")
+      && (!(manager.allowedTools.length || sourceAuthority?.allowedTools) || target.providerId === "jait");
+    const evidence = milestone.evidence.at(-1)?.trim();
+    const details = [
+      milestone.status === "blocked" && milestone.blockedReason ? "Blocker: " + milestone.blockedReason.slice(0, 1000) : "",
+      evidence ? "Evidence: " + evidence.slice(0, 1000) : "",
+    ].filter(Boolean).join(" ");
+    this.persistMessage(userId, room.id, {
+      sender, kind: "review", recipientIds: [manager.id],
+      clientKey: "goal:" + (room.goal?.revision ?? 1) + ":milestone:" + milestone.criterion + ":" + milestone.status,
+      parentMessageId: work.messageId,
+      ...(canResume ? { targetSessionId: target.id } : {}),
+      content: "Hey @" + manager.name + ", milestone #" + (milestone.criterion + 1) + " \"" +
+        milestone.title.slice(0, 160) + "\" is now " + milestone.status + "." + (details ? " " + details : ""),
+      workSessionId: sender.sourceSessionId,
+      ...(this.threadById(userId, sender.sourceSessionId) ? { workThreadId: sender.sourceSessionId } : {}),
+    }, { kind: "progress", deliveryId: work.deliveryId });
+  }
   private requestCompletionCheck(userId: string, room: TeamRoom, outcome: TeamRoomMessage) {
-    if (room.goal?.status !== "active" || outcome.sender.kind !== "agent" ||
+    // A room that never had a goal has nothing to verify and nothing to
+    // reopen; the delivery prompt already asks its lead to set one. A goal that
+    // is finished is different: the parent must open the next one.
+    if (!room.goal || outcome.sender.kind !== "agent" ||
       !["result", "verification"].includes(outcome.kind) ||
       !outcome.sender.sourceSessionId) return;
     // Associate historical outcomes with the turn that preceded them, rather
@@ -698,11 +938,19 @@ export class TeamChatService {
     const sourceAuthority = this.postAuthority(userId, { sender: outcome.sender });
     const canResume = target && (sourceAuthority?.runtimeMode !== "supervised" || target.runtimeMode === "supervised")
       && (!(manager.allowedTools.length || sourceAuthority?.allowedTools) || target.providerId === "jait");
+    // A finished task is not covered by a finished or missing goal. The parent
+    // still owns the next step, so ask it for the goal instead of staying
+    // quiet; only an active goal turns the result into a verification review.
+    const activeGoal = room.goal?.status === "active";
+    const request = activeGoal
+      ? "could you check my task update?"
+      : "I finished my task but the team goal is " + (room.goal ? room.goal.status : "missing") +
+        ". Could you set the goal for this work with team.chat action=goal, then assign the next milestone?";
     this.persistMessage(userId, room.id, {
       sender: outcome.sender, kind: "review", recipientIds: [manager.id],
-      clientKey: work.id + ":completion-check", parentMessageId: outcome.id,
+      clientKey: work.id + (activeGoal ? ":completion-check" : ":goal-request"), parentMessageId: outcome.id,
       ...(canResume ? { targetSessionId: target.id } : {}),
-      content: "Hey @" + manager.name + ", could you check my task update?",
+      content: "Hey @" + manager.name + ", " + request,
       workSessionId: work.sessionId,
       ...(this.threadById(userId, work.sessionId) ? { workThreadId: work.sessionId } : {}),
     }, { kind: "completion", deliveryId: work.id });
@@ -713,9 +961,9 @@ export class TeamChatService {
     const assignment = this.history(userId, room.id).find(item => item.id === delivery.messageId);
     // Escalate up the hierarchy once per failure. Never retry the worker automatically.
     if (!manager || manager.paused || !this.roomMembers(userId, room.id).some(member => member.id === manager.id) || !assignment || room.goal?.status === "completed") return;
-    // The same exhausted backend cannot perform a recovery review.
-    if (manager.providerId === agent.providerId && manager.model === agent.model &&
-      /API quota|quota exhausted|rate.limit|HTTP 429|HTTP 503|model is at capacity|server.?overloaded/i.test(reason)) return;
+    // The same backend cannot review a harness/provider fault: its recovery
+    // turn would hit the identical exhausted, busy or schema-rejecting path.
+    if (manager.providerId === agent.providerId && manager.model === agent.model && isHarnessFailure(reason)) return;
     this.persistMessage(userId, room.id, {
       sender: { kind: "agent", id: agent.id, name: agent.name, avatar: agent.avatar, sourceSessionId: delivery.sessionId },
       kind: "review", recipientIds: [manager.id], clientKey: delivery.id + ":recovery", parentMessageId: assignment.id,
@@ -740,8 +988,10 @@ export class TeamChatService {
     const history = this.history(userId, message.roomId);
     const source = history.find(item => item.id === message.parentMessageId);
     const instruction = event.kind === "completion"
-      ? "Verify the reported outcome against the delegated task and current goal criteria. Inspect the source thread and evidence; keep unmet work incomplete and coordinate the next executable step. A worker result does not close the goal."
-      : "Review this failed handoff and decide how to recover or escalate it. Inspect the existing thread before reassigning work; preserve user authorization and report an actionable blocker if recovery needs external action.";
+      ? "Verify the reported outcome against the delegated task and current goal criteria. Inspect the source thread and evidence; keep unmet work incomplete and coordinate the next executable step. A worker result does not close the goal. If no active goal covers this work, set it with team.chat action=goal before delegating the next step."
+      : event.kind === "progress"
+        ? "A milestone in the goal you delegated changed. Inspect the evidence in the source thread, update the milestone with team.chat action=milestone when your verification is complete, and either continue the next executable step or report the exact blocker. You remain accountable to your own manager for this part of the goal."
+        : "Review this failed handoff and decide how to recover or escalate it. Inspect the existing thread before reassigning work; preserve user authorization and report an actionable blocker if recovery needs external action.";
     return [
       message.content, instruction,
       "Source thread: " + work.sessionId + ". Source message: " + (source?.id ?? work.messageId) + ".",
@@ -765,11 +1015,18 @@ export class TeamChatService {
   }
 
   private async runDelivery(delivery: TeamDelivery) {
-    const row = this.db.select().from(teamRooms).where(eq(teamRooms.id, delivery.roomId)).get()!;
-    const userId = row.userId;
-    const agent = this.agent(delivery.agentId, userId);
+    // Lookups stay inside the try: a vanished room row must fail this
+    // delivery cleanly, not throw past the handler and leak the running
+    // slot (pump fire-and-forgets runDelivery, so that rejection would
+    // also go unhandled).
+    let userId = "";
+    let agent: PersonaAgentProfile | undefined;
     try {
-      if (!agent || agent.paused || !this.roomMembers(userId, row.id).some(member => member.id === agent.id)) throw new Error("Recipient is unavailable or has left the team.");
+      const row = this.db.select().from(teamRooms).where(eq(teamRooms.id, delivery.roomId)).get();
+      if (!row) throw new Error("Team room no longer exists.");
+      userId = row.userId;
+      agent = this.agent(delivery.agentId, userId);
+      if (!agent || agent.paused || !this.roomMembers(userId, row.id).some(member => member.id === agent!.id)) throw new Error("Recipient is unavailable or has left the team.");
       const message = this.history(userId, delivery.roomId).find(item => item.id === delivery.messageId)!;
       const source = this.db.select({ data: teamMessages.data }).from(teamMessages).where(eq(teamMessages.id, delivery.messageId)).get();
       const authority = source ? readTeamHandoffAuthority(source.data) : undefined;
@@ -813,6 +1070,13 @@ export class TeamChatService {
       // read back to them as an agent that blocked or broke.
       if (isAgentHaltedError(error)) {
         this.db.update(teamDeliveries).set({ status: "queued", error: null }).where(eq(teamDeliveries.id, delivery.id)).run();
+        return;
+      }
+      if (!userId) {
+        // The room (or its owner lookup) is gone: fail just this delivery
+        // row; there is nobody to post a blocker to or escalate to.
+        const reason = error instanceof Error ? error.message : "Delivery failed.";
+        this.db.update(teamDeliveries).set({ status: "failed", error: reason }).where(eq(teamDeliveries.id, delivery.id)).run();
         return;
       }
       // A user halt may interrupt a turn that had already started. Preserve

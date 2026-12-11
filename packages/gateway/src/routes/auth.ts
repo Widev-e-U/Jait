@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { AppConfig } from "../config.js";
-import type { UserService, ThemeMode, SttProvider, ChatProvider, ReasoningEffort, ChatStreamingAction } from "../services/users.js";
+import type { UserService, ThemeMode, SttProvider, ChatProvider, ReasoningEffort, ChatStreamingAction, ModelPinRecord, ModelRecentRecord } from "../services/users.js";
 import { REASONING_EFFORT_VALUES } from "../services/users.js";
 // Root entrypoint, not the "/types" subpath: that one resolves to dist/ at
 // runtime and only the root is aliased for Vitest, so a value import here
@@ -46,6 +46,41 @@ function sanitizeApiKeys(input: Record<string, unknown>): Record<string, string>
   for (const [key, value] of Object.entries(input)) {
     if (typeof value !== "string") continue;
     out[key] = value.trim();
+  }
+  return out;
+}
+
+const MODEL_PIN_LIMIT = 50;
+
+/**
+ * Keep only well-formed { provider, modelId } pairs, de-duplicated and capped,
+ * so a malformed client payload can never bloat or corrupt the saved list.
+ */
+function sanitizeModelPins(
+  input: unknown[],
+  withTimestamp: boolean,
+): Array<ModelPinRecord | ModelRecentRecord> {
+  const out: Array<ModelPinRecord | ModelRecentRecord> = [];
+  const seen = new Set<string>();
+  for (const entry of input) {
+    const record = asRecord(entry);
+    if (!record) continue;
+    const provider = typeof record.provider === "string" ? record.provider.trim() : "";
+    const modelId = typeof record.modelId === "string" ? record.modelId.trim() : "";
+    if (!provider || !modelId || provider.length > 64 || modelId.length > 512) continue;
+    const key = `${provider}\u0000${modelId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(
+      withTimestamp
+        ? {
+            provider,
+            modelId,
+            at: typeof record.at === "number" && Number.isFinite(record.at) ? record.at : Date.now(),
+          }
+        : { provider, modelId },
+    );
+    if (out.length >= MODEL_PIN_LIMIT) break;
   }
   return out;
 }
@@ -165,6 +200,8 @@ export function registerAuthRoutes(
       project_picker_path: settings.projectPickerPath,
       project_picker_node_id: settings.projectPickerNodeId,
       navigation_order: settings.navigationOrder ?? [],
+      model_favorites: settings.modelFavorites ?? [],
+      model_recents: settings.modelRecents ?? [],
       updated_at: settings.updatedAt,
     };
   });
@@ -188,6 +225,8 @@ export function registerAuthRoutes(
       projectPickerPath?: string | null;
       projectPickerNodeId?: string | null;
       navigationOrder?: string[];
+      modelFavorites?: ModelPinRecord[];
+      modelRecents?: ModelRecentRecord[];
     } = {};
 
     if (Array.isArray(body.navigation_order)) {
@@ -231,6 +270,14 @@ export function registerAuthRoutes(
       patch.recentModels = body.recent_models.filter((v: unknown) => typeof v === "string").slice(0, 20) as string[];
     }
 
+    if (Array.isArray(body.model_favorites)) {
+      patch.modelFavorites = sanitizeModelPins(body.model_favorites, false) as ModelPinRecord[];
+    }
+
+    if (Array.isArray(body.model_recents)) {
+      patch.modelRecents = sanitizeModelPins(body.model_recents, true) as ModelRecentRecord[];
+    }
+
     if (typeof body.selected_model === "string" || body.selected_model === null) {
       patch.selectedModel = typeof body.selected_model === "string"
         ? body.selected_model.trim() || null
@@ -272,6 +319,8 @@ export function registerAuthRoutes(
       project_picker_path: updated.projectPickerPath,
       project_picker_node_id: updated.projectPickerNodeId,
       navigation_order: updated.navigationOrder ?? [],
+      model_favorites: updated.modelFavorites ?? [],
+      model_recents: updated.modelRecents ?? [],
       updated_at: updated.updatedAt,
     };
   });

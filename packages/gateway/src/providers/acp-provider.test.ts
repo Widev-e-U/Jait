@@ -1823,6 +1823,46 @@ esac
     }
   });
 
+  it("runs OpenCode login on a private interactive terminal in the account home", async () => {
+    const accountHome = mkdtempSync(join(tmpdir(), "jait-opencode-home-"));
+    const agentPath = join(accountHome, "fake-opencode.mjs");
+    writeFileSync(agentPath, `
+      if (process.argv.includes("--standalone")) {
+        if (process.argv.slice(2).join(" ") !== "--standalone auth login") process.exit(3);
+        if (!process.stdin.isTTY || !process.stdout.isTTY || process.cwd() !== process.env.HOME) process.exit(1);
+        process.stdout.write("Connect an integration\\n");
+        process.stdin.once("data", (input) => {
+          if (input.toString().trim() !== "select") process.exit(2);
+          process.stdout.write("Integration connected\\n", () => process.exit(0));
+        });
+      } else {
+        ${fakeAcpTerminalAuthScript.replace(
+          'authMethods: [{ id: "chat-gpt", name: "ChatGPT"',
+          'agentInfo: { name: "OpenCode", version: "2.5.1" }, authMethods: [{ id: "opencode-login", name: "OpenCode"',
+        )}
+      }
+    `);
+    const provider = new AcpProvider({
+      id: "opencode-test", providerType: "opencode", name: "OpenCode", description: "Test",
+      command: process.execPath, args: [agentPath, "acp"], env: { HOME: accountHome },
+    });
+    try {
+      const result = await provider.startLogin();
+      expect(result).toMatchObject({ ok: true, status: "started", terminalId: expect.any(String) });
+      const terminal = provider.getLoginTerminal(result.terminalId!)!;
+      expect(provider.getLoginTerminal("another-login")).toBeNull();
+      await expect.poll(() => terminal.read(0).output).toContain("Connect an integration");
+      const cursor = terminal.read(0).cursor;
+      terminal.write("select\r");
+      await expect.poll(() => terminal.read(cursor)).toMatchObject({ status: "completed", output: expect.stringContaining("Integration connected") });
+      expect(terminal.read(terminal.read(cursor).cursor).output).toBe("");
+      await expect(provider.getAuthStatus()).resolves.toMatchObject({ authenticated: true });
+    } finally {
+      await provider.dispose();
+      rmSync(accountHome, { recursive: true, force: true });
+    }
+  });
+
   it("returns device auth details from the Copilot _meta terminal-auth extension", async () => {
     const agentDir = mkdtempSync(join(tmpdir(), "jait-acp-agent-"));
     const agentPath = join(agentDir, "fake-copilot-terminal-auth.mjs");

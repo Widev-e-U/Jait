@@ -3,7 +3,7 @@ import { mentionChoices } from '@/lib/messenger/mentions'
 import { toast } from 'sonner'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { automaticReadAllowed } from '@/lib/messenger/notification-actions'
-import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { ChevronDown, Loader2, LockKeyhole, MessageCircle, MoreHorizontal, Reply, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -11,7 +11,7 @@ import { Conversation } from '@/components/chat/conversation'
 import { AlbumViewer, MessengerBubble } from './messenger-message'
 import { MessengerStatusView } from './messenger-status-view'
 import { MessengerOptions } from './messenger-options'
-import { dayDividerLabel, needsDayDivider } from '@/lib/messenger/dates'
+import { needsDayDivider } from '@/lib/day-divider'
 import { messageGroupPositions } from '@/lib/messenger/grouping'
 import { channelThreads } from '@/lib/messenger/channel-threads'
 import type { UserMessageSegment } from '@/lib/user-message-segments'
@@ -23,11 +23,12 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PromptInput, type PromptInputHandle } from '@/components/chat/prompt-input'
 import { ConversationComposer } from '@/components/chat/chat-composer-surface'
 import { ConversationHeader } from '@/components/chat/conversation-header'
-import { ConversationMessageTime } from '@/components/chat/conversation-bubble'
+import { ConversationDayDivider, ConversationMessageTime, ConversationTypingIndicator } from '@/components/chat/conversation-bubble'
 import { useVoiceRecording } from '@/hooks/useVoiceRecording'
 import type { SttProvider } from '@/hooks/useAuth'
 import { appendTranscript } from '@/lib/transcript-merge'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useMessageArrival } from '@/hooks/useMessageArrival'
 import { MessengerContext, useMessenger, useMessengerBadge } from './messenger-provider'
 import { MAX_ATTACHMENT_BYTES, isStatusRoom, messengerError, presenceLabel, type MessengerMessage, type MessengerRoom } from '@/lib/messenger/model'
 import { chatListAvatarProps, messageAvatarProps } from '@/lib/messenger/room-avatar'
@@ -38,57 +39,6 @@ import { DeliveryIndicator } from '@/components/chat/delivery-indicator'
 import { useMessengerListHidden } from '@/lib/messenger/list-visibility'
 import { MessengerFilterBar, MessengerHeaderBar, type ChatFilter } from './messenger-services-bar'
 import { hasServiceLogo, ServiceLogo } from './service-logo'
-
-function useMessageArrival(roomId: string | null, messages: MessengerMessage[]) {
-  const previous = useRef<{ roomId: string | null; messages: MessengerMessage[]; openedAt: number } | null>(null)
-  const arrivals = useRef(new Map<string, number>())
-
-  useLayoutEffect(() => {
-    const now = Date.now()
-    const last = previous.current
-    const sameRoom = last?.roomId === roomId
-    const openedAt = sameRoom ? last.openedAt : now
-    previous.current = { roomId, messages, openedAt }
-    if (!sameRoom) {
-      arrivals.current.clear()
-      return
-    }
-    for (const [id, expires] of arrivals.current) {
-      if (expires <= now) arrivals.current.delete(id)
-    }
-    const latest = last.messages.at(-1)
-    const cutoff = latest?.timestamp ?? openedAt
-    const knownIds = new Set(last.messages.map(message => message.id))
-    const pendingBodies = new Set(last.messages.filter(message => message.own && message.pending).map(message => message.body))
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const message = messages[index]!
-      if (message.id === latest?.id || message.timestamp < cutoff) break
-      if (knownIds.has(message.id)) continue
-      // Acknowledgement replaces an optimistic message ID in the gateway store.
-      if (message.own && !message.pending && pendingBodies.has(message.body)) continue
-      arrivals.current.set(message.id, now + 250)
-    }
-  }, [roomId, messages])
-
-  return useCallback((id: string) => {
-    const expires = arrivals.current.get(id)
-    arrivals.current.delete(id)
-    return expires !== undefined && expires > Date.now()
-  }, [])
-}
-
-function MessengerTypingIndicator({ label, className }: { label: string; className: string }) {
-  return (
-    <span role="status" className={`flex min-w-0 items-center gap-1.5 text-xs leading-4 ${className}`}>
-      <span className="truncate">{label}</span>
-      <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5">
-        {[0, 120, 240].map(delay => (
-          <span key={delay} className="size-1 rounded-full bg-current motion-safe:animate-bounce" style={{ animationDelay: `${delay}ms` }} />
-        ))}
-      </span>
-    </span>
-  )
-}
 
 function StagedFile({ file, onRemove }: { file: File; onRemove: () => void }) {
   const [url, setUrl] = useState<string>()
@@ -109,7 +59,7 @@ function StagedFile({ file, onRemove }: { file: File; onRemove: () => void }) {
 type MessengerComposerHandle = { reset: () => void; setDraft: (value: string) => void; focus: () => void }
 
 /** Let the editor own local edits while the page retains drafts for room switches. */
-type MessengerComposerProps = Omit<ComponentProps<typeof PromptInput>, 'value' | 'onChange'> & {
+type MessengerComposerProps = Omit<ComponentProps<typeof PromptInput>, 'value' | 'onChange' | 'mentionMembers'> & {
   initialDraft: string
   initialSegments?: UserMessageSegment[]
   onDraftChange: (value: string, segments: UserMessageSegment[]) => void
@@ -207,7 +157,7 @@ function MessengerConversationList({ children, className, onHide }: { children: 
   }, [])
   useEffect(() => finishDrag, [finishDrag])
 
-  return <aside data-desktop-side-panel aria-label="Conversations" style={{ '--list-w': width + 'px' } as CSSProperties} className={className + 'relative w-full shrink-0 flex-col border-r md:w-[var(--list-w)]'}>
+  return <aside data-desktop-side-panel aria-label="Conversations" style={{ '--list-w': width + 'px' } as CSSProperties} className={className + 'relative w-full shrink-0 flex-col border-r border-border/60 md:w-[var(--list-w)]'}>
     <div role="separator" aria-label="Resize conversations list" aria-orientation="vertical" aria-valuemin={LIST_MIN} aria-valuemax={LIST_MAX} aria-valuenow={width} tabIndex={0}
       className="sash-handle absolute inset-y-0 right-0 z-20 hidden w-3 translate-x-1/2 cursor-col-resize touch-none outline-none md:block"
       onKeyDown={event => {
@@ -415,26 +365,26 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
     return { rooms, teams, chatRooms }
   }, [snapshot.rooms, excluded, hiddenOpen, service, search, chatFilter])
   const roomRow = (item: MessengerRoom, channel = false) => (
-    <div key={item.id} role="group" aria-label={'Conversation ' + item.name} data-room-kind={item.kind ?? 'chat'} className={'group/room flex min-w-0 items-center border-b border-border/50 ' + (item.id === roomId ? 'bg-secondary' : 'hover:bg-muted/60 [&:has([data-state=open])]:bg-muted/60')}>
-      <button onClick={() => { selectRoom(item.id); if (item.membership === 'invite' && item.service.toLowerCase() === 'teams') void act(() => store.join(item.id)) }} aria-pressed={item.id === roomId} className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left">
+    <div key={item.id} role="group" aria-label={'Conversation ' + item.name} data-room-kind={item.kind ?? 'chat'} className={'group/room flex min-w-0 items-center rounded-md transition-colors ' + (channel ? 'ml-4 ' : '') + (item.id === roomId ? 'bg-primary/15' : 'hover:bg-muted/40 [&:has([data-state=open])]:bg-muted/40')}>
+      <button onClick={() => { selectRoom(item.id); if (item.membership === 'invite' && item.service.toLowerCase() === 'teams') void act(() => store.join(item.id)) }} aria-pressed={item.id === roomId} className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 py-1.5 text-left">
         <MessengerPeerAvatar size="list" {...chatListAvatarProps(item, channel)} />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-medium leading-4">{channel ? '#' + item.name : item.name}</span>
+            <span className={`truncate text-compact-label ${item.unread > 0 || item.markedUnread ? 'font-bold' : item.id === roomId ? 'font-medium' : 'font-normal'}`}>{channel ? '#' + item.name : item.name}</span>
             <TooltipHint content={[providerTooltip(item), item.membership === 'invite' ? 'Invitation' : ''].filter(Boolean).join(' · ')}>
               <span className="inline-flex shrink-0 items-center text-2xs leading-4 text-muted-foreground">
                 {hasServiceLogo(item.service)
-                  ? <ServiceLogo service={item.service} className="size-4 shrink-0" />
+                  ? <ServiceLogo service={item.service} className="size-icon-sm shrink-0" />
                   : <span className="truncate">{item.service}</span>}
               </span>
             </TooltipHint>
           </span>
           {item.typing?.length
-            ? <MessengerTypingIndicator
+            ? <ConversationTypingIndicator
                 className="mt-0.5 font-medium text-primary"
                 label={item.peer || (item.typing.length === 1 && item.typing[0] === item.name) ? 'typing' : item.typing.length === 1 ? `${item.typing[0]} is typing` : `${item.typing.length} people are typing`}
               />
-            : <span className="mt-0.5 flex min-w-0 items-center gap-1 text-xs leading-4 text-muted-foreground">
+            : <span className="mt-0.5 flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
               {item.latestDelivery && <DeliveryIndicator state={item.latestDelivery} label={LIST_DELIVERY_LABELS[item.latestDelivery]} tooltip={false} />}
               <span className="block min-w-0 truncate">{item.preview}</span>
             </span>}
@@ -588,7 +538,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
     finally { historyBusy.current = false; setLoadingHistory(false) }
   }
   const roomMenu = (item: MessengerRoom, label: string, inList = false) => <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className={'mr-1 h-8 w-8 shrink-0 hover:text-foreground data-[state=open]:text-foreground ' + (inList ? 'bg-transparent hover:bg-transparent data-[state=open]:bg-transparent' : 'hover:bg-muted focus-visible:bg-muted data-[state=open]:bg-muted')} aria-label={label} disabled={!ready || busy}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className={'mr-1 h-8 w-8 shrink-0 transition-opacity hover:text-foreground data-[state=open]:text-foreground ' + (inList ? 'bg-transparent hover:bg-transparent data-[state=open]:bg-transparent ' + (item.id === roomId ? '' : '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/room:opacity-100 [@media(hover:hover)]:group-focus-within/room:opacity-100') : 'hover:bg-muted focus-visible:bg-muted data-[state=open]:bg-muted')} aria-label={label} disabled={!ready || busy}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end">
       {item.membership === 'join' && <DropdownMenuItem onSelect={() => void act(async () => {
         if (item.unread > 0 || item.markedUnread) await store.markRead(item.id)
@@ -624,31 +574,31 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
           onSearch={setSearch}
           />
           <MessengerFilterBar filter={chatFilter} onFilter={filter => { setChatFilter(filter); if ((filter === 'hidden') !== hiddenOpen) selectRoom(null) }} hiddenCount={excluded.length} unreadCount={unreadCount} service={service} onService={item => setService(item === 'All' ? '' : item)} />
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {search && <div aria-label="Message search results" className="border-b">
-              {searchResults.map(item => <button key={item.roomId + item.message.id} onClick={() => selectRoom(item.roomId)} className="block w-full space-y-1 border-b p-3 text-left text-sm hover:bg-muted/60"><span className="block truncate font-medium">{item.roomName}</span><span className="line-clamp-2 break-words text-xs text-muted-foreground">{item.message.body.slice(0, 300)}</span></button>)}
-              {searchResults.length === 0 && <p className="p-3 text-sm text-muted-foreground">No matching loaded messages.</p>}
-              <p className="px-3 py-1.5 text-2xs text-muted-foreground">Loaded, decrypted history only. Up to 50 rooms and 50 results.</p>
+          <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
+            {search && <div aria-label="Message search results" className="space-y-0.5">
+              {searchResults.map(item => <button key={item.roomId + item.message.id} onClick={() => selectRoom(item.roomId)} className="block w-full rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/40"><span className="block truncate text-compact-label font-medium">{item.roomName}</span><span className="mt-0.5 block line-clamp-2 break-words text-2xs text-muted-foreground">{item.message.body.slice(0, 300)}</span></button>)}
+              {searchResults.length === 0 && <p className="px-1.5 py-1.5 text-xs text-muted-foreground">No matching loaded messages.</p>}
+              <p className="px-1.5 py-1.5 text-2xs text-muted-foreground">Loaded, decrypted history only. Up to 50 rooms and 50 results.</p>
             </div>}
             {[...teams.entries()].map(([name, entry]) => {
               const unread = entry.channels.reduce((sum, item) => sum + (item.unread || 0) + (item.markedUnread ? 1 : 0), 0)
               const collapsed = chatFilter !== 'unread' && collapsedTeams.has(name)
-              return <div key={'team:' + name} data-team-section={name} className="border-b border-border/50">
-                <button type="button" onClick={() => toggleTeam(name)} disabled={chatFilter === 'unread'} aria-expanded={!collapsed} aria-label={'Team ' + name} className="flex w-full min-w-0 items-center gap-2.5 px-3 py-1.5 text-left hover:bg-muted/50">
+              return <div key={'team:' + name} data-team-section={name}>
+                <button type="button" onClick={() => toggleTeam(name)} disabled={chatFilter === 'unread'} aria-expanded={!collapsed} aria-label={'Team ' + name} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/40">
                   <MessengerPeerAvatar
                     name={name}
-                    size="md"
+                    size="list"
                     rounded="lg"
                     showPresence={false}
                     {...(entry.hub?.avatarUrl ? { mxcUrl: entry.hub.avatarUrl } : {})}
                   />
-                  <span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><span className="truncate text-sm font-semibold">{name}</span><span className="flex items-center gap-2">{unread > 0 && <span aria-label={`${unread} unread messages`} className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-center text-[10px] font-semibold text-primary-foreground tabular-nums"><CenteredBadgeText text={unread > 99 ? '99+' : unread} /></span>}<ChevronDown className={'h-4 w-4 text-muted-foreground transition-transform ' + (collapsed ? '-rotate-90' : '')} /></span></span><span className="block truncate text-2xs text-muted-foreground">{entry.hub?.service ?? entry.channels[0]?.service ?? 'Team'} · {entry.channels.length} {entry.channels.length === 1 ? 'channel' : 'channels'}</span></span>
+                  <span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><span className="truncate text-compact-label font-medium">{name}</span><span className="flex items-center gap-2">{unread > 0 && <span aria-label={`${unread} unread messages`} className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-center text-[10px] font-semibold text-primary-foreground tabular-nums"><CenteredBadgeText text={unread > 99 ? '99+' : unread} /></span>}<ChevronDown className={'size-icon-sm text-muted-foreground transition-transform ' + (collapsed ? '-rotate-90' : '')} /></span></span><span className="block truncate text-2xs text-muted-foreground">{entry.hub?.service ?? entry.channels[0]?.service ?? 'Team'} · {entry.channels.length} {entry.channels.length === 1 ? 'channel' : 'channels'}</span></span>
                 </button>
                 {!collapsed && entry.channels.map(channel => roomRow(channel, true))}
               </div>
             })}
             {chatRooms.map(item => roomRow(item))}
-            {rooms.length === 0 && <div className="space-y-2 p-5 text-sm text-muted-foreground"><p>{hiddenOpen ? 'No hidden chats.' : snapshot.rooms.length ? 'No matching conversations.' : 'Your conversations will appear here as Matrix syncs.'}</p>{!snapshot.rooms.length && <Button variant="outline" size="sm" onClick={() => setPane('options')}>Connect a bridge</Button>}</div>}
+            {rooms.length === 0 && <div className="space-y-2 px-1.5 py-1.5 text-xs text-muted-foreground"><p>{hiddenOpen ? 'No hidden chats.' : snapshot.rooms.length ? 'No matching conversations.' : 'Your conversations will appear here as Matrix syncs.'}</p>{!snapshot.rooms.length && <Button variant="outline" size="sm" onClick={() => setPane('options')}>Connect a bridge</Button>}</div>}
           </div>
         </MessengerConversationList>
         <main onPointerDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} onKeyDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} className={(roomId ? 'flex ' : 'hidden md:flex ') + 'relative min-h-0 min-w-0 flex-1 flex-col'}>
@@ -687,7 +637,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                   const remaining = group.length - preview.length
                   const hasReplies = group.some(item => threads?.replies.has(item.id))
                   return <div key={message.id} className={groupPositions[index + group.length - 1]?.end === false ? 'pb-1.5' : 'pb-3'}>
-                    {needsDayDivider(timeline[index - 1]?.timestamp, message.timestamp) && <p data-day-divider className="mx-auto my-2 w-fit rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">{dayDividerLabel(message.timestamp)}</p>}
+                    {needsDayDivider(timeline[index - 1]?.timestamp, message.timestamp) && <ConversationDayDivider timestamp={message.timestamp} />}
                     <div className={hasReplies ? 'rounded-lg border bg-card p-2' : undefined}>
                       <div className={album ? 'flex gap-1.5 ' + (message.own && room.kind !== 'channel' ? 'justify-end' : 'justify-start') : ''}>
                         {album && !message.own && room.kind !== 'channel' && <div className="w-9 shrink-0 pt-0.5">{groupStart && <MessengerPeerAvatar {...messageAvatarProps(room, message)} />}</div>}
@@ -736,7 +686,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
               </div>
               {snapshot.historyLimited && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">10,000 events loaded. Open WhatsApp for older history.</p>}
               <ConversationComposer>
-                {!!snapshot.typing?.length && <MessengerTypingIndicator
+                {!!snapshot.typing?.length && <ConversationTypingIndicator
                   className="pointer-events-none absolute inset-x-0 bottom-full mb-1 text-muted-foreground"
                   label={`${snapshot.typing.join(', ')} ${snapshot.typing.length === 1 ? 'is' : 'are'} typing`}
                 />}

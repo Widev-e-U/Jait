@@ -5,7 +5,12 @@ use jait_gateway::{
     services::{
         json_state::SessionStateService,
         node_permissions::{NodeCapability, NodePermissionsService, is_node_capability},
-        thread_defaults::{normalize_reasoning_effort, resolve_thread_selection_defaults},
+        thread_defaults::{
+            SessionTurnSelection, StoredTurnSelection, effective_model, effective_provider_id,
+            effective_reasoning_effort, normalize_reasoning_effort, parse_session_turn_selection,
+            resolve_thread_selection_defaults, session_turn_selection_differs,
+            turn_provider_changed,
+        },
         users::UserService,
     },
 };
@@ -30,10 +35,7 @@ fn observe(call: Value) -> Value {
 }
 fn rows(db: &rusqlite::Connection, table: &str) -> rusqlite::Result<Value> {
     let mut query = db.prepare(&format!("SELECT * FROM {table}"))?;
-    let names = query
-        .column_names()
-        .map(String::from)
-        .collect::<Vec<_>>();
+    let names = query.column_names().map(String::from).collect::<Vec<_>>();
     Ok(json!(
         query
             .query_map([], |r| {
@@ -321,6 +323,82 @@ fn reasoning_effort_is_shape_checked_without_provider_value_allowlists() {
         );
     }
 }
+#[test]
+fn session_turn_selection_parsing_and_diff_match_the_reference() {
+    let stored = StoredTurnSelection {
+        provider_id: Some("codex"),
+        model: Some("gpt-5-codex"),
+        reasoning_effort: Some("high"),
+        runtime_mode: Some("supervised"),
+    };
+    // Absent fields stay absent, so a plain follow-up keeps the stored selection.
+    assert_eq!(
+        parse_session_turn_selection(&json!({"message": "continue"})),
+        SessionTurnSelection::default()
+    );
+    assert!(!session_turn_selection_differs(
+        &stored,
+        &SessionTurnSelection::default()
+    ));
+    assert!(!session_turn_selection_differs(
+        &stored,
+        &parse_session_turn_selection(&json!({"providerId": "codex", "model": "gpt-5-codex"}))
+    ));
+    // An explicit null model is that provider's default, which differs from a pin.
+    let selection =
+        parse_session_turn_selection(&json!({"providerId": "claude-code", "model": null}));
+    assert_eq!(
+        selection,
+        SessionTurnSelection {
+            provider_id: Some("claude-code".into()),
+            model: Some(None),
+            ..SessionTurnSelection::default()
+        }
+    );
+    assert!(session_turn_selection_differs(&stored, &selection));
+    assert!(turn_provider_changed(stored.provider_id, &selection));
+    assert_eq!(
+        effective_provider_id(stored.provider_id, &selection),
+        Some("claude-code".into())
+    );
+    assert_eq!(effective_model(stored.model, true, &selection), None);
+    assert_eq!(
+        effective_reasoning_effort(stored.reasoning_effort, true, &selection),
+        None
+    );
+    // Provider, model, effort and runtime changes are all detected; malformed
+    // values are dropped (effort normalizes to the null default marker).
+    for changed in [
+        json!({"model": "other-model"}),
+        json!({"reasoningEffort": "low"}),
+        json!({"runtimeMode": "full-access"}),
+    ] {
+        assert!(session_turn_selection_differs(
+            &stored,
+            &parse_session_turn_selection(&changed)
+        ));
+    }
+    assert_eq!(
+        parse_session_turn_selection(
+            &json!({"providerId": "  ", "reasoningEffort": "has space", "runtimeMode": "yolo"})
+        ),
+        SessionTurnSelection {
+            reasoning_effort: Some(None),
+            ..SessionTurnSelection::default()
+        }
+    );
+    // A same-provider turn with no picks keeps the stored pins.
+    let plain = SessionTurnSelection::default();
+    assert_eq!(
+        effective_model(stored.model, false, &plain),
+        Some("gpt-5-codex".into())
+    );
+    assert_eq!(
+        effective_reasoning_effort(stored.reasoning_effort, false, &plain),
+        Some("high".into())
+    );
+}
+
 #[test]
 fn defaults_use_only_the_selected_users_provider_and_authorized_session_state() {
     let seed = state_seed(

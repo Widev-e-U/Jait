@@ -162,13 +162,13 @@ function PullRequestListItem({
       type="button"
       onClick={onSelect}
       className={cn(
-        'w-full border-b px-4 py-3 text-left transition-colors hover:bg-muted/60',
-        selected && 'bg-muted',
+        'w-full rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/40',
+        selected && 'bg-primary/15',
       )}
     >
       <div className="flex items-start gap-2">
         <GitPullRequest className={cn(
-          'mt-0.5 h-4 w-4 shrink-0',
+          'size-icon-sm shrink-0',
           pullRequest.state === 'MERGED'
             ? 'text-purple-500'
             : pullRequest.state === 'CLOSED'
@@ -176,20 +176,20 @@ function PullRequestListItem({
               : 'text-green-500',
         )} />
         <div className="min-w-0 flex-1">
-          <div className="line-clamp-2 text-sm font-medium leading-5">{pullRequest.title}</div>
-          <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <div className="line-clamp-2 text-compact-label font-medium">{pullRequest.title}</div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
             <span>#{pullRequest.number}</span>
             <span>by {pullRequest.author?.login ?? 'unknown'}</span>
             <span>·</span>
             <span>{formatDate(pullRequest.updatedAt)}</span>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
+          <div className="mt-1 flex flex-wrap items-center gap-2">
             {pullRequest.isDraft && <Badge variant="secondary" className="h-5">Draft</Badge>}
-            <span className={cn('inline-flex items-center gap-1 text-xs', checkState.tone)}>
-              <CheckIcon className="h-3.5 w-3.5" />
+            <span className={cn('inline-flex items-center gap-1 text-2xs', checkState.tone)}>
+              <CheckIcon className="size-icon-xs" />
               {checkState.label}
             </span>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               {pullRequest.changedFiles} {pullRequest.changedFiles === 1 ? 'file' : 'files'}
             </span>
           </div>
@@ -590,7 +590,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
       )}
 
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col overflow-hidden border-x bg-background lg:flex-row">
-        <aside className={cn("min-h-0 flex-1 overflow-y-auto lg:w-[360px] lg:flex-none lg:border-r", mobileDetailOpen && "hidden lg:block")}>
+        <aside data-desktop-side-panel aria-label="Pull requests" className={cn("min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5 lg:w-[360px] lg:flex-none lg:border-r lg:border-border/60", mobileDetailOpen && "hidden lg:block")}>
           {listLoading && !pullRequests.length ? (
             <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />

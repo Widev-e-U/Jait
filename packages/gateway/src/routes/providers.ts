@@ -22,7 +22,8 @@ import { callJaitLlmCompletion } from "../services/jait-llm.js";
 import type { FastifyInstance } from "fastify";
 import type { AppConfig } from "../config.js";
 import type { ProviderRegistry } from "../providers/registry.js";
-import type { ProviderAuthStatus, ProviderId, ProviderUpdateInfo } from "../providers/contracts.js";
+import type { ProviderLoginTerminal } from "../providers/provider-login-terminal.js";
+import type { CliProviderAdapter, ProviderAuthStatus, ProviderId, ProviderUpdateInfo } from "../providers/contracts.js";
 import { listJaitModels } from "../services/jait-models.js";
 import type { SessionService } from "../services/sessions.js";
 import type { UserService } from "../services/users.js";
@@ -147,7 +148,7 @@ export function registerProviderRoutes(
   const snapshotCache = new ProviderSnapshotCache(providerRegistry);
   snapshotCache.warm();
 
-  const resolveProvider = (id: string, userId: string) => {
+  const resolveProvider = (id: string, userId: string): CliProviderAdapter | undefined => {
     const account = deps.providerAccountService?.get(id, userId);
     if (account && account.nodeId !== "gateway") {
       if (!ws) return undefined;
@@ -687,6 +688,7 @@ export function registerProviderRoutes(
   });
 
   const loginChecks = new Map<string, AbortController>();
+  const loginTerminalOwners = new WeakMap<ProviderLoginTerminal, { userId: string; reported: boolean }>();
   const loginKey = (userId: string, providerId: string) => JSON.stringify([userId, providerId]);
   app.addHook("onClose", async () => {
     for (const check of loginChecks.values()) check.abort();
@@ -746,8 +748,66 @@ export function registerProviderRoutes(
     if (!result.ok) {
       return reply.status(500).send(result);
     }
-    watchProviderLogin(authUser.id, id);
+    if (result.terminalId) {
+      const terminal = provider.getLoginTerminal?.(result.terminalId);
+      if (terminal) loginTerminalOwners.set(terminal, { userId: authUser.id, reported: false });
+    } else {
+      watchProviderLogin(authUser.id, id);
+    }
     return result;
+  });
+
+  app.route<{
+    Params: { id: string; terminalId: string };
+    Querystring: { cursor?: string };
+    Body: { data?: unknown; cols?: unknown; rows?: unknown };
+  }>({
+    method: ["GET", "POST", "DELETE"],
+    url: "/api/providers/:id/auth/login/terminal/:terminalId",
+    bodyLimit: 64 * 1024,
+    async handler(request, reply) {
+      const authUser = await requireAuth(request, reply, config.jwtSecret);
+      if (!authUser) return;
+      const { id, terminalId } = request.params;
+      const terminal = resolveProvider(id, authUser.id)?.getLoginTerminal?.(terminalId);
+      const owner = terminal && loginTerminalOwners.get(terminal);
+      reply.header("Cache-Control", "no-store");
+      if (!terminal || owner?.userId !== authUser.id) {
+        return reply.status(404).send({ error: "OpenCode login is no longer available. Start a new login to try again." });
+      }
+
+      if (request.method === "DELETE") {
+        terminal.close();
+        loginTerminalOwners.delete(terminal);
+        return reply.status(204).send();
+      }
+      if (request.method === "POST") {
+        const { data, cols, rows } = request.body ?? {};
+        if (typeof data === "string" && data.length > 0 && data.length <= 8192) {
+          terminal.write(data);
+        } else if (typeof cols === "number" && Number.isInteger(cols) && cols >= 16 && cols <= 240
+            && typeof rows === "number" && Number.isInteger(rows) && rows >= 5 && rows <= 80) {
+          terminal.resize(cols, rows);
+        } else {
+          return reply.status(400).send({ error: "Invalid login terminal input." });
+        }
+        return reply.status(204).send();
+      }
+
+      const cursor = Number(request.query.cursor ?? 0);
+      if (!Number.isSafeInteger(cursor) || cursor < 0) {
+        return reply.status(400).send({ error: "Invalid login terminal cursor." });
+      }
+      const update = terminal.read(cursor);
+      if (update.status === "completed" && !owner.reported) {
+        owner.reported = true;
+        snapshotCache.invalidate();
+        ws?.broadcastToUser(authUser.id, {
+          type: "provider.auth.changed", sessionId: "", timestamp: new Date().toISOString(), payload: { providerId: id },
+        });
+      }
+      return update;
+    },
   });
 
   /** Send code input to running login process (reverse device-code / browser-callback flow) */

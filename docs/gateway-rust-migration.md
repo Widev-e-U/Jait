@@ -1,5 +1,59 @@
 # Gateway migration to Rust
 
+## Thread session-turn provider switching — 2026-12-11
+
+A thread turn (HTTP start/send/resume and the `thread.control` start/send
+actions) now accepts the same per-turn selection fields as a chat turn:
+`providerId`, `model`, `reasoningEffort`, `runtimeMode`
+(`parse_session_turn_selection` in `services/thread_defaults.rs`, mirroring
+`thread-defaults.ts`). Absent fields keep the thread's stored selection; an
+explicit `null` model/effort means the new provider's default, and a provider
+change with no explicit model/effort clears the old provider's pins so they
+cannot leak across providers.
+
+For HTTP thread turns in `routes/chat.rs`, the effective selection is
+validated by the existing turn preparation (`ChatFactory::prepare`) before
+anything is persisted. Only after preparation accepts it does the status
+transaction that marks the thread running also store the new
+provider/model/effort (and, for non-persona threads, the requested runtime
+mode; the native turn's execution posture is unchanged, a pre-existing
+limitation shared with a stored full-access thread), retire the previous
+provider session id, and keep the persona agent link, working directory,
+branch and saved history -- the turn then runs on the thread's linked chat
+session with its history replayed by the turn store, exactly as a chat
+follow-up switches providers. A provider the factory refuses leaves the
+thread on its previous selection. Resume now also honours a client-supplied
+message/displayContent and selection instead of discarding the body; without
+a pick it keeps the previous Rust behaviour (stored thread selection,
+default resume prompt).
+
+For `thread.control` (`tools/thread_tools.rs`), start/send apply the same
+selection through the host ports: the new provider must be registered
+(`providers.get`) and available (`providers.checkAvailability`, when the host
+reports it) before the old session is stopped best-effort and the thread row
+is updated; a send that switches (or has no live session) restarts through
+the normal start path with the saved history. A switch attempted while the
+thread is running with a live session is refused without mutating anything,
+matching the TypeScript tool. The tool schema gained `reasoningEffort`
+(34 payload keys; the evidence contract test was updated to match).
+
+Non-obvious boundaries, deliberately unchanged: steering never switches (it
+reuses the live session); a selection change on a thread bound to a paired
+(node) provider returns the existing 503 `REMOTE_NODE_UNAVAILABLE` without
+mutating, because this gateway cannot yet open a new paired provider session;
+and resume without an explicit pick does not consult the persona profile's
+provider (a pre-existing difference from the TypeScript resume handler, not
+changed here). There is no queued-thread-message drain in the native gateway
+yet (pre-existing); because parsing lives in thread-turn admission, any
+queued body that reaches start/send carries its selection through.
+
+Evidence: `services::thread_defaults::session_turn_selection_tests`,
+`routes::chat_tests` thread switch/refusal/resume cases,
+`tools::thread_tools` switch cases, and the `gateway_rust_policy_state` /
+`gateway_rust_tools_evidence_d` contract tests. This changes no ledger
+status: the affected components remain `partial`, and no fingerprint was
+refreshed without a full differential rerun.
+
 ## Canonical Messenger sender artwork and latest identity — 2026-12-10
 
 The canonical native message projection now includes optional `senderAvatarUrl`

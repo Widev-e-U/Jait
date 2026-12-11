@@ -181,6 +181,13 @@ export interface ProviderAuthStatus extends ProviderAuthCapabilities {
   username?: string;
 }
 
+export interface ProviderLoginTerminalUpdate {
+  output: string;
+  cursor: number;
+  status: "running" | "completed" | "error";
+  message?: string;
+}
+
 export interface ProviderLoginResult {
   ok: boolean;
   status: "started" | "completed" | "unsupported" | "error";
@@ -191,6 +198,7 @@ export interface ProviderLoginResult {
   rawOutput?: string;
   requiresCodeInput?: boolean;
   inputPrompt?: string;
+  terminalId?: string;
 }
 
 export interface ProviderLogoutResult {

@@ -4,6 +4,7 @@ import { isAgentLiveState, type AgentLiveState } from '@/lib/agent-live-state'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
 import type { TeamActivityMember } from '@/lib/team-activity'
 import { agentControlApi, type AgentControlState, type AgentHaltResult } from '@/lib/agent-control-api'
+import { subscribeGatewayEvents } from '@/lib/gateway-events'
 
 type AgentControlMember = TeamActivityMember & { chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null; liveState?: AgentLiveState | null }
 
@@ -69,10 +70,18 @@ export function useAgentControl({ token, enabled = true, profileRefreshKey }: Us
 
   useEffect(() => {
     let active = true
-    if (enabled) void agentsApi.listPersonaAgents().then(agents => {
-      if (active) setProfiles({ token, members: toAgentControlMembers(agents) })
-    }).catch(() => {})
-    return () => { active = false }
+    const reload = () => {
+      if (!enabled) return
+      void agentsApi.listPersonaAgents().then(agents => {
+        if (active) setProfiles({ token, members: toAgentControlMembers(agents) })
+      }).catch(() => {})
+    }
+    reload()
+    // A profile saved anywhere (Agents page, chat panel, another tab/device)
+    // is broadcast by the gateway; re-read so the sidebar members and the
+    // agent chat's provider/model display stay in sync without a view switch.
+    const unsubscribe = subscribeGatewayEvents(['agent.profile.changed', 'gateway.connected'], reload)
+    return () => { active = false; unsubscribe() }
   }, [token, enabled, profileRefreshKey])
 
   const refresh = useCallback(async () => {

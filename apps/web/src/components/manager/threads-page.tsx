@@ -3,7 +3,7 @@ import { AlertTriangle, RefreshCw, Loader2 as SpinnerIcon } from 'lucide-react'
 import { useCallback, useMemo, useRef, type ReactNode, type RefObject } from 'react'
 
 import { Conversation, Message, PromptInput, TodoList, MessageQueue } from '@/components/chat'
-import type { PromptInputHandle, ToolCallInfo } from '@/components/chat'
+import type { PromptInputHandle, ReferencedFile, ToolCallInfo } from '@/components/chat'
 import {
   getChatColumnClassName,
   getChatComposerBoundaryClassName,
@@ -47,6 +47,18 @@ interface ThreadsPageProps {
   showProject: boolean
   threadComposerDisabled: boolean
   threadPlaceholder: string
+  /**
+   * Provider/model/effort/runtime the user picked in this thread's composer
+   * for its next turn, overriding the thread's stored selection. Only
+   * applied while the thread is stopped; cleared by the submit path once
+   * the continuation has been sent.
+   */
+  threadSelectionOverride?: {
+    providerId?: ProviderId
+    model?: string | null
+    reasoningEffort?: string | null
+    runtimeMode?: RuntimeMode
+  } | null
   voiceLevels: number[]
   voiceRecording: boolean
   voiceTranscribing: boolean
@@ -73,6 +85,7 @@ interface ThreadsPageProps {
   onSetProjectEditorVisible: (visible: boolean) => void
   onSetProjectVisible: (visible: boolean) => void
   onSteerManagerQueueItem: (itemId: string) => void
+  onSteerManagerMessage: (chipFiles?: ReferencedFile[], attachments?: ChatAttachment[], segments?: UserMessageSegment[]) => void
   onStopRecording: () => void
   onStopThread: (threadId: string) => void
   onSubmit: () => void
@@ -104,6 +117,7 @@ export function ThreadsPage({
   showProject,
   threadComposerDisabled,
   threadPlaceholder,
+  threadSelectionOverride,
   voiceLevels,
   voiceRecording,
   voiceTranscribing,
@@ -130,6 +144,7 @@ export function ThreadsPage({
   onSetProjectEditorVisible,
   onSetProjectVisible,
   onSteerManagerQueueItem,
+  onSteerManagerMessage,
   onStopRecording,
   onStopThread,
   onSubmit,
@@ -152,6 +167,22 @@ export function ThreadsPage({
   }, [activeThreadId, automation.refreshSelectedThread])
   const threadRunning = automation.selectedThread?.status === 'running'
   const threadProvider = automation.selectedThread?.providerId as ProviderId | undefined
+  // While the thread is stopped, its composer selection is editable: the
+  // picker starts from the thread's stored selection and any pick is held
+  // as a per-thread override that the submit path sends with the next
+  // message, continuing the same thread (persona agent link included) on
+  // the new provider. While the thread is running the picker stays locked
+  // on the stored selection its live session was started with.
+  const canChangeThreadSelection = Boolean(automation.selectedThread && !threadRunning)
+  const selectionOverride = canChangeThreadSelection ? threadSelectionOverride : null
+  const effectiveThreadProvider = (selectionOverride?.providerId ?? threadProvider) as ProviderId | undefined
+  const effectiveThreadModel = selectionOverride && 'model' in selectionOverride
+    ? selectionOverride.model ?? null
+    : automation.selectedThread?.model ?? null
+  const effectiveThreadEffort = selectionOverride && 'reasoningEffort' in selectionOverride
+    ? selectionOverride.reasoningEffort ?? null
+    : automation.selectedThread?.reasoningEffort ?? null
+  const effectiveThreadRuntimeMode = selectionOverride?.runtimeMode ?? automation.selectedThread?.runtimeMode
   // Only the fields thread-control items render (see mergeLiveThreadItems);
   // updatedAt-only thread updates must not bust every cached message.
   const threadControlFingerprint = useMemo(
@@ -340,23 +371,28 @@ export function ThreadsPage({
                     onChange={onHandleInputChange}
                     onSubmit={onSubmit}
                     onQueue={onManagerQueue}
+                    onSteer={automation.selectedThread.status === 'running' ? onSteerManagerMessage : undefined}
                     onStop={() => { if (automation.selectedThread) onStopThread(automation.selectedThread.id) }}
                     isLoading={automation.selectedThread?.status === 'running'}
                     disabled={automation.creating}
-                    // Existing threads execute with their stored selection on
-                    // start/resume/follow-up; changing draft defaults cannot
-                    // change that execution. Show those settings read-only.
-                    controlsDisabled
-                    placeholder={automation.selectedThread?.providerSessionId || automation.selectedThread?.status === 'running' ? 'Send a follow-up message...' : 'Describe what you want to do...'}
+                    // A stopped thread's selection can be changed for its
+                    // next message (e.g. after the previous provider ran
+                    // out of quota); a running thread's stays locked on the
+                    // selection its live session was started with. Persona
+                    // threads always run full-access, so their runtime
+                    // selector stays locked either way.
+                    controlsDisabled={threadRunning}
+                    runtimeSelectorDisabled={Boolean(automation.selectedThread?.personaAgentId)}
+                    placeholder={automation.selectedThread?.providerSessionId || threadRunning || automationMessages.length > 0 ? 'Send a follow-up message...' : 'Describe what you want to do...'}
                     responseStyle={chatResponseStyle}
                     onResponseStyleChange={onResponseStyleChange}
-                    provider={threadProvider}
+                    provider={effectiveThreadProvider}
                     onProviderChange={onProviderChange}
-                    providerRuntimeMode={automation.selectedThread.runtimeMode}
+                    providerRuntimeMode={effectiveThreadRuntimeMode}
                     onProviderRuntimeModeChange={onProviderRuntimeModeChange}
-                    reasoningEffort={automation.selectedThread.reasoningEffort ?? null}
+                    reasoningEffort={effectiveThreadEffort}
                     onReasoningEffortChange={onReasoningEffortChange}
-                    cliModel={automation.selectedThread.model ?? null}
+                    cliModel={effectiveThreadModel}
                     onCliModelChange={onCliModelChange}
                     repoRuntime={selectedThreadRepoRuntime}
                     onMoveToGateway={onMoveRepoToGateway}
@@ -366,8 +402,8 @@ export function ThreadsPage({
                 </ErrorBoundary>
                 </div>
                 <div className="flex items-center gap-2 px-1 mt-1.5">
-                  {automation.selectedThread && automation.selectedThread.status !== 'running' && !automation.selectedThread.providerSessionId && (
-                    <span className="text-xs text-muted-foreground truncate">Thread finished - start a new one</span>
+                  {automation.selectedThread && automation.selectedThread.status !== 'running' && !automation.selectedThread.providerSessionId && automationMessages.length > 0 && (
+                    <span className="text-xs text-muted-foreground truncate">Thread finished - send a message to continue this thread with the provider selected above</span>
                   )}
                 </div>
               </div>

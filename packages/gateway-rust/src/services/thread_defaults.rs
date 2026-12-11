@@ -88,3 +88,255 @@ pub fn resolve_thread_selection_defaults(
         .and_then(normalize_reasoning_effort);
     Ok(result)
 }
+
+/// A per-turn execution selection carried by a session turn request. Chat and
+/// thread are both sessions, so both turn paths accept exactly these fields:
+/// 'providerId', 'model', 'reasoningEffort', 'runtimeMode'. A field that is
+/// absent stays absent, meaning "keep the session's stored selection"; an
+/// explicit 'null' model/effort means "that provider's default".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionTurnSelection {
+    pub provider_id: Option<String>,
+    pub model: Option<Option<String>>,
+    pub reasoning_effort: Option<Option<String>>,
+    pub runtime_mode: Option<String>,
+}
+
+/// The selection a thread was started with, as stored on the thread row.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StoredTurnSelection<'a> {
+    pub provider_id: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub reasoning_effort: Option<&'a str>,
+    pub runtime_mode: Option<&'a str>,
+}
+
+/// The native provider is stored as 'jait' on the thread row and carried
+/// as 'None' in a turn selection; normalize so the two spellings compare equal.
+pub fn turn_provider_key(provider_id: Option<&str>) -> Option<&str> {
+    provider_id.filter(|id| *id != "jait")
+}
+
+/// Parse the optional per-turn selection fields from a turn request body.
+pub fn parse_session_turn_selection(body: &Value) -> SessionTurnSelection {
+    let mut selection = SessionTurnSelection::default();
+    let Some(object) = body.as_object() else {
+        return selection;
+    };
+    if let Some(provider_id) = object.get("providerId").and_then(Value::as_str) {
+        let provider_id = crate::text::js_trim(provider_id);
+        if !provider_id.is_empty() && provider_id.chars().count() <= 100 {
+            selection.provider_id = Some(provider_id.into());
+        }
+    }
+    if let Some(model) = object.get("model") {
+        selection.model = Some(
+            model
+                .as_str()
+                .map(crate::text::js_trim)
+                .filter(|model| !model.is_empty())
+                .map(|model| model.chars().take(200).collect()),
+        );
+    }
+    if let Some(effort) = object.get("reasoningEffort") {
+        selection.reasoning_effort = Some(normalize_reasoning_effort(effort));
+    }
+    if let Some(mode) = object
+        .get("runtimeMode")
+        .and_then(Value::as_str)
+        .filter(|mode| ["supervised", "full-access"].contains(mode))
+    {
+        selection.runtime_mode = Some(mode.into());
+    }
+    selection
+}
+
+/// Whether a turn request asks to run on a different selection than the one
+/// the session was started with. A native provider session cannot change
+/// provider, model, effort, or runtime mode mid-session, so a difference
+/// means the turn must restart the underlying provider session (replaying
+/// the saved history) instead of reusing it. Bindings on the session itself
+/// -- persona agent, working directory, origin chat -- are not part of the
+/// selection and never change here.
+pub fn session_turn_selection_differs(
+    stored: &StoredTurnSelection<'_>,
+    selection: &SessionTurnSelection,
+) -> bool {
+    if let Some(provider_id) = selection.provider_id.as_deref()
+        && turn_provider_key(Some(provider_id)) != turn_provider_key(stored.provider_id)
+    {
+        return true;
+    }
+    if let Some(model) = &selection.model
+        && model.as_deref() != stored.model
+    {
+        return true;
+    }
+    if let Some(effort) = &selection.reasoning_effort
+        && effort.as_deref() != stored.reasoning_effort
+    {
+        return true;
+    }
+    if let Some(mode) = selection.runtime_mode.as_deref()
+        && Some(mode) != stored.runtime_mode
+    {
+        return true;
+    }
+    false
+}
+
+/// The provider a turn runs on: the requested pick, else the stored one.
+pub fn effective_provider_id(
+    stored: Option<&str>,
+    selection: &SessionTurnSelection,
+) -> Option<String> {
+    selection
+        .provider_id
+        .clone()
+        .or_else(|| stored.map(str::to_owned))
+}
+
+/// Whether the effective provider differs from the stored one.
+pub fn turn_provider_changed(stored: Option<&str>, selection: &SessionTurnSelection) -> bool {
+    turn_provider_key(effective_provider_id(stored, selection).as_deref())
+        != turn_provider_key(stored)
+}
+
+/// The model a switching turn runs on. An explicit pick (including 'null'
+/// for the provider default) wins; on a provider change with no pick the old
+/// provider's model pin must not leak into the new provider.
+pub fn effective_model(
+    stored: Option<&str>,
+    provider_changed: bool,
+    selection: &SessionTurnSelection,
+) -> Option<String> {
+    match &selection.model {
+        Some(model) => model.clone(),
+        None if provider_changed => None,
+        None => stored.map(str::to_owned),
+    }
+}
+
+/// The reasoning effort a switching turn runs on, with the same rules as
+/// 'effective_model'.
+pub fn effective_reasoning_effort(
+    stored: Option<&str>,
+    provider_changed: bool,
+    selection: &SessionTurnSelection,
+) -> Option<String> {
+    match &selection.reasoning_effort {
+        Some(effort) => effort.clone(),
+        None if provider_changed => None,
+        None => stored.map(str::to_owned),
+    }
+}
+
+#[cfg(test)]
+mod session_turn_selection_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn stored() -> StoredTurnSelection<'static> {
+        StoredTurnSelection {
+            provider_id: Some("codex"),
+            model: Some("gpt-5-codex"),
+            reasoning_effort: Some("high"),
+            runtime_mode: Some("supervised"),
+        }
+    }
+
+    #[test]
+    fn absent_fields_keep_the_stored_selection() {
+        let selection = parse_session_turn_selection(&json!({"message": "continue"}));
+        assert_eq!(selection, SessionTurnSelection::default());
+        assert!(!session_turn_selection_differs(&stored(), &selection));
+        let same =
+            parse_session_turn_selection(&json!({"providerId": "codex", "model": "gpt-5-codex"}));
+        assert!(!session_turn_selection_differs(&stored(), &same));
+    }
+
+    #[test]
+    fn explicit_null_model_is_the_provider_default_and_differs_from_a_pin() {
+        let selection =
+            parse_session_turn_selection(&json!({"providerId": "claude-code", "model": null}));
+        assert_eq!(
+            selection,
+            SessionTurnSelection {
+                provider_id: Some("claude-code".into()),
+                model: Some(None),
+                ..SessionTurnSelection::default()
+            }
+        );
+        assert!(session_turn_selection_differs(&stored(), &selection));
+        let pinned = StoredTurnSelection {
+            model: None,
+            ..stored()
+        };
+        assert!(!session_turn_selection_differs(
+            &pinned,
+            &SessionTurnSelection {
+                model: Some(None),
+                ..SessionTurnSelection::default()
+            }
+        ));
+    }
+
+    #[test]
+    fn provider_model_effort_and_runtime_changes_are_detected_and_malformed_values_dropped() {
+        assert!(session_turn_selection_differs(
+            &stored(),
+            &SessionTurnSelection {
+                model: Some(Some("other-model".into())),
+                ..SessionTurnSelection::default()
+            }
+        ));
+        assert!(session_turn_selection_differs(
+            &stored(),
+            &SessionTurnSelection {
+                reasoning_effort: Some(Some("low".into())),
+                ..SessionTurnSelection::default()
+            }
+        ));
+        assert!(session_turn_selection_differs(
+            &stored(),
+            &SessionTurnSelection {
+                runtime_mode: Some("full-access".into()),
+                ..SessionTurnSelection::default()
+            }
+        ));
+        // A malformed effort normalizes to the provider-default marker (null);
+        // a blank provider and an unknown runtime mode are dropped entirely.
+        assert_eq!(
+            parse_session_turn_selection(
+                &json!({"providerId": "  ", "reasoningEffort": "has space", "runtimeMode": "yolo"})
+            ),
+            SessionTurnSelection {
+                reasoning_effort: Some(None),
+                ..SessionTurnSelection::default()
+            }
+        );
+    }
+
+    #[test]
+    fn native_provider_spellings_compare_equal_and_switching_clears_pins() {
+        let stored_jait = StoredTurnSelection {
+            provider_id: Some("jait"),
+            ..stored()
+        };
+        let pick_jait = parse_session_turn_selection(&json!({"providerId": "jait"}));
+        assert!(!session_turn_selection_differs(&stored_jait, &pick_jait));
+        assert!(!turn_provider_changed(Some("jait"), &pick_jait));
+
+        let switch = parse_session_turn_selection(&json!({"providerId": "claude-code"}));
+        assert!(turn_provider_changed(Some("codex"), &switch));
+        assert_eq!(effective_model(Some("gpt-5-codex"), true, &switch), None);
+        assert_eq!(
+            effective_reasoning_effort(Some("high"), true, &switch),
+            None
+        );
+        assert_eq!(
+            effective_model(Some("gpt-5-codex"), false, &SessionTurnSelection::default()),
+            Some("gpt-5-codex".into())
+        );
+    }
+}

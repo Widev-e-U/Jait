@@ -8,6 +8,7 @@ import { loadContextState, saveContextState, projectToolEvidence } from "./conte
 import { serializeToolResultForModel } from "./model-result.js";
 import { fetchJaitLlm } from "../services/opencode-go-fetch.js";
 import { llmRequestHeaders } from "../services/llm-headers.js";
+import { classifyProviderRetryableError, formatProviderRetryMessage, MAX_PROVIDER_RETRY_ATTEMPTS, providerRetryDelayMs, parseRetryAfterMs as parseSharedRetryAfterMs, type ProviderRetryClassification, type ProviderRetryReason } from "../providers/provider-retry.js";
 import { evaluateDecision, systemOneEnabled, SYSTEM_ONE_PROMPT } from "../services/system-one.js";
 /**
  * Agent Loop — reusable, streamable tool-calling loop.
@@ -94,6 +95,7 @@ export type MessageSegment =
   | { type: "thinking"; content: string }
   | { type: "toolGroup"; callIds: string[] }
   | { type: "error"; content: string }
+  | { type: "provider_retry"; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: ProviderRetryReason; detail?: string }
   | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[] };
 
 /** OpenAI function-calling tool schema */
@@ -228,6 +230,7 @@ export type AgentLoopEvent =
   // call. Carried alongside the prose so callers can act on *which* failure it
   // was — retrying a rejected key on another model, say — without matching on
   // wording that exists to be read by humans and translated.
+  | { type: "provider_retry"; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: ProviderRetryReason; message: string; detail?: string }
   | { type: "error"; message: string; status?: number };
 
 /** Format an LLM HTTP error into a user-friendly message, similar to VS Code Copilot. */
@@ -289,14 +292,7 @@ export function isRetryableRateLimit(status: number, responseText: string): bool
  * caller falls back to its own exponential backoff.
  */
 export function parseRetryAfterMs(header: string | null | undefined): number | null {
-  if (!header) return null;
-  const trimmed = header.trim();
-  if (!trimmed) return null;
-  const seconds = Number(trimmed);
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-  const asDate = Date.parse(trimmed);
-  if (!Number.isNaN(asDate)) return Math.max(0, asDate - Date.now());
-  return null;
+  return parseSharedRetryAfterMs(header);
 }
 
 /**
@@ -305,8 +301,52 @@ export function parseRetryAfterMs(header: string | null | undefined): number | n
  * always clamped to the ceiling so a turn cannot silently stall for minutes.
  */
 export function rateLimitBackoffMs(attempt: number, retryAfterMs: number | null): number {
-  const backoff = retryAfterMs ?? RATE_LIMIT_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
-  return Math.min(Math.max(backoff, 0), RATE_LIMIT_RETRY_MAX_DELAY_MS);
+  return providerRetryDelayMs(attempt, retryAfterMs);
+}
+
+/**
+ * Record one retry attempt as a visible `provider_retry` event + segment.
+ * Consecutive attempts coalesce into the trailing segment, so the transcript
+ * shows one updatable notice ("retrying in 4s · attempt 3 of 5") instead of a
+ * stack of stale waits. The segment persists with the turn, so a reload after
+ * the wait — successful or not — still explains the pause.
+ */
+function emitProviderRetry(
+  onEvent: ((event: AgentLoopEvent) => void) | undefined,
+  segments: MessageSegment[],
+  input: { classification: ProviderRetryClassification; attempt: number; maxAttempts: number; delayMs: number },
+): void {
+  const retryAt = Date.now() + input.delayMs;
+  const message = formatProviderRetryMessage({
+    reason: input.classification.reason,
+    attempt: input.attempt,
+    maxAttempts: input.maxAttempts,
+    delayMs: input.delayMs,
+    detail: input.classification.detail,
+  });
+  const segment: MessageSegment = {
+    type: "provider_retry",
+    content: message,
+    attempt: input.attempt,
+    maxAttempts: input.maxAttempts,
+    delayMs: input.delayMs,
+    retryAt,
+    reason: input.classification.reason,
+    ...(input.classification.detail ? { detail: input.classification.detail } : {}),
+  };
+  const last = segments[segments.length - 1];
+  if (last?.type === "provider_retry") segments[segments.length - 1] = segment;
+  else segments.push(segment);
+  onEvent?.({
+    type: "provider_retry",
+    attempt: input.attempt,
+    maxAttempts: input.maxAttempts,
+    delayMs: input.delayMs,
+    retryAt,
+    reason: input.classification.reason,
+    message,
+    ...(input.classification.detail ? { detail: input.classification.detail } : {}),
+  });
 }
 
 /**
@@ -2286,11 +2326,7 @@ const TRANSPORT_RETRY_BASE_DELAY_MS = 2_000;
  * round instead. Exhausted quota (`insufficient_quota`) is *not* retried — it
  * will not clear in seconds and would only stall the turn.
  */
-const MAX_RATE_LIMIT_RETRIES = 5;
-/** First backoff after a 429; doubles per attempt (2s, 4s, 8s, 16s, 30s). */
-const RATE_LIMIT_RETRY_BASE_DELAY_MS = 2_000;
-/** Ceiling for a single 429 backoff, including a provider `Retry-After`. */
-const RATE_LIMIT_RETRY_MAX_DELAY_MS = 30_000;
+const MAX_RATE_LIMIT_RETRIES = MAX_PROVIDER_RETRY_ATTEMPTS;
 /** Max times a malformed repeating generation is discarded and resampled. */
 const MAX_REPETITION_RECOVERIES = 3;
 /**
@@ -3905,29 +3941,26 @@ export async function runAgentLoop(
           continue;
         }
 
-        // ── Rate-limit recovery (back off, re-issue the same round) ──
-        // A 429 means "accepted, but later". Surfacing it as an error card ends
-        // a turn that the provider was willing to serve, and the user's retry
-        // is what re-triggers the limit. So wait out the window — honouring the
-        // provider's `Retry-After` when sent — and send the identical request
-        // again. Nothing is replayed into history and no round is consumed.
-        if (isRetryableRateLimit(response.status, errText) && rateLimitRetries < MAX_RATE_LIMIT_RETRIES) {
+        // ── Provider retry recovery (back off, re-issue the same round) ──
+        // A retryable failure (plain 429, overloaded 503/529, gateway 502/504)
+        // means "accepted, but later". Surfacing it as an error card ends a turn
+        // the provider was willing to serve, and the user's manual retry is what
+        // re-triggers the limit. So wait out the window — honouring the provider's
+        // `Retry-After` header when sent — and send the identical request again.
+        // Nothing is replayed into history and no round is consumed. Every
+        // attempt is shown to the user as a `provider_retry` notice: a silent
+        // 30s stall reads as a hang, and the user pressing Stop on a turn that
+        // was about to recover is the failure this avoids.
+        const retryClassification = classifyProviderRetryableError({ status: response.status, message: errText });
+        if (retryClassification && rateLimitRetries < MAX_RATE_LIMIT_RETRIES) {
           rateLimitRetries++;
-          const retryAfterMs = parseRetryAfterMs(response.headers?.get?.("retry-after"));
-          const waitMs = rateLimitBackoffMs(rateLimitRetries, retryAfterMs);
+          const headerRetryAfterMs = parseRetryAfterMs(response.headers?.get?.("retry-after"));
+          const waitMs = rateLimitBackoffMs(rateLimitRetries, headerRetryAfterMs ?? retryClassification.retryAfterMs);
           log.warn(
-            `LLM rate limited (429) on round ${round} — retrying in ${waitMs}ms `
-              + `(attempt ${rateLimitRetries}/${MAX_RATE_LIMIT_RETRIES}${retryAfterMs !== null ? ", provider Retry-After" : ""})`,
+            `LLM ${retryClassification.reason} (HTTP ${response.status}) on round ${round} — retrying in ${waitMs}ms `
+              + `(attempt ${rateLimitRetries}/${MAX_RATE_LIMIT_RETRIES}${headerRetryAfterMs !== null ? ", provider Retry-After" : ""})`,
           );
-          // Stay quiet on the first attempt: a short wait then a normal answer
-          // is not worth interrupting the transcript over.
-          if (rateLimitRetries > 1) {
-            onEvent?.({
-              type: "steering",
-              hidden: true,
-              message: `Rate limited by the model provider — retrying in ${Math.round(waitMs / 1000)}s (attempt ${rateLimitRetries}/${MAX_RATE_LIMIT_RETRIES})…`,
-            });
-          }
+          emitProviderRetry(onEvent, segments, { classification: retryClassification, attempt: rateLimitRetries, maxAttempts: MAX_RATE_LIMIT_RETRIES, delayMs: waitMs });
           await sleepUntilAborted(waitMs, abort.signal);
           if (abort.signal.aborted) {
             return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: true, hitMaxRounds: false, persisted };
@@ -3939,7 +3972,10 @@ export async function runAgentLoop(
           continue;
         }
 
-        const friendlyMessage = formatLLMError(response.status, errText);
+        const friendlyMessage = formatLLMError(response.status, errText)
+          + (retryClassification && rateLimitRetries >= MAX_RATE_LIMIT_RETRIES
+            ? `\nStopped retrying after ${rateLimitRetries} attempts.`
+            : "");
         onEvent?.({ type: "error", message: friendlyMessage, status: response.status });
         return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
       }
@@ -4029,7 +4065,12 @@ export async function runAgentLoop(
           `LLM transport failure on round ${round} (${describeTransportError(fetchErr)}) — `
             + `retrying in ${waitMs}ms (attempt ${transportRetries}/${MAX_TRANSPORT_RETRIES})`,
         );
-        onEvent?.({ type: "steering", hidden: true, message: `Model connection dropped — retrying (attempt ${transportRetries}/${MAX_TRANSPORT_RETRIES})…` });
+        emitProviderRetry(onEvent, segments, {
+          classification: { reason: "transport", retryAfterMs: null, detail: describeTransportError(fetchErr) },
+          attempt: transportRetries,
+          maxAttempts: MAX_TRANSPORT_RETRIES,
+          delayMs: waitMs,
+        });
         await sleepUntilAborted(waitMs, abort.signal);
         // Restore per-attempt state the failed round already consumed.
         forceFinalAnswer = answerOnlyRound || forceFinalAnswer;
@@ -4040,7 +4081,40 @@ export async function runAgentLoop(
       // An unreachable backend is a configuration problem, not a crash — report
       // it the same way an HTTP error is reported instead of throwing a raw
       // "fetch failed" up the stack.
-      const connectionMessage = formatConnectionError(fetchErr, llm);
+            // A retryable failure delivered inside the stream (e.g. an SSE
+      // `rate_limit_error` chunk) or thrown by the fetch layer: wait it out
+      // and re-issue the same round. Tokens already streamed from the failed
+      // attempt are rolled back out of every accumulator first, so the retry
+      // cannot duplicate the partial generation. Exhausted attempts fall
+      // through to the friendly error below instead of a raw throw.
+      const streamRetryClassification = classifyProviderRetryableError({
+        message: fetchErr instanceof Error ? fetchErr.message : String(fetchErr),
+      });
+      if (streamRetryClassification && rateLimitRetries < MAX_RATE_LIMIT_RETRIES) {
+        rateLimitRetries++;
+        const waitMs = rateLimitBackoffMs(rateLimitRetries, streamRetryClassification.retryAfterMs);
+        log.warn(
+          `LLM ${streamRetryClassification.reason} on round ${round} (stream error) -- retrying in ${waitMs}ms `
+            + `(attempt ${rateLimitRetries}/${MAX_RATE_LIMIT_RETRIES})`,
+        );
+        onEvent?.({ type: "content_rollback", contentLength: fullContent.length, segments: segments.length });
+        emitProviderRetry(onEvent, segments, { classification: streamRetryClassification, attempt: rateLimitRetries, maxAttempts: MAX_RATE_LIMIT_RETRIES, delayMs: waitMs });
+        await sleepUntilAborted(waitMs, abort.signal);
+        if (abort.signal.aborted) {
+          return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: true, hitMaxRounds: false, persisted };
+        }
+        forceFinalAnswer = answerOnlyRound || forceFinalAnswer;
+        quarantinedToolNames = roundQuarantinedToolNames;
+        round--;
+        continue;
+      }
+      if (streamRetryClassification && rateLimitRetries >= MAX_RATE_LIMIT_RETRIES) {
+        const message = `The provider kept failing after ${rateLimitRetries} retries. ${streamRetryClassification.detail}`.trim();
+        log.error(`LLM stream retry exhausted: ${message}`);
+        onEvent?.({ type: "error", message });
+        return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
+      }
+const connectionMessage = formatConnectionError(fetchErr, llm);
       if (connectionMessage) {
         log.error(`LLM transport failure: ${connectionMessage}`);
         onEvent?.({ type: "error", message: connectionMessage });

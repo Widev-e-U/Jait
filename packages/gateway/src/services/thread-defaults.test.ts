@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { normalizeReasoningEffort, resolveThreadSelectionDefaults } from "./thread-defaults.js";
+import { normalizeReasoningEffort, parseSessionTurnSelection, resolveThreadSelectionDefaults, sessionTurnSelectionDiffers } from "./thread-defaults.js";
 import type { SessionStateService } from "./session-state.js";
 import type { UserService, UserSettingsRecord } from "./users.js";
 
@@ -254,6 +254,32 @@ describe("resolveThreadSelectionDefaults", () => {
     });
 
     expect(result.reasoningEffort).toBeUndefined();
+  });
+});
+
+describe("parseSessionTurnSelection / sessionTurnSelectionDiffers", () => {
+  const stored = { providerId: "codex", model: "gpt-5-codex", reasoningEffort: "high", runtimeMode: "supervised" };
+
+  it("keeps absent fields absent so a plain follow-up keeps the stored selection", () => {
+    expect(parseSessionTurnSelection({ message: "continue" })).toEqual({});
+    expect(sessionTurnSelectionDiffers(stored, {})).toBe(false);
+    expect(sessionTurnSelectionDiffers(stored, parseSessionTurnSelection({ providerId: "codex", model: "gpt-5-codex" }))).toBe(false);
+  });
+
+  it("treats an explicit null model/effort as that provider's default, which differs from a stored pin", () => {
+    const selection = parseSessionTurnSelection({ providerId: "claude-code", model: null });
+    expect(selection).toEqual({ providerId: "claude-code", model: null });
+    expect(sessionTurnSelectionDiffers(stored, selection)).toBe(true);
+    expect(sessionTurnSelectionDiffers({ ...stored, model: null }, { model: null })).toBe(false);
+  });
+
+  it("detects provider, model, effort and runtime changes, and drops malformed values", () => {
+    expect(sessionTurnSelectionDiffers(stored, { model: "other-model" })).toBe(true);
+    expect(sessionTurnSelectionDiffers(stored, { reasoningEffort: "low" })).toBe(true);
+    expect(sessionTurnSelectionDiffers(stored, { runtimeMode: "full-access" })).toBe(true);
+    // Malformed effort normalizes to the provider-default marker (null);
+    // blank provider and unknown runtime mode are dropped entirely.
+    expect(parseSessionTurnSelection({ providerId: "  ", reasoningEffort: "has space", runtimeMode: "yolo" })).toEqual({ reasoningEffort: null });
   });
 });
 

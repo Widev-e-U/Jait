@@ -34,7 +34,8 @@ import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { cn } from '@/lib/utils'
 import { alternateStreamingAction, resolvePromptSubmitAction, type DefaultStreamingAction } from '@/lib/prompt-submit-routing'
 import { JAIT_TERMINAL_REF_MIME, JAIT_PROJECT_REF_MIME, JAIT_CHAT_REF_MIME, JAIT_TEAM_REF_MIME } from '@/lib/jait-dnd'
-import { agentAvatarSvgString } from '@/components/manager/agent-avatar'
+import { AgentAvatar, agentAvatarSvgString } from '@/components/manager/agent-avatar'
+import { filterTeamMentionMembers } from '@/lib/team-mentions'
 import { getAttachmentDraftForKey, persistAttachmentDraft } from '@/lib/prompt-input-attachment-draft'
 import { API_URL } from '@/lib/gateway-url'
 import { getAuthToken } from '@/lib/auth-token'
@@ -78,6 +79,14 @@ export interface PromptSkill {
   id: string
   name: string
   description: string
+}
+
+/** A person offered by the '@' popup when mentionMembers is set (team chat). */
+export interface PromptMentionMember {
+  id: string
+  name: string
+  avatar?: string | null
+  role?: string | null
 }
 
 type PromptChipReference =
@@ -154,9 +163,18 @@ interface PromptInputProps {
   onResponseStyleChange?: (style: ResponseStyle) => void
   providerRuntimeMode?: RuntimeMode
   onProviderRuntimeModeChange?: (mode: RuntimeMode) => void
+  /** Locks only the runtime-mode selector (e.g. persona threads are forced to full-access) while provider/model stay editable. */
+  runtimeSelectorDisabled?: boolean
   /** Model override for CLI providers (codex / claude-code). */
   cliModel?: string | null
   onCliModelChange?: (model: string | null) => void
+  /**
+   * Whether the picker may auto-replace an invalid/missing model with the
+   * provider default (and report it via onCliModelChange). Agent-profile
+   * pickers pass false: a provider pick stays pending until the user
+   * explicitly chooses a model, so auto-selection must not commit it.
+   */
+  reconcileProviderModelSelection?: boolean
   reasoningEffort?: SessionReasoningEffort | null
   onReasoningEffortChange?: (reasoningEffort: SessionReasoningEffort | null) => void
   /** Scoped runtime info for the selected repo (Manager mode). */
@@ -185,6 +203,8 @@ interface PromptInputProps {
   onSearchFiles?: (query: string, limit: number, signal?: AbortSignal) => Promise<ReferencedFile[]>
   /** Whether a project directory is currently open — @ mentions only work when true */
   projectOpen?: boolean
+  /** People offered by the '@' popup instead of files. When set (even empty), '@' lists these members and never searches files. */
+  mentionMembers?: readonly PromptMentionMember[]
   /** Installed/enabled skills offered by the `/` slash-command menu. */
   availableSkills?: PromptSkill[]
   /** Stable key for preserving local attachment draft state across remounts. */
@@ -1112,9 +1132,11 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   responseStyle,
   onResponseStyleChange,
   providerRuntimeMode,
+  runtimeSelectorDisabled,
   onProviderRuntimeModeChange,
   cliModel,
   onCliModelChange,
+  reconcileProviderModelSelection,
   reasoningEffort,
   onReasoningEffortChange,
   repoRuntime,
@@ -1129,6 +1151,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   segments,
   onSearchFiles,
   projectOpen = false,
+  mentionMembers,
   availableSkills = EMPTY_SKILLS,
   draftStateKey,
   initialAttachments,
@@ -1186,6 +1209,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   useEffect(() => { availableSkillsRef.current = availableSkills }, [availableSkills])
   const availableFilesRef = useRef(availableFiles)
   useEffect(() => { availableFilesRef.current = availableFiles }, [availableFiles])
+  const mentionMembersRef = useRef(mentionMembers)
+  useEffect(() => { mentionMembersRef.current = mentionMembers }, [mentionMembers])
   const onChangeRef = useRef(onChange)
   useEffect(() => { onChangeRef.current = onChange }, [onChange])
   const onSearchFilesRef = useRef(onSearchFiles)
@@ -1204,8 +1229,16 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     return list.slice(0, 20)
   }, [availableSkills, slashQuery])
 
+  // People-mode '@' results (team chat): supplied members instead of files.
+  const memberMentionResults = useMemo(
+    () => (mentionMembers ? filterTeamMentionMembers(mentionMembers, mentionQuery) : []),
+    [mentionMembers, mentionQuery],
+  )
+  const memberMentionsEnabled = mentionMembers !== undefined
+
   // Async search results for @ mention
   const [searchResults, setSearchResults] = useState<ReferencedFile[]>([])
+  const activeMentionCount = memberMentionsEnabled ? memberMentionResults.length : searchResults.length
   const [searchLoading, setSearchLoading] = useState(false)
   const searchAbort = useRef<AbortController | null>(null)
   const personalContext = Boolean(variant === 'assistant' && allowPersonalChatNode && provider && onProviderChange && onCliModelChange && !projectId && !projectPath && !repoRuntime)
@@ -1473,6 +1506,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
 
   // Debounced search when mention query changes
   useEffect(() => {
+    // People mode ('@' lists members): never run the file search.
+    if (mentionMembersRef.current !== undefined) return
     if (!mentionOpen) {
       // Functional updater: skip re-render when already empty
       setSearchResults(prev => prev.length === 0 ? prev : EMPTY_FILES)
@@ -1597,7 +1632,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       menuRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
     })
     return () => cancelAnimationFrame(frame)
-  }, [mentionOpen, mentionIndex, searchResults.length])
+  }, [mentionOpen, mentionIndex, searchResults.length, memberMentionResults.length])
 
   useEffect(() => {
     setSlashIndex(0)
@@ -1688,6 +1723,49 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     isSyncing.current = true
     onChange(getTextFromEditable(el))
     isSyncing.current = false
+  }, [onChange, pushUndoSnapshot, syncComposerSegments])
+
+  /** Replace the typed '@query' with plain '@<member name> ' text. Team-chat
+   *  rendering and routing both read the name from the message text, so a
+   *  mention is deliberately text, not a chip. */
+  const insertMemberMention = useCallback((member: PromptMentionMember) => {
+    const el = editableRef.current
+    if (!el) return
+    pushUndoSnapshot(true)
+
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0)
+      const textNode = range.startContainer
+      if (textNode.nodeType === Node.TEXT_NODE && textNode.textContent != null) {
+        const text = textNode.textContent
+        const cursor = range.startOffset
+        const atIdx = text.lastIndexOf('@', cursor - 1)
+        if (atIdx >= 0) {
+          const label = '@' + member.name.trim().replace(/^@+/, '')
+          const before = text.slice(0, atIdx)
+          const after = text.slice(cursor)
+          const needsTrailingSpace = !after.startsWith(' ') && !after.startsWith('\n')
+          const inserted = needsTrailingSpace ? label + ' ' : label
+          textNode.textContent = before + inserted + after
+          let caret = atIdx + inserted.length
+          if (!needsTrailingSpace && after.startsWith(' ')) caret += 1
+          const newRange = document.createRange()
+          newRange.setStart(textNode, caret)
+          newRange.collapse(true)
+          sel.removeAllRanges()
+          sel.addRange(newRange)
+        }
+      }
+    }
+
+    setMentionOpen(false)
+    setMentionQuery('')
+    draftSegmentsRef.current = syncComposerSegments(el)
+    isSyncing.current = true
+    onChange(getTextFromEditable(el))
+    isSyncing.current = false
+    setIsEmpty(false)
   }, [onChange, pushUndoSnapshot, syncComposerSegments])
 
   /** Replace the typed `/query` with a removable skill chip. */
@@ -1908,7 +1986,13 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           return
         }
         const query = textContent.slice(atIdx + 1, cursor)
-        if (query.includes(' ') || query.includes('\n')) {
+        const members = mentionMembersRef.current
+        // People mode allows spaces so multi-word names ('@Captain St') stay
+        // open while the words still narrow to a member; once the typed words
+        // stop matching anyone, close so the rest is ordinary prose.
+        const peopleModeNoMatch = members !== undefined && query.includes(' ')
+          && filterTeamMentionMembers(members, query).length === 0
+        if (query.includes('\n') || peopleModeNoMatch || (members === undefined && query.includes(' '))) {
           setMentionOpen(false)
         } else {
           setMentionQuery(query)
@@ -2083,7 +2167,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     if (mentionOpen) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
-        setMentionIndex((i) => Math.min(i + 1, searchResults.length - 1))
+        setMentionIndex((i) => Math.min(i + 1, Math.max(activeMentionCount - 1, 0)))
         return
       }
       if (e.key === 'ArrowUp') {
@@ -2092,9 +2176,19 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         return
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault()
-        if (searchResults[mentionIndex]) insertMention(searchResults[mentionIndex])
-        return
+        if (memberMentionsEnabled) {
+          const member = memberMentionResults[mentionIndex]
+          if (member) {
+            e.preventDefault()
+            insertMemberMention(member)
+            return
+          }
+          // No member matches: fall through so Enter still sends as usual.
+        } else {
+          e.preventDefault()
+          if (searchResults[mentionIndex]) insertMention(searchResults[mentionIndex])
+          return
+        }
       }
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -2203,7 +2297,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       }
       runSendAction(action, { chips, segments: nextSegments })
     }
-  }, [composerDisabled, submitLoading, isMobile, mentionOpen, searchResults, mentionIndex, insertMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak, onVoiceSend, voiceRecording, voiceTranscribing, handleVoiceSend])
+  }, [composerDisabled, submitLoading, isMobile, mentionOpen, searchResults, mentionIndex, insertMention, memberMentionsEnabled, memberMentionResults, activeMentionCount, insertMemberMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak, onVoiceSend, voiceRecording, voiceTranscribing, handleVoiceSend])
 
   const readFileAsAttachment = useCallback((file: File): Promise<ChatAttachment> => {
     return new Promise((resolve, reject) => {
@@ -2896,14 +2990,35 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         <PopoverContent
           ref={menuRef}
           role="listbox"
-          aria-label="File suggestions"
+          aria-label={memberMentionsEnabled ? 'Mention a team member' : 'File suggestions'}
           side="top"
           align="start"
           sideOffset={4}
           onOpenAutoFocus={(event) => event.preventDefault()}
           className="z-[80] w-72 max-h-52 overflow-y-auto rounded-lg p-1 shadow-lg"
         >
-          {searchResults.map((file, i) => (
+          {memberMentionsEnabled ? memberMentionResults.map((member, i) => (
+            <button
+              key={member.id}
+              type="button"
+              role="option"
+              aria-selected={i === mentionIndex}
+              data-active={i === mentionIndex}
+              className={cn(
+                'flex items-center gap-2 w-full text-left text-xs px-2 py-1.5 rounded-md transition-colors',
+                i === mentionIndex ? 'bg-accent text-accent-foreground' : 'hover:bg-muted',
+              )}
+              onMouseDown={(e) => {
+                e.preventDefault()
+                insertMemberMention(member)
+              }}
+              onMouseEnter={() => setMentionIndex(i)}
+            >
+              <AgentAvatar avatar={member.avatar || 'Nova'} className="h-5 w-5 shrink-0" />
+              <span className="truncate font-medium">{'@' + member.name.trim().replace(/^@+/, '')}</span>
+              {member.role && <span className="truncate text-muted-foreground">{member.role}</span>}
+            </button>
+          )) : searchResults.map((file, i) => (
             <button
               key={file.path}
               type="button"
@@ -2926,15 +3041,17 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
               <span className="truncate">{file.path}</span>
             </button>
           ))}
-          {searchLoading && (
+          {!memberMentionsEnabled && searchLoading && (
             <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
               <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
               Searching...
             </div>
           )}
-          {!searchLoading && searchResults.length === 0 && (
+          {!searchLoading && activeMentionCount === 0 && (
             <div className="text-xs text-muted-foreground px-2 py-1.5">
-              {projectOpen ? 'No matching files or folders' : 'Open a project to mention files'}
+              {memberMentionsEnabled
+                ? (mentionMembers?.length ? 'No matching team members' : 'No team members to mention')
+                : (projectOpen ? 'No matching files or folders' : 'Open a project to mention files')}
             </div>
           )}
         </PopoverContent>
@@ -3016,6 +3133,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                           model={cliModel ?? null}
                           onProviderChange={onProviderChange!}
                           onModelChange={onCliModelChange!}
+                          reconcileSelection={reconcileProviderModelSelection}
                           disabled={selectorsDisabled}
                           loading={providerLoading}
                           compact={compactFooterControls}
@@ -3035,7 +3153,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                           provider={provider!}
                           value={providerRuntimeMode!}
                           onChange={onProviderRuntimeModeChange!}
-                          disabled={selectorsDisabled || providerLoading}
+                          disabled={selectorsDisabled || providerLoading || runtimeSelectorDisabled}
                           compact={compactFooterControls}
                         />
                       )}

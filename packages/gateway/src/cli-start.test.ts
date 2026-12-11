@@ -91,7 +91,7 @@ describe.skipIf(process.platform !== "linux")("supervised CLI start", () => {
     expect(result.stdout).toContain("--foreground");
   });
 
-  it("runs foreground mode directly without consulting systemd", async () => {
+  it("opens chat by default only in a terminal and honors explicit foreground mode", async () => {
     const f = await fixture({ available: false });
     const isolatedCli = join(f.root, "bin/jait.mjs");
     await writeFile(isolatedCli, await readFile(cliPath));
@@ -100,12 +100,31 @@ describe.skipIf(process.platform !== "linux")("supervised CLI start", () => {
     await writeFile(join(f.root, "bin/compile-cache.mjs"), "export {};\n");
     await mkdir(join(f.root, "dist"));
     await writeFile(join(f.root, "dist/index.js"), 'export async function main() { console.log(`foreground port=${process.env.PORT}`); }\n');
-    const result = spawnSync(process.execPath, [isolatedCli, "start", "--foreground", "--port", "8123"], {
+    await writeFile(join(f.root, "dist/terminal-chat.js"), `
+      export function createChatCommand() {
+        return { name: () => ({ parseAsync: (args) => console.log(JSON.stringify(args)) }) };
+      }
+    `);
+    const run = (nodeArgs: string[], ...args: string[]) => spawnSync(process.execPath, [...nodeArgs, isolatedCli, ...args], {
       encoding: "utf8", timeout: 10_000,
       env: { ...process.env, HOME: f.root, PATH: `${join(f.root, "bin")}:/usr/bin:/bin`, JAIT_TEST_CALLS: f.calls },
     });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("foreground port=8123");
+    const interactive = ["--import", "data:text/javascript,process.stdin.isTTY=true%3Bprocess.stdout.isTTY=true"];
+    const chat = run(interactive);
+    expect(chat.status).toBe(0);
+    expect(chat.stdout.trim()).toBe("[]");
+
+    const alias = run([], "chat", "--session", "test-session");
+    expect(alias.status).toBe(0);
+    expect(alias.stdout.trim()).toBe('["--session","test-session"]');
+
+    const unattended = run([]);
+    expect(unattended.status).toBe(0);
+    expect(unattended.stdout).toContain("foreground port=");
+
+    const explicit = run(interactive, "start", "--foreground", "--port", "8123");
+    expect(explicit.status).toBe(0);
+    expect(explicit.stdout).toContain("foreground port=8123");
     await expect(readFile(f.calls, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

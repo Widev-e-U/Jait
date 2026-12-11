@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { pruneToolSchemaDepth, MAX_TOOL_SCHEMA_DEPTH } from "./tool-schema-depth.js";
+import { createUserAskTool } from "./user-question-tools.js";
+import { UserQuestionService } from "../services/user-questions.js";
 
 function schemaDepth(value: unknown): number {
   if (Array.isArray(value)) return 1 + Math.max(0, ...value.map(schemaDepth));
@@ -20,6 +22,20 @@ describe("pruneToolSchemaDepth", () => {
   it("leaves shallow schemas structurally intact", () => {
     const schema = { type: "object", properties: { name: { type: "string" } }, required: ["name"] };
     expect(pruneToolSchemaDepth(schema)).toEqual(schema);
+  });
+
+  it("keeps scalar values at the depth boundary in the real user.ask schema", () => {
+    const tool = createUserAskTool(new UserQuestionService());
+    const pruned = pruneToolSchemaDepth(tool.parameters) as {
+      properties: { questions: { items: { properties: { options: { items: { properties: Record<string, unknown> } } } } } };
+    };
+    const optionProperties = pruned.properties.questions.items.properties.options.items.properties;
+    // Regression: options sit at the depth cap, so their leaf values were
+    // replaced with {} ({"type":{},"description":{}}), which providers
+    // reject as an invalid JSON schema for the whole request.
+    expect(optionProperties.label).toEqual({ type: "string", description: "Choice label." });
+    expect(optionProperties.description).toEqual({ type: "string", description: "Optional choice description." });
+    expect(optionProperties.recommended).toEqual({ type: "boolean", description: "Whether this choice is recommended." });
   });
 
   it("keeps descriptions on collapsed subtrees", () => {

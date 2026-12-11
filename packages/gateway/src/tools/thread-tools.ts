@@ -7,7 +7,7 @@ import { extractTodoResultItems } from "../providers/todo-result.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import { GitService, cleanupWorktreeRemoteAware, type GitStackedAction, type GitStepResult } from "../services/git.js";
 import type { SessionStateService } from "../services/session-state.js";
-import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
+import { normalizeReasoningEffort, resolveThreadSelectionDefaults, sessionTurnSelectionDiffers, type SessionTurnSelection } from "../services/thread-defaults.js";
 import { buildThreadHistoryReplayPrompt } from "../services/thread-history.js";
 import { generateTitleViaApi, generateTitleViaTurn, normalizeGeneratedThreadTitle } from "../services/thread-title.js";
 import type { ThreadRow, ThreadService } from "../services/threads.js";
@@ -93,6 +93,7 @@ interface ThreadControlInput {
   title?: string;
   providerId?: string;
   model?: string;
+  reasoningEffort?: string | null;
   runtimeMode?: "full-access" | "supervised";
   kind?: "delivery" | "delegation";
   workingDirectory?: string;
@@ -410,6 +411,70 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     if (!thread) return undefined;
     if (thread.userId && thread.userId !== userId) return undefined;
     return thread;
+  };
+
+  // ── Per-turn selection (session-turn fields, same as chat/thread HTTP) ──
+  // Chat and thread are both sessions: a start/send turn may carry
+  // providerId/model/reasoningEffort/runtimeMode. Absent fields keep the
+  // thread's stored selection; a different selection continues the SAME
+  // thread on a fresh provider session (saved history replayed by
+  // startThread), preserving its persona agent link, working directory,
+  // branch and activities — exactly like picking a new provider for the
+  // next message in a chat after the old one ran out of quota.
+  const turnSelectionFromInput = (input: ThreadControlInput): SessionTurnSelection => {
+    const selection: SessionTurnSelection = {};
+    const providerId = normalizeThreadProviderId(input.providerId);
+    if (providerId) selection.providerId = providerId;
+    if (typeof input.model === "string") selection.model = input.model.trim() ? input.model.trim() : null;
+    if (input.reasoningEffort !== undefined) {
+      selection.reasoningEffort = normalizeReasoningEffort(input.reasoningEffort) ?? null;
+    }
+    if (input.runtimeMode === "supervised" || input.runtimeMode === "full-access") {
+      selection.runtimeMode = input.runtimeMode;
+    }
+    return selection;
+  };
+
+  const applyThreadTurnSelection = async (
+    thread: ThreadRow,
+    input: ThreadControlInput,
+  ): Promise<{ thread: ThreadRow; changed: boolean } | { error: string }> => {
+    const selection = turnSelectionFromInput(input);
+    if (!sessionTurnSelectionDiffers(thread, selection)) return { thread, changed: false };
+
+    const providerId = (selection.providerId ?? thread.providerId) as ProviderId;
+    const provider = deps.providerRegistry.get(providerId);
+    if (!provider) {
+      return { error: `Provider '${providerId}' not found. The thread keeps its previous provider (${thread.providerId}).` };
+    }
+    if (typeof provider.checkAvailability === "function" && !(await provider.checkAvailability())) {
+      return { error: `Provider '${providerId}' is not available: ${provider.info.unavailableReason ?? "unknown reason"}. The thread keeps its previous provider (${thread.providerId}).` };
+    }
+
+    const providerChanged = providerId !== thread.providerId;
+    const model = selection.model !== undefined
+      ? selection.model
+      : providerChanged ? null : thread.model;
+    const reasoningEffort = selection.reasoningEffort !== undefined
+      ? selection.reasoningEffort
+      : providerChanged ? null : thread.reasoningEffort;
+
+    // Retire the old provider session best-effort: after a quota failure it
+    // is usually already gone. Only the selection fields change below; the
+    // persona agent link and saved activities carry over.
+    if (thread.providerSessionId) {
+      const oldProvider = deps.providerRegistry.get(thread.providerId as ProviderId);
+      try { await oldProvider?.stopSession(thread.providerSessionId); } catch { /* best effort */ }
+    }
+    const updated = deps.threadService.update(thread.id, {
+      providerId,
+      model,
+      reasoningEffort,
+      ...(!thread.personaAgentId && selection.runtimeMode !== undefined ? { runtimeMode: selection.runtimeMode } : {}),
+      providerSessionId: null,
+    }) ?? thread;
+    broadcastThreadEvent(thread.id, "updated", { thread: updated });
+    return { thread: updated, changed: true };
   };
 
   const waitForThreadCompletion = async (threadId: string, context: ToolContext): Promise<ThreadRow | undefined> => {
@@ -851,8 +916,9 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
         threadId: { type: "string", description: "Thread ID for thread-specific actions." },
         sessionId: { type: "string", description: "Optional session filter or session assignment on create." },
         title: { type: "string", description: "Thread title (create/update)." },
-        providerId: { type: "string", description: "Optional provider override for create/create_many." },
-        model: { type: "string", description: "Optional provider model." },
+        providerId: { type: "string", description: "Optional provider override for create/create_many/start/send. On start/send an explicit different provider continues the same thread (persona agent link preserved) on a fresh provider session with saved-history replay, instead of failing on the exhausted provider." },
+        model: { type: "string", description: "Optional provider model. On start/send, a different model likewise switches the continuing turn." },
+        reasoningEffort: { type: "string", description: "Optional provider reasoning effort for create/start/send." },
         runtimeMode: { type: "string", enum: ["full-access", "supervised"], description: "Execution mode for thread runs." },
         kind: {
           type: "string",
@@ -1305,13 +1371,12 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             if (!prompt) return { ok: false, message: "start requires non-empty `prompt`." };
             const thread = getAccessibleThread(input.threadId, userId);
             if (!thread) return { ok: false, message: "Thread not found." };
-            const requestedModel = typeof input.model === "string" ? input.model.trim() : "";
-            const effectiveThread = requestedModel && requestedModel !== thread.model
-              ? (deps.threadService.update(thread.id, { model: requestedModel }) ?? thread)
-              : thread;
-            if (effectiveThread !== thread) {
-              broadcastThreadEvent(effectiveThread.id, "updated", { thread: effectiveThread });
-            }
+            // A start may carry a new provider/model/effort pick (e.g. the
+            // previous provider ran out of quota): apply it to this same
+            // thread first, persona link preserved, then start on it.
+            const switched = await applyThreadTurnSelection(thread, input);
+            if ("error" in switched) return { ok: false, message: switched.error, data: { threadId: thread.id } };
+            const effectiveThread = switched.thread;
             const started = await startThread(context, effectiveThread, {
               message: prompt,
               attachments: input.attachments,
@@ -1330,10 +1395,39 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             if (!input.threadId) return { ok: false, message: "send requires `threadId`." };
             const prompt = normalizePrompt(input.message, input.prompt);
             if (!prompt) return { ok: false, message: "send requires non-empty `prompt`." };
-            const thread = getAccessibleThread(input.threadId, userId);
-            if (!thread) return { ok: false, message: "Thread not found." };
-            if (!thread.providerSessionId) {
-              return { ok: false, message: "Thread has no active session." };
+            const currentThread = getAccessibleThread(input.threadId, userId);
+            if (!currentThread) return { ok: false, message: "Thread not found." };
+
+            // Like a chat follow-up, a send may pick a new provider/model/
+            // effort/runtime (e.g. after the old provider ran out of quota):
+            // continue this same thread — persona agent link preserved — on
+            // a fresh session with saved-history replay. A live running
+            // session cannot switch mid-turn, so refuse without mutating.
+            const selection = turnSelectionFromInput(input);
+            if (sessionTurnSelectionDiffers(currentThread, selection)
+              && currentThread.status === "running" && currentThread.providerSessionId) {
+              return {
+                ok: false,
+                message: `Thread is running on provider '${currentThread.providerId}'; a provider/model switch cannot reuse its live session. Stop the thread or wait for it to finish, then send again with the new selection.`,
+                data: { threadId: currentThread.id },
+              };
+            }
+            const switched = await applyThreadTurnSelection(currentThread, input);
+            if ("error" in switched) return { ok: false, message: switched.error, data: { threadId: currentThread.id } };
+            const thread = switched.thread;
+
+            if (switched.changed || !thread.providerSessionId) {
+              // No live session to reuse (stopped/failed thread, or a
+              // selection switch retired it): restart through the normal
+              // start path, which replays the saved history.
+              const restarted = await startThread(context, thread, {
+                message: prompt,
+                attachments: input.attachments,
+                detach: true,
+              });
+              return restarted.ok
+                ? { ok: true, message: "Turn sent", data: { threadId: thread.id } }
+                : { ok: false, message: restarted.message, data: { threadId: thread.id } };
             }
 
             const provider = deps.providerRegistry.get(thread.providerId as ProviderId);

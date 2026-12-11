@@ -87,6 +87,8 @@ interface DeveloperChatWorkspaceProps {
   showDebugPanel: boolean
   onCloseDebugPanel: () => void
   cliModel: string | null
+  /** Forwarded to the composer picker; agent chats pass false so provider picks stay pending until a model is chosen. */
+  reconcileProviderModelSelection?: boolean
   reasoningEffort: SessionReasoningEffort | null
   contextUsage: ContextUsage | null
   defaultStreamingAction: DefaultStreamingAction
@@ -223,6 +225,7 @@ export function DeveloperChatWorkspace({
   showDebugPanel,
   onCloseDebugPanel,
   cliModel,
+  reconcileProviderModelSelection,
   reasoningEffort,
   contextUsage,
   developerChatPanelStyle,
@@ -694,6 +697,7 @@ export function DeveloperChatWorkspace({
                       onProviderRuntimeModeChange={onProviderRuntimeModeChange}
                       cliModel={cliModel}
                       onCliModelChange={onCliModelChange}
+                      reconcileProviderModelSelection={reconcileProviderModelSelection}
                       reasoningEffort={reasoningEffort}
                       onReasoningEffortChange={onReasoningEffortChange}
                       repoRuntime={sendTarget === 'thread' ? threadTargetRepoRuntime : null}
@@ -1074,6 +1078,7 @@ export function DeveloperChatWorkspace({
                   onProviderRuntimeModeChange={onProviderRuntimeModeChange}
                   cliModel={cliModel}
                   onCliModelChange={onCliModelChange}
+                  reconcileProviderModelSelection={reconcileProviderModelSelection}
                   reasoningEffort={reasoningEffort}
                   onReasoningEffortChange={onReasoningEffortChange}
                   repoRuntime={sendTarget === 'thread' ? threadTargetRepoRuntime : null}

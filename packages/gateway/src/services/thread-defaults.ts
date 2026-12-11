@@ -82,3 +82,58 @@ export function resolveThreadSelectionDefaults(
     runtimeMode,
   };
 }
+
+/**
+ * A per-turn execution selection carried by a session turn request. Chat and
+ * thread are both sessions (see docs/map/chat-sessions-threads.md#core-hierarchy),
+ * so both turn paths accept exactly these fields: providerId, model,
+ * reasoningEffort, runtimeMode. A field that is absent stays absent, meaning
+ * "keep the session's stored selection"; an explicit null model/effort means
+ * "that provider's default".
+ */
+export interface SessionTurnSelection {
+  providerId?: ProviderId;
+  model?: string | null;
+  reasoningEffort?: string | null;
+  runtimeMode?: RuntimeMode;
+}
+
+/** Parse the optional per-turn selection fields from a turn request body. */
+export function parseSessionTurnSelection(body: Record<string, unknown>): SessionTurnSelection {
+  const selection: SessionTurnSelection = {};
+  if (typeof body["providerId"] === "string") {
+    const providerId = body["providerId"].trim();
+    if (providerId && providerId.length <= 100) selection.providerId = providerId as ProviderId;
+  }
+  if ("model" in body) {
+    const model = body["model"];
+    selection.model = typeof model === "string" && model.trim() ? model.trim().slice(0, 200) : null;
+  }
+  if ("reasoningEffort" in body) {
+    selection.reasoningEffort = normalizeReasoningEffort(body["reasoningEffort"]) ?? null;
+  }
+  if (body["runtimeMode"] === "supervised" || body["runtimeMode"] === "full-access") {
+    selection.runtimeMode = body["runtimeMode"];
+  }
+  return selection;
+}
+
+/**
+ * Whether a turn request asks to run on a different selection than the one
+ * the session was started with. A native provider session cannot change
+ * provider, model, effort, or runtime mode mid-session, so a difference
+ * means the turn must restart the underlying provider session (replaying
+ * the saved history) instead of reusing it. Bindings on the session itself
+ * — persona agent, working directory, origin chat — are not part of the
+ * selection and never change here.
+ */
+export function sessionTurnSelectionDiffers(
+  stored: { providerId?: string; model?: string | null; reasoningEffort?: string | null; runtimeMode: string },
+  selection: SessionTurnSelection,
+): boolean {
+  if (selection.providerId !== undefined && selection.providerId !== stored.providerId) return true;
+  if (selection.model !== undefined && selection.model !== (stored.model ?? null)) return true;
+  if (selection.reasoningEffort !== undefined && selection.reasoningEffort !== (stored.reasoningEffort ?? null)) return true;
+  if (selection.runtimeMode !== undefined && selection.runtimeMode !== stored.runtimeMode) return true;
+  return false;
+}

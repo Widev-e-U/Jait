@@ -14,6 +14,11 @@ use super::{
     validate::{ToolInput, validate_tool_input},
 };
 use crate::services::calendar::js_text;
+use crate::services::thread_defaults::{
+    SessionTurnSelection, StoredTurnSelection, effective_model, effective_provider_id,
+    effective_reasoning_effort, normalize_reasoning_effort, session_turn_selection_differs,
+    turn_provider_changed,
+};
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, LazyLock};
 
@@ -108,6 +113,70 @@ async fn accessible_thread<C: Send + Sync>(
     } else {
         None
     }
+}
+
+/// 'normalizeThreadProviderId': trim, lowercase, and map the two provider
+/// aliases the tool has always accepted.
+fn normalize_thread_provider_id(value: &Value) -> Option<String> {
+    match str_of(value).to_lowercase().as_str() {
+        "" => None,
+        "openai" => Some("codex".into()),
+        "anthropic" => Some("claude-code".into()),
+        other => Some(other.into()),
+    }
+}
+
+/// The stored selection of a thread as the tool's host port reports it.
+fn stored_selection(thread: &Value) -> StoredTurnSelection<'_> {
+    StoredTurnSelection {
+        provider_id: thread["providerId"].as_str(),
+        model: thread["model"].as_str(),
+        reasoning_effort: thread["reasoningEffort"].as_str(),
+        runtime_mode: thread["runtimeMode"].as_str(),
+    }
+}
+
+// -- Per-turn selection (session-turn fields, same as chat/thread HTTP) --
+// Chat and thread are both sessions: a start/send turn may carry
+// providerId/model/reasoningEffort/runtimeMode. Absent fields keep the
+// thread's stored selection; a different selection continues the SAME
+// thread on a fresh provider session (saved history replayed by the run
+// engine's start path), preserving its persona agent link, working
+// directory, branch and activities -- exactly like picking a new provider
+// for the next message in a chat after the old one ran out of quota.
+fn turn_selection_from_input(input: &Value) -> SessionTurnSelection {
+    let mut selection = SessionTurnSelection::default();
+    selection.provider_id = normalize_thread_provider_id(&input["providerId"]);
+    if let Some(model) = input["model"].as_str() {
+        let model = model.trim();
+        selection.model = Some(if model.is_empty() {
+            None
+        } else {
+            Some(model.into())
+        });
+    }
+    // Presence is keyed, not valued: an explicit 'null' is the provider
+    // default marker, while an absent key keeps the stored effort.
+    if input
+        .as_object()
+        .is_some_and(|object| object.contains_key("reasoningEffort"))
+    {
+        selection.reasoning_effort = Some(normalize_reasoning_effort(&input["reasoningEffort"]));
+    }
+    if let Some(mode) = input["runtimeMode"]
+        .as_str()
+        .filter(|mode| ["supervised", "full-access"].contains(mode))
+    {
+        selection.runtime_mode = Some(mode.into());
+    }
+    selection
+}
+
+/// Outcome of applying a turn's requested selection to a thread.
+enum TurnSwitch {
+    Unchanged(Value),
+    Changed(Value),
+    Refused(String),
 }
 
 /// Add registry-backed scheduled preflight to an existing provider resolver.
@@ -811,6 +880,119 @@ impl<C: Send + Sync> ThreadTools<C> {
         ))
     }
 
+    /// Apply a start/send turn's requested selection to this same thread.
+    /// The new provider is validated (registered, then available when the
+    /// host reports availability) before anything changes: a refusal leaves
+    /// the thread on its previous provider. On a switch the old provider
+    /// session is retired best-effort and only the selection fields change;
+    /// the persona agent link and saved activities carry over.
+    async fn apply_thread_turn_selection(
+        &self,
+        thread: &Value,
+        input: &Value,
+        host: &C,
+    ) -> Result<TurnSwitch, HostError> {
+        let stored = stored_selection(thread);
+        let selection = turn_selection_from_input(input);
+        if !session_turn_selection_differs(&stored, &selection) {
+            return Ok(TurnSwitch::Unchanged(thread.clone()));
+        }
+        let stored_provider = str_of(&thread["providerId"]);
+        let provider_id = effective_provider_id(stored.provider_id, &selection)
+            .unwrap_or_else(|| stored_provider.clone());
+        let registered = self
+            .optional_call(&self.providers, "get", vec![json!(provider_id)], host)
+            .await?
+            .is_some_and(|provider| !provider.is_null());
+        if !registered {
+            return Ok(TurnSwitch::Refused(format!(
+                "Provider '{provider_id}' not found. The thread keeps its previous provider ({stored_provider})."
+            )));
+        }
+        if let Some(availability) = self
+            .optional_call(
+                &self.providers,
+                "checkAvailability",
+                vec![json!(provider_id)],
+                host,
+            )
+            .await?
+        {
+            let refused_reason = match &availability {
+                Value::Bool(false) => Some("unknown reason".to_string()),
+                Value::Bool(true) => None,
+                Value::Object(_)
+                    if availability["ok"] == false || availability["available"] == false =>
+                {
+                    Some(
+                        availability["message"]
+                            .as_str()
+                            .or_else(|| availability["unavailableReason"].as_str())
+                            .or_else(|| availability["reason"].as_str())
+                            .unwrap_or("unknown reason")
+                            .to_string(),
+                    )
+                }
+                _ => None,
+            };
+            if let Some(reason) = refused_reason {
+                return Ok(TurnSwitch::Refused(format!(
+                    "Provider '{provider_id}' is not available: {reason}. The thread keeps its previous provider ({stored_provider})."
+                )));
+            }
+        }
+        let provider_changed = turn_provider_changed(stored.provider_id, &selection);
+        let model = effective_model(stored.model, provider_changed, &selection);
+        let reasoning_effort =
+            effective_reasoning_effort(stored.reasoning_effort, provider_changed, &selection);
+        // Retire the old provider session best-effort: after a quota failure
+        // it is usually already gone.
+        let old_session = str_of(&thread["providerSessionId"]);
+        if !old_session.is_empty() {
+            let _ = self
+                .optional_call(
+                    &self.providers,
+                    "stopSession",
+                    vec![json!(old_session), thread["providerId"].clone()],
+                    host,
+                )
+                .await;
+        }
+        let mut patch = json!({
+            "providerId": provider_id,
+            "model": model,
+            "reasoningEffort": reasoning_effort,
+            "providerSessionId": null,
+        });
+        if str_of(&thread["personaAgentId"]).is_empty()
+            && let Some(mode) = &selection.runtime_mode
+            && let Some(object) = patch.as_object_mut()
+        {
+            object.insert("runtimeMode".into(), json!(mode));
+        }
+        let updated = self
+            .call(
+                &self.threads,
+                "update",
+                vec![thread["id"].clone(), patch.clone()],
+                host,
+            )
+            .await?;
+        let effective = match updated {
+            Some(updated) if !updated.is_null() => updated,
+            _ => {
+                let mut merged = thread.clone();
+                if let (Some(patch), Some(merged)) = (patch.as_object(), merged.as_object_mut()) {
+                    for (key, value) in patch {
+                        merged.insert(key.clone(), value.clone());
+                    }
+                }
+                merged
+            }
+        };
+        Ok(TurnSwitch::Changed(effective))
+    }
+
     /// Start a thread's first turn. The run engine owns the streaming, the
     /// history replay and the auto-stop/timeout policy.
     async fn start_thread(
@@ -857,6 +1039,18 @@ impl<C: Send + Sync> ThreadTools<C> {
         let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
             return Ok(fail("Thread not found."));
         };
+        // A start may carry a new provider/model/effort pick (e.g. the
+        // previous provider ran out of quota): apply it to this same thread
+        // first, persona link preserved, then start on it.
+        let thread = match self
+            .apply_thread_turn_selection(&thread, input, host)
+            .await?
+        {
+            TurnSwitch::Refused(error) => {
+                return Ok(fail_with_data(error, json!({ "threadId": thread["id"] })));
+            }
+            TurnSwitch::Unchanged(thread) | TurnSwitch::Changed(thread) => thread,
+        };
         let started = self
             .start_thread(context, &thread, input, &prompt, host)
             .await?;
@@ -888,12 +1082,62 @@ impl<C: Send + Sync> ThreadTools<C> {
         let Some(prompt) = prompt_of(input) else {
             return Ok(fail("send requires non-empty `prompt`."));
         };
-        let Some(thread) = accessible_thread(&self.threads, &thread_id, user_id, host).await else {
+        let Some(current_thread) =
+            accessible_thread(&self.threads, &thread_id, user_id, host).await
+        else {
             return Ok(fail("Thread not found."));
         };
+        // Like a chat follow-up, a send may pick a new provider/model/effort/
+        // runtime (e.g. after the old provider ran out of quota): continue
+        // this same thread -- persona agent link preserved -- on a fresh
+        // session with saved-history replay. A live running session cannot
+        // switch mid-turn, so refuse without mutating.
+        let selection = turn_selection_from_input(input);
+        if session_turn_selection_differs(&stored_selection(&current_thread), &selection)
+            && str_of(&current_thread["status"]) == "running"
+            && !str_of(&current_thread["providerSessionId"]).is_empty()
+        {
+            return Ok(fail_with_data(
+                format!(
+                    "Thread is running on provider '{}'; a provider/model switch cannot reuse its live session. Stop the thread or wait for it to finish, then send again with the new selection.",
+                    str_of(&current_thread["providerId"])
+                ),
+                json!({ "threadId": current_thread["id"] }),
+            ));
+        }
+        let (thread, switched) = match self
+            .apply_thread_turn_selection(&current_thread, input, host)
+            .await?
+        {
+            TurnSwitch::Refused(error) => {
+                return Ok(fail_with_data(
+                    error,
+                    json!({ "threadId": current_thread["id"] }),
+                ));
+            }
+            TurnSwitch::Unchanged(thread) => (thread, false),
+            TurnSwitch::Changed(thread) => (thread, true),
+        };
         let session_id = str_of(&thread["providerSessionId"]);
-        if session_id.is_empty() {
-            return Ok(fail("Thread has no active session."));
+        if switched || session_id.is_empty() {
+            // No live session to reuse (stopped/failed thread, or a selection
+            // switch retired it): restart through the normal start path,
+            // which replays the saved history.
+            let mut restart_input = input.clone();
+            if let Some(object) = restart_input.as_object_mut() {
+                object.insert("detach".into(), json!(true));
+            }
+            let restarted = self
+                .start_thread(context, &thread, &restart_input, &prompt, host)
+                .await?;
+            return Ok(if matches!(restarted["ok"], Value::Bool(true)) {
+                success_with_data("Turn sent", json!({ "threadId": thread["id"] }))
+            } else {
+                fail_with_data(
+                    str_of(&restarted["message"]),
+                    json!({ "threadId": thread["id"] }),
+                )
+            });
         }
         let provider_ok = self
             .optional_call(
@@ -1774,5 +2018,205 @@ mod batch_validation_tests {
             *host.calls.lock().unwrap(),
             vec!["providers.resolve", "providers.resolve"]
         );
+    }
+
+    fn switch_fixture(
+        thread: Value,
+        provider_found: bool,
+    ) -> (
+        ThreadTools<Host>,
+        Arc<Mutex<Value>>,
+        Arc<Mutex<Vec<String>>>,
+        Arc<Mutex<Value>>,
+    ) {
+        let thread_state = Arc::new(Mutex::new(thread));
+        let stopped = Arc::new(Mutex::new(Vec::<String>::new()));
+        let started_thread = Arc::new(Mutex::new(Value::Null));
+        let mut tools = tools();
+        let state = thread_state.clone();
+        tools.threads = Arc::new(move |method, args, host: &Host| {
+            let state = state.clone();
+            Box::pin(async move {
+                host.calls.lock().unwrap().push(format!("threads.{method}"));
+                match method {
+                    "getById" => Ok(Some(state.lock().unwrap().clone())),
+                    "update" => {
+                        let mut thread = state.lock().unwrap();
+                        for (key, value) in args[1].as_object().cloned().unwrap_or_default() {
+                            thread[key] = value;
+                        }
+                        Ok(Some(thread.clone()))
+                    }
+                    _ => Ok(Some(json!({}))),
+                }
+            })
+        });
+        let stopped_sessions = stopped.clone();
+        tools.providers = Some(Arc::new(move |method, args, host: &Host| {
+            let stopped_sessions = stopped_sessions.clone();
+            Box::pin(async move {
+                host.calls
+                    .lock()
+                    .unwrap()
+                    .push(format!("providers.{method}"));
+                match method {
+                    "get" if provider_found => Ok(Some(json!({ "id": args[0] }))),
+                    "get" => Ok(Some(Value::Null)),
+                    "checkAvailability" => Ok(Some(json!(true))),
+                    "stopSession" => {
+                        stopped_sessions
+                            .lock()
+                            .unwrap()
+                            .push(args[0].as_str().unwrap_or_default().to_string());
+                        Ok(Some(json!(true)))
+                    }
+                    _ => Ok(Some(json!(true))),
+                }
+            })
+        }));
+        let started = started_thread.clone();
+        tools.runner = Some(Arc::new(move |method, args, host: &Host| {
+            let started = started.clone();
+            Box::pin(async move {
+                host.calls.lock().unwrap().push(format!("runner.{method}"));
+                if method == "startThread" {
+                    *started.lock().unwrap() = args[0]["thread"].clone();
+                    Ok(Some(json!({
+                        "ok": true,
+                        "message": "started",
+                        "thread": args[0]["thread"],
+                    })))
+                } else {
+                    Ok(Some(json!(true)))
+                }
+            })
+        }));
+        (tools, thread_state, stopped, started_thread)
+    }
+
+    fn switch_thread(status: &str) -> Value {
+        json!({
+            "id": "t1",
+            "userId": "alice",
+            "title": "Fix parser",
+            "kind": "delivery",
+            "providerId": "codex",
+            "model": "old-model",
+            "reasoningEffort": "high",
+            "runtimeMode": "supervised",
+            "personaAgentId": "agent-1",
+            "status": status,
+            "providerSessionId": "dead-codex-session",
+            "workingDirectory": "/tmp"
+        })
+    }
+
+    #[tokio::test]
+    async fn send_with_new_provider_continues_the_same_persona_thread() {
+        let host = Host::default();
+        let (tools, thread_state, stopped, started_thread) =
+            switch_fixture(switch_thread("error"), true);
+        let result = tools
+            .send(
+                &json!({
+                    "action": "send",
+                    "threadId": "t1",
+                    "message": "Continue please",
+                    "providerId": "claude-code",
+                    "model": "new-model"
+                }),
+                &json!({ "userId": "alice" }),
+                "alice",
+                &host,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["message"], "Turn sent");
+        assert_eq!(
+            *stopped.lock().unwrap(),
+            vec!["dead-codex-session".to_string()]
+        );
+        let started = started_thread.lock().unwrap().clone();
+        assert_eq!(started["providerId"], "claude-code");
+        assert_eq!(started["model"], "new-model");
+        // A provider change with no effort pick clears the old provider's pin.
+        assert_eq!(started["reasoningEffort"], Value::Null);
+        assert_eq!(started["personaAgentId"], "agent-1");
+        assert_eq!(started["providerSessionId"], Value::Null);
+        let thread = thread_state.lock().unwrap().clone();
+        assert_eq!(thread["providerId"], "claude-code");
+        assert_eq!(thread["model"], "new-model");
+    }
+
+    #[tokio::test]
+    async fn send_with_new_provider_refuses_while_running_without_mutating() {
+        let host = Host::default();
+        let (tools, thread_state, stopped, started_thread) =
+            switch_fixture(switch_thread("running"), true);
+        let result = tools
+            .send(
+                &json!({
+                    "action": "send",
+                    "threadId": "t1",
+                    "message": "Continue please",
+                    "providerId": "claude-code",
+                    "model": "new-model"
+                }),
+                &json!({ "userId": "alice" }),
+                "alice",
+                &host,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], false);
+        assert!(
+            result["message"]
+                .as_str()
+                .unwrap()
+                .contains("Stop the thread")
+        );
+        assert!(stopped.lock().unwrap().is_empty());
+        assert_eq!(*started_thread.lock().unwrap(), Value::Null);
+        assert_eq!(thread_state.lock().unwrap()["providerId"], "codex");
+        assert!(
+            !host
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| call == "threads.update")
+        );
+    }
+
+    #[tokio::test]
+    async fn send_with_unknown_provider_keeps_the_previous_provider() {
+        let host = Host::default();
+        let (tools, thread_state, stopped, started_thread) =
+            switch_fixture(switch_thread("error"), false);
+        let result = tools
+            .send(
+                &json!({
+                    "action": "send",
+                    "threadId": "t1",
+                    "message": "Continue please",
+                    "providerId": "claude-code"
+                }),
+                &json!({ "userId": "alice" }),
+                "alice",
+                &host,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], false);
+        assert!(
+            result["message"]
+                .as_str()
+                .unwrap()
+                .contains("keeps its previous provider (codex)")
+        );
+        assert!(stopped.lock().unwrap().is_empty());
+        assert_eq!(*started_thread.lock().unwrap(), Value::Null);
+        assert_eq!(thread_state.lock().unwrap()["providerId"], "codex");
     }
 }

@@ -155,16 +155,16 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
   const [configure, setConfigure] = useState<string | null>(null)
   const active = !!search.trim()
   const inputRef = useRef<HTMLInputElement>(null)
-  const icon = 'relative grid h-9 w-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted'
+  const icon = 'relative grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted'
   const badge = (count: number, tone = 'bg-primary text-primary-foreground') => count > 0 && (
     <span aria-label={`${count} unread`} className={'absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-center text-[10px] font-semibold tabular-nums ring-2 ring-background ' + tone}>
       <CenteredBadgeText text={count > 99 ? '99+' : count} />
     </span>
   )
 
-  return <div data-desktop-no-drag role="group" aria-label="Services and search" className="flex h-11 shrink-0 items-center gap-1 border-b bg-background pl-0.5 pr-1.5">
-    <div role="search" className="flex min-w-0 grow items-center rounded-md bg-muted/60">
-      <Search aria-hidden className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
+  return <div data-desktop-no-drag role="group" aria-label="Services and search" className="flex shrink-0 items-center gap-1.5 px-2 py-2">
+    <div role="search" className="flex h-8 min-w-0 grow items-center gap-1.5 rounded-lg bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring">
+      <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
       <Input
         ref={inputRef}
         aria-label="Search conversations and messages"
@@ -172,14 +172,14 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
         value={search}
         onChange={event => onSearch(event.target.value)}
         onKeyDown={event => { if (event.key === 'Escape') onSearch('') }}
-        className="h-9 min-w-0 flex-1 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0"
+        className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-xs leading-normal shadow-none focus-visible:ring-0"
       />
-      {active && <button type="button" aria-label="Clear search" onMouseDown={event => event.preventDefault()} onClick={() => { onSearch(''); inputRef.current?.focus() }} className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>}
+      {active && <button type="button" aria-label="Clear search" onMouseDown={event => event.preventDefault()} onClick={() => { onSearch(''); inputRef.current?.focus() }} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted"><X className="size-icon-sm" /></button>}
     </div>
     <div role="group" aria-label="Provider settings" className="flex shrink-0 items-center gap-1 overflow-x-auto py-1">
       {items.map(({ name, rooms, unread, state }) => {
         const trigger = <button type="button" aria-label={`${name}: ${STATE_LABEL[state]}`}
-          className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full hover:bg-secondary">
+          className="relative grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted">
           <ServiceIcon service={name} className="size-6" />
           {badge(unread)}
         </button>
@@ -192,7 +192,7 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
       })}
     </div>
     <button type="button" onClick={onOptions} aria-label="Connections" title="Connections" className={icon}>
-      <Settings2 className="h-4 w-4" />
+      <Settings2 className="size-icon-md" />
     </button>
   </div>
 }
@@ -206,7 +206,7 @@ export function MessengerFilterBar({ filter, onFilter, hiddenCount, unreadCount,
   const services = [...new Set(['Teams', ...snapshot.rooms.filter(room => room.membership === 'join').map(room => room.service), ...(service === 'All' ? [] : [service])])]
   const chip = (active: boolean) => 'h-6 shrink-0 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium hover:bg-muted ' + (active ? 'border-primary/40 bg-primary/15 text-primary' : 'text-muted-foreground')
   const extra = EXTRA_FILTERS.find(item => item.value === filter)
-  return <div role="group" aria-label="Filter conversations" className="flex h-9 shrink-0 items-center gap-1.5 overflow-x-auto border-b bg-background px-2">
+  return <div role="group" aria-label="Filter conversations" className="flex h-9 shrink-0 items-center gap-1.5 overflow-x-auto px-2">
     <button type="button" aria-pressed={filter === 'all'} onClick={() => onFilter('all')} className={chip(filter === 'all')}>All</button>
     <button type="button" aria-pressed={filter === 'unread'} onClick={() => onFilter('unread')} className={chip(filter === 'unread')}>Unread{unreadCount > 0 ? ` ${unreadCount}` : ''}</button>
     {services.map(name => <button key={name} type="button" aria-pressed={service === name} onClick={() => onService(service === name ? 'All' : name)} className={chip(service === name)}>{name}</button>)}

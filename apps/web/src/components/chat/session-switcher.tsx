@@ -108,8 +108,8 @@ export function SessionSwitcher({
                     <button
                       key={session.id}
                       type="button"
-                      className={`flex w-full items-start gap-2 rounded-md px-3 py-2 text-left transition-colors ${
-                        isActive ? 'bg-secondary text-secondary-foreground' : 'hover:bg-muted/50'
+                      className={`flex w-full items-start gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors ${
+                        isActive ? 'bg-primary/15' : 'hover:bg-muted/40'
                       }`}
                       onClick={() => {
                         onSelectSession(session.id)

@@ -267,7 +267,6 @@ export function createAgentSpawnTool(deps: AgentSpawnDeps): ToolDefinition<Agent
           projectRoot: context.projectRoot,
           runtimeMode: context.runtimeMode,
           model: context.model,
-          reasoningEffort: context.reasoningEffort,
           prompt: acpPrompt,
           abortSignal: context.signal,
           onNestedEvent: context.onNestedEvent,
@@ -405,7 +404,6 @@ export function createAgentSpawnTool(deps: AgentSpawnDeps): ToolDefinition<Agent
           apiKeys: context.apiKeys,
           providerId: context.providerId,
           model: context.model,
-          reasoningEffort: context.reasoningEffort,
           jaitBackend: context.jaitBackend,
           runtimeMode: context.runtimeMode,
           onOutputChunk: onChunk,
@@ -502,7 +500,6 @@ export function createAgentSpawnTool(deps: AgentSpawnDeps): ToolDefinition<Agent
                 model: context.model,
                 jaitBackend: context.jaitBackend,
                 runtimeMode: context.runtimeMode,
-                reasoningEffort: context.reasoningEffort,
               }
               : undefined,
             abort: subAbort,

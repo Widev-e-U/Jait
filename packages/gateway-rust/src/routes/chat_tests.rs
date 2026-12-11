@@ -78,11 +78,9 @@ impl ChatFactory for TestFactory {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.selections.lock().unwrap().push(selection.clone());
         // Like the settings factory, a choice this fixture cannot honor is refused, not replaced.
-        if selection
-            .provider
-            .as_deref()
-            .is_some_and(|provider| provider != "configured-provider")
-        {
+        if selection.provider.as_deref().is_some_and(|provider| {
+            provider != "configured-provider" && provider != "other-configured-provider"
+        }) {
             return Box::pin(async {
                 Err(super::PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED"))
             });
@@ -90,7 +88,7 @@ impl ChatFactory for TestFactory {
         if selection
             .model
             .as_deref()
-            .is_some_and(|model| model != "configured-model")
+            .is_some_and(|model| model != "configured-model" && model != "other-configured-model")
         {
             return Box::pin(async {
                 Err(super::PrepareError::refused(400, "MODEL_NOT_CONFIGURED"))
@@ -2533,5 +2531,226 @@ async fn resume_during_halt_teardown_does_not_cancel_new_thread() {
                 .is_cancelled()
         );
     }
+    fixture.finish().await;
+}
+
+type ThreadSelectionRow = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+async fn seed_selected_thread(fixture: &Fixture, status: &str) {
+    let status = status.to_owned();
+    fixture
+        .auth
+        .with_database(move |db| {
+            db.execute(
+                "INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,model,reasoning_effort,runtime_mode,persona_agent_id,status,provider_session_id,created_at,updated_at) VALUES ('thread','owner','session','test','configured-provider','configured-model','high','supervised','agent-1',?1,'dead-session','now','now')",
+                rusqlite::params![status],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn selected_thread_row(fixture: &Fixture) -> ThreadSelectionRow {
+    fixture
+        .auth
+        .with_database(|db| {
+            Ok(db.query_row(
+                "SELECT provider_id, model, reasoning_effort, runtime_mode, persona_agent_id, provider_session_id, status FROM agent_threads WHERE id = 'thread'",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+async fn wait_for_thread_completed(fixture: &Fixture) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if selected_thread_row(fixture).await.6.as_deref() == Some("completed") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("switched thread did not complete");
+}
+
+#[tokio::test]
+async fn thread_send_with_new_provider_continues_the_same_thread() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    seed_selected_thread(&fixture, "error").await;
+    let response = fixture
+        .post("/api/threads/thread/send")
+        .json(&json!({
+            "message": "Continue please",
+            "providerId": "other-configured-provider",
+            "model": "other-configured-model",
+            "reasoningEffort": null
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["threadId"], "thread");
+    wait_for_thread_completed(&fixture).await;
+    // Same thread, new selection: persona link preserved, dead session retired.
+    assert_eq!(
+        selected_thread_row(&fixture).await,
+        (
+            Some("other-configured-provider".into()),
+            Some("other-configured-model".into()),
+            None,
+            Some("supervised".into()),
+            Some("agent-1".into()),
+            None,
+            Some("completed".into()),
+        )
+    );
+    let selections = fixture.factory.selections.lock().unwrap();
+    assert_eq!(
+        selections.last().unwrap(),
+        &TurnSelection {
+            provider: Some("other-configured-provider".into()),
+            model: Some("other-configured-model".into()),
+            reasoning_effort: None,
+            response_style: None,
+        }
+    );
+    drop(selections);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn thread_send_with_unconfigured_provider_keeps_the_previous_selection() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    seed_selected_thread(&fixture, "error").await;
+    let response = fixture
+        .post("/api/threads/thread/send")
+        .json(&json!({
+            "message": "Continue please",
+            "providerId": "untrusted",
+            "model": "other-configured-model"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["error"],
+        "PROVIDER_NOT_CONFIGURED"
+    );
+    assert!(!fixture.factory.provider.started.load(Ordering::SeqCst));
+    assert_eq!(
+        selected_thread_row(&fixture).await,
+        (
+            Some("configured-provider".into()),
+            Some("configured-model".into()),
+            Some("high".into()),
+            Some("supervised".into()),
+            Some("agent-1".into()),
+            Some("dead-session".into()),
+            Some("error".into()),
+        )
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn thread_resume_with_new_provider_and_message_continues_the_same_thread() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    seed_selected_thread(&fixture, "error").await;
+    let response = fixture
+        .post("/api/threads/thread/resume")
+        .json(&json!({
+            "message": "Continue please",
+            "providerId": "other-configured-provider",
+            "model": null
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    wait_for_thread_completed(&fixture).await;
+    // Explicit null model is the new provider's default; the old provider's
+    // model/effort pins do not leak across the switch.
+    assert_eq!(
+        selected_thread_row(&fixture).await,
+        (
+            Some("other-configured-provider".into()),
+            None,
+            None,
+            Some("supervised".into()),
+            Some("agent-1".into()),
+            None,
+            Some("completed".into()),
+        )
+    );
+    let payload: String = fixture
+        .auth
+        .with_database(|db| {
+            Ok(db.query_row(
+                "SELECT payload FROM agent_thread_activities WHERE thread_id = 'thread' AND kind = 'message' ORDER BY rowid DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(payload["fullContent"], "Continue please");
+    assert_eq!(payload["content"], "Continue from where you left off.");
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn thread_send_switch_while_running_refuses_without_mutating() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    seed_selected_thread(&fixture, "running").await;
+    let response = fixture
+        .post("/api/threads/thread/send")
+        .json(&json!({
+            "message": "Continue please",
+            "providerId": "other-configured-provider"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        selected_thread_row(&fixture).await,
+        (
+            Some("configured-provider".into()),
+            Some("configured-model".into()),
+            Some("high".into()),
+            Some("supervised".into()),
+            Some("agent-1".into()),
+            Some("dead-session".into()),
+            Some("running".into()),
+        )
+    );
     fixture.finish().await;
 }

@@ -7,12 +7,48 @@ export interface TeamSender {
   sourceSessionId?: string;
   sourceThreadId?: string;
 }
+export type TeamGoalMilestoneStatus = "pending" | "active" | "met" | "blocked";
+
+/**
+ * One acceptance criterion's live progress. Root criteria are mirrored as
+ * milestones, and a coordinator can assign each to a direct report without
+ * replacing the goal. Evidence is append-only so the user can see how the
+ * status was reached.
+ */
+export interface TeamGoalMilestone {
+  /** Stable per-goal identifier used for audit messages and deduplication. */
+  id: string;
+  /** Zero-based index of the acceptance criterion this milestone belongs to. */
+  criterion: number;
+  /** Human-readable title, normally the criterion text. */
+  title: string;
+  status: TeamGoalMilestoneStatus;
+  /** Agent accountable for this milestone. */
+  ownerId?: string;
+  /** Agent that assigned the owner, when it differs from the user or coordinator. */
+  assignedBy?: string;
+  evidence: string[];
+  blockedReason?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface TeamGoal {
   description: string;
   criteria: string[];
   status: "active" | "completed" | "blocked";
   evidence?: string[];
   verificationAfterId?: string;
+  /**
+   * Definition revision. Replaced goals increment this; milestone progress
+   * updates do not, so a stale writer can be rejected without blocking
+   * concurrent evidence updates.
+   */
+  revision?: number;
+  /** Live per-criterion progress. Older stored goals are normalized on read. */
+  milestones?: TeamGoalMilestone[];
+  updatedAt?: string;
+  updatedBy?: string;
 }
 export interface TeamRoom {
   id: string;
@@ -53,7 +89,7 @@ export interface TeamRoomMessage {
   parentMessageId?: string;
   routingDecision?: TeamRoutingDecision;
   /** Persisted gateway event; clients cannot mint these through team.chat. */
-  coordinationEvent?: { kind: "completion" | "recovery"; deliveryId: string };
+  coordinationEvent?: { kind: "completion" | "recovery" | "progress"; deliveryId: string };
   depth: number;
   targetSessionId?: string;
 }

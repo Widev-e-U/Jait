@@ -19,7 +19,8 @@ const noop = () => {}
 const selectedThread = {
   id: 'fixture-thread-1',
   title: 'Fix thread lag and tidy the composer',
-  status: 'running',
+  // A stopped thread: its composer selection is editable for the next message.
+  status: 'completed',
   kind: 'delivery',
   providerId: 'jait',
   model: null,
@@ -143,6 +144,7 @@ function Harness() {
     onSetProjectEditorVisible: noop,
     onSetProjectVisible: noop,
     onSteerManagerQueueItem: noop,
+    onSteerManagerMessage: noop,
     onStopRecording: noop,
     onStopThread: noop,
     onSubmit: noop,

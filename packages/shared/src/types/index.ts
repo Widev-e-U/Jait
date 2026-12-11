@@ -101,6 +101,7 @@ export type {
   ProviderAuthInfo,
   ProviderAuthStatus,
   ProviderLoginResult,
+  ProviderLoginTerminalUpdate,
   ProviderLogoutResult,
   ProviderModelInfo,
   RemoteProviderInfo,

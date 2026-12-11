@@ -35,6 +35,10 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
     void app.inject({ method: "POST", url: "/api/chat", headers,
       payload: { sessionId, content: prompt, mode: "agent", provider: agent.providerId, model: agent.model ?? undefined,
         runtimeMode: authority?.runtimeMode === "supervised" ? "supervised" : "full-access" } })
+      .then(response => {
+        // inject resolves on HTTP errors too; only a throw reaches catch.
+        if (response.statusCode >= 400) app.log.warn({ statusCode: response.statusCode }, "direct agent chat delivery failed");
+      })
       .catch(error => app.log.warn({ error }, "direct agent chat delivery failed"));
   });
   service.setDispatcher(async (delivery, agent, prompt, authority) => {

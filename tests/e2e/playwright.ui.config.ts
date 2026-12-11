@@ -71,6 +71,7 @@ export default defineConfig({
     'message-attachment-regressions.spec.ts',
     'message-send-status.spec.ts',
     'system-notice-alignment.spec.ts',
+    'provider-retry-notice.spec.ts',
     'queue-edit-workspace.spec.ts',
     'queue-selection.spec.ts',
     'queued-attachments.spec.ts',

@@ -104,8 +104,6 @@ export interface ResolveJaitLlmOptions {
    * Non-interactive utilities (titles, commit messages) leave it off.
    */
   strictModel?: boolean;
-  /** Explicit turn/account effort. Wins over any `#variant` suffix on the model. */
-  reasoningEffort?: string | null;
 }
 
 export interface ResolvedJaitLlmConfig extends LLMConfig {
@@ -231,7 +229,7 @@ export function resolveJaitLlmConfig(options: ResolveJaitLlmOptions): ResolvedJa
     || apiKeys["OPENAI_MODEL"]?.trim()
     || options.config.openaiModel;
 
-  if (ACP_ONLY_MODEL_ALIASES.has(splitJaitModelVariant(concreteRequestedModel).model.toLowerCase())) {
+  if (ACP_ONLY_MODEL_ALIASES.has(concreteRequestedModel.toLowerCase())) {
     throw new JaitConfigError(
       `Model "${concreteRequestedModel}" is a Claude Code CLI alias and only resolves inside the Claude Code app — it can't be used for sub-agent/swarm delegation, which calls models over HTTP. Pick a concrete API model (not a CLI provider) for swarm work, or run this task without swarm mode.`,
     );
@@ -311,8 +309,9 @@ export function resolveJaitLlmConfig(options: ResolveJaitLlmOptions): ResolvedJa
     // OpenCode Go variants (`model#max`) are local selection syntax, like
     // OpenCode/Pi treat them: strip the suffix from the wire model id and
     // carry it as the turn's reasoning effort instead.
-    const splitModel = backend === "opencode-go" ? splitJaitModelVariant(rawApiModel) : { model: rawApiModel };
-    const parsedModel = { model: splitModel.model, variant: options.reasoningEffort?.trim() || splitModel.variant };
+    const parsedModel = backend === "opencode-go"
+      ? splitJaitModelVariant(rawApiModel)
+      : { model: rawApiModel };
     const apiKey = routedInstance?.apiKey || apiKeys[route.apiKeyEnv]?.trim() || "";
     if (backend === "opencode-go" && !apiKey) {
       throw new JaitConfigError("OpenCode Go needs an API key. Add it to the Go backend in Settings → API.");

@@ -816,13 +816,12 @@ export function createToolRegistry(
   if (deps.config) {
     const agentDeps = {
       toolRegistry: tools,
-      getLLMConfig: (context: { apiKeys?: Record<string, string>; model?: string; jaitBackend?: string; reasoningEffort?: string | null }) => {
+      getLLMConfig: (context: { apiKeys?: Record<string, string>; model?: string; jaitBackend?: string }) => {
         const llm = resolveJaitLlmConfig({
           config: deps.config!,
           apiKeys: context.apiKeys,
           requestedModel: context.model?.trim() || undefined,
           jaitBackend: context.jaitBackend as JaitBackend | undefined,
-          reasoningEffort: context.reasoningEffort,
         });
         if (!(context.model?.trim() || context.apiKeys?.["OPENAI_MODEL"]?.trim())) {
           return { ...llm, contextWindow: deps.config!.contextWindow };

@@ -107,3 +107,30 @@ export function segmentTeamMentions(content: string, members: readonly TeamMenti
   flushPlain()
   return segments
 }
+
+/**
+ * Filter members for the composer's '@' picker: every whitespace-separated
+ * query token must appear in the member name (case-insensitive), so both
+ * '@Cap' and '@cap st' narrow to "Captain Standup". Names starting with the
+ * full query rank first; the caller's order is otherwise preserved.
+ */
+export function filterTeamMentionMembers<T extends { name: string }>(members: readonly T[], query: string, limit = 10): T[] {
+  const q = query.trim().toLowerCase()
+  const named = members.filter(member => typeof member?.name === 'string' && member.name.trim().length > 0)
+  if (!q) return named.slice(0, limit)
+  const tokens = q.split(/\s+/)
+  const rankOf = (name: string): number => {
+    const lower = name.toLowerCase()
+    if (lower === q) return 0
+    if (lower.startsWith(q)) return 1
+    const words = lower.split(/[\s-]+/).filter(Boolean)
+    if (tokens.every(token => words.some(word => word.startsWith(token)))) return 2
+    return 3
+  }
+  return named
+    .map((member, index) => ({ member, index }))
+    .filter(({ member }) => tokens.every(token => member.name.toLowerCase().includes(token)))
+    .sort((a, b) => rankOf(a.member.name) - rankOf(b.member.name) || a.index - b.index)
+    .slice(0, limit)
+    .map(({ member }) => member)
+}

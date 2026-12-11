@@ -19,7 +19,7 @@ use crate::routes::terminals::{
     TerminalHandle, TerminalOutput, TerminalRun, TerminalRunOutcome, TerminalShell, TerminalSpawn,
 };
 use serde_json::{Map, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
@@ -36,6 +36,12 @@ const MAX_TIMEOUT_MS: f64 = 86_400_000.0;
 const READ_CHUNK: usize = 8 * 1024;
 /// How long an interrupted job may take to exit before it is killed.
 const INTERRUPT_GRACE: Duration = Duration::from_millis(500);
+
+/// Shorter grace when the foreground job is the shell itself: this command's
+/// background descendants sit in their own process groups, so Ctrl+C never
+/// signals them and there is nothing to wait for beyond the shell abandoning
+/// its wait builtin.
+const BACKGROUND_DESCENDANT_GRACE: Duration = Duration::from_millis(100);
 
 struct OutputBuffer {
     bytes: Vec<u8>,
@@ -66,6 +72,16 @@ impl Drop for ActiveOperation<'_> {
     }
 }
 
+/// Clears the descendant baseline recorded for the running command on drop,
+/// so a later interrupt outside that command cannot inherit its exclusions.
+struct CommandBaseline<'a>(&'a Mutex<Option<HashSet<i32>>>);
+
+impl Drop for CommandBaseline<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().expect("command baseline") = None;
+    }
+}
+
 /// One attached shell plus the PTY master used to talk to it.
 struct LocalTerminalHandle {
     writer: Mutex<File>,
@@ -73,6 +89,13 @@ struct LocalTerminalHandle {
     child: Mutex<Option<Child>>,
     output: Arc<Mutex<OutputBuffer>>,
     size: Arc<Mutex<(u16, u16)>>,
+    /// Shell-session descendant pids that already existed when the running
+    /// command started; interrupt only targets processes spawned after it.
+    command_baseline: Mutex<Option<HashSet<i32>>>,
+    /// Killer thread started by the most recent interrupt. It waits out the
+    /// grace period before killing, so a caller that must not leave
+    /// descendants behind joins it through [`Self::settle`].
+    pending_kill: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl LocalTerminalHandle {
@@ -139,6 +162,46 @@ impl LocalTerminalHandle {
         self.output.lock().expect("pty output").closed
     }
 
+    fn shell_pid(&self) -> Option<i32> {
+        self.child
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(Child::id))
+            .and_then(|pid| i32::try_from(pid).ok())
+    }
+
+    /// Record the shell session's existing descendant pids before a command
+    /// is framed, so interrupt can tell processes this command spawned
+    /// from background jobs already running in the shared terminal.
+    fn capture_command_baseline(&self) -> CommandBaseline<'_> {
+        let baseline = session_descendant_pids(self.shell_pid());
+        *self.command_baseline.lock().expect("command baseline") = Some(baseline);
+        CommandBaseline(&self.command_baseline)
+    }
+
+    /// Kill everything this terminal's shell started, including jobs in other
+    /// process groups. Used when the surface is stopped, which happens before
+    /// tool-call cancellation and can leave an interrupt without a job to kill.
+    #[cfg(target_os = "linux")]
+    fn kill_session_descendants(&self) {
+        let Some(shell) = self.shell_pid() else {
+            return;
+        };
+        let procs = scan_proc();
+        let Some(session) = procs
+            .iter()
+            .find(|proc| proc.pid == shell)
+            .map(|proc| proc.session)
+        else {
+            return;
+        };
+        let snapshot: Vec<JobProcess> = session_descendant_pids(Some(shell))
+            .into_iter()
+            .map(|pid| JobProcess { pid, session })
+            .collect();
+        kill_snapshot_job_processes(&snapshot, Some(shell));
+    }
+
     async fn execute(
         &self,
         command: String,
@@ -146,6 +209,7 @@ impl LocalTerminalHandle {
         timeout_ms: f64,
     ) -> Result<TerminalRunOutcome, String> {
         let (_active, start) = self.admit_operation()?;
+        let _baseline = self.capture_command_baseline();
         self.write_all(Self::frame(&command, &marker).as_bytes())?;
 
         let timeout_ms = if timeout_ms.is_finite() {
@@ -186,11 +250,33 @@ impl LocalTerminalHandle {
         if let Ok(mut output) = self.output.lock() {
             output.stopping = true;
         }
+        // Surfaces stop before scheduled tool calls are cancelled. By then a
+        // cancelled command may no longer have a foreground job for interrupt
+        // to snapshot, so clear this terminal's session here too: a background
+        // job can sit in its own process group and would otherwise survive.
+        #[cfg(target_os = "linux")]
+        self.kill_session_descendants();
         if let Ok(mut guard) = self.child.lock()
             && let Some(mut child) = guard.take()
         {
             let _ = child.kill();
             let _ = child.wait();
+        }
+    }
+
+    /// Block until a pending interrupt's process-tree kill has finished.
+    ///
+    /// The shell itself is stopped by [`Self::kill`]; this waits out the grace
+    /// period the interrupt allows descendants before it kills the snapshot it
+    /// captured, so callers that return a cancelled result can guarantee no
+    /// descendant outlives them.
+    fn settle(&self) {
+        let pending = match self.pending_kill.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(_) => None,
+        };
+        if let Some(killer) = pending {
+            let _ = killer.join();
         }
     }
 }
@@ -271,28 +357,90 @@ impl TerminalHandle for LocalTerminalHandle {
     /// that is still in the foreground after [`INTERRUPT_GRACE`] is killed. A terminal's
     /// foreground process group always belongs to that terminal's own session, which the shell
     /// leads, so this cannot reach another process tree, and the shell itself is never killed.
+    ///
+    /// Foreground descendants that ignore SIGINT (backgrounded grandchildren inherit an
+    /// ignored disposition) can outlive the foreground leader: the leader exits on Ctrl+C,
+    /// the foreground group is handed back to the shell, and a foreground-only check then
+    /// never fires. So the job's processes are snapshotted before Ctrl+C is sent and, after
+    /// the grace period, the process groups of those still alive are killed directly.
+    ///
+    /// When the foreground job is the shell itself (a builtin such as wait over
+    /// this command's background jobs), the snapshot is every shell descendant
+    /// minus the baseline recorded when the command started, so background jobs
+    /// the user already had in the shared terminal are left alone.
     fn interrupt(&self) -> Result<(), String> {
-        let shell = self
-            .child
-            .lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().map(Child::id))
-            .and_then(|pid| i32::try_from(pid).ok());
+        let shell = self.shell_pid();
         let master = self.master.clone();
         // SAFETY: reads the foreground process group of the PTY this handle owns.
         let job = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
+        #[cfg(target_os = "linux")]
+        let snapshot = {
+            let raw = snapshot_job_processes(job, shell);
+            match self.command_baseline.lock() {
+                Ok(guard) => match guard.clone() {
+                    // Processes this command spawned: the foreground job tree,
+                    // or, when the shell itself is foreground, its descendants
+                    // that did not exist when the command started. The shell
+                    // is never a target.
+                    Some(baseline) => exclude_baseline(raw, &baseline)
+                        .into_iter()
+                        .filter(|proc| Some(proc.pid) != shell)
+                        .collect::<Vec<_>>(),
+                    // Without a running command only a distinct foreground
+                    // job is a safe target set.
+                    None if Some(job) != shell => raw,
+                    None => Vec::new(),
+                },
+                Err(_) => Vec::new(),
+            }
+        };
+        #[cfg(target_os = "linux")]
+        let use_snapshot = !snapshot.is_empty();
+        #[cfg(not(target_os = "linux"))]
+        let use_snapshot = false;
         self.write("\u{3}")?;
-        if job > 0 && Some(job) != shell {
-            std::thread::spawn(move || {
-                std::thread::sleep(INTERRUPT_GRACE);
-                // SAFETY: as above; the job is killed only while it is still the foreground job.
-                if unsafe { libc::tcgetpgrp(master.as_raw_fd()) } == job {
-                    // SAFETY: `job` is a job in this terminal's session other than the shell.
-                    unsafe { libc::killpg(job, libc::SIGKILL) };
+        let foreground_is_shell = Some(job) == shell;
+        let killer = if job > 0 && (!foreground_is_shell || use_snapshot) {
+            if use_snapshot {
+                #[cfg(target_os = "linux")]
+                {
+                    Some(std::thread::spawn(move || {
+                        // Background descendants of a shell-foreground command
+                        // never received Ctrl+C, so they get only the short grace.
+                        let grace = if foreground_is_shell {
+                            BACKGROUND_DESCENDANT_GRACE
+                        } else {
+                            INTERRUPT_GRACE
+                        };
+                        std::thread::sleep(grace);
+                        kill_snapshot_job_processes(&snapshot, shell);
+                    }))
                 }
-            });
-        }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            } else {
+                Some(std::thread::spawn(move || {
+                    std::thread::sleep(INTERRUPT_GRACE);
+                    // SAFETY: as above; the job is killed only while it is still the foreground job.
+                    if unsafe { libc::tcgetpgrp(master.as_raw_fd()) } == job {
+                        // SAFETY: `job` is a job in this terminal's session other than the shell.
+                        unsafe { libc::killpg(job, libc::SIGKILL) };
+                    }
+                }))
+            }
+        } else {
+            None
+        };
+        // A later interrupt supersedes an earlier one: the old killer keeps
+        // running to completion on its own thread either way.
+        *self.pending_kill.lock().expect("pending kill") = killer;
         Ok(())
+    }
+
+    fn settle(&self) {
+        LocalTerminalHandle::settle(self);
     }
 
     fn run(
@@ -304,6 +452,251 @@ impl TerminalHandle for LocalTerminalHandle {
             request.marker.to_string(),
             request.timeout_ms,
         ))
+    }
+}
+
+/// One process of an interrupted foreground job, recorded before Ctrl+C so
+/// the grace-period kill can verify the same pid in the same session is
+/// still alive before signalling it or its process group.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+struct JobProcess {
+    pid: i32,
+    session: i32,
+}
+
+#[cfg(target_os = "linux")]
+struct ProcEntry {
+    pid: i32,
+    ppid: i32,
+    pgrp: i32,
+    session: i32,
+    zombie: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn parse_proc_stat(text: &str) -> Option<ProcEntry> {
+    let pid = text.split_whitespace().next()?.parse().ok()?;
+    let close = text.rfind(')')?;
+    let mut fields = text.get(close + 1..)?.split_whitespace();
+    let state = fields.next()?;
+    let ppid = fields.next()?.parse().ok()?;
+    let pgrp = fields.next()?.parse().ok()?;
+    let session = fields.next()?.parse().ok()?;
+    Some(ProcEntry {
+        pid,
+        ppid,
+        pgrp,
+        session,
+        zombie: state == "Z",
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn scan_proc() -> Vec<ProcEntry> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut procs = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        if let Some(proc) = parse_proc_stat(&text) {
+            procs.push(proc);
+        }
+    }
+    procs
+}
+
+/// Processes in the shell session belonging to foreground job 'job': the job
+/// leader (pid == job), its descendants, and any reparented member of the
+/// job group. Restricted to the shell session so signalling can never reach
+/// another terminal's or the host's process tree.
+#[cfg(target_os = "linux")]
+fn snapshot_job_processes(job: i32, shell: Option<i32>) -> Vec<JobProcess> {
+    if job <= 0 {
+        return Vec::new();
+    }
+    let procs = scan_proc();
+    let session = shell
+        .and_then(|pid| {
+            procs
+                .iter()
+                .find(|proc| proc.pid == pid)
+                .map(|proc| proc.session)
+        })
+        .or(shell);
+    let Some(session) = session else {
+        return Vec::new();
+    };
+    collect_job_processes(&procs, job, session)
+}
+
+#[cfg(target_os = "linux")]
+fn collect_job_processes(procs: &[ProcEntry], job: i32, session: i32) -> Vec<JobProcess> {
+    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
+    for proc in procs {
+        children.entry(proc.ppid).or_default().push(proc.pid);
+    }
+    let mut wanted: HashSet<i32> = HashSet::new();
+    let mut stack = vec![job];
+    while let Some(pid) = stack.pop() {
+        if !wanted.insert(pid) {
+            continue;
+        }
+        if let Some(kids) = children.get(&pid) {
+            stack.extend(kids.iter().copied());
+        }
+    }
+    procs
+        .iter()
+        .filter(|proc| {
+            proc.session == session
+                && !proc.zombie
+                && (wanted.contains(&proc.pid) || proc.pgrp == job)
+        })
+        .map(|proc| JobProcess {
+            pid: proc.pid,
+            session: proc.session,
+        })
+        .collect()
+}
+
+/// Descendant pids of root in session (excluding root itself).
+#[cfg(target_os = "linux")]
+fn descendant_pids(procs: &[ProcEntry], root: i32, session: i32) -> HashSet<i32> {
+    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
+    for proc in procs {
+        children.entry(proc.ppid).or_default().push(proc.pid);
+    }
+    let mut found: HashSet<i32> = HashSet::new();
+    let mut stack: Vec<i32> = children.get(&root).cloned().unwrap_or_default();
+    while let Some(pid) = stack.pop() {
+        if !found.insert(pid) {
+            continue;
+        }
+        if let Some(kids) = children.get(&pid) {
+            stack.extend(kids.iter().copied());
+        }
+    }
+    found.retain(|pid| {
+        procs
+            .iter()
+            .find(|proc| proc.pid == *pid)
+            .map(|proc| proc.session == session)
+            .unwrap_or(false)
+    });
+    found
+}
+
+/// Pids of every process already descending from the shell when a command
+/// starts. Empty on non-Linux, where interrupt keeps its legacy behaviour.
+#[cfg(target_os = "linux")]
+fn session_descendant_pids(shell: Option<i32>) -> HashSet<i32> {
+    let Some(shell) = shell else {
+        return HashSet::new();
+    };
+    let procs = scan_proc();
+    let session = procs
+        .iter()
+        .find(|proc| proc.pid == shell)
+        .map(|proc| proc.session)
+        .unwrap_or(shell);
+    descendant_pids(&procs, shell, session)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn session_descendant_pids(_shell: Option<i32>) -> HashSet<i32> {
+    HashSet::new()
+}
+
+/// Drop snapshot entries that already existed when the command started.
+#[cfg(target_os = "linux")]
+fn exclude_baseline(snapshot: Vec<JobProcess>, baseline: &HashSet<i32>) -> Vec<JobProcess> {
+    snapshot
+        .into_iter()
+        .filter(|proc| !baseline.contains(&proc.pid))
+        .collect()
+}
+
+/// SIGKILL the process groups of snapshotted job processes that are still
+/// alive (same pid in the same session), plus groups of their current
+/// descendants. A recorded pid that no longer exists is never signalled, so
+/// a recycled group id belongs to nobody here. The shell's own group is
+/// never signalled as a group; targeted members of it are killed by pid.
+#[cfg(target_os = "linux")]
+fn kill_snapshot_job_processes(snapshot: &[JobProcess], shell: Option<i32>) {
+    let Some(first) = snapshot.first() else {
+        return;
+    };
+    let session = first.session;
+    let procs = scan_proc();
+    let shell_pgrp = shell
+        .and_then(|pid| {
+            procs
+                .iter()
+                .find(|proc| proc.pid == pid)
+                .map(|proc| proc.pgrp)
+        })
+        .or(shell);
+    let mut live: HashSet<i32> = HashSet::new();
+    let mut stack: Vec<i32> = procs
+        .iter()
+        .filter(|proc| {
+            !proc.zombie
+                && proc.session == session
+                && snapshot.iter().any(|recorded| recorded.pid == proc.pid)
+        })
+        .map(|proc| proc.pid)
+        .collect();
+    if stack.is_empty() {
+        return;
+    }
+    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
+    for proc in &procs {
+        children.entry(proc.ppid).or_default().push(proc.pid);
+    }
+    while let Some(pid) = stack.pop() {
+        if !live.insert(pid) {
+            continue;
+        }
+        if let Some(kids) = children.get(&pid) {
+            stack.extend(kids.iter().copied());
+        }
+    }
+    let mut pgrps: Vec<i32> = Vec::new();
+    let mut shell_group_pids: Vec<i32> = Vec::new();
+    for proc in &procs {
+        if proc.zombie
+            || proc.session != session
+            || !live.contains(&proc.pid)
+            || Some(proc.pid) == shell
+        {
+            continue;
+        }
+        if Some(proc.pgrp) == shell_pgrp {
+            shell_group_pids.push(proc.pid);
+        } else if !pgrps.contains(&proc.pgrp) {
+            pgrps.push(proc.pgrp);
+        }
+    }
+    for pid in shell_group_pids {
+        // SAFETY: verified above from a fresh /proc scan: a snapshotted pid
+        // (or its current descendant) of this terminal's session is still
+        // that pid. Signalling it individually cannot reach the shell.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    for pgrp in pgrps {
+        // SAFETY: verified above from a fresh /proc scan — a snapshotted pid
+        // of this terminal's session is still a member of 'pgrp', and the
+        // group is not the shell's.
+        unsafe { libc::killpg(pgrp, libc::SIGKILL) };
     }
 }
 
@@ -514,6 +907,8 @@ impl TerminalControl for LocalTerminalControl {
             child: Mutex::new(Some(child)),
             output: Arc::clone(&output),
             size: Arc::clone(&size),
+            command_baseline: Mutex::new(None),
+            pending_kill: Mutex::new(None),
         });
 
         let surface: SurfaceRef = Arc::new(LocalTerminalSurface {
@@ -965,6 +1360,84 @@ mod shell_tests {
     fn missing_shell_is_not_reported() {
         assert!(!shell_is_executable("/definitely/not/a/shell"));
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_stat_parsing_skips_comm_with_spaces_and_parens() {
+        let entry = parse_proc_stat("123 (my proc (x)) Z 10 123 55 55 0").unwrap();
+        assert_eq!(entry.pid, 123);
+        assert_eq!(entry.ppid, 10);
+        assert_eq!(entry.pgrp, 123);
+        assert_eq!(entry.session, 55);
+        assert!(entry.zombie);
+        assert!(parse_proc_stat("garbage").is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn job_snapshot_covers_descendants_and_group_members_in_session_only() {
+        let entry = |pid, ppid, pgrp, session, zombie| ProcEntry {
+            pid,
+            ppid,
+            pgrp,
+            session,
+            zombie,
+        };
+        let procs = vec![
+            entry(10, 1, 10, 10, false),
+            entry(20, 10, 20, 10, false),
+            entry(21, 20, 20, 10, false),
+            entry(22, 21, 22, 10, false),
+            entry(23, 10, 20, 10, false),
+            entry(24, 20, 20, 10, true),
+            entry(30, 20, 30, 99, false),
+            entry(40, 10, 40, 10, false),
+        ];
+        let snapshot = collect_job_processes(&procs, 20, 10);
+        let mut pids: Vec<i32> = snapshot.iter().map(|proc| proc.pid).collect();
+        pids.sort_unstable();
+        assert_eq!(pids, [20, 21, 22, 23]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn baseline_exclusion_keeps_only_processes_spawned_after_command_start() {
+        let snapshot = vec![
+            JobProcess {
+                pid: 20,
+                session: 10,
+            },
+            JobProcess {
+                pid: 40,
+                session: 10,
+            },
+        ];
+        let baseline: HashSet<i32> = [40].into_iter().collect();
+        let kept = exclude_baseline(snapshot, &baseline);
+        assert_eq!(kept.iter().map(|proc| proc.pid).collect::<Vec<_>>(), [20]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn descendant_pids_cover_the_tree_in_session_only() {
+        let entry = |pid, ppid, pgrp, session, zombie| ProcEntry {
+            pid,
+            ppid,
+            pgrp,
+            session,
+            zombie,
+        };
+        let procs = vec![
+            entry(10, 1, 10, 10, false),
+            entry(40, 10, 40, 10, false),
+            entry(41, 40, 41, 10, false),
+            entry(50, 10, 50, 99, false),
+            entry(51, 50, 51, 10, false),
+        ];
+        let found = descendant_pids(&procs, 10, 10);
+        let mut pids: Vec<i32> = found.into_iter().collect();
+        pids.sort_unstable();
+        assert_eq!(pids, [40, 41, 51]);
+    }
 }
 
 #[cfg(test)]
@@ -980,6 +1453,8 @@ mod tests {
             child: Mutex::new(None),
             output: Arc::new(Mutex::new(OutputBuffer::default())),
             size: Arc::new(Mutex::new((80, 24))),
+            command_baseline: Mutex::new(None),
+            pending_kill: Mutex::new(None),
         };
         (handle, peer)
     }

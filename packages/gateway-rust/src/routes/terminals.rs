@@ -136,6 +136,13 @@ pub trait TerminalHandle: Send + Sync {
     fn interrupt(&self) -> Result<(), String> {
         self.write("\u{3}")
     }
+    /// Wait until an interrupt's process-tree teardown has finished.
+    ///
+    /// `interrupt` stays non-blocking so a user's Ctrl+C returns at once, which
+    /// means the descendants it kills die a grace period later. A caller that
+    /// must not leave descendants behind — a cancelled command, or shutdown —
+    /// blocks here instead. Bounded by the interrupt grace.
+    fn settle(&self) {}
 }
 
 /// Process-control plane. Implementations are expected to register a
