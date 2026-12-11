@@ -9,9 +9,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 505,
   "native-tested": 505,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 696,
+  "nativeTested": 699,
   "nativeTestedDenominator": 700,
-  "nativeTestedPct": 99.43,
+  "nativeTestedPct": 99.86,
   "wsTotal": 159,
   "wsUpgrades": 6,
   "wsInbound": 47,
@@ -31,8 +31,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 0
   },
   "wsRustStatus": {
-    "native-tested": 155,
-    "native-untested": 3,
+    "native-tested": 158,
+    "native-untested": 0,
     "missing": 1
   },
   "serviceRustStatus": {
@@ -619,11 +619,11 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `services/messenger-service.ts|SafeMatrixClient.doRequest` — services/messenger-service.ts:198 while (true) — reads one HTTP response body
 - `services/preview-runner.ts|detectPackageManager` — services/preview-runner.ts:38 while (true) — walks up to the filesystem root
 - `services/subscription-usage-fetchers.ts|fetchOllamaSettingsUsage` — services/subscription-usage-fetchers.ts:87 while (true) — reads one HTTP response body
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia` — providers/acp-provider.ts:2373 for (;;) — skips whitespace and comments in one literal input, advancing the index
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString` — providers/acp-provider.ts:2447 for (;;) — parses one string literal in one input, failing at end of input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate` — providers/acp-provider.ts:2464 for (;;) — parses one template literal in one input, failing at end of input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject` — providers/acp-provider.ts:2495 for (;;) — parses one object literal in one input, failing on unexpected input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray` — providers/acp-provider.ts:2536 for (;;) — parses one array literal in one input, failing on unexpected input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia` — providers/acp-provider.ts:2391 for (;;) — skips whitespace and comments in one literal input, advancing the index
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString` — providers/acp-provider.ts:2465 for (;;) — parses one string literal in one input, failing at end of input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate` — providers/acp-provider.ts:2482 for (;;) — parses one template literal in one input, failing at end of input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject` — providers/acp-provider.ts:2513 for (;;) — parses one object literal in one input, failing on unexpected input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray` — providers/acp-provider.ts:2554 for (;;) — parses one array literal in one input, failing on unexpected input
 - `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1437 while (true) — parses one provider stream
 - `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1875 while (true) — parses one provider stream
 - `index.ts|main.reapBrowserResources` — index.ts:1823 browserSandboxManager.cleanupBrowserSandboxes — work already counted by the browser reaper timer
@@ -1033,8 +1033,8 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `fs.roots-response` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `initial_text` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - client-to-server-candidate: `interrupt` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
-- client-to-server-candidate: `messenger.register` — native-untested — no binary test
-- client-to-server-candidate: `messenger.result` — native-untested — no binary test
+- client-to-server-candidate: `messenger.register` — native-tested — `tests/binary_ws_messages.rs::messenger_browser_bridge_binds_replies_to_the_owner_and_honors_revocation`, `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary`
+- client-to-server-candidate: `messenger.result` — native-tested — `tests/binary_ws_messages.rs::messenger_browser_bridge_binds_replies_to_the_owner_and_honors_revocation`
 - client-to-server-candidate: `node.hello` — native-tested — `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `node.update-response` — native-tested — `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary`
 - client-to-server-candidate: `nodes.forget` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
@@ -1098,7 +1098,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `message.started` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `messenger.bridge-status.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary`
 - server-to-client-candidate: `messenger.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary`
-- server-to-client-candidate: `messenger.request` — native-untested — no binary test
+- server-to-client-candidate: `messenger.request` — native-tested — `tests/binary_ws_messages.rs::messenger_browser_bridge_binds_replies_to_the_owner_and_honors_revocation`
 - server-to-client-candidate: `messenger.teams-reauth.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary`
 - server-to-client-candidate: `node.credential` — native-tested — `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential`, `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`
 - server-to-client-candidate: `node.disconnected` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`

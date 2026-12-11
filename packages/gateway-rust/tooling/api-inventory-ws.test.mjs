@@ -271,8 +271,8 @@ test('the internal Messenger request action does not establish a gateway WebSock
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const entry = inventory.ws.find((row) => row.type === 'messenger.request' && row.direction === 'server-to-client-candidate');
   assert.equal(entry?.rustReference, true);
-  assert.equal(entry?.rustStatus, 'native-untested');
-  assert.deepEqual(entry?.binaryTests, []);
+  assert.equal(entry?.rustStatus, 'native-tested');
+  assert.deepEqual(entry?.binaryTests, [{ file: 'tests/binary_ws_messages.rs', name: 'messenger_browser_bridge_binds_replies_to_the_owner_and_honors_revocation' }]);
 });
 
 test('a direct Rust dispatch guard establishes inbound evidence only', () => {

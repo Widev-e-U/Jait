@@ -5670,6 +5670,40 @@
       ]
     },
     {
+      "direction": "client-to-server-candidate",
+      "type": "messenger.register",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "messenger_browser_bridge_binds_replies_to_the_owner_and_honors_revocation"
+        },
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "messenger.result",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "messenger_browser_bridge_binds_replies_to_the_owner_and_honors_revocation"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "messenger.request",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "messenger_browser_bridge_binds_replies_to_the_owner_and_honors_revocation"
+        }
+      ]
+    },
+    {
       "direction": "server-to-client-candidate",
       "type": "channel.status.changed",
       "tests": [
