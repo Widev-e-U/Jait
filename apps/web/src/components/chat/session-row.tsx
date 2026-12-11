@@ -196,7 +196,7 @@ export function SessionRow({
           <span className="sr-only">Subchat</span>
         </>
       )}
-      <span className="flex shrink-0 items-center gap-1">
+      <span className={`flex shrink-0 items-center ${avatar ? 'gap-1' : 'gap-1.5'}`}>
         {dragHandle}
         {onToggleBranch ? (
           <TooltipHint content={branchToggleLabel}>

@@ -49,7 +49,7 @@ interface JaitDesktop {
   getPathForFile: (file: File) => string
   platform: 'desktop'
   meetingPlayback?: (action: 'start' | 'read' | 'stop') => Promise<string>
-  meetingWindow?: (action: 'prepare' | 'show' | 'hide' | 'message', message?: unknown) => Promise<void>
+  meetingWindow?: (action: 'prepare' | 'show' | 'hide' | 'show_chat' | 'hide_chat' | 'message', message?: unknown) => Promise<void>
   openMeetingNote?: (noteUrl: string) => Promise<void>
   /** Native process.platform value exposed synchronously by desktop shells. */
   nativePlatform?: 'win32' | 'darwin' | 'linux'

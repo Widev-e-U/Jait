@@ -606,6 +606,98 @@ describe('orderSidebarProjects', () => {
   })
 })
 
+describe('SessionSelector Recent liveness', () => {
+  const recentSession = (overrides: Partial<ProjectRecord['sessions'][number]> = {}) => ({
+    ...createProject().sessions[0],
+    id: 'recent-1',
+    projectId: null,
+    name: 'Chat with Release assistant',
+    metadata: null,
+    ...overrides,
+  })
+  const agent = { id: 'release-agent', name: 'Release assistant', avatar: '' }
+  const renderRecent = (props: Pick<ComponentProps<typeof SessionSelectorBase>, 'recentChats' | 'streamingSessionIds' | 'isMobile' | 'activeTeamRoomId'>) => renderToStaticMarkup(
+    <SessionSelector
+      projects={[createProject({ sessions: [] })]}
+      activeProjectId={null}
+      onCreateProject={() => {}}
+      onRemoveProject={() => {}}
+      onChangeDirectory={() => {}}
+      {...props}
+    />,
+  )
+
+  it('spins the Recent agent avatar while its delivery thread runs', () => {
+    const markup = renderRecent({
+      recentChats: [{ session: recentSession(), agent: { ...agent, running: true } }],
+    })
+    expect(markup).toContain('agent-creature-working')
+    expect(markup).toContain('Release assistant')
+  })
+
+  it('never renders more than ten Recent rows', () => {
+    const recentChats = Array.from({ length: 12 }, (_, index) => ({
+      session: recentSession({ id: `recent-${index}`, name: `Recent row ${index}` }),
+    }))
+    const markup = renderRecent({ recentChats })
+    expect(markup).toContain('Recent row 0')
+    expect(markup).toContain('Recent row 9')
+    expect(markup).not.toContain('Recent row 10')
+    expect(markup).not.toContain('Recent row 11')
+  })
+
+  it('renders Recent rows draggable with a drag grip so they can be referenced in chat', () => {
+    const markup = renderRecent({
+      recentChats: [{ session: recentSession(), agent }],
+      isMobile: false,
+    })
+    expect(markup).toContain('lucide-grip-vertical')
+    expect(markup).toContain('draggable="true"')
+  })
+
+  it('keeps the Recent agent avatar at rest when nothing runs', () => {
+    const markup = renderRecent({
+      recentChats: [{ session: recentSession(), agent }],
+    })
+    expect(markup).not.toContain('agent-creature-working')
+  })
+
+  it('spins a Recent agent chat that is streaming, without thread state', () => {
+    const markup = renderRecent({
+      recentChats: [{ session: recentSession(), agent }],
+      streamingSessionIds: new Set(['recent-1']),
+    })
+    expect(markup).toContain('agent-creature-working')
+  })
+
+  it('shows a recent team chat with its team avatar, marked active while open', () => {
+    const markup = renderRecent({
+      recentChats: [{
+        session: recentSession({ id: 'room-1', name: 'Release crew' }),
+        room: { id: 'room-1', name: 'Release crew', members: [{ id: 'release-agent', name: 'Release assistant', avatar: '' }] },
+      }],
+      activeTeamRoomId: 'room-1',
+    })
+    expect(markup).toContain('Release crew')
+    expect(markup).toContain('Team: Release assistant')
+    expect(markup).toContain('aria-current="page"')
+  })
+
+  it('shows the loop spinner for a Recent chat with a running goal loop', () => {
+    const markup = renderRecent({
+      recentChats: [{
+        session: recentSession({
+          metadata: JSON.stringify({ loop: {
+            id: 'goal', goal: 'Fix it', criteria: ['Pass'], status: 'running', iteration: 1, revision: 2,
+            checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: '2026-07-06T00:00:01.000Z',
+          } }),
+        }),
+      }],
+    })
+    expect(markup).toContain('data-testid="session-row-loop"')
+  })
+})
+
 describe('sortSessionsByActivity', () => {
   const session = (id: string, lastActiveAt: string, metadata: string | null = null) => ({ id, createdAt: '2026-01-01T00:00:00.000Z', lastActiveAt, metadata })
   const loop = (status: string) => JSON.stringify({ loop: { id: 'loop', goal: 'ship it', criteria: ['shipped'], status, iteration: 1, revision: 1, checkedIteration: -1, summary: '', nextMessage: '', evidence: [], updatedAt: '2026-01-01T00:00:00.000Z' } })

@@ -8,7 +8,7 @@
 
 import { AgentControlService } from "./agent-control.js";
 import { sessionTeamHandoffAuthority } from "./team-handoff-authority.js";
-import { and, eq, desc, gt, sql } from "drizzle-orm";
+import { and, eq, desc, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import type { ExecutionCheckpoint } from "./execution-guard.js";
 import type { JaitDB } from "../db/connection.js";
 import { agentThreads, agentThreadActivities, personaAgents, threadRecovery, teamDeliveries } from "../db/schema.js";
@@ -163,7 +163,7 @@ export class ThreadService {
         providerId: params.providerId,
         model: params.model ?? null,
         reasoningEffort: params.reasoningEffort ?? null,
-        runtimeMode: params.runtimeMode ?? "supervised",
+        runtimeMode: params.runtimeMode ?? "full-access",
         kind: params.kind ?? "delivery",
         skillIds: serializeSkillIds(params.skillIds) ?? null,
         workingDirectory: params.workingDirectory ?? null,
@@ -231,13 +231,57 @@ export class ThreadService {
       .map((row) => hydrateThreadRow(row)!);
   }
 
-  /** Capture only work that was running at startup; manual interruptions stay stopped. */
+  /** Threads still in flight (running or blocked), newest activity first. */
+  listActive(): ThreadRow[] {
+    return this.db
+      .select()
+      .from(agentThreads)
+      .where(inArray(agentThreads.status, ["running", "blocked"]))
+      .orderBy(desc(agentThreads.updatedAt))
+      .all()
+      .map((row) => hydrateThreadRow(row)!);
+  }
+
+  listRecoverableProviderSessions(): ThreadRow[] {
+    return this.db.select().from(agentThreads)
+      .where(and(inArray(agentThreads.status, ["running", "blocked"]), isNotNull(agentThreads.providerSessionId)))
+      .all().map((row) => hydrateThreadRow(row)!);
+  }
+
+  /**
+   * Queue an execution-blocked thread for automatic continuation. Attempts
+   * already recorded for this incident are preserved (the recovery sweep caps
+   * them); a completed turn or a manual start clears the row and resets them.
+   * The live provider session is retired into staleProviderSessionId so the
+   * continuation starts a fresh session instead of reusing the blocked one.
+   */
+  queueBlockedRecovery(id: string): boolean {
+    const thread = this.getById(id);
+    if (!thread || thread.status !== "blocked") return false;
+    const session = thread.providerSessionId;
+    this.db.transaction(() => {
+      this.db.insert(threadRecovery).values({ threadId: id, pending: true, staleProviderSessionId: session })
+        .onConflictDoUpdate({ target: threadRecovery.threadId, set: { pending: true,
+          ...(session ? { staleProviderSessionId: session } : {}) } }).run();
+      if (session) this.update(id, { providerSessionId: null });
+    });
+    return true;
+  }
+
+  /** Capture work that was running or blocked at startup; manual interruptions stay stopped. */
   queueRestartRecovery(): void {
     const threads = new Map(this.listRunning().map((thread) => [thread.id, thread]));
+    const blocked = new Map<string, ThreadRow>();
+    for (const thread of this.listActive()) if (thread.status === "blocked") blocked.set(thread.id, thread);
     // A crash can happen after claiming recovery but before the provider starts.
     for (const entry of this.db.select().from(threadRecovery).all()) {
       const thread = this.getById(entry.threadId);
       if (thread?.status === "interrupted") threads.set(thread.id, thread);
+    }
+    for (const thread of blocked.values()) {
+      if (threads.has(thread.id)) continue;
+      this.queueBlockedRecovery(thread.id);
+      this.addActivity(thread.id, "session", "Blocked work queued for automatic continuation");
     }
     for (const thread of threads.values()) {
       this.db.transaction(() => {
@@ -360,13 +404,23 @@ export class ThreadService {
   }
 
   markError(id: string, error: string): ThreadRow | undefined {
-    this.clearRecovery(id);
-    return this.update(id, {
-      status: error.startsWith("Execution blocked:") ? "blocked" : "error",
-      // Keep a live session for explicitly resumed dependency-blocked work.
-      ...(error.startsWith("Execution blocked:") ? {} : { providerSessionId: null }),
+    const blocked = error.startsWith("Execution blocked:");
+    // A blocked thread keeps its recovery attempts so automatic continuation
+    // stays bounded; terminal errors (and completed turns) reset them.
+    if (!blocked) this.clearRecovery(id);
+    const updated = this.update(id, {
+      status: blocked ? "blocked" : "error",
+      ...(blocked ? {} : { providerSessionId: null }),
       error,
     });
+    if (blocked && updated) {
+      // Retire the blocked provider session into the recovery row and queue
+      // an automatic continuation with the blocker evidence; the recovery
+      // sweep starts a fresh session instead of waiting for the user.
+      this.queueBlockedRecovery(id);
+      return this.getById(id) ?? updated;
+    }
+    return updated;
   }
 
   markInterrupted(id: string): ThreadRow | undefined {

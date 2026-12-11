@@ -38,3 +38,17 @@ export function AgentAvatar({ avatar, running = false, stateBadge = true, classN
     </g>}
   </svg>
 }
+
+/**
+ * Static SVG markup for the same creature, for non-React surfaces such as
+ * composer chip DOM nodes. Mirrors AgentAvatar without spinner or badge.
+ */
+export function agentAvatarSvgString(avatar: string, size = 14): string {
+  const index = PERSONA_AVATARS.indexOf(normalizePersonaAvatar(avatar))
+  const color = colors[index]
+  const eyeLeft = index % 2 ? 39 : 37
+  const eyeRight = index % 2 ? 63 : 61
+  const mouth = index % 3 === 0 ? 'M43 62 Q50 69 57 62' : index % 3 === 1 ? 'M46 63 Q50 66 54 63' : 'M44 62 Q50 66 56 62'
+  const horn = index >= 5 ? "<path d=\"M44 25 Q49 17 55 25\" fill=\"none\" stroke=\"#fff\" stroke-width=\"3\" stroke-linecap=\"round\" opacity=\".5\" />" : ''
+  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 100 100" class="agent-creature shrink-0 overflow-visible" data-agent-avatar="${PERSONA_AVATARS[index]}" style="animation-delay:-${index * 0.37}s"><ellipse cx="50" cy="87" rx="24" ry="4" fill="${color}" opacity=".14" /><g class="agent-creature-body"><path d="${bodies[index % bodies.length]}" fill="${color}" /><path d="M25 57 Q18 51 17 60 M75 57 Q83 51 84 60" fill="none" stroke="${color}" stroke-width="8" stroke-linecap="round" /><ellipse cx="29" cy="59" rx="5" ry="3" fill="#fff" opacity=".25" /><ellipse cx="71" cy="59" rx="5" ry="3" fill="#fff" opacity=".25" /><g class="agent-creature-eyes" style="animation-delay:-${index * 0.63}s"><ellipse cx="38" cy="46" rx="7" ry="9" fill="#fff" /><ellipse cx="62" cy="46" rx="7" ry="9" fill="#fff" /><ellipse cx="${eyeLeft}" cy="47" rx="3" ry="4.5" fill="#243047" /><ellipse cx="${eyeRight}" cy="47" rx="3" ry="4.5" fill="#243047" /></g><path d="${mouth}" fill="none" stroke="#243047" stroke-width="2.5" stroke-linecap="round" />${horn}</g></svg>`
+}

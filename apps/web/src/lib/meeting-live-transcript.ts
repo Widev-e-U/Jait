@@ -25,7 +25,7 @@ export function meetingTimestamp(seconds: number) {
     .map(part => String(part).padStart(2, '0')).join(':')
 }
 
-function formatLines(lines: LiveMeetingLine[]) {
+export function formatMeetingLines(lines: LiveMeetingLine[]) {
   return lines.flatMap(({ start, speaker, text }) => {
     const words = text.trim().replace(/\s+/g, ' ')
     return words ? [`[${meetingTimestamp(start)}] ${speaker.trim() ? `${speaker.trim()}: ` : ''}${words}`] : []
@@ -116,7 +116,7 @@ export class LiveMeetingTranscript {
             const lines = [...this.snapshot.lines, ...speech.map(segment => ({
               id: crypto.randomUUID(), start: segment.start + clip.offset, speaker: segment.speaker ?? '', text: segment.text,
             }))]
-            if (formatLines(lines).length > MEETING_LIVE_DRAFT_MAX_LENGTH) this.markGap()
+            if (formatMeetingLines(lines).length > MEETING_LIVE_DRAFT_MAX_LENGTH) this.markGap()
             else this.snapshot = { ...this.snapshot, lines }
           } else if (!this.stopped && clip.offset > this.latestFinalOffset) {
             const text = speech.map(segment => segment.text).join(' ')
@@ -150,7 +150,7 @@ export class LiveMeetingTranscript {
         { ...line, id: crypto.randomUUID(), speaker: '', text: line.text.slice(splitAt).trimStart(), edited: true },
       ]
     })
-    if (formatLines(lines).length > MEETING_LIVE_DRAFT_MAX_LENGTH) return
+    if (formatMeetingLines(lines).length > MEETING_LIVE_DRAFT_MAX_LENGTH) return
     this.snapshot = { ...this.snapshot, lines }
     this.publish(true)
   }
@@ -160,7 +160,7 @@ export class LiveMeetingTranscript {
     this.pendingPartial = undefined
     await this.processing
     const { hasGap, lines } = this.snapshot
-    return { complete: !hasGap, transcript: formatLines(hasGap ? lines.filter(line => line.edited) : lines) }
+    return { complete: !hasGap, transcript: formatMeetingLines(hasGap ? lines.filter(line => line.edited) : lines) }
   }
 
   close(remove = false) {

@@ -9,7 +9,7 @@ import { SidebarSectionToggle, useSidebarSection } from '@/components/chat/sideb
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useTouchSidebarDrag } from '@/hooks/useTouchSidebarDrag'
 import { moveSidebarItem, orderSidebarProjects, readSidebarOrder, writeSidebarOrder } from '@/lib/sidebar-order'
-import { setDragImageRow } from '@/lib/jait-dnd'
+import { buildChatDragPayload, buildTeamDragPayload, JAIT_CHAT_REF_MIME, JAIT_TEAM_REF_MIME, setDragImageRow } from '@/lib/jait-dnd'
 
 type AgentListItem = TeamAvatarMember & { chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null; liveState?: AgentRuntimeState | null }
 
@@ -177,7 +177,12 @@ export function AgentChatList({
   // afterwards the saved mixed order wins for both kinds. Working agents
   // still jump to the very top while they run.
   const agentEntry = (agent: AgentListItem): ListEntry => ({ kind: 'agent', id: agent.id, agent })
-  const roomEntries: ListEntry[] = rooms.map((room) => ({ kind: 'room', id: `room:${room.id}`, room }))
+  // Team chats order by latest activity (the gateway-derived `lastActiveAt`,
+  // falling back to creation order), so using a team chat moves it up here
+  // just like chats and agents move by usage date.
+  const roomEntries: ListEntry[] = [...rooms]
+    .sort((a, b) => (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '') || b.id.localeCompare(a.id))
+    .map((room) => ({ kind: 'room', id: `room:${room.id}`, room }))
   const mixedSaved = agentsOrder?.some((id) => id.startsWith('room:')) ?? false
   const arrangedEntries: ListEntry[] = mixedSaved && !searching
     ? orderSidebarProjects([...roomEntries, ...arrangedAgents.map(agentEntry)], agentsOrder).map((entry) => entry)
@@ -226,11 +231,22 @@ export function AgentChatList({
   })
 
   const dragSourceRef = useRef<string | null>(null)
-  const entryOrderProps = (entryId: string, label: string) => ({
-    draggable: !isMobile && !searching,
+  // A drag can do double duty: reorder this list, and — when the entry has a
+  // conversation behind it — drop a reference chip into the chat composer.
+  // Agents reference their chat session; team chats reference their room.
+  // An agent never opened has no chat session yet, so it carries no payload.
+  // Reorder handlers below still refuse to act while searching, but the row
+  // stays draggable so a search result can still be dragged into the composer.
+  const entryOrderProps = (
+    entryId: string,
+    label: string,
+    dragRef?: { mime: string; payload: string; ghost: 'chat' | 'team' },
+  ) => ({
+    draggable: !isMobile,
     onDragStart: (e: DragEvent<HTMLElement>) => {
-      e.dataTransfer.effectAllowed = 'move'
-      setDragImageRow(e, 'chat', label)
+      e.dataTransfer.effectAllowed = dragRef ? 'copyMove' : 'move'
+      if (dragRef) e.dataTransfer.setData(dragRef.mime, dragRef.payload)
+      setDragImageRow(e, dragRef?.ghost ?? 'chat', label)
       dragSourceRef.current = entryId
     },
     onDragEnd: () => {
@@ -309,7 +325,7 @@ export function AgentChatList({
             const memberStates = new Map(members.map(member => [member.id, agentRunningState(member, sessions.get(member.chatSessionId ?? ''), streamingSessionIds, threadProgress.get(member.id)?.running ?? false)]))
             const runningCount = [...memberStates.values()].filter(state => state === 'running').length
             return (
-              <button key={room.id} type="button" data-dnd-key={`room:${room.id}`} {...entryOrderProps(entry.id, room.name)} className={`group ${rowClass}`} aria-current={activeRoomId === room.id ? 'page' : undefined} aria-label={runningCount ? `${room.name}, ${runningCount} ${runningCount === 1 ? 'member' : 'members'} working` : room.name} onClick={() => onSelectRoom(room.id)}>
+              <button key={room.id} type="button" data-dnd-key={`room:${room.id}`} {...entryOrderProps(entry.id, room.name, { mime: JAIT_TEAM_REF_MIME, payload: JSON.stringify(buildTeamDragPayload(room.id, room.name, members.map((member) => member.avatar))), ghost: 'team' })} className={`group ${rowClass}`} aria-current={activeRoomId === room.id ? 'page' : undefined} aria-label={runningCount ? `${room.name}, ${runningCount} ${runningCount === 1 ? 'member' : 'members'} working` : room.name} onClick={() => onSelectRoom(room.id)}>
                 {dragHandle(room.name, entry.id)}
                 <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center">
                   {members.length ? <TeamAvatar members={members} memberStates={memberStates} size={24} /> : <MessagesSquare className="size-4" />}
@@ -329,7 +345,7 @@ export function AgentChatList({
               key={agent.id}
               dndKey={`agent:${agent.id}`}
               dragHandle={dragHandle(agent.name, agent.id)}
-              dragProps={entryOrderProps(agent.id, agent.name)}
+              dragProps={entryOrderProps(agent.id, agent.name, chatId ? { mime: JAIT_CHAT_REF_MIME, payload: JSON.stringify(buildChatDragPayload(chatId, agent.name, agent.avatar)), ghost: 'chat' } : undefined)}
               session={{ ...session, id: chatId, name: agent.name }}
               avatar={<AgentAvatar avatar={agent.avatar} running={running} className="size-6 shrink-0" />}
               preview={session?.preview?.replace(/\s+/g, ' ').trim()}

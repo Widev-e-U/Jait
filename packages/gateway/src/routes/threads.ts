@@ -1,4 +1,5 @@
-import { ExecutionGuard } from "../services/execution-guard.js";
+import { executionSessionsFor } from "../services/execution-sessions.js";
+import { ExecutionGuard, continuationCheckpoint } from "../services/execution-guard.js";
 import { agentHaltedBody, type AgentStopResult, type AgentControlService } from "../services/agent-control.js";
 import { personaAgentProfileSchema, providerTypeFromId } from "@jait/shared";
 
@@ -40,7 +41,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Skill, SkillRegistry } from "../skills/index.js";
 import { formatSkillsForPrompt } from "../skills/index.js";
-import { routeThread, formatRoutingPlanForPrompt } from "../services/thread-router.js";
+import { matchSkills } from "../services/thread-router.js";
 import { buildThreadHistoryReplayPrompt } from "../services/thread-history.js";
 import {
   generateTitleViaApi,
@@ -156,6 +157,34 @@ type QueuedThreadMessagesState = Record<string, QueuedThreadMessage[]>;
 const QUEUED_THREAD_MESSAGES_KEY = "queued_thread_messages";
 const THREAD_REGISTRY_SNAPSHOT_LIMIT = 10;
 
+/**
+ * Pick the threads a reconnecting client needs to see first. In-flight
+ * threads (running or blocked) always make the cut — a long turn never advances its row's `updated_at`
+ * (activities are separate rows), so a purely recency-capped snapshot drops
+ * still-spinning agents once enough other threads complete, and their rows
+ * stop spinning/bumping in the sidebar. Remaining slots fill with the most
+ * recently updated threads, as before. `hasMore` stays true when threads
+ * exist beyond the returned window.
+ */
+export function selectThreadSnapshotThreads<T extends { id: string }>(
+  running: readonly T[],
+  recent: readonly T[],
+  limit: number = THREAD_REGISTRY_SNAPSHOT_LIMIT,
+): { threads: T[]; hasMore: boolean } {
+  const byId = new Map<string, T>();
+  for (const thread of running) if (!byId.has(thread.id)) byId.set(thread.id, thread);
+  const threads = [...byId.values()];
+  for (const thread of recent) {
+    if (threads.length >= limit) break;
+    if (!byId.has(thread.id)) {
+      byId.set(thread.id, thread);
+      threads.push(thread);
+    }
+  }
+  const known = new Set([...running, ...recent].map((thread) => thread.id));
+  return { threads, hasMore: recent.length > limit || threads.length < known.size };
+}
+
 function parseQueuedThreadMessagesState(raw: unknown): QueuedThreadMessagesState {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
 
@@ -208,6 +237,20 @@ function normalizeQueuedThreadMessagesState(state: QueuedThreadMessagesState): Q
   return Object.keys(next).length > 0 ? next : null;
 }
 
+function displayAvatarField(record: Record<string, unknown>): { avatar: string } | Record<string, never> {
+    const avatar = typeof record["avatar"] === "string" ? record["avatar"].trim().slice(0, 64) : "";
+    return avatar ? { avatar } : {};
+}
+
+function displayAvatarsField(record: Record<string, unknown>): { avatars: string[] } | Record<string, never> {
+    if (!Array.isArray(record["avatars"])) return {};
+    const avatars = record["avatars"]
+        .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+        .map((entry) => entry.trim().slice(0, 64))
+        .slice(0, 4);
+    return avatars.length ? { avatars } : {};
+}
+
 export function registerThreadRoutes(
   app: FastifyInstance,
   config: AppConfig,
@@ -234,79 +277,64 @@ export function registerThreadRoutes(
   };
 
   const recoveryToken = randomUUID();
-  let recoveryRunning = false;
-  let recoveryClosed = false;
-
-  const recoverInterruptedThreadTurns = async (): Promise<number> => {
-    if (recoveryRunning || recoveryClosed || !deps.userService) return 0;
-    recoveryRunning = true;
-    let recovered = 0;
-    const pending = threadService.listPendingRecovery();
-    let index = 0;
-    try {
-      await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
-        while (index < pending.length && !recoveryClosed) {
-          const entry = pending[index++]!;
-          const thread = threadService.getById(entry.threadId);
-          const user = thread?.userId ? deps.userService!.findById(thread.userId) : null;
-          if (!thread || thread.status !== "interrupted" || !user) {
-            threadService.clearRecovery(entry.threadId);
-            continue;
-          }
-          if (entry.attempts >= 3) {
-            const error = "Automatic recovery stopped after repeated gateway failures. Resume this thread manually.";
-            threadService.markError(thread.id, error);
-            threadService.addActivity(thread.id, "error", error);
-            broadcastThreadStatus(thread.id, "error", error);
-            continue;
-          }
-          try {
-            const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
-            const response = await app.inject({
-              method: "POST", url: `/api/threads/${thread.id}/start`,
-              headers: { authorization: `Bearer ${token}`, "x-jait-thread-recovery": recoveryToken,
-                host: `127.0.0.1:${config.port}` },
-              payload: { message: "The gateway process terminated during the previous turn. Continue the unfinished task from the saved thread conversation, activity log, and current workspace state. Treat partial output and completed tool calls as progress; verify side effects before repeating actions. Check ongoing commands and existing helper threads before launching replacements. Finish the original task with a user-visible response." },
-            });
-            if (response.statusCode < 400) {
-              recovered++;
-            } else if (response.statusCode === 503 || response.statusCode === 422) {
-              // No session started: keep the durable queue until its provider/node returns.
-              const current = threadService.getById(thread.id);
-              if (current?.status === "interrupted" && threadService.getRecovery(thread.id)?.pending) {
-                const error = "Waiting to continue after gateway restart: " + (response.json().error ?? "execution node unavailable");
-                threadService.update(thread.id, { error });
-                broadcastThreadStatus(thread.id, "interrupted", error);
-              }
-            } else if (response.statusCode !== 409) {
-              const error = `Automatic continuation failed (${response.statusCode}). Resume this thread manually.`;
-              threadService.markError(thread.id, error);
-              threadService.addActivity(thread.id, "error", error);
-              broadcastThreadStatus(thread.id, "error", error);
-            }
-          } catch (error) {
-            app.log.error({ error, threadId: thread.id }, "Thread restart recovery failed");
-          }
+  const executionSessions = executionSessionsFor(app, config.nodeEnv !== "test");
+  const recoverInterruptedThreadTurns = executionSessions.register("thread", {
+    prepare: () => {
+      threadService.queueRestartRecovery();
+      reconcileDeadThreadSessions();
+    },
+    pending: () => deps.userService
+      ? threadService.listPendingRecovery().map((entry) => ({ ...entry, id: entry.threadId }))
+      : [],
+    concurrency: 4,
+    maintain: reconcileDeadThreadSessions,
+    recover: async (entry, exhausted) => {
+      const thread = threadService.getById(entry.threadId);
+      const user = thread?.userId ? deps.userService?.findById(thread.userId) : null;
+      if (!thread || !user || (thread.status !== "interrupted" && thread.status !== "blocked")) {
+        threadService.clearRecovery(entry.threadId);
+        return false;
+      }
+      if (exhausted) {
+        const error = thread.status === "blocked"
+          ? "Automatic continuation stopped after repeated execution blocks. Resume this thread manually; the blocker evidence is in the activity log."
+          : "Automatic recovery stopped after repeated gateway failures. Resume this thread manually.";
+        threadService.markError(thread.id, error);
+        threadService.addActivity(thread.id, "error", error);
+        broadcastThreadStatus(thread.id, "error", error);
+        return false;
+      }
+      const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+      const message = thread.status === "blocked"
+        ? `Your previous turn was stopped by the execution guard: ${thread.error ?? "Execution blocked"}. Continue the unfinished task from the saved thread conversation, activity log, and current workspace state; treat partial output and completed tool calls as progress and verify side effects before repeating actions. Do NOT repeat the identical failing tool call: diagnose the underlying cause from the activity log and choose a different tool or path (for example the gateway terminal instead of a sandbox, or a narrower command). If the cause is environmental and cannot be fixed from this thread, stop retrying it and finish by reporting a blocked result with the exact evidence and what is needed to unblock it. Finish the original task with a user-visible response.`
+        : "The gateway process terminated during the previous turn. Continue the unfinished task from the saved thread conversation, activity log, and current workspace state. Treat partial output and completed tool calls as progress; verify side effects before repeating actions. Check ongoing commands and existing helper threads before launching replacements. Finish the original task with a user-visible response.";
+      const response = await app.inject({
+        method: "POST", url: `/api/threads/${thread.id}/start`,
+        headers: { authorization: `Bearer ${token}`, "x-jait-thread-recovery": recoveryToken,
+          host: `127.0.0.1:${config.port}` },
+        payload: { message },
+      });
+      if (response.statusCode < 400) {
+        return true;
+      }
+      if (response.statusCode === 503 || response.statusCode === 422) {
+        // No session started: keep the durable queue until its provider/node returns.
+        const current = threadService.getById(thread.id);
+        if (current && (current.status === "interrupted" || current.status === "blocked") && threadService.getRecovery(thread.id)?.pending) {
+          const error = (current.status === "blocked" ? "Waiting to automatically continue blocked work: " : "Waiting to continue after gateway restart: ") + (response.json().error ?? "execution node unavailable");
+          threadService.update(thread.id, { error });
+          broadcastThreadStatus(thread.id, current.status, error);
         }
-      }));
-    } finally {
-      recoveryRunning = false;
-    }
-    return recovered;
-  };
-  app.decorate("recoverInterruptedThreadTurns", recoverInterruptedThreadTurns);
-  // Wait for all routes to be registered; sweep again for nodes reconnecting later.
-  const recoveryTimer = config.nodeEnv !== "test" ? setInterval(() => {
-    void recoverInterruptedThreadTurns().catch((error) => app.log.error({ error }, "Thread recovery failed"));
-  }, 15_000) : null;
-  recoveryTimer?.unref();
-  if (config.nodeEnv !== "test") {
-    setTimeout(() => { void recoverInterruptedThreadTurns().catch((error) => app.log.error({ error }, "Thread recovery failed")); }, 0);
-  }
-  app.addHook("onClose", async () => {
-    recoveryClosed = true;
-    if (recoveryTimer) clearInterval(recoveryTimer);
+      } else if (response.statusCode !== 409) {
+        const error = `Automatic continuation failed (${response.statusCode}). Resume this thread manually.`;
+        threadService.markError(thread.id, error);
+        threadService.addActivity(thread.id, "error", error);
+        broadcastThreadStatus(thread.id, "error", error);
+      }
+      return false;
+    },
   });
+  app.decorate("recoverInterruptedThreadTurns", recoverInterruptedThreadTurns);
 
   // Track active onEvent unsubscribe functions per thread so we can clean up
   const threadUnsubs = new Map<string, () => void>();
@@ -343,11 +371,13 @@ export function registerThreadRoutes(
 
   if (ws) {
     ws.getThreadSnapshot = (userId: string): ThreadRegistrySnapshot => {
-      const threads = threadService.list(userId, THREAD_REGISTRY_SNAPSHOT_LIMIT + 1);
+      const recent = threadService.list(userId, THREAD_REGISTRY_SNAPSHOT_LIMIT + 1);
+      const running = threadService.listActive().filter((thread) => thread.userId === userId);
+      const { threads: selected, hasMore } = selectThreadSnapshotThreads(running, recent);
       return {
         serverTime: new Date().toISOString(),
-        hasMore: threads.length > THREAD_REGISTRY_SNAPSHOT_LIMIT,
-        threads: threads.slice(0, THREAD_REGISTRY_SNAPSHOT_LIMIT).map((thread): ThreadInfo => ({
+        hasMore,
+        threads: selected.map((thread): ThreadInfo => ({
           id: thread.id,
           userId: thread.userId,
           sessionId: thread.sessionId,
@@ -412,6 +442,33 @@ export function registerThreadRoutes(
       ...(error ? { error } : {}),
     });
   }
+
+  /** A provider can lose a live session even while the gateway stays up. */
+  function reconcileDeadThreadSessions(): number {
+    if (executionSessions.isClosed) return 0;
+    let reconciled = 0;
+    for (const thread of threadService.listRecoverableProviderSessions()) {
+      if (!thread.userId || !thread.providerSessionId || remoteProviders.has(thread.id)) continue;
+      if (thread.executionNodeId && thread.executionNodeId !== "gateway") continue;
+      const provider = providerRegistry.getForUser(thread.providerId as ProviderId, thread.userId);
+      if (provider?.hasSession?.(thread.providerSessionId) !== false) continue;
+      if (thread.status === "blocked") {
+        // Queue automatic continuation: the recovery sweep starts a fresh
+        // session with the blocker evidence instead of waiting for the user.
+        threadService.queueBlockedRecovery(thread.id);
+        broadcastThreadStatus(thread.id, "blocked", thread.error ?? undefined);
+      } else {
+        const message = "Provider session ended unexpectedly (gateway or provider process died) — resume this thread to continue.";
+        threadService.markInterrupted(thread.id);
+        const activity = threadService.addActivity(thread.id, "session", message);
+        broadcastThreadEvent(thread.id, "activity", { activity });
+        broadcastThreadStatus(thread.id, "interrupted", message);
+      }
+      reconciled++;
+    }
+    return reconciled;
+  }
+  app.decorate("reconcileDeadThreadSessions", reconcileDeadThreadSessions);
 
   function unregisterThreadResume(threadId: string): void {
     const unregister = threadResumeUnsubs.get(threadId);
@@ -652,8 +709,8 @@ export function registerThreadRoutes(
     let checkpointId: string | null = null;
     let checkpointAt = 0;
     const nativeProvider = providerRegistry.get(providerId)?.id === "jait";
-    let executionGuard = new ExecutionGuard(threadService.getRecovery(threadId)
-      ? threadService.getExecutionCheckpoint(threadId) : undefined);
+    let executionGuard = new ExecutionGuard(continuationCheckpoint(threadService.getRecovery(threadId)
+      ? threadService.getExecutionCheckpoint(threadId) : undefined));
     let terminalFailure = false;
     const stopExecution = (reason: string): void => {
       terminalFailure = true;
@@ -875,49 +932,6 @@ export function registerThreadRoutes(
     return Math.min(parsed, 100);
   }
 
-  function buildThreadTurnMessage(args: {
-    message: string;
-    repoName?: string | null;
-    repoStrategy?: string | null;
-    prUrl?: string | null;
-    prState?: "creating" | "open" | "closed" | "merged" | null;
-    branch?: string | null;
-  }): string {
-    let fullMessage = args.message;
-
-    if (args.repoStrategy?.trim()) {
-      fullMessage = `<repository-strategy>\n${args.repoStrategy.trim()}\n</repository-strategy>\n\n${fullMessage}`;
-    }
-
-    if (args.repoName?.trim()) {
-      fullMessage = [
-        "<thread-todo-instructions>",
-        `This thread belongs to the repository "${args.repoName.trim()}".`,
-        "When you notice worthwhile follow-up work that should become a future user request, save it with the `jait.todos` tool.",
-        "Use concise, actionable user-message wording that can be run directly as a future thread prompt.",
-        "Only save todos that are genuinely useful next actions. Do not spam the list with trivial or duplicate items.",
-        "</thread-todo-instructions>",
-        "",
-        fullMessage,
-      ].join("\n");
-    }
-
-    if (args.prState === "open" && args.prUrl?.trim()) {
-      const branchLine = args.branch?.trim() ? ` on branch \`${args.branch.trim()}\`` : "";
-      fullMessage = [
-        fullMessage,
-        "<thread-pr-instructions>",
-        `This thread already has an open pull request: ${args.prUrl.trim()}.`,
-        `Apply this follow-up work to the existing PR${branchLine}.`,
-        "When you finish the requested changes, commit and push them to the same branch.",
-        "Do not open a new PR or switch to a different branch unless explicitly asked.",
-        "</thread-pr-instructions>",
-      ].join("\n\n");
-    }
-
-    return fullMessage;
-  }
-
   function normalizeThreadPrState(value: string | null | undefined): "creating" | "open" | "closed" | "merged" | null {
     return value === "creating" || value === "open" || value === "closed" || value === "merged"
       ? value
@@ -1092,7 +1106,7 @@ export function registerThreadRoutes(
           ? "supervised"
           : body["runtimeMode"] === "full-access"
             ? "full-access"
-            : defaults.runtimeMode ?? "supervised",
+            : defaults.runtimeMode ?? "full-access",
       kind: body["kind"] === "delegation" ? "delegation" : "delivery",
       skillIds: parseSkillIds(body["skillIds"]),
       workingDirectory: typeof body["workingDirectory"] === "string" ? body["workingDirectory"] : undefined,
@@ -1276,7 +1290,7 @@ export function registerThreadRoutes(
     const { id } = request.params as { id: string };
     const thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
-    if (resumingThreads.has(id) || (thread.status !== "error" && thread.status !== "interrupted")
+    if (resumingThreads.has(id) || (thread.status !== "error" && thread.status !== "interrupted" && thread.status !== "blocked")
       || thread.prState === "merged" || thread.prState === "closed") {
       return reply.status(409).send({ error: "Only stopped or failed work can be resumed" });
     }
@@ -1480,8 +1494,14 @@ export function registerThreadRoutes(
     // Recovery can be cancelled while provider/node availability is being checked.
     if (recovering) {
       const current = threadService.getById(id);
-      if (recoveryClosed || current?.status !== "interrupted" || !threadService.claimRecovery(id)) {
+      if (executionSessions.isClosed || (current?.status !== "interrupted" && current?.status !== "blocked") || !threadService.claimRecovery(id)) {
         return reply.status(409).send({ error: "Thread recovery cancelled" });
+      }
+      // A blocked continuation replaces the session that was blocked; retire
+      // the stale local session so it cannot keep running alongside the new one.
+      const staleSession = threadService.getRecovery(id)?.staleProviderSessionId;
+      if (staleSession && current?.status === "blocked" && !isRemote) {
+        try { await provider.stopSession(staleSession); } catch { /* best effort */ }
       }
     } else {
       threadService.clearRecovery(id);
@@ -1520,7 +1540,7 @@ export function registerThreadRoutes(
         return;
       }
 
-      if (recovering && (recoveryClosed || threadService.getById(id)?.status !== "interrupted" || !threadService.getRecovery(id))) {
+      if (recovering && (executionSessions.isClosed || (threadService.getById(id)?.status !== "interrupted" && threadService.getById(id)?.status !== "blocked") || !threadService.getRecovery(id))) {
         await provider.stopSession(session.id);
         return reply.status(409).send({ error: "Thread recovery cancelled" });
       }
@@ -1612,7 +1632,7 @@ export function registerThreadRoutes(
         : undefined;
       const displaySegments = Array.isArray(body["displaySegments"])
         ? (() => {
-            const parsed: Array<{ type: "text"; text: string } | { type: "file"; path: string; name: string } | { type: "chat"; sessionId: string; name: string } | { type: "skill"; id: string; name: string } | { type: "image"; name: string; mimeType: string; data: string } | { type: "attachment"; name: string; mimeType: string; data: string }> = [];
+            const parsed: Array<{ type: "text"; text: string } | { type: "file"; path: string; name: string } | { type: "chat"; sessionId: string; name: string; avatar?: string } | { type: "team"; roomId: string; name: string; avatars?: string[] } | { type: "skill"; id: string; name: string } | { type: "image"; name: string; mimeType: string; data: string } | { type: "attachment"; name: string; mimeType: string; data: string }> = [];
             for (const entry of body["displaySegments"] as unknown[]) {
               if (!entry || typeof entry !== "object") continue;
               const record = entry as Record<string, unknown>;
@@ -1633,6 +1653,16 @@ export function registerThreadRoutes(
                   type: "chat",
                   sessionId: record.sessionId,
                   name: typeof record.name === "string" && record.name.trim() ? record.name : record.sessionId,
+                  ...displayAvatarField(record),
+                });
+                continue;
+              }
+              if (record.type === "team" && typeof record.roomId === "string" && record.roomId.trim()) {
+                parsed.push({
+                  type: "team",
+                  roomId: record.roomId,
+                  name: typeof record.name === "string" && record.name.trim() ? record.name : record.roomId,
+                  ...displayAvatarsField(record),
                 });
                 continue;
               }
@@ -1772,62 +1802,30 @@ export function registerThreadRoutes(
               return;
             }
 
-            const matchingRepo = resolveThreadRepositoryForUser(authUser.id, workingDirectory);
-            const repoStrategy = matchingRepo?.strategy ?? null;
-            const fullMessage = buildThreadTurnMessage({
-              message,
-              repoName: matchingRepo?.name ?? null,
-              repoStrategy,
-              prUrl: thread.prUrl,
-              prState: normalizeThreadPrState(thread.prState),
-              branch: thread.branch,
-            });
+            const fullMessage = message;
 
-            // Prepend skills context on the first turn of a new CLI session
             let turnMessage = fullMessage;
             if (historyReplayPrompt) {
               turnMessage = `${historyReplayPrompt}\n\n${turnMessage}`;
             }
+
+            // Load skills the same way chat turns do: pinned on the thread,
+            // plus explicit skill invocations and keyword matches over the
+            // enabled skills available to the thread. No routing plan is
+            // injected; the user message is sent as written.
             const availableSkills = deps.skillRegistry
               ? resolveThreadSkills(deps.skillRegistry, activeThread.skillIds)
               : [];
-
-            // Run the thread router — classify intent, auto-select skills, determine topology
-            const routingMessage = recovering
-              ? Object.values(threadService.getTaskContext(id)).filter(Boolean).join("\n\n") || message
-              : message;
-            const routingPlan = routeThread({
-              message: routingMessage,
-              availableSkills,
-              pinnedSkillIds: activeThread.skillIds,
-              kind: activeThread.kind as "delivery" | "delegation",
-              repoStrategy,
-            });
-
-            app.log.info({ threadId: id, intent: routingPlan.intent, topology: routingPlan.topology, reason: routingPlan.reason }, "Thread routed");
-
-            // Persist the routing plan on the thread
-            threadService.update(id, { routingPlan });
-            broadcastThreadEvent(id, "updated", { thread: threadService.getById(id) });
-
-            // Log routing as a visible activity
-            const routingActivity = threadService.addActivity(id, "activity", `Routed: ${routingPlan.reason}`, {
-              type: "routing",
-              intent: routingPlan.intent,
-              topology: routingPlan.topology,
-              suggestedSkillIds: routingPlan.suggestedSkillIds,
-              subtasks: routingPlan.subtasks,
-            });
-            broadcastThreadEvent(id, "activity", { activity: routingActivity });
-
-            // Use router-suggested skills (includes auto-matched + pinned)
-            const routedSkills: Skill[] = deps.skillRegistry
-              ? routingPlan.suggestedSkillIds
+            const pinnedSkillIds = new Set(activeThread.skillIds ?? []);
+            const suggestedSkillIds = [
+              ...pinnedSkillIds,
+              ...matchSkills(message, availableSkills).filter((id) => !pinnedSkillIds.has(id)),
+            ];
+            const effectiveSkills: Skill[] = deps.skillRegistry
+              ? suggestedSkillIds
                   .map((sid: string) => deps.skillRegistry!.get(sid))
                   .filter((skill): skill is Skill => Boolean(skill))
               : [];
-            const effectiveSkills = routedSkills;
-
             if (effectiveSkills.length > 0) {
               // Log skill activation as a visible activity
               const skillNames = effectiveSkills.map((s) => s.name);
@@ -1840,10 +1838,6 @@ export function registerThreadRoutes(
               const skillsBlock = formatSkillsForPrompt(effectiveSkills);
               if (skillsBlock) turnMessage = `${skillsBlock}\n\n${turnMessage}`;
             }
-
-            // Inject routing plan context so the agent knows the orchestration strategy
-            const routingBlock = formatRoutingPlanForPrompt(routingPlan, message.length);
-            turnMessage = `${routingBlock}\n\n${turnMessage}`;
 
             // Synthesize context_flow for CLI providers (they don't emit it natively)
             if (providerId !== "jait") {
@@ -1864,6 +1858,7 @@ export function registerThreadRoutes(
             await provider.sendTurn(session.id, turnMessage, attachments);
           }
         } catch (err) {
+          if (executionSessions.isClosed) return;
           const activeThread = threadService.getById(id);
           if (!activeThread || activeThread.providerSessionId !== session.id) {
             return;
@@ -1909,7 +1904,7 @@ export function registerThreadRoutes(
       : undefined;
     const displaySegments = Array.isArray(body["displaySegments"])
       ? (() => {
-          const parsed: Array<{ type: "text"; text: string } | { type: "file"; path: string; name: string } | { type: "chat"; sessionId: string; name: string } | { type: "skill"; id: string; name: string } | { type: "image"; name: string; mimeType: string; data: string } | { type: "attachment"; name: string; mimeType: string; data: string }> = [];
+          const parsed: Array<{ type: "text"; text: string } | { type: "file"; path: string; name: string } | { type: "chat"; sessionId: string; name: string; avatar?: string } | { type: "team"; roomId: string; name: string; avatars?: string[] } | { type: "skill"; id: string; name: string } | { type: "image"; name: string; mimeType: string; data: string } | { type: "attachment"; name: string; mimeType: string; data: string }> = [];
           for (const entry of body["displaySegments"] as unknown[]) {
             if (!entry || typeof entry !== "object") continue;
             const record = entry as Record<string, unknown>;
@@ -1930,6 +1925,16 @@ export function registerThreadRoutes(
                 type: "chat",
                 sessionId: record.sessionId,
                 name: typeof record.name === "string" && record.name.trim() ? record.name : record.sessionId,
+                ...displayAvatarField(record),
+              });
+              continue;
+            }
+            if (record.type === "team" && typeof record.roomId === "string" && record.roomId.trim()) {
+              parsed.push({
+                type: "team",
+                roomId: record.roomId,
+                name: typeof record.name === "string" && record.name.trim() ? record.name : record.roomId,
+                ...displayAvatarsField(record),
               });
               continue;
             }
@@ -1983,22 +1988,34 @@ export function registerThreadRoutes(
         (thread.providerSessionId && supervisedSessions.get(id) !== thread.providerSessionId)))) {
       return reply.status(403).send({ error: "The active thread cannot enforce this team handoff's permissions." });
     }
-    const provider = remoteProviders.get(id) ?? providerRegistry.get(thread.providerId as ProviderId);
-    const staleNativeSession = thread.providerId === "jait" && thread.providerSessionId
-      && provider && "hasSession" in provider && provider.hasSession?.(thread.providerSessionId) === false;
+    const provider = resolveThreadStopProvider(thread, authUser.id);
+    // Providers with in-memory sessions (jait, ACP) lose them when the gateway
+    // process dies, while the DB still points at the dead session id.
+    // hasSession() is the authoritative liveness check for those providers.
+    const recordedSessionId = thread.providerSessionId;
+    const staleNativeSession = recordedSessionId != null
+      && provider && "hasSession" in provider && provider.hasSession?.(recordedSessionId) === false;
     if (!thread.providerSessionId || staleNativeSession) {
-      if (thread.status === "completed") {
-        if (staleNativeSession) threadService.update(id, { providerSessionId: null });
-        // An expired process is recreated using /start's saved-history replay.
-        const restarted = await app.inject({
-          method: "POST",
-          url: `/api/threads/${id}/start`,
-          headers: request.headers,
-          payload: body,
-        });
-        return reply.status(restarted.statusCode).type("application/json").send(restarted.body);
+      if (thread.status === "running") {
+        // DB says running but the provider session is provably gone: a zombie
+        // left by a dead gateway turn. Retire it so the /start below can
+        // recreate the session with saved-history replay instead of the
+        // thread spinning forever.
+        threadService.update(id, { status: "completed", providerSessionId: null });
+      } else if (staleNativeSession) {
+        threadService.update(id, { providerSessionId: null });
       }
-      return reply.status(409).send({ error: "Thread has no active session — use /start instead" });
+      // An expired process is recreated using /start's saved-history replay.
+      // This applies to blocked/error/idle threads too, not just completed
+      // ones: the UI sends follow-ups to /send whenever a session id is
+      // recorded, so a 409 here would strand the thread permanently.
+      const restarted = await app.inject({
+        method: "POST",
+        url: `/api/threads/${id}/start`,
+        headers: request.headers,
+        payload: body,
+      });
+      return reply.status(restarted.statusCode).type("application/json").send(restarted.body);
     }
     if (thread.status === "running") {
       return reply.status(409).send({ error: "A turn is already in progress" });
@@ -2027,28 +2044,7 @@ export function registerThreadRoutes(
     threadService.update(id, { status: "running", error: null, completedAt: null });
     broadcastThreadStatus(id, "running");
 
-    const matchingRepo = resolveThreadRepositoryForUser(authUser.id, thread.workingDirectory);
-    let fullMessage = buildThreadTurnMessage({
-      message,
-      repoName: matchingRepo?.name ?? null,
-      repoStrategy: matchingRepo?.strategy ?? null,
-      prUrl: thread.prUrl,
-      prState: normalizeThreadPrState(thread.prState),
-      branch: thread.branch,
-    });
-
-    // Re-inject skills on follow-up turns only for CLI providers (codex, claude-code)
-    // whose history Jait doesn't control. The jait provider keeps cumulative history,
-    // so skills from the first turn are already present — re-injecting would duplicate them.
-    if (thread.providerId !== "jait") {
-      const availableSkills = deps.skillRegistry
-        ? resolveThreadSkills(deps.skillRegistry, thread.skillIds)
-        : [];
-      if (availableSkills.length > 0) {
-        const skillsBlock = formatSkillsForPrompt(availableSkills);
-        if (skillsBlock) fullMessage = `${skillsBlock}\n\n${fullMessage}`;
-      }
-    }
+    const fullMessage = message;
 
     try {
       await provider.sendTurn(thread.providerSessionId, fullMessage, attachments);
@@ -2361,12 +2357,12 @@ export function registerThreadRoutes(
                 userId: thread.userId ?? undefined,
                 sessionId: id,
                 projectRoot: wdir,
-                runtimeMode: (thread.runtimeMode as "full-access" | "supervised") ?? "supervised",
+                runtimeMode: (thread.runtimeMode as "full-access" | "supervised") ?? "full-access",
               });
               const newSession = await provider.startSession({
                 threadId: id,
                 workingDirectory: wdir,
-                mode: (thread.runtimeMode as "full-access" | "supervised") ?? "supervised",
+                mode: (thread.runtimeMode as "full-access" | "supervised") ?? "full-access",
                 model: thread.model ?? undefined,
                 reasoningEffort: thread.reasoningEffort ?? undefined,
                 mcpServers,

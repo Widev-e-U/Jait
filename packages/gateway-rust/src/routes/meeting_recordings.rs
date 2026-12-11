@@ -4,7 +4,9 @@ mod participant_voices;
 
 use super::auth::{self, AuthState, response};
 use crate::services::{
-    meeting_jobs::{self, CreateRecording, MeetingJob, MeetingJobStore, TranscriptReview},
+    meeting_jobs::{
+        self, AttachmentInput, CreateRecording, MeetingJob, MeetingJobStore, TranscriptReview,
+    },
     meeting_recordings::{
         self, MeetingConfiguration, MeetingDictation, PreviewAudio, SettingsSave, SettingsUpdate,
         SettingsValidation, VoiceLabel,
@@ -16,7 +18,10 @@ use crate::services::{
 use axum::{
     Router,
     extract::{Path, Request, State},
-    http::{HeaderMap, Method},
+    http::{
+        HeaderMap, Method,
+        header::{CACHE_CONTROL, CONTENT_TYPE, HeaderValue},
+    },
     response::Response,
     routing::{delete, get, post, put},
 };
@@ -32,6 +37,7 @@ pub struct MeetingRecordingRoutes {
     client: reqwest::Client,
     checks: Arc<Semaphore>,
     previews: Arc<Semaphore>,
+    asks: Arc<Semaphore>,
     worker: MeetingWorker,
 }
 
@@ -46,6 +52,7 @@ impl MeetingRecordingRoutes {
             worker,
             checks: Arc::new(Semaphore::new(1)),
             previews: Arc::new(Semaphore::new(1)),
+            asks: Arc::new(Semaphore::new(1)),
         })
     }
 
@@ -75,11 +82,24 @@ impl MeetingRecordingRoutes {
             )
             .route("/api/meeting-recordings/test", post(check))
             .route("/api/meeting-recordings/preview", post(preview))
+            .route("/api/meeting-recordings/ask", post(ask_question))
             .route("/api/meeting-recordings/jobs", get(latest).post(create))
             .route("/api/meeting-recordings/jobs/{id}/audio", put(append))
             .route("/api/meeting-recordings/jobs/{id}/submit", post(submit))
             .route("/api/meeting-recordings/jobs/{id}/retry", post(retry))
             .route("/api/meeting-recordings/jobs/{id}/save", post(save))
+            .route(
+                "/api/meeting-recordings/jobs/{id}/attachments",
+                post(attachments_add),
+            )
+            .route(
+                "/api/meeting-recordings/jobs/{id}/attachments/{attachmentId}",
+                delete(attachments_remove),
+            )
+            .route(
+                "/api/meeting-recordings/notes/{id}/attachments/{attachmentId}",
+                get(attachment_read),
+            )
             .route("/api/meeting-recordings/jobs/{id}", delete(discard))
             .with_state(self)
     }
@@ -334,6 +354,221 @@ async fn preview(State(state): State<MeetingRecordingRoutes>, request: Request) 
             json!({"error":"Parakeet could not transcribe this preview."}),
         ),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AskRequest {
+    transcript: String,
+    question: String,
+    history: Vec<meeting_recordings::MeetingChatMessage>,
+}
+
+fn utf16_len(value: &str) -> usize {
+    value.encode_utf16().count()
+}
+
+async fn ask_question(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
+    let owner = match state.owner(request.headers()).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    let configuration = match state.load(owner).await {
+        Ok(configuration) => configuration,
+        Err(error) => return *error,
+    };
+    if !configuration.configured() {
+        return response(409, json!({"error":"Complete meeting settings first."}));
+    }
+    let (parts, body) = request.into_parts();
+    let body = match auth::parse_body_with_limit(
+        body,
+        &parts.headers,
+        meeting_recordings::ASK_TRANSCRIPT_LIMIT * 6 + 65_536,
+    )
+    .await
+    {
+        Ok(body) => body,
+        Err(error) => return *error,
+    };
+    let parsed = serde_json::from_value::<AskRequest>(body)
+        .ok()
+        .filter(|input| {
+            !input.transcript.trim().is_empty()
+                && utf16_len(&input.transcript) <= meeting_recordings::ASK_TRANSCRIPT_LIMIT
+                && !input.question.trim().is_empty()
+                && utf16_len(&input.question) <= meeting_recordings::ASK_QUESTION_LIMIT
+                && input.history.len() <= meeting_recordings::ASK_HISTORY_LIMIT
+                && input.history.iter().all(|message| {
+                    (message.role == "user" || message.role == "assistant")
+                        && !message.content.is_empty()
+                        && utf16_len(&message.content) <= meeting_recordings::ASK_MESSAGE_LIMIT
+                })
+        });
+    let Some(input) = parsed else {
+        return response(400, json!({"error":"Invalid meeting question."}));
+    };
+    let Ok(_permit) = state.asks.try_acquire() else {
+        return response(
+            409,
+            json!({"error":"A meeting question is already running."}),
+        );
+    };
+    let transcript = input.transcript.trim().to_owned();
+    let question = input.question.trim().to_owned();
+    match meeting_recordings::ask(
+        &state.client,
+        &configuration,
+        &transcript,
+        &input.history,
+        &question,
+    )
+    .await
+    {
+        Some(answer) => response(200, json!({"answer":answer})),
+        None => response(
+            502,
+            json!({"error":"The local meeting model could not answer that question."}),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AttachmentsRequest {
+    attachments: Vec<AttachmentWire>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AttachmentWire {
+    id: String,
+    name: String,
+    mime_type: String,
+    data: String,
+}
+
+async fn attachments_add(
+    State(state): State<MeetingRecordingRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let owner = match state.owner(request.headers()).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    let (parts, body) = request.into_parts();
+    let body = match auth::parse_body_with_limit(
+        body,
+        &parts.headers,
+        meeting_jobs::ATTACHMENTS_MAX_BYTES * 2 + 65_536,
+    )
+    .await
+    {
+        Ok(body) => body,
+        Err(error) => return *error,
+    };
+    let parsed = serde_json::from_value::<AttachmentsRequest>(body)
+        .ok()
+        .filter(|input| {
+            valid_id(&id)
+                && (1..=meeting_jobs::ATTACHMENTS_MAX_COUNT).contains(&input.attachments.len())
+                && input.attachments.iter().all(|item| {
+                    valid_id(&item.id)
+                        && matches!(
+                            item.mime_type.as_str(),
+                            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+                        )
+                        && (1..=500).contains(&utf16_len(&item.name))
+                })
+        })
+        .and_then(|input| {
+            input
+                .attachments
+                .into_iter()
+                .map(|item| {
+                    meeting_recordings::decode_attachment(&item.data).map(|data| AttachmentInput {
+                        id: item.id,
+                        name: item.name,
+                        mime_type: item.mime_type,
+                        data,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+    let Some(inputs) = parsed else {
+        return job_error(400, "Invalid meeting attachment.");
+    };
+    match state
+        .auth
+        .worker()
+        .run(move |db| Ok(MeetingJobStore(db).add_attachments(&owner, &id, inputs)?))
+        .await
+    {
+        Ok(Some(attachments)) => response(200, json!(attachments)),
+        Ok(None) => job_error(409, "This meeting cannot accept those attachments."),
+        Err(_) => internal_error(),
+    }
+}
+
+async fn attachments_remove(
+    State(state): State<MeetingRecordingRoutes>,
+    Path((id, attachment_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let owner = match state.owner(&headers).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    if !valid_id(&id) || !valid_id(&attachment_id) {
+        return job_error(409, "This attachment cannot be removed.");
+    }
+    match state
+        .auth
+        .worker()
+        .run(move |db| Ok(MeetingJobStore(db).remove_attachment(&owner, &id, &attachment_id)?))
+        .await
+    {
+        Ok(true) => response(200, json!({"ok":true})),
+        Ok(false) => job_error(409, "This attachment cannot be removed."),
+        Err(_) => internal_error(),
+    }
+}
+
+async fn attachment_read(
+    State(state): State<MeetingRecordingRoutes>,
+    Path((id, attachment_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let owner = match state.owner(&headers).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    let found = if valid_id(&id) && valid_id(&attachment_id) {
+        match state
+            .auth
+            .worker()
+            .run(move |db| Ok(MeetingJobStore(db).attachment(&owner, &id, &attachment_id)?))
+            .await
+        {
+            Ok(found) => found,
+            Err(_) => return internal_error(),
+        }
+    } else {
+        None
+    };
+    let Some((mime_type, data)) = found else {
+        return job_error(404, "Meeting attachment not found.");
+    };
+    let mut result = Response::new(axum::body::Body::from(data));
+    if let Ok(value) = HeaderValue::from_str(&mime_type) {
+        result.headers_mut().insert(CONTENT_TYPE, value);
+    }
+    result.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=31536000, immutable"),
+    );
+    result
 }
 
 fn job_error(status: u16, message: &str) -> Response {

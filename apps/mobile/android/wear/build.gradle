@@ -23,6 +23,7 @@ android {
         versionName releaseVersionName
     }
     sourceSets.main.java.srcDir '../common/src/main/java'
+    testOptions.unitTests.includeAndroidResources = true
     signingConfigs {
         release {
             def keystorePath = System.getenv('JAIT_ANDROID_KEYSTORE_PATH')
@@ -51,4 +52,5 @@ dependencies {
     implementation "com.google.android.gms:play-services-wearable:18.2.0"
 
     testImplementation "junit:junit:4.13.2"
+    testImplementation "org.robolectric:robolectric:4.14.1"
 }

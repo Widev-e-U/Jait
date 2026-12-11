@@ -1,5 +1,77 @@
 # Chat, sessions, and threads
 
+## Core hierarchy (session - chat / thread / loop / agent)
+
+The execution model, stated once. Every kind below is ultimately a **session**;
+the differences are bindings and tooling on top of it.
+
+- **Session** - the base unit and the default thing that runs. A durable chat
+  record ([SessionService](../../packages/gateway/src/services/sessions.ts),
+  [shared session types](../../packages/shared/src/types/session.ts)) that owns
+  streaming, reconnect/replay, turn persistence, and restart recovery
+  ([ExecutionSessions](../../packages/gateway/src/services/execution-sessions.ts),
+  [useChat](../../apps/web/src/hooks/useChat.ts)) for every kind below.
+- **Chat** - a session being conversed in directly. Personal, project, team-room
+  and agent chats are all sessions; they differ by bindings (project, room, or a
+  saved persona profile - see profileForSession in
+  [team-chat](../../packages/gateway/src/services/team-chat.ts)), not by machinery.
+- **Thread** - an execution worker backed by its own provider session
+  ([ThreadService](../../packages/gateway/src/services/threads.ts),
+  [thread tools](../../packages/gateway/src/tools/thread-tools.ts)). A thread is
+  a chat without a human in the turn: work runs in the background and reports
+  back as activity. Thread launch sends the user's message as written:
+  no routing plan, phase script, or thread-specific prompt pattern is
+  injected (skill selection follows ordinary chat turn selection). Kinds
+  are delivery (user-owned, resumable, reviewable) and delegation
+  (one-turn helper work).
+- **Loop** - a chat that uses the loop tooling
+  ([loop tools](../../packages/gateway/src/tools/loop-tools.ts),
+  [ChatLoopService](../../packages/gateway/src/services/chat-loops.ts)): goal
+  metadata on the session plus gateway-dispatched continuation turns
+  (loop.goal/status/check/resume). The loop itself decides the next message;
+  the gateway only re-enters the normal chat turn.
+- **Agent** - a saved persona profile (Agents page: provider/model, skills,
+  tools, reporting line). An agent chat is the session bound to that profile.
+  Agents are loops by behaviour - they make their own decisions - so they do
+  not get the loop tools. They execute through threads instead, and can start,
+  send to, and continue threads when that makes sense (thread.control,
+  team.chat handoffs), exactly as a loop chat can. Its in-flight threads appear as a card in the chat's left gutter beside the transcript column - the placement the loop goal card uses ([agent-active-threads-card](../../apps/web/src/components/chat/agent-active-threads-card.tsx)).
+
+### Invariants
+
+1. Loop tools exist only for non-agent chats. `tools.list`/`tools.search`
+   hide loop.* in persona sessions and execution rejects them on every
+   provider path (gateway chokepoint plus the loop tools' own guard);
+   thread workers never could use them. Agents delegate
+   continuation to threads, not to loop auto-continuation.
+2. Loop auto-continuation (dispatchLoop in
+   [chat routes](../../packages/gateway/src/routes/chat.ts)) never fires for a
+   session bound to a persona profile. A pre-existing loop goal on an agent
+   session pauses for the user instead of resuming itself.
+3. Threads are chats without an approval flow. Saved-agent (persona)
+   threads are forced to full-access and provider approval requests are
+   declined rather than surfaced. Threads with no recorded origin-chat
+   selection likewise default to full-access. A thread is supervised
+   only when inherited from an explicit origin-chat selection or a team
+   handoff authority ceiling (consent bounds on the delegating
+   conversation), never from thread launch itself.
+4. Starting or continuing a thread is ordinary chat tooling
+   (thread.control actions create/start/send), available to plain chats,
+   loop chats, and agent chats alike. No loop tool is involved in delegation.
+
+### Audit against this model (2026-12-11)
+
+| Claim | State found |
+| --- | --- |
+| Session owns streaming, reconnection, recovery for all kinds | Holds - see Execution session lifecycle below |
+| Loop = chat + loop tooling + auto-continuation | Holds |
+| Thread workers cannot use loop tools | Held already (thread-id guard in loop tools) |
+| Agent chats cannot use loop tools | Did not hold - fixed: tools.list/tools.search hide loop.* in persona sessions, execution is rejected at the gateway chokepoint and in the loop tools themselves, and auto-continuation pauses (invariants 1-2) |
+| Agents/loops can tell threads to continue | Holds via thread.control (start/send); no loop tool involved |
+| Threads are chats without approval | Holds (invariant 3); supervised survives only as an inherited consent ceiling |
+| Rust gateway parity | Rust loop tools mirror the thread-worker guard only; the agent-chat block is TS-gateway behaviour to mirror at cutover |
+
+
 ## Chat turns
 
 - Start at the gateway's [chat routes](../../packages/gateway/src/routes/chat.ts) for send, queue, and streaming behavior. On web, [useChat](../../apps/web/src/hooks/useChat.ts) handles the stream and reconciles it with session snapshots. The [API client](../../packages/api-client/src/client.ts) also exposes a send path.
@@ -10,7 +82,14 @@
 - Start at the [session routes](../../packages/gateway/src/routes/sessions.ts), [SessionService](../../packages/gateway/src/services/sessions.ts), and [shared session types](../../packages/shared/src/types/session.ts) for the durable chat record. For persisted per-session settings such as chat mode or view, follow [SessionStateService](../../packages/gateway/src/services/session-state.ts) and the web [useSessionStateSync](../../apps/web/src/hooks/useSessionStateSync.ts) hook.
 - For recorded-message lookup, follow [SessionSearchService](../../packages/gateway/src/services/session-search.ts) or [ChatTracesService](../../packages/gateway/src/services/chat-traces.ts). Changes to persisted messages or visibility can affect replay, search, and trace output. See the [tool lookup procedure](../../CONTRIBUTING.md#looking-up-a-jait-chat) and [session service tests](../../packages/gateway/src/services/sessions.test.ts).
 
+## Execution session lifecycle
+
+- The production gateway's [ExecutionSessions](../../packages/gateway/src/services/execution-sessions.ts) owns startup recovery, recovery concurrency and attempt limits, periodic retries, and shutdown. The chat and thread adapters each load their durable work and continue through their normal authenticated routes. Consent and team handoff authority are enforced in those routes and their execution paths.
+- The [chat turn store](../../packages/gateway/src/services/chat-session-turns.ts) reads the saved turn marker and outcome. The [thread service](../../packages/gateway/src/services/threads.ts) captures running workers and reads the durable recovery queue. Both use the existing records so the gateway can recover work saved before the shared lifecycle was introduced. The [gateway crash recovery tests](../../packages/gateway/src/routes/chat-crash-recovery.test.ts) exercise both session kinds on startup.
+
+- The Rust gateway uses one [execution session recovery worker](../../packages/gateway-rust/src/runtime/execution_sessions.rs) for chats and local threads. It resumes supported work through normal turn admission. A tool call without a committed result is recorded with an unknown outcome so the next turn can check for effects. Chats recorded before Rust saved turn options retain their interruption record for manual continuation. The [binary restart test](../../packages/gateway-rust/tests/binary_thread_turns.rs) verifies recovery from an approval wait for both session kinds.
+
 ## Execution threads
 
-- Start at [ThreadService](../../packages/gateway/src/services/threads.ts) and the [shared thread types](../../packages/shared/src/types/thread.ts) for worker lifecycle and activity. The [thread routes](../../packages/gateway/src/routes/threads.ts) and [thread tools](../../packages/gateway/src/tools/thread-tools.ts) both enter this area. For routing decisions, follow the [thread router](../../packages/gateway/src/services/thread-router.ts).
+- Start at [ThreadService](../../packages/gateway/src/services/threads.ts) and the [shared thread types](../../packages/shared/src/types/thread.ts) for worker lifecycle and activity. The [thread routes](../../packages/gateway/src/routes/threads.ts) and [thread tools](../../packages/gateway/src/tools/thread-tools.ts) both enter this area. Thread launch injects no routing plan into the prompt; the shared skill-matching helpers live in the [thread router](../../packages/gateway/src/services/thread-router.ts).
 - For a lifecycle change, check both entry points and the [recovery behavior](../thread-recovery.md). Use the [thread route tests](../../packages/gateway/src/routes/threads.test.ts) and [thread tool tests](../../packages/gateway/src/tools/thread-tools.test.ts).

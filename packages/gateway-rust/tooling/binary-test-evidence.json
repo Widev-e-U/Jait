@@ -917,6 +917,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/meeting-recordings/ask",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/meeting-recordings/test",
       "tests": [
         {
@@ -5306,6 +5316,36 @@
     {
       "method": "PUT",
       "path": "/api/meeting-recordings/notes/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/jobs/:id/attachments",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/meeting-recordings/jobs/:id/attachments/:attachmentId",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/notes/:id/attachments/:attachmentId",
       "tests": [
         {
           "file": "tests/binary_plans_routes.rs",

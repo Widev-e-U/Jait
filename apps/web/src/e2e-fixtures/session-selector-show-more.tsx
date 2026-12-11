@@ -62,7 +62,7 @@ const project = (name: number | string, lastActiveAt: string): ProjectRecord => 
 const gatewayProjects = Array.from({ length: 12 }, (_, index) => project(index + 1, new Date(Date.UTC(2026, 5, 30 - index)).toISOString()))
 
 const recentAgent = { id: 'release-agent', name: 'Release assistant', avatar: '', chatSessionId: 'release-chat', providerId: 'codex' }
-if (fixtureOptions.has('recent')) {
+if (fixtureOptions.has('recent') || fixtureOptions.has('recentRunning')) {
   const [outside] = sessions('Outside visible projects', 'project-12')
   gatewayProjects[11].sessions = [{ ...outside, lastActiveAt: '2026-07-07T00:00:00.000Z' }]
   const [agentChat] = sessions('Chat with Release assistant', null)
@@ -220,7 +220,7 @@ function Harness() {
     : fixtureOptions.has('status') ? new Set(['Project chat-2']) : undefined
   const liveToken = fixtureOptions.has('live') ? `fixture.${btoa(JSON.stringify({ sub: 'sidebar-fixture' }))}.fixture` : null
   const state = useProjects(liveToken ?? 'fixture')
-  const recent = fixtureOptions.has('recent')
+  const recent = fixtureOptions.has('recent') || fixtureOptions.has('recentRunning')
   const recentSessions = useRecentChats(recent ? 'fixture' : null, 0, state.activeSessionId, state.projects, state.personalSessions)
   useUICommands({
     token: liveToken,
@@ -234,7 +234,7 @@ function Harness() {
         <SessionSelector
           projects={state.projects}
           personalSessions={recent ? state.personalSessions.filter(session => session.id !== recentAgent.chatSessionId) : state.personalSessions}
-          recentChats={recentSessions.map(session => ({ session, agent: session.id === recentAgent.chatSessionId ? recentAgent : undefined }))}
+          recentChats={recentSessions.map(entry => ({ session: entry.session, agent: entry.session.id === recentAgent.chatSessionId ? { ...recentAgent, running: fixtureOptions.has('recentRunning') } : undefined }))}
           onSelectRecentAgent={() => state.switchSession(null, recentAgent.chatSessionId)}
           activeProjectId={state.activeProjectId}
           activeSessionId={state.activeSessionId}

@@ -56,6 +56,65 @@ describe("web.search", () => {
     expect(result.message).toContain("Missing OPENAI_API_KEY");
     expect(fetch).not.toHaveBeenCalled();
   });
+  it("auto prefers openai over perplexity via openrouter", async () => {
+    for (const key of ["BRAVE_API_KEY", "PERPLEXITY_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY", "MOONSHOT_API_KEY"]) vi.stubEnv(key, "");
+    vi.stubEnv("OPENROUTER_API_KEY", "test-openrouter-key");
+    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
+    fetch.mockResolvedValue(new Response(JSON.stringify({
+      output_text: "Inventory result",
+      output: [{ action: { sources: [{ url: "https://example.com/inventory", title: "Inventory" }] } }],
+    }), { headers: { "Content-Type": "application/json" } }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory" }, context);
+
+    expect(result).toMatchObject({ ok: true, data: { provider: "openai", query: "asset inventory" } });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(String(fetch.mock.calls[0]?.[0])).toContain("api.openai.com");
+  });
+  it("auto still uses perplexity via openrouter when no openai key is configured", async () => {
+    for (const key of ["BRAVE_API_KEY", "PERPLEXITY_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY", "MOONSHOT_API_KEY"]) vi.stubEnv(key, "");
+    vi.stubEnv("OPENROUTER_API_KEY", "test-openrouter-key");
+    fetch.mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: "Inventory result" } }],
+      citations: ["https://example.com/inventory"],
+    }), { headers: { "Content-Type": "application/json" } }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory" }, context);
+
+    expect(result).toMatchObject({ ok: true, data: { provider: "perplexity", query: "asset inventory" } });
+    expect(String(fetch.mock.calls[0]?.[0])).toContain("openrouter.ai");
+  });
+  it("auto falls back to openai when the resolved provider fails upstream", async () => {
+    for (const key of ["BRAVE_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY", "MOONSHOT_API_KEY"]) vi.stubEnv(key, "");
+    vi.stubEnv("PERPLEXITY_API_KEY", "test-perplexity-key");
+    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
+    fetch
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Insufficient credits" } }), { status: 402, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        output_text: "Inventory result",
+        output: [{ action: { sources: [{ url: "https://example.com/inventory", title: "Inventory" }] } }],
+      }), { headers: { "Content-Type": "application/json" } }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory" }, context);
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: { provider: "openai", requestedProvider: "perplexity", fallbackReason: "upstream_http", query: "asset inventory" },
+    });
+    expect(result.message).toContain("falling back to openai");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it("does not fall back when a provider was requested explicitly", async () => {
+    for (const key of ["BRAVE_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY", "MOONSHOT_API_KEY"]) vi.stubEnv(key, "");
+    vi.stubEnv("PERPLEXITY_API_KEY", "test-perplexity-key");
+    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
+    fetch.mockResolvedValue(new Response(JSON.stringify({ error: { message: "Insufficient credits" } }), { status: 402, headers: { "Content-Type": "application/json" } }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory", provider: "perplexity" }, context);
+
+    expect(result).toMatchObject({ ok: false, data: { provider: "perplexity", code: "upstream_http", status: 402, query: "asset inventory", results: [] } });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it("honors cancellation without sending API requests", async () => {
     expect(await createWebSearchTool().execute({ query: "asset inventory" }, { ...context, signal: AbortSignal.abort() })).toEqual({ ok: false, message: "Cancelled" });
     expect(fetch).not.toHaveBeenCalled();

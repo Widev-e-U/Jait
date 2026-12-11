@@ -117,6 +117,77 @@ describe("meeting recording routes", () => {
     expect((await api.preview("AQID", "audio/wav", true))[0]).not.toHaveProperty("speaker");
   });
 
+  it("answers live meeting questions from the transcript through the local model", async () => {
+    const api = client();
+    const input = {
+      transcript: "[00:10:40] Speaker: Dann gibt es Situationen, wo wir Produkte von Microsoft nutzen.",
+      question: "Was wurde zu Microsoft gesagt?",
+      history: [
+        { role: "user" as const, content: "Wer spricht gerade?" },
+        { role: "assistant" as const, content: "Im Ausschnitt spricht ein unbenannter Speaker." },
+      ],
+    };
+    await expect(api.ask(input)).rejects.toThrow("Complete meeting settings");
+    await api.saveSettings(settings);
+    await expect(client(guestToken).ask(input)).rejects.toThrow("gateway owner");
+    await expect(api.ask({ ...input, transcript: "  " })).rejects.toThrow("Invalid meeting question");
+    const external = vi.fn(async (url: string, init: RequestInit) => {
+      expect(String(url).endsWith("/chat/completions")).toBe(true);
+      const body = JSON.parse(String(init.body));
+      expect(body).toMatchObject({ model: "nemotron", stream: false, temperature: 0.3 });
+      expect(body.messages[0].content).toContain("live meeting assistant");
+      expect(body.messages[1].content).toContain("Microsoft nutzen");
+      expect(body.messages.slice(2, 4)).toEqual(input.history);
+      expect(body.messages.at(-1)).toEqual({ role: "user", content: input.question });
+      return Response.json({ choices: [{ message: { content: "Genannt wurde, dass Microsoft-Produkte mit öffentlicher Adresse genutzt werden." } }] });
+    });
+    vi.stubGlobal("fetch", external);
+    await expect(api.ask(input)).resolves.toEqual({ answer: "Genannt wurde, dass Microsoft-Produkte mit öffentlicher Adresse genutzt werden." });
+    expect(external).toHaveBeenCalledTimes(1);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 503 })));
+    await expect(api.ask(input)).rejects.toThrow("could not answer");
+  });
+
+  it("stores screenshot attachments and embeds them in the saved meeting note", async () => {
+    const api = client();
+    await api.saveSettings(settings);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      expect(String(url).endsWith("/chat/completions")).toBe(true);
+      return Response.json({ choices: [{ message: { content: "## Summary\n\nShip Friday." } }] });
+    }));
+    const id = randomUUID();
+    const attachmentId = randomUUID();
+    const transcript = "[00:00:00] Maya: Ship Friday.";
+    await api.create({ id, startedAt: "2026-11-27T08:15:30.000Z", totalBytes: 3, mimeType: "audio/wav" });
+    await api.append(id, 0, "AQID");
+    await api.submit(id, { complete: true, transcript });
+    await vi.waitFor(async () => expect(await api.latest()).toMatchObject({ id, stage: "reviewing" }));
+    const input = { id: attachmentId, name: "../screen.png", mimeType: "image/png", data: Buffer.from([1, 2, 3]).toString("base64") };
+    await expect(client(guestToken).addAttachments(id, [input])).rejects.toThrow("gateway owner");
+    await expect(api.addAttachments(id, [{ ...input, mimeType: "text/plain" }])).rejects.toThrow("Invalid meeting attachment");
+    await expect(api.addAttachments(id, [input])).resolves.toEqual([
+      { id: attachmentId, name: "screen.png", mimeType: "image/png", size: 3 },
+    ]);
+    const fetched = await app.inject({ method: "GET", url: `/api/meeting-recordings/notes/${id}/attachments/${attachmentId}`,
+      headers: { authorization: `Bearer ${ownerToken}` } });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.headers["content-type"]).toContain("image/png");
+    expect([...new Uint8Array(await new Response(fetched.rawPayload).arrayBuffer())]).toEqual([1, 2, 3]);
+    const guestFetch = await app.inject({ method: "GET", url: `/api/meeting-recordings/notes/${id}/attachments/${attachmentId}`,
+      headers: { authorization: `Bearer ${guestToken}` } });
+    expect(guestFetch.statusCode).toBe(403);
+    await expect(api.removeAttachment(id, attachmentId)).resolves.toEqual({ ok: true });
+    const missing = await app.inject({ method: "GET", url: `/api/meeting-recordings/notes/${id}/attachments/${attachmentId}`,
+      headers: { authorization: `Bearer ${ownerToken}` } });
+    expect(missing.statusCode).toBe(404);
+    await expect(api.addAttachments(id, [input])).resolves.toHaveLength(1);
+    await api.save(id, transcript);
+    await vi.waitFor(async () => expect(await api.latest()).toMatchObject({ id, stage: "complete" }));
+    const note = await api.note(id);
+    expect(note.markdown).toContain("## Screenshots");
+    expect(note.markdown).toContain(`![screen.png](attachments/${attachmentId})`);
+  });
+
   it("collects only clearly different voices and removes the sample after naming", async () => {
     const api = client();
     const owner = users.findByUsername("meeting-owner")!;

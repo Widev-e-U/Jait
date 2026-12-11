@@ -27,6 +27,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
   readonly listModels = vi.fn(async () => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
@@ -891,6 +892,106 @@ describe("thread.control tool", () => {
         status: "running",
         completedAt: null,
       });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("send restarts a thread whose provider session is gone instead of stranding it running", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "jait");
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("jait");
+      provider.hasSession.mockReturnValue(false);
+      providerRegistry.register(provider);
+
+      const threadService = new ThreadService(db);
+      const thread = threadService.create({
+        userId: context.userId,
+        title: "Blocked delivery thread",
+        providerId: "jait",
+      });
+      threadService.addActivity(thread.id, "message", "Investigate the bug", {
+        role: "user",
+        content: "Investigate the bug",
+      });
+      threadService.update(thread.id, {
+        status: "blocked",
+        providerSessionId: "dead-session",
+        model: "mock-model",
+        error: "Execution blocked: fixture",
+      });
+
+      const tool = createThreadControlTool({
+        threadService,
+        providerRegistry,
+        userService,
+        sessionState,
+      });
+
+      const result = await tool.execute(
+        {
+          action: "send",
+          threadId: thread.id,
+          message: "Run again after the fix",
+        },
+        context,
+      );
+
+      expect(result.ok).toBe(true);
+      expect(provider.sendTurn).toHaveBeenCalledWith("mock-session-1", expect.stringContaining("Run again after the fix"), undefined);
+      expect(threadService.getById(thread.id)).toMatchObject({
+        status: "running",
+        providerSessionId: "mock-session-1",
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("send marks the thread errored instead of leaving it running when the turn dispatch fails", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("codex");
+      provider.sendTurn.mockRejectedValueOnce(new Error("Unknown session: mock-session-1"));
+      providerRegistry.register(provider);
+
+      const threadService = new ThreadService(db);
+      const thread = threadService.create({
+        userId: context.userId,
+        title: "Delivery thread",
+        providerId: "codex",
+      });
+      threadService.update(thread.id, {
+        status: "completed",
+        providerSessionId: "mock-session-1",
+        completedAt: "2026-04-21T00:00:00.000Z",
+      });
+
+      const tool = createThreadControlTool({
+        threadService,
+        providerRegistry,
+        userService,
+        sessionState,
+      });
+
+      const result = await tool.execute(
+        {
+          action: "send",
+          threadId: thread.id,
+          message: "Continue with the fix",
+        },
+        context,
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain("Unknown session");
+      expect(threadService.getById(thread.id)?.status).toBe("error");
     } finally {
       sqlite.close();
     }

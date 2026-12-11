@@ -70,6 +70,8 @@ fn desktop_open_meeting_note(app: AppHandle, note_url: String) -> Result<(), Str
 }
 
 const MEETING_WINDOW: &str = "meeting-recorder";
+const MEETING_CHAT_WINDOW: &str = "meeting-chat";
+const MEETING_CHAT_WIDTH: f64 = 380.0;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -77,7 +79,47 @@ enum MeetingWindowAction {
     Prepare,
     Show,
     Hide,
+    ShowChat,
+    HideChat,
     Message,
+}
+
+fn attach_meeting_chat(app: &AppHandle) -> Result<(), String> {
+    let (Some(recorder), Some(chat)) = (
+        app.get_webview_window(MEETING_WINDOW),
+        app.get_webview_window(MEETING_CHAT_WINDOW),
+    ) else {
+        return Ok(());
+    };
+    let scale = recorder.scale_factor().map_err(|error| error.to_string())?;
+    let position = recorder
+        .outer_position()
+        .map_err(|error| error.to_string())?;
+    let size = recorder.outer_size().map_err(|error| error.to_string())?;
+    // outer_position/outer_size and monitor geometry are physical pixels;
+    // set_position below takes logical coordinates, so convert by scale.
+    let mut x = (position.x as f64 + size.width as f64) / scale + 8.0;
+    let y = position.y as f64 / scale;
+    if let Ok(Some(monitor)) = recorder.current_monitor() {
+        let monitor_position = monitor.position();
+        let monitor_size = monitor.size();
+        let monitor_x = monitor_position.x as f64 / scale;
+        let max_x = (monitor_position.x as f64 + monitor_size.width as f64) / scale - MEETING_CHAT_WIDTH;
+        if max_x >= monitor_x {
+            x = x.min(max_x);
+        }
+    }
+    chat.set_position(tauri::LogicalPosition::new(x, y))
+        .map_err(|error| error.to_string())
+}
+
+fn hide_meeting_windows(app: &AppHandle) -> Result<(), String> {
+    for label in [MEETING_WINDOW, MEETING_CHAT_WINDOW] {
+        if let Some(window) = app.get_webview_window(label) {
+            window.hide().map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 const MEETING_WINDOW_BRIDGE: &str = r#"
@@ -100,7 +142,9 @@ async fn desktop_meeting_window(
         let kind = message.get("type").and_then(Value::as_str);
         let target = match (label, kind) {
             ("main", Some("connect" | "reset" | "state")) => MEETING_WINDOW,
+            ("main", Some("chatConnect" | "chatReset" | "chatState")) => MEETING_CHAT_WINDOW,
             (MEETING_WINDOW, Some("ready" | "action")) => "main",
+            (MEETING_CHAT_WINDOW, Some("chatReady" | "action")) => "main",
             _ => return Err("Invalid meeting window message.".into()),
         };
         if let Some(peer) = app.get_webview_window(target) {
@@ -118,52 +162,69 @@ async fn desktop_meeting_window(
     if label != "main" {
         return Err("Only the main window can manage the meeting recorder.".into());
     }
-    let existing = app.get_webview_window(MEETING_WINDOW);
     match action {
         MeetingWindowAction::Prepare => {
-            if existing.is_some() {
-                return Ok(());
+            for (label, title, width, chat) in [
+                (MEETING_WINDOW, "Meeting recorder", 620.0, false),
+                (MEETING_CHAT_WINDOW, "Meeting chat", MEETING_CHAT_WIDTH, true),
+            ] {
+                if app.get_webview_window(label).is_some() {
+                    continue;
+                }
+                let target = web_url(&gateway_url());
+                let external = match &target {
+                    WebviewUrl::External(url) => Some(url.clone()),
+                    _ => None,
+                };
+                let mut builder = WebviewWindowBuilder::new(&app, label, target)
+                    .title(title)
+                    .inner_size(width, 480.0)
+                    .min_inner_size(350.0, 300.0)
+                    .visible(false)
+                    .decorations(false)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .maximizable(false)
+                    .minimizable(false)
+                    .closable(false)
+                    .disable_drag_drop_handler()
+                    .on_navigation(move |url| match &external {
+                        Some(entry) => url == entry,
+                        None => matches!(
+                            (url.scheme(), url.host_str()),
+                            ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+                        ) && url.port().is_none() && matches!(url.path(), "/" | "/index.html"),
+                    })
+                    .initialization_script(MEETING_WINDOW_BRIDGE);
+                if chat {
+                    builder = builder.initialization_script("window.__JAIT_MEETING_CHAT__ = true;");
+                } else {
+                    builder = builder.center();
+                }
+                builder.build().map_err(|error| error.to_string())?;
             }
-            let target = web_url(&gateway_url());
-            let external = match &target {
-                WebviewUrl::External(url) => Some(url.clone()),
-                _ => None,
-            };
-            WebviewWindowBuilder::new(&app, MEETING_WINDOW, target)
-                .title("Meeting recorder")
-                .inner_size(620.0, 480.0)
-                .min_inner_size(350.0, 300.0)
-                .center()
-                .visible(false)
-                .decorations(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .maximizable(false)
-                .minimizable(false)
-                .closable(false)
-                .disable_drag_drop_handler()
-                .on_navigation(move |url| match &external {
-                    Some(entry) => url == entry,
-                    None => matches!(
-                        (url.scheme(), url.host_str()),
-                        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
-                    ) && url.port().is_none() && matches!(url.path(), "/" | "/index.html"),
-                })
-                .initialization_script(MEETING_WINDOW_BRIDGE)
-                .build()
-                .map_err(|error| error.to_string())?;
+            attach_meeting_chat(&app)?;
             Ok(())
         }
         MeetingWindowAction::Show => {
-            if let Some(meeting) = existing {
+            if let Some(meeting) = app.get_webview_window(MEETING_WINDOW) {
                 meeting.show().map_err(|error| error.to_string())?;
                 meeting.set_focus().map_err(|error| error.to_string())?;
             }
             Ok(())
         }
-        MeetingWindowAction::Hide => {
-            if let Some(meeting) = existing {
-                meeting.hide().map_err(|error| error.to_string())?;
+        MeetingWindowAction::Hide => hide_meeting_windows(&app),
+        MeetingWindowAction::ShowChat => {
+            attach_meeting_chat(&app)?;
+            if let Some(chat) = app.get_webview_window(MEETING_CHAT_WINDOW) {
+                chat.show().map_err(|error| error.to_string())?;
+                chat.set_focus().map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        }
+        MeetingWindowAction::HideChat => {
+            if let Some(chat) = app.get_webview_window(MEETING_CHAT_WINDOW) {
+                chat.hide().map_err(|error| error.to_string())?;
             }
             Ok(())
         }
@@ -766,6 +827,16 @@ pub fn run() {
                 if window.label() == "main" && !QUITTING.load(Ordering::SeqCst) {
                     api.prevent_close();
                     let _ = window.hide();
+                }
+            }
+            // Keep a visible meeting chat attached to the recorder's right edge while it moves.
+            if window.label() == MEETING_WINDOW && matches!(event, tauri::WindowEvent::Moved(_)) {
+                let app = window.app_handle();
+                if app
+                    .get_webview_window(MEETING_CHAT_WINDOW)
+                    .is_some_and(|chat| chat.is_visible().unwrap_or(false))
+                {
+                    let _ = attach_meeting_chat(app);
                 }
             }
         })

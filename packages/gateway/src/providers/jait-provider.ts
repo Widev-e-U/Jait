@@ -8,7 +8,7 @@
 
 import { resolve, isAbsolute, sep } from "node:path";
 import { SteeringController } from "../tools/agent-loop.js";
-import { ExecutionGuard } from "../services/execution-guard.js";
+import { ExecutionGuard, continuationCheckpoint } from "../services/execution-guard.js";
 import { EventEmitter } from "node:events";
 import type { AppConfig } from "../config.js";
 import { uuidv7 } from "../db/uuidv7.js";
@@ -46,7 +46,7 @@ import type {
 } from "./contracts.js";
 import { NO_PROVIDER_AUTH, unsupportedLogin, unsupportedLogout } from "./provider-auth.js";
 
-const JAIT_SANDBOXED_COMMAND_TOOLS = new Set(["execute", "terminal.run", "jait.terminal"]);
+const JAIT_COMMAND_TOOLS = new Set(["execute", "terminal.run", "jait.terminal"]);
 const MAX_ACTIVATED_TOOL_NAMES = 20;
 
 function rememberActivatedToolNames(activeNames: Set<string>, toolNames: Iterable<string>): void {
@@ -74,32 +74,21 @@ function discoveredToolNames(result: { executedToolCalls: Array<{ tool: string; 
   return names;
 }
 
-function shouldUseJaitThreadSandbox(toolName: string): boolean {
-  return JAIT_SANDBOXED_COMMAND_TOOLS.has(toolName);
+function wantsJaitThreadSandbox(toolName: string, input: unknown): boolean {
+  if (!JAIT_COMMAND_TOOLS.has(toolName)) return false;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  return (input as Record<string, unknown>).sandbox === true;
 }
 
-export function prepareJaitThreadSandboxToolInput(toolName: string, input: unknown): unknown {
-  if (!shouldUseJaitThreadSandbox(toolName)) return input;
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    return input;
-  }
-  return {
-    ...(input as Record<string, unknown>),
-    sandbox: true,
-    sandboxMountMode: "read-write",
-  };
-}
-
-function buildJaitThreadSandboxPrompt(): string {
+function buildJaitThreadPrompt(): string {
   return [
-    "<jaitThreadSandbox>",
-    "Jait native provider threads follow a Sandcastle-style local sandbox flow.",
+    "<jaitThreadExecution>",
     "File operations target the thread working directory, which may be a managed git worktree.",
-    "Shell-command tools (`execute`, `terminal.run`, `jait.terminal`) are forced through a long-lived Jait Docker sandbox with the working directory mounted at /project.",
-    "Use relative paths or /project paths inside shell commands; only your own worktree is mounted. Host paths, the main checkout, and peer worktrees are not shell paths. Read peer artifacts with gateway file.read at their explicit host path, then write a copy inside your own worktree to test it.",
-    "Git metadata is mounted read-only for status/diff. Use host-side thread.control create_pr with gitAction=commit for authorized commits; do not repair or rewrite Git metadata in the sandbox.",
+    "Shell-command tools (`execute`, `terminal.run`, `jait.terminal`) run on the host in that working directory. Use relative paths inside shell commands.",
+    "Pass sandbox: true to a shell tool only when a command must run inside the Docker sandbox instead.",
+    "Use host-side thread.control create_pr with gitAction=commit for authorized commits.",
     "Stop and report an actionable blocker after repeated environment failures. Delivery threads have no fixed tool-call ceiling. Execution enforces two retries per failure and progress every 20 calls; continue until completion or an actionable blocker.",
-    "</jaitThreadSandbox>",
+    "</jaitThreadExecution>",
   ].join("\n");
 }
 
@@ -268,7 +257,7 @@ export class JaitProvider implements CliProviderAdapter {
       "agent",
       { model: llm.openaiModel, baseUrl: llm.openaiBaseUrl, backend: llm.backend },
       { projectRoot: options.workingDirectory, backend: llm.backend },
-    ) + `\n\n${buildJaitThreadSandboxPrompt()}`;
+    ) + `\n\n${buildJaitThreadPrompt()}`;
     const session: ProviderSession = {
       id: uuidv7(),
       providerId: "jait",
@@ -286,8 +275,8 @@ export class JaitProvider implements CliProviderAdapter {
       userId,
       history: [{ role: "system", content: prompt }],
       activatedToolNames: new Set(),
-      executionGuard: new ExecutionGuard(this.deps.threadService.getRecovery?.(options.threadId)
-        ? this.deps.threadService.getExecutionCheckpoint?.(options.threadId) : undefined,
+      executionGuard: new ExecutionGuard(continuationCheckpoint(this.deps.threadService.getRecovery?.(options.threadId)
+        ? this.deps.threadService.getExecutionCheckpoint?.(options.threadId) : undefined),
         thread?.kind === "delivery" ? Number.POSITIVE_INFINITY : 120),
     });
     this.emit({ type: "session.started", sessionId: session.id });
@@ -608,10 +597,10 @@ export class JaitProvider implements CliProviderAdapter {
       return result;
     };
     let toolInput: unknown;
-    try { toolInput = prepareThreadFileInput(toolName, prepareJaitThreadSandboxToolInput(toolName, input), projectRoot); }
+    try { toolInput = prepareThreadFileInput(toolName, input, projectRoot); }
     catch (error) { return recordResult({ ok: false, message: String(error) }); }
     let sandboxContainerName: string | undefined;
-    if (state && shouldUseJaitThreadSandbox(toolName)) {
+    if (state && wantsJaitThreadSandbox(toolName, input)) {
       try {
         sandboxContainerName = await this.ensureThreadSandbox(state);
       } catch (error) {

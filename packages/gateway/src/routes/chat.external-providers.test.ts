@@ -17,6 +17,7 @@ import type { MobilePushService } from "../services/mobile-push.js";
 import { SessionService } from "../services/sessions.js";
 import { SessionStateService } from "../services/session-state.js";
 import { UserService } from "../services/users.js";
+import { getMcpSessionActivity } from "./mcp-server.js";
 import {
   canUseGatewayProviderForProject,
   resolveChatProviderNode,
@@ -44,6 +45,7 @@ describe("buildCliProviderSystemPrompt", () => {
     });
 
     expect(prompt).toContain("always use `jait.terminal`");
+    expect(prompt).toContain("Do not introduce yourself by name unless the user asks");
     expect(prompt).toContain("/work/project");
     // Skills are lazy-discovered now: the prompt carries the discovery
     // instruction, not the skill's file path.
@@ -53,6 +55,30 @@ describe("buildCliProviderSystemPrompt", () => {
     expect(prompt).not.toContain("graph TD");
     expect(prompt).not.toContain("## Preambles and progress updates");
     expect(prompt.length).toBeLessThan(12_000);
+    // Direct providers (Codex) expose MCP tools as callable functions, so
+    // no Code Mode section is added.
+    expect(prompt).not.toContain("<providerToolCalling>");
+  });
+
+  it("teaches OpenCode models to reach Jait tools through Code Mode execute/search", () => {
+    const prompt = buildCliProviderSystemPrompt("opencode", "opencode-go/muse-ember-1.1-free", "agent", {});
+    expect(prompt).toContain("<providerToolCalling>");
+    expect(prompt).toContain("`execute` Code Mode");
+    expect(prompt).toContain("search({ query:");
+    expect(prompt).toContain("`jait.terminal` → `tools.jait_core.jait_terminal`");
+    expect(prompt).toContain("tools.jait_core.jait_catalog");
+    expect(prompt).toContain("tools.jait_core.user_ask");
+    // The canonical instruction stays; the section maps it to the real path.
+    expect(prompt).toContain("always use `jait.terminal`");
+    expect(prompt).toContain("Never use this provider's native shell, read, edit, write, grep, glob, list, or question tools");
+  });
+
+  it("covers both MCP calling conventions for unclassified future providers", () => {
+    const prompt = buildCliProviderSystemPrompt("some-future-provider", undefined, "agent", {});
+    expect(prompt).toContain("<providerToolCalling>");
+    expect(prompt).toContain("mcp__jait_core__jait_terminal");
+    expect(prompt).toContain("tools.jait_core.jait_terminal");
+    expect(prompt).toContain("search({ query:");
   });
 });
 
@@ -197,6 +223,19 @@ class MockChatProvider implements CliProviderAdapter {
   private emit(event: ProviderEvent): void {
     this.emitForTest(event);
   }
+}
+
+class MockOpenCodeChatProvider extends MockChatProvider {
+  override readonly id = "opencode" as const;
+  override readonly providerType = "opencode" as const;
+  override readonly info: ProviderInfo = {
+    id: "opencode",
+    providerType: "opencode",
+    name: "Mock OpenCode",
+    description: "Test provider",
+    available: true,
+    modes: ["full-access", "supervised"],
+  };
 }
 
 class MockCreditErrorChatProvider extends MockChatProvider {
@@ -921,6 +960,76 @@ describe("chat external provider runtime mode selection", () => {
     expect(response.body).not.toContain("Jait pasted its external-provider system prompt into this new provider session turn.");
 
     await app.close();
+  });
+
+  it("gives OpenCode the Code Mode tool-calling prompt and Jait MCP servers on its first turn", { timeout: 30_000 }, async () => {
+    const provider = new MockOpenCodeChatProvider();
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(provider);
+    const app = await createServer(testConfig, { providerRegistry });
+    const headers = await authHeaders();
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/chat",
+        headers,
+        payload: {
+          content: "fix the bug",
+          sessionId: "chat-opencode-codemode-session",
+          provider: "opencode",
+          runtimeMode: "full-access",
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toContain('"type":"done"');
+
+      const mcpServers = provider.startSession.mock.calls[0]?.[0].mcpServers ?? [];
+      expect(mcpServers.map((server) => server.name)).toEqual(expect.arrayContaining(["jait_core", "jait"]));
+
+      const firstTurnMessage = provider.sendTurn.mock.calls[0]?.[1];
+      expect(typeof firstTurnMessage).toBe("string");
+      expect(firstTurnMessage).toContain("<providerToolCalling>");
+      expect(firstTurnMessage).toContain("tools.jait_core.jait_terminal");
+      expect(firstTurnMessage).toContain("search({ query:");
+      expect(firstTurnMessage).toContain("User request:\nfix the bug");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("records MCP binding activity per Jait session for dead-binding detection", { timeout: 30_000 }, async () => {
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(new MockChatProvider());
+    const toolRegistry = createToolRegistry(new SurfaceRegistry());
+    const app = await createServer(testConfig, { providerRegistry, toolRegistry });
+    const probeSessionId = "mcp-activity-probe-session";
+    try {
+      const initialize = await app.inject({
+        method: "POST",
+        url: `/mcp?sessionId=${probeSessionId}&toolSet=core`,
+        payload: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "probe", version: "0" } },
+        },
+      });
+      expect(initialize.statusCode).toBe(200);
+      const list = await app.inject({
+        method: "POST",
+        url: `/mcp?sessionId=${probeSessionId}&toolSet=core`,
+        payload: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+      });
+      expect(list.statusCode).toBe(200);
+      expect(list.json().result.tools.length).toBeGreaterThan(0);
+
+      const activity = getMcpSessionActivity(probeSessionId);
+      expect(activity?.initializeCount).toBe(1);
+      expect(activity?.toolsListCount).toBe(1);
+      expect(activity?.lastToolsCallAt).toBeNull();
+    } finally {
+      await app.close();
+    }
   });
 
   it("sends the compact external-provider prompt even when the Jait backend is Ollama", { timeout: 30_000 }, async () => {

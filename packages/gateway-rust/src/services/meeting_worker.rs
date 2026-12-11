@@ -263,8 +263,30 @@ impl MeetingWorker {
             .map(|line| format!("    {line}"))
             .collect::<Vec<_>>()
             .join("\n");
+        let owner = row.user_id.clone();
+        let meeting_id = row.id.clone();
+        let screenshots = self
+            .db
+            .run(move |db| Ok(MeetingJobStore(db).attachments_list(&owner, &meeting_id)?))
+            .await?;
+        let screenshots_section = if screenshots.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\n## Screenshots\n\n{}",
+                screenshots
+                    .iter()
+                    .map(|item| format!(
+                        "![{}](attachments/{})",
+                        item.name.replace(['[', ']'], ""),
+                        item.id
+                    ))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            )
+        };
         let markdown = format!(
-            "# Meeting {date}\n\nRecorded at {}\n\n{summary}\n\n## Transcript\n\n{transcript}\n",
+            "# Meeting {date}\n\nRecorded at {}\n\n{summary}{screenshots_section}\n\n## Transcript\n\n{transcript}\n",
             row.started_at
         );
         Ok(Some(Checkpoint::Note(path, markdown)))

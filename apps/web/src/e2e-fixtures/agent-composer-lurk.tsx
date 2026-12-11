@@ -34,6 +34,13 @@ function Harness() {
   const promptRef = useRef<PromptInputHandle>(null)
   const props: ComponentProps<typeof DeveloperChatWorkspace> = {
     chatAgent: agent,
+    // ?threads fills the agent active-threads sidecard with sample work.
+    agentActiveThreads: params.has('threads') ? [
+      { id: 'fixture-thread-1', title: 'James · Release readiness — changelog and version bump', status: 'running', updatedAt: new Date(Date.now() - 2 * 60_000).toISOString() },
+      { id: 'fixture-thread-2', title: 'James · Audit the notification deck', status: 'running', updatedAt: new Date(Date.now() - 5 * 60_000).toISOString() },
+      { id: 'fixture-thread-3', title: 'James · Check the local deploy proof', status: 'blocked', updatedAt: new Date(Date.now() - 18 * 60_000).toISOString() },
+    ] : undefined,
+    onOpenAgentThread: (threadId) => { (window as unknown as { __openedAgentThread?: string }).__openedAgentThread = threadId },
     activeProject: null,
     activeProjectId: null,
     activeProjectDisplayName: null,

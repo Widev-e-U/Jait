@@ -1,9 +1,12 @@
+import { normalizePersonaAvatar } from '@/lib/persona-agents'
+
 export const JAIT_FILE_REF_MIME = 'text/jait-file'
 export const JAIT_TREE_NODE_MIME = 'text/jait-tree-node'
 export const JAIT_TAB_MIME = 'text/jait-tab'
 export const JAIT_PROJECT_REF_MIME = 'application/x-jait-project+json'
 export const JAIT_TERMINAL_REF_MIME = 'application/x-jait-terminal+json'
 export const JAIT_CHAT_REF_MIME = 'application/x-jait-chat+json'
+export const JAIT_TEAM_REF_MIME = 'application/x-jait-team+json'
 
 export interface JaitProjectDragPayload {
   path: string
@@ -13,6 +16,15 @@ export interface JaitProjectDragPayload {
 export interface JaitChatDragPayload {
   sessionId: string
   name: string
+  /** Persona avatar seed, present when the dragged chat belongs to an agent. */
+  avatar?: string
+}
+
+export interface JaitTeamDragPayload {
+  roomId: string
+  name: string
+  /** Member avatar seeds (max 4), present for team rooms. */
+  avatars?: string[]
 }
 
 export interface JaitTerminalDragPayload {
@@ -40,18 +52,33 @@ export function buildTerminalDragPayload(
   }
 }
 
-export function buildChatDragPayload(sessionId: string, name?: string): JaitChatDragPayload {
+export function buildChatDragPayload(sessionId: string, name?: string, avatar?: string): JaitChatDragPayload {
   return {
     sessionId,
     name: name || sessionId,
+    ...(avatar?.trim() ? { avatar: normalizePersonaAvatar(avatar) } : {}),
   }
 }
 
-type DragGhostKind = 'chat' | 'project' | 'folder' | 'terminal' | 'file'
+export function buildTeamDragPayload(roomId: string, name?: string, avatars?: readonly string[]): JaitTeamDragPayload {
+  const normalizedAvatars = (avatars ?? [])
+    .filter((avatar) => avatar?.trim())
+    .map((avatar) => normalizePersonaAvatar(avatar))
+    .slice(0, 4)
+  return {
+    roomId,
+    name: name || roomId,
+    ...(normalizedAvatars.length ? { avatars: normalizedAvatars } : {}),
+  }
+}
+
+type DragGhostKind = 'chat' | 'team' | 'project' | 'folder' | 'terminal' | 'file'
 
 const DRAG_GHOST_ICONS: Record<DragGhostKind, string> = {
   chat:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>',
+  team:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></svg>',
   project:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
   // Same folder glyph — the sidebar uses the icon, not the label, to distinguish.

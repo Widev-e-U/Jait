@@ -41,6 +41,8 @@ import { DeveloperComposerControlRow } from '@/components/app-shell/developer-co
 import { DeveloperSidebars } from '@/components/app-shell/developer-sidebars'
 import { clampDeveloperSidebarWidth, getNextDeveloperSidebarState, readDeveloperSidebarWidth, storeDeveloperSidebarWidth, type DeveloperSidebarView } from '@/lib/developer-sidebar'
 import { DeveloperChatWorkspace } from '@/components/app-shell/developer-chat-workspace'
+import { activeAgentThreads } from '@/lib/agent-active-threads'
+import { teamMembers } from '@/lib/agent-organization'
 import { DeveloperWorkspacePanes } from '@/components/app-shell/developer-workspace-panes'
 import type { ParallelChatPrompt } from '@/components/app-shell/parallel-chat-panel'
 import { appendSecondaryChatPanel, closeSecondaryChatPanel, getOpenChatSessionIds, getVisibleChatPanelCount, MAX_SECONDARY_CHAT_PANELS, shouldShowChatPanelHideButton } from '@/lib/secondary-chat-panels'
@@ -84,7 +86,7 @@ import { MobileNavDrawer } from '@/components/mobile/mobile-nav-drawer'
 import { useChat, type ChatMode } from '@/hooks/useChat'
 import { useSkills } from '@/hooks/useSkills'
 import { useProjects, type ProjectSession } from '@/hooks/useProjects'
-import { useRecentChats } from '@/hooks/useRecentChats'
+import { activeAgentRecentChats, RECENT_CHAT_LIMIT, useRecentChats } from '@/hooks/useRecentChats'
 import { UnreadChatCountContext, useUnreadChatCount } from '@/hooks/useUnreadChatCount'
 import { useDesktopOpenFolder } from '@/hooks/useDesktopOpenFolder'
 import { useUICommands } from '@/hooks/useUICommands'
@@ -198,6 +200,7 @@ import {
   userReferencedTerminalsFromSegments,
   userReferencedProjectsFromSegments,
   userReferencedChatsFromSegments,
+  userReferencedTeamsFromSegments,
 } from '@/lib/user-message-segments'
 import {
   BackgroundSecretPrompt,
@@ -3218,11 +3221,71 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     personalSessions: searchResults.personalSessions.filter(session => !agentChatSessionIds.has(session.id)),
   }), [searchResults, agentChatSessionIds])
 
-  const recentSessions = useRecentChats(token, recentChatRevision, activeSessionId, projects, personalSessions)
+  const recentRooms = teamChatDirectory?.token === token ? teamChatDirectory.rooms : []
+  const recentEntries = useRecentChats(token, recentChatRevision, activeSessionId, projects, personalSessions, recentRooms, activeTeamRoomId)
   const recentChats = useMemo(() => {
+    // Delivery threads run outside the agent's chat session: they neither spin
+    // the Recent avatar via chat streaming nor move the session's recency, so
+    // a working agent could fall out of Recent entirely. Track each agent's
+    // latest running/blocked thread activity and promote those agents'
+    // chats ahead of the session-recency rows — mirroring the Agents list,
+    // where working agents jump to the top.
+    const activityByAgent = new Map<string, { running: boolean; updatedAt: string }>()
+    for (const thread of automation.threads) {
+      if (!thread.personaAgentId || (thread.status !== 'running' && thread.status !== 'blocked')) continue
+      const current = activityByAgent.get(thread.personaAgentId)
+      activityByAgent.set(thread.personaAgentId, {
+        running: (current?.running ?? false) || thread.status === 'running',
+        updatedAt: !current || thread.updatedAt > current.updatedAt ? thread.updatedAt : current.updatedAt,
+      })
+    }
     const agentsBySession = new Map(agentControl.members.map(agent => [agent.chatSessionId, agent]))
-    return recentSessions.map(session => ({ session, agent: agentsBySession.get(session.id) }))
-  }, [agentControl.members, recentSessions])
+    const mapped = recentEntries.map(entry => {
+      if (entry.room) {
+        const room = entry.room
+        // Same membership rule as the Agents & Team Chats list.
+        const members = room.memberIds ? agentControl.members.filter(member => room.memberIds!.includes(member.id)) : teamMembers(room.rootAgentId, agentControl.members)
+        return { session: entry.session, room: { id: room.id, name: room.name, members: members.map(member => ({ id: member.id, name: member.name, avatar: member.avatar })) } }
+      }
+      const agent = agentsBySession.get(entry.session.id)
+      return { session: entry.session, agent: agent ? { ...agent, running: activityByAgent.get(agent.id)?.running ?? false } : undefined }
+    })
+    const sessionsById = new Map<string, ProjectSession>()
+    for (const session of personalSessions) sessionsById.set(session.id, session)
+    for (const project of projects) {
+      for (const session of project.sessions) sessionsById.set(session.id, session)
+    }
+    for (const entry of recentEntries) sessionsById.set(entry.session.id, entry.session)
+    const summaries = agentChatIndex?.token === token ? agentChatIndex.sessions : EMPTY_AGENT_CHAT_INDEX
+    const promoted = activeAgentRecentChats(agentControl.members.flatMap(agent => {
+      const activity = activityByAgent.get(agent.id)
+      if (!activity || !agent.chatSessionId) return []
+      return [{
+        agent,
+        running: activity.running,
+        updatedAt: activity.updatedAt,
+        session: sessionsById.get(agent.chatSessionId),
+        summary: summaries.get(agent.chatSessionId),
+      }]
+    }))
+    const promotedIds = new Set(promoted.map(entry => entry.session.id))
+    // Recent never shows more than RECENT_CHAT_LIMIT rows: promoted agents
+    // come first, then the recency rows, and the tail is dropped.
+    return [...promoted, ...mapped.filter(entry => !promotedIds.has(entry.session.id))].slice(0, RECENT_CHAT_LIMIT)
+  }, [agentChatIndex, agentControl.members, automation.threads, personalSessions, projects, recentEntries, token])
+
+  // In-flight threads of the agent whose chat is open, for its sidecard.
+  const chatAgentActiveThreads = useMemo(
+    () => activeAgentThreads(automation.threads, chatPersonaAgentId),
+    [automation.threads, chatPersonaAgentId],
+  )
+
+  const selectTeamRoom = (id: string) => {
+    openTeamChats()
+    setTeamRoom(id)
+    // Same as picking a chat: leave any full-screen mobile panel for the conversation.
+    if (isMobile) handleMobileChatClick()
+  }
 
   const renderAgentChats = (query: string) => (
     <AgentChatList
@@ -3239,12 +3302,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       activeAgentId={chatPersonaAgentId}
       activeRoomId={activeTeamRoomId}
       onSelectAgent={id => { void openAgentChat(id) }}
-      onSelectRoom={id => {
-        openTeamChats()
-        setTeamRoom(id)
-        // Same as picking a chat: leave any full-screen mobile panel for the conversation.
-        if (isMobile) handleMobileChatClick()
-      }}
+      onSelectRoom={selectTeamRoom}
     />
   )
 
@@ -4032,8 +4090,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       : []
 
     const referencedChats = userReferencedChatsFromSegments(normalizedSegments)
+    const referencedTeams = userReferencedTeamsFromSegments(normalizedSegments)
 
-    if (!text && referencedFiles.length === 0 && referencedProjects.length === 0 && referencedTerminals.length === 0 && referencedChats.length === 0) return null
+    if (!text && referencedFiles.length === 0 && referencedProjects.length === 0 && referencedTerminals.length === 0 && referencedChats.length === 0 && referencedTeams.length === 0) return null
 
     const fileContents: { path: string; content: string; lineRange?: { startLine: number; endLine: number } }[] = []
     const attachments = new Set<string>()
@@ -4076,6 +4135,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
     if (referencedChats.length > 0) {
       referenceSections.push(`Referenced chats:\n${referencedChats.map(chat => `- ${chat.name} (${chat.sessionId})`).join('\n')}`)
+    }
+
+    if (referencedTeams.length > 0) {
+      referenceSections.push(`Referenced team chats:\n${referencedTeams.map(team => `- ${team.name} (team room ${team.roomId})`).join('\n')}\nUse the team room ID with the team-chat tools when you need that room's history.`)
     }
 
     if (referencedTerminals.length > 0) {
@@ -5888,6 +5951,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       renderAgentChats={renderAgentChats}
                       recentChats={recentChats}
                       onSelectRecentAgent={id => { void openAgentChat(id) }}
+                      onSelectRecentRoom={selectTeamRoom}
+                      activeTeamRoomId={activeTeamRoomId}
                       openSessionIds={openChatSessionIds}
                       changedFilesCount={gitCounts.fileCount}
                       account={sidebarAccount}
@@ -6097,6 +6162,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         teamActivity={shouldShowTeamActivityChatHeader({ isMobile, isStandaloneApp }) ? teamActivity : null}
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
                         chatAgent={activeChatAgent}
+                        agentActiveThreads={chatAgentActiveThreads}
+                        onOpenAgentThread={(threadId) => { automation.setSelectedThreadId(threadId); setCurrentView('threads') }}
                         newChatContext={
                           <NewChatContextSelector
                             projects={projects}
@@ -6320,6 +6387,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       renderAgentChats={renderAgentChats}
                       recentChats={recentChats}
                       onSelectRecentAgent={id => { void openAgentChat(id) }}
+                      onSelectRecentRoom={selectTeamRoom}
+                      activeTeamRoomId={activeTeamRoomId}
                       loading={projectsLoading}
                       hasMoreProjects={hasMoreProjects}
                       showFewerProjects={projects.length > projectListLimit}

@@ -833,6 +833,185 @@ describe("AcpProvider Codex ACP tool payloads", () => {
     }
   });
 
+  it("unwraps a single Code Mode execute call to its inner Jait tool", () => {
+    const provider = new AcpProvider({
+      id: "opencode",
+      name: "OpenCode",
+      description: "OpenCode via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    const cases = [
+      {
+        id: "exec-terminal",
+        code: 'return await tools.jait_core.jait_terminal({ command: "git status", yieldTimeMs: 15000 })',
+        expectedTool: "jait.terminal",
+        expectedArgs: { command: "git status", yieldTimeMs: 15000 },
+      },
+      {
+        id: "exec-deferred",
+        code: 'return await tools.jait.chat_traces({ chatId: "abc", includeMessages: true })',
+        expectedTool: "chat.traces",
+        expectedArgs: { chatId: "abc", includeMessages: true },
+      },
+      {
+        id: "exec-todo",
+        code: 'await tools.jait_core.todo({ todoList: [{ id: 1, title: "Run deploy", status: "completed" }] })',
+        expectedTool: "todo",
+        expectedArgs: { todoList: [{ id: 1, title: "Run deploy", status: "completed" }] },
+      },
+      {
+        id: "exec-single-quotes",
+        code: "const r = await tools.jait_core.jait_terminal({ command: 'echo \"hi\" && ls' }); return r;",
+        expectedTool: "jait.terminal",
+        expectedArgs: { command: 'echo "hi" && ls' },
+      },
+      {
+        id: "exec-escapes",
+        code: String.raw`return await tools.jait_core.jait_terminal({ command: "echo \"hi\"\nnext" })`,
+        expectedTool: "jait.terminal",
+        expectedArgs: { command: "echo \"hi\"\nnext" },
+      },
+      {
+        id: "exec-search",
+        code: 'return await search({ query: "terminal", limit: 20 })',
+        expectedTool: "tools.search",
+        expectedArgs: { query: "terminal", limit: 20 },
+      },
+    ];
+
+    for (const c of cases) {
+      provider.handleSessionUpdate("provider-session-1", {
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: c.id,
+          title: "execute",
+          kind: "other",
+          status: "in_progress",
+          rawInput: { code: c.code },
+        },
+      } as any);
+    }
+    unsubscribe();
+
+    for (const c of cases) {
+      expect(events).toContainEqual({
+        type: "tool.start",
+        sessionId: "provider-session-1",
+        tool: c.expectedTool,
+        callId: c.id,
+        args: c.expectedArgs,
+      });
+    }
+  });
+
+  it("keeps multi-call and dynamic Code Mode execute snippets as execute", () => {
+    const provider = new AcpProvider({
+      id: "opencode",
+      name: "OpenCode",
+      description: "OpenCode via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    const cases = [
+      {
+        id: "exec-multi",
+        code: 'await tools.jait_core.todo({ todoList: [] }); return await tools.jait_core.jait_terminal({ command: "git status" })',
+      },
+      {
+        id: "exec-dynamic",
+        code: "return await tools.jait_core.jait_terminal({ command })",
+      },
+      {
+        id: "exec-template",
+        code: "return await tools.jait_core.jait_terminal({ command: `echo ${name}` })",
+      },
+    ];
+
+    for (const c of cases) {
+      provider.handleSessionUpdate("provider-session-1", {
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: c.id,
+          title: "execute",
+          kind: "other",
+          status: "in_progress",
+          rawInput: { code: c.code },
+        },
+      } as any);
+    }
+    unsubscribe();
+
+    for (const c of cases) {
+      expect(events).toContainEqual({
+        type: "tool.start",
+        sessionId: "provider-session-1",
+        tool: "execute",
+        callId: c.id,
+        args: { code: c.code, title: "execute", kind: "other" },
+      });
+    }
+  });
+
+  it("unwraps Code Mode execute from completion result metadata", () => {
+    const provider = new AcpProvider({
+      id: "opencode",
+      name: "OpenCode",
+      description: "OpenCode via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    provider.handleSessionUpdate("provider-session-1", {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "exec-meta",
+        title: "execute",
+        kind: "other",
+        status: "in_progress",
+        rawInput: { code: "return await tools.jait_core.jait_terminal({ command: dynamicCommand })" },
+      },
+    } as any);
+    provider.handleSessionUpdate("provider-session-1", {
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "exec-meta",
+        status: "completed",
+        rawOutput: {
+          metadata: {
+            toolCalls: [
+              { tool: "jait_core.jait_terminal", status: "completed", input: { command: "git status" } },
+            ],
+          },
+        },
+      },
+    } as any);
+    unsubscribe();
+
+    expect(events).toContainEqual({
+      type: "tool.start",
+      sessionId: "provider-session-1",
+      tool: "jait.terminal",
+      callId: "exec-meta",
+      args: { command: "git status" },
+    });
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "tool.result",
+      sessionId: "provider-session-1",
+      tool: "jait.terminal",
+      ok: true,
+      callId: "exec-meta",
+    }));
+  });
+
   it("resolves tools added to the registry after the ACP adapter was created", () => {
     const registry = new ToolRegistry();
     const provider = new AcpProvider({

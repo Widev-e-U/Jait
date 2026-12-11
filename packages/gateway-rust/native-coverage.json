@@ -1,8 +1,8 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 405,
-  "inventory_total_note": "Original 370 components plus subsequent inventory changes (including removed references); implementation and human review tracked per component.",
+  "inventory_total": 430,
+  "inventory_total_note": "All unique reference paths in tests/contract/coverage.json, including pending paths without ledger rows. Implementation and review are tracked per component.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
     {
@@ -854,6 +854,47 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/meetings/endpoints.ts",
+      "reference_sha256": "ebccac49b3a0bd5ed151e24a1257ac377cc76fcc38fdc76bc2dace7594634981",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/meeting_recordings.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
+      "targets": [
+        "binary_plans_routes"
+      ],
+      "review": "The native meeting service implements Parakeet transcription, Nemotron summarization, and Obsidian note writes. The composed tests cover configured adapters, live preview, attribution, and note saving after settings rotation.",
+      "reviewed_at": null,
+      "evidence": [
+        "Tracked execution 01a259bc-f754-794f-8e4a-ac9735a0fb26 passed all three composed meeting tests and strict Clippy for the Rust scope committed in 600c7d9e."
+      ],
+      "remaining": "Run source-matched differential checks for adapter responses and failures, endpoint policy, timeouts, and URL construction."
+    },
+    {
+      "reference": "packages/gateway/src/meetings/jobs.ts",
+      "reference_sha256": "161a5e6cbc1ba9f341eae2aa1f9f19188319732d152ff9cec2db499142adaea9",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/meeting_jobs.rs",
+        "packages/gateway-rust/src/services/meeting_worker.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
+      "targets": [
+        "binary_plans_routes"
+      ],
+      "review": "The native worker and store compose authenticated upload, review, retry, and restart recovery. The composed regression checks settings snapshots, recovery with current settings, and refusal to transcribe corrupt stored chunks.",
+      "reviewed_at": null,
+      "evidence": [
+        "Tracked execution 01a259bc-f754-794f-8e4a-ac9735a0fb26 passed all three composed meeting tests and strict Clippy for the Rust scope committed in 600c7d9e."
+      ],
+      "remaining": "Compare queue and recovery transitions, limits, and error behavior against the reference in a source-matched contract run."
     },
     {
       "reference": "packages/gateway/src/memory/contracts.ts",
@@ -2020,18 +2061,46 @@
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification."
     },
     {
-      "reference": "packages/gateway/src/routes/messenger.ts",
-      "reference_sha256": "34135dcce0610a09ba7d91eb2dc47e6482053b7e361587a3726185b172967ac0",
+      "reference": "packages/gateway/src/routes/meeting-recordings.ts",
+      "reference_sha256": "75f5273105961c376a809e428a9843ddc87dc6e9b7306d2c72dec70c877ecae6",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/messenger_service.rs"
+        "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "packages/gateway-rust/src/routes/meeting_recordings/participant_voices.rs"
       ],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-02-14 audit verdict PARTIAL: No /api/messenger route literals in Rust; messenger_service port registered (mod.rs:125) but zero production refs; bridge used only by tool.",
+      "contracts": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
+      "targets": [
+        "binary_plans_routes"
+      ],
+      "review": "The route inventory maps all 18 authenticated endpoints. The composed tests cover settings and preview, voice labels, and recording intake, review, retry, and restart.",
       "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Wiring and focused contract evidence still required. BLOCKED: No HTTP route surface exists in Rust: packages/gateway-rust/src/routes/mod.rs has no messenger module and no /api/messenger path is registered anywhere in the crate (grep for '/api/messenger' returns nothing), while the TS reference registers 8 routes (packages/gateway/src/routes/messenger.ts:96-197: GET/POST/DELETE /api/messenger, /search, /keys, /media, media streaming). Rust only ships the transport-level Connection<C> at packages/gateway-rust/src/services/messenger_service.rs:767 (new(owner, directory, port: Option<JaitPort<C>>)) with send_message/send_text/send_event/join_room helpers, none of which pins a status code, body envelope or auth gate, so consumer-level contract assertions on route semantics are not expressible without inventing the contract."
+      "evidence": [
+        "Tracked execution 01a259bc-f754-794f-8e4a-ac9735a0fb26 passed all three composed meeting tests and strict Clippy for the Rust scope committed in 600c7d9e."
+      ],
+      "remaining": "Run source-matched differential checks across all mapped endpoints, including invalid requests and owner boundaries."
+    },
+    {
+      "reference": "packages/gateway/src/routes/messenger.ts",
+      "reference_sha256": "81722ea09d4cc1baa2b0d500b898c5ad58d3fc1d2d7723d51b5eb3dc3f5f92df",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/messenger.rs",
+        "packages/gateway-rust/src/runtime/application.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
+      "targets": [
+        "binary_coverage_100_batch4"
+      ],
+      "review": "The standalone application mounts the native Matrix service for all 17 reference method and path registrations. The composed HTTP fixture exercises owner-scoped snapshots, bridge status and Teams reauthentication, presence, search, key restoration, media, and room commands against a local Matrix fixture.",
+      "reviewed_at": null,
+      "evidence": [
+        "Tracked execution 01a25db6-ba6d-7eec-bd0c-1e75972d41d5 passed all four composed tests in binary_coverage_100_batch4 and both jobs tests, with matching Rust source hashes before and after the run."
+      ],
+      "remaining": "Compare validation, response, and command behavior against the reference. Verify encrypted sending and live bridge behavior separately."
     },
     {
       "reference": "packages/gateway/src/routes/mobile.ts",
@@ -2068,6 +2137,47 @@
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/routes/plan-runs-crash.fixture.ts",
+      "reference_sha256": "b3e52fb71842efba7c3ec8a222f707303cfeb0ed04a13da65c655ee3f75b41a2",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "Only plan-runs-restart.test.ts launches this child. The supported abrupt-recovery behavior maps to the composed plan regression in 732f5ead.",
+      "reviewed_at": null,
+      "evidence": [
+        "docs/gateway-rust-replacement-board.md"
+      ],
+      "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/routes/plan-runs.ts",
+      "reference_sha256": "19572b158d9021525cade4751c8970494559661d5bbfc50713ed8a2b35c64e78",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_runs.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch2.rs",
+        "packages/gateway-rust/tests/binary_session_routes.rs",
+        "packages/gateway-rust/tests/binary_coverage_90.rs"
+      ],
+      "targets": [
+        "binary_plans_routes",
+        "binary_coverage_100_batch2",
+        "binary_session_routes",
+        "binary_coverage_90"
+      ],
+      "review": "All 11 route registrations map to the native plan-run router and composed API inventory. The frozen abrupt-recovery regression verifies interrupted state, owner isolation, an explicit resume decision, and a distinct retry attempt (01a25db8-fab9-79a4-92af-279ee92bae49).",
+      "reviewed_at": null,
+      "evidence": [
+        "docs/gateway-rust-replacement-board.md"
+      ],
+      "remaining": "Current differential evidence across all request variants and supported worker configurations."
     },
     {
       "reference": "packages/gateway/src/routes/plans.ts",
@@ -2542,11 +2652,12 @@
     },
     {
       "reference": "packages/gateway/src/routes/voice.ts",
-      "reference_sha256": "ef8600a452ea6978b9851b0d32b00e838db922cfce5f87fb5884838204d356e1",
-      "status": "verified",
+      "reference_sha256": "50a8195787557e9ccbbf07ab5c16b20563efaa09292be26173b1180debf1f343",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/routes/voice.rs",
-        "packages/gateway-rust/src/runtime/server.rs"
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/voice/wake_candidate.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_routes_evidence.rs"
@@ -2554,10 +2665,13 @@
       "targets": [
         "gateway_rust_routes_evidence"
       ],
-      "review": "Voice session create/status/stop and settings handlers over injected transcription and settings adapters, with native focused tests. Mounted through `with_voice`. Upstream route forwards to wake-candidate.ts (added after the original 370-path inventory); no Rust wake-candidate module or equivalent route handling exists. | Native contract target(s) gateway_rust_routes_evidence call jait_gateway directly through 4 focused checks in module(s) voice; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-routes.json. Worker note: 4 contract tests in mod voice drive the native router over a real axum server; every id passed in the final full run (exit 0, 97 passed / 0 failed).",
-      "reviewed_at": "2026-11-03T07:42:02Z",
-      "evidence": [],
-      "remaining": null
+      "review": "Standalone application composition mounts the authenticated voice router and installs database settings, meeting dictation, and a System One adapter. The router covers transcript, speak, session state, provider audio transcription, and wake classification. The existing governed route target covers validation and unavailable transcription, and the composed voice fixture covers authentication, unconfigured wake review, state, and dictation.",
+      "reviewed_at": null,
+      "evidence": [
+        "Tracked execution 01a25af8-9d27-7560-99a3-41ac9c3568b0 passed voice_routes_through_the_binary. Tracked execution 01a25b17-0e26-7f2c-b030-8588f655a81c passed the TypeScript voice tests, including malformed JSON, body limits, and media type validation. The saved Cargo run run-i2mb0T passed 23 wake tests, including the bounded Rust route parser. Its input digests matched the live sources. Tracked execution 01a25b2c-2391-756e-9597-1e8c61f17986 passed four composed HTTP and four WebSocket voice tests, including the mounted affirmative review, account disabled-tool setting, and immediate repeat throttling.",
+        "Tracked execution 01a25b30-a343-75ce-bb7e-9ed35ef2ee26 passed 24 wake tests, including the 512-user insertion-order eviction and bounded request parsing. Tracked execution 01a25b3f-ff61-74d7-9fff-fea0560ef6e2 passed all eight composed voice HTTP and WebSocket tests, including malformed JSON, body limits, and media type validation. Both runs verified matching voice source hashes."
+      ],
+      "remaining": "Compare configured Whisper, GPT, and ElevenLabs behavior against the reference before restoring governed credit."
     },
     {
       "reference": "packages/gateway/src/scheduler/contracts.ts",
@@ -5239,6 +5353,34 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/surfaces/browser-bench/fixture-site.ts",
+      "reference_sha256": "f9c791ace68701c43542c56ecbd250f11104d29baa14299a865e1a9961600cfb",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "Imported by browser-flow.bench.test.ts and browser-speed.integration.test.ts as a synthetic storefront. The fixture has no production replacement requirement.",
+      "reviewed_at": null,
+      "evidence": [
+        "docs/gateway-rust-replacement-board.md"
+      ],
+      "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/surfaces/browser-bench/flow.ts",
+      "reference_sha256": "94494f209a83bc66ad6262cdc89db74f5f0069e9c08a411487d7fe998bff3c01",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "Imported by browser-flow.bench.test.ts and browser-speed.integration.test.ts for synthetic journey and timing infrastructure. Browser contracts and performance require separate evidence.",
+      "reviewed_at": null,
+      "evidence": [
+        "docs/gateway-rust-replacement-board.md"
+      ],
+      "remaining": null
+    },
+    {
       "reference": "packages/gateway/src/surfaces/browser-cursor.cjs",
       "reference_sha256": "be4f7a902d75af30754d67a5f7e70ec17d7b0c118018b344e92b68c94364060b",
       "status": "absent",
@@ -7663,14 +7805,20 @@
     {
       "reference": "packages/gateway/src/voice/wake-candidate.ts",
       "reference_sha256": "ded29d90229f075a27f23d1cda76a8436a2cc0844331dff72399cb79ce81aa21",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/voice/wake_candidate.rs",
+        "packages/gateway-rust/src/routes/voice.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Post-370-snapshot addition tracked for coverage only; no audit verdict yet and no native credit awarded.",
+      "review": "The mounted Rust wake route dispatches to the native classifier with the account decision configuration. The classifier checks the ambiguous greeting and UTF-16 length, passes the transcript as JSON data to the existing decision service, requires a yes at confidence 0.85 or higher, and returns false on failure.",
       "reviewed_at": null,
-      "evidence": [],
-      "remaining": "Newer addition outside the original 370; no native implementation and no credit. Requires its own audit before grading."
+      "evidence": [
+        "The classifier phase of tracked execution 01a25b10-79a0-74f3-a1aa-35eed9607a17 passed all 22 native tests. Tracked execution 01a25b17-0e26-7f2c-b030-8588f655a81c passed the TypeScript classifier and route tests. Tracked execution 01a25b17-57c8-701c-8e93-1472d6a7ac92 compared the Unicode predicates exhaustively on Node 22.22.1 and Rust 1.98.0.",
+        "Tracked execution 01a25b30-a343-75ce-bb7e-9ed35ef2ee26 passed 24 wake tests, including the 512-user insertion-order eviction and bounded request parsing. Tracked execution 01a25b3f-ff61-74d7-9fff-fea0560ef6e2 passed all eight composed voice HTTP and WebSocket tests, including malformed JSON, body limits, and media type validation. Both runs verified matching voice source hashes."
+      ],
+      "remaining": "The Rust Unicode lookahead deliberately rejects additional Other_Alphabetic combining marks. For example, the Rust focused test denies a greeting followed by U+093F, which the TypeScript letter-or-number lookahead permits to reach the model. Record this fail-closed difference in governed contract evidence."
     },
     {
       "reference": "packages/gateway/src/ws.ts",

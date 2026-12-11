@@ -12,8 +12,9 @@ use crate::{
     runtime::{
         chat_events::{EventBus, client_tool_frame},
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
-        chat_store::SqliteTurnStore,
+        chat_store::{self, SqliteTurnStore},
         chat_turn::{TurnConfig, TurnError, TurnProvider, TurnTools},
+        execution_sessions::{MAX_RESTART_ATTEMPTS, RECOVERY_CONCURRENCY, RECOVERY_PROMPT},
     },
     security::{
         consent_executor::{ExecutionOrigin, RuntimeMode, ToolExecutionContext},
@@ -67,7 +68,7 @@ pub struct PreparedChat {
 /// The per-turn choices a web client sends with a message. Each field names something the owner
 /// has already configured (a registered provider, or a model and effort the owner's backend
 /// accepts). None of them can supply a URL, credential, tool, root, ownership or execution mode.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct TurnSelection {
     /// The provider the user picked. `None` is the native OpenAI-compatible path.
     pub provider: Option<String>,
@@ -1018,6 +1019,7 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
 enum Admission {
     Direct,
     Drained,
+    Recovery { attempts: i64 },
 }
 
 /// What a direct send did to the queue when it claimed its place to run.
@@ -1071,6 +1073,14 @@ async fn start_turn(
             _=>return response(503,json!({"error":"CHAT_CONFIGURATION_UNAVAILABLE"})),
         },
     };
+    let selection = match serde_json::to_string(&input.selection) {
+        Ok(selection) => selection,
+        Err(_) => return auth::internal_error(),
+    };
+    let attempts = match admission {
+        Admission::Recovery { attempts } => attempts,
+        _ => 0,
+    };
     let display_segments = input.display_segments.clone();
     let store = match SqliteTurnStore::new(
         state.auth.clone(),
@@ -1083,6 +1093,7 @@ async fn start_turn(
             .with_database_owner(state.active.database_owner.clone())
             .with_client_message_id(client_id)
             .with_display_segments(display_segments)
+            .with_recovery(selection, attempts)
             .with_project_activity(state.project_activity.clone())
             .with_turn()
     }) {
@@ -1211,6 +1222,18 @@ async fn start_turn(
             .await;
         let _serial = serial.lock().await;
         flags.closed.store(true, Ordering::Release);
+        if matches!(&result, Err(SessionTurnError::Turn(TurnError::Cancelled)))
+            && drain.active.closed.load(Ordering::Acquire)
+        {
+            // Leave the durable turn open so the next process can recover it, but
+            // still tell the connected client it was cancelled. The frame is not
+            // persisted: a persisted terminal would close the turn and delete its
+            // recovery row.
+            let terminal =
+                json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null});
+            let _ = terminal_sender.send(format!("data: {terminal}\n\n"));
+            return;
+        }
         let has_timed_out_tools = flags.has_timed_out_tools.load(Ordering::Acquire);
         let event = if flags.stream_failed.load(Ordering::Acquire) {
             json!({"type":"error","message":"Chat stream could not be persisted"})
@@ -1878,7 +1901,7 @@ async fn write_thread_status(
                 let Some(session) = session.filter(|session| session.status.as_deref() == Some("active")) else {
                     return Ok(None);
                 };
-                if entry.attempts >= thread_recovery::MAX_RESTART_ATTEMPTS
+                if entry.attempts >= MAX_RESTART_ATTEMPTS
                     || !local_execution_allowed(&transaction, &owner, session.project_id.as_deref())?
                     || crate::services::agent_control::AgentControlService::new(&transaction, &String::new)
                         .get_state(&owner)?.halted
@@ -1887,7 +1910,7 @@ async fn write_thread_status(
                 {
                     return Ok(None);
                 }
-            } else if entry.attempts < thread_recovery::MAX_RESTART_ATTEMPTS {
+            } else if entry.attempts < MAX_RESTART_ATTEMPTS {
                 return Ok(None);
             }
             true
@@ -1971,20 +1994,82 @@ async fn write_thread_status(
     .map_err(|_| ())
 }
 
-const RECOVERY_PROMPT: &str = "The gateway process terminated during the previous turn. Continue the unfinished task from the saved thread conversation, activity log, and current workspace state. Treat partial output and completed tool calls as progress; verify side effects before repeating actions. Check ongoing commands and existing helper threads before launching replacements. Finish the original task with a user-visible response.";
-
 impl ChatRoutes {
-    pub(crate) async fn run_thread_restart_recovery(&self, stopped: ProcessCancellation) {
+    pub(crate) async fn recover_interrupted_chats(&self, stopped: &ProcessCancellation) {
+        let mut after = None;
         while !stopped.is_cancelled() {
-            self.recover_interrupted_threads(&stopped).await;
-            tokio::select! {
-                _ = stopped.wait_cancelled() => break,
-                _ = tokio::time::sleep(Duration::from_secs(15)) => {},
-            }
+            let candidates = match self
+                .auth
+                .with_database(move |db| {
+                    Ok(chat_store::list_restart_candidates(db, after.as_deref())?)
+                })
+                .await
+            {
+                Ok(batch) if batch.is_empty() => return,
+                Ok(batch) => batch,
+                Err(error) => {
+                    eprintln!("Chat restart recovery could not read its queue: {error}");
+                    return;
+                }
+            };
+            after = candidates
+                .last()
+                .map(|candidate| candidate.session_id.clone());
+            futures_util::stream::iter(candidates)
+                .for_each_concurrent(RECOVERY_CONCURRENCY, |candidate| {
+                    self.recover_chat_candidate(candidate, stopped)
+                })
+                .await;
         }
     }
 
-    async fn recover_interrupted_threads(&self, stopped: &ProcessCancellation) {
+    async fn recover_chat_candidate(
+        &self,
+        candidate: chat_store::RestartCandidate,
+        stopped: &ProcessCancellation,
+    ) {
+        if stopped.is_cancelled() {
+            return;
+        }
+        let Ok(lease) = self.try_admit(&candidate.owner.id, &candidate.session_id, false) else {
+            return;
+        };
+        let Ok(selection) = serde_json::from_str(&candidate.selection) else {
+            return;
+        };
+        let attempts = candidate.attempts + 1;
+        let owner = candidate.owner.clone();
+        let session_id = candidate.session_id.clone();
+        let stopped_at_claim = stopped.clone();
+        let claim = self
+            .auth
+            .with_database(move |db| {
+                Ok(!stopped_at_claim.is_cancelled() && chat_store::claim_restart(db, &candidate)?)
+            })
+            .await;
+        if !matches!(claim, Ok(true)) {
+            return;
+        }
+        let response = start_turn(
+            self,
+            owner,
+            ChatBody {
+                session_id,
+                content: RECOVERY_PROMPT.to_owned(),
+                selection,
+                client_message_id: None,
+                display_segments: None,
+                queued_message_id: None,
+            },
+            lease,
+            Admission::Recovery { attempts },
+        )
+        .await;
+        // The stream is still persisted and available to reconnecting subscribers.
+        drop(response);
+    }
+
+    pub(crate) async fn recover_interrupted_threads(&self, stopped: &ProcessCancellation) {
         let mut after = None;
         while !stopped.is_cancelled() {
             let batch = self
@@ -2008,7 +2093,7 @@ impl ChatRoutes {
                 .last()
                 .map(|candidate| candidate.thread_id.clone());
             futures_util::stream::iter(candidates)
-                .for_each_concurrent(4, |candidate| {
+                .for_each_concurrent(RECOVERY_CONCURRENCY, |candidate| {
                     self.recover_thread_candidate(candidate, stopped)
                 })
                 .await;
@@ -2023,7 +2108,7 @@ impl ChatRoutes {
         if stopped.is_cancelled() {
             return;
         }
-        if candidate.attempts >= thread_recovery::MAX_RESTART_ATTEMPTS {
+        if candidate.attempts >= MAX_RESTART_ATTEMPTS {
             let updated = write_thread_status(
                 &self.auth,
                 &candidate.owner.id,
@@ -2819,6 +2904,7 @@ async fn admit_thread_turn(
     let thread_completion = state.thread_completion.clone();
     let user_events = state.user_events.clone();
     let thread_id = id.clone();
+    let active = state.active.clone();
     tokio::spawn(async move {
         let _lease = lease;
         let result = manager
@@ -2834,6 +2920,11 @@ async fn admit_thread_turn(
             .await;
         let _serial = serial.lock().await;
         flags.closed.store(true, Ordering::Release);
+        if matches!(&result, Err(SessionTurnError::Turn(TurnError::Cancelled)))
+            && active.closed.load(Ordering::Acquire)
+        {
+            return;
+        }
         let (event, status, error) = match &result {
             _ if flags.stream_failed.load(Ordering::Acquire) => (
                 json!({"type":"error","message":"Chat stream could not be persisted"}),

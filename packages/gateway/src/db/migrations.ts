@@ -1928,4 +1928,20 @@ export const migrations: Migration[] = [
       db.exec("CREATE INDEX idx_meeting_notes_path ON meeting_notes(user_id, path DESC)");
     },
   },
+  {
+    id: 93, name: "meeting_attachments",
+    run(db) {
+      db.exec(`CREATE TABLE meeting_attachments (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        meeting_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        data BLOB NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, id)
+      )`);
+      db.exec("CREATE INDEX idx_meeting_attachments_meeting ON meeting_attachments(user_id, meeting_id, created_at)");
+    },
+  },
 ];

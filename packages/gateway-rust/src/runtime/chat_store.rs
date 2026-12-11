@@ -10,6 +10,7 @@ use crate::routes::{
     auth::{AuthState, Error},
     repositories::RepositoryEventSink,
 };
+use crate::security::consent_executor::ToolResult;
 use crate::services::{
     thread_activity::append_committed_activity, thread_provider_events::tool_activity,
 };
@@ -251,6 +252,7 @@ pub struct SqliteTurnStore {
     session: String,
     events: Arc<EventBus>,
     turn_id: Option<String>,
+    recovery: Option<(String, i64)>,
     database_owner: Option<Arc<std::fs::File>>,
     client_message_id: Option<String>,
     display_segments: Option<String>,
@@ -268,6 +270,7 @@ impl SqliteTurnStore {
             session,
             events: EventBus::new(),
             turn_id: None,
+            recovery: None,
             database_owner: None,
             client_message_id: None,
             display_segments: None,
@@ -327,6 +330,11 @@ impl SqliteTurnStore {
 
     pub(crate) fn with_turn(mut self) -> Self {
         self.turn_id = Some(uuid::Uuid::new_v4().to_string());
+        self
+    }
+
+    pub(crate) fn with_recovery(mut self, selection: String, attempts: i64) -> Self {
+        self.recovery = Some((selection, attempts));
         self
     }
 
@@ -567,6 +575,7 @@ impl SqliteTurnStore {
             let next: i64 = tx.query_row("SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?", [&session], |row| row.get(0))?;
             tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session, next, STREAM_EVENT_TYPE, data, chrono::Utc::now().timestamp_millis()])?;
             if terminal && let Some(turn_id) = turn_id {
+                tx.execute("DELETE FROM rust_chat_recovery WHERE session_id=? AND turn_id=?", params![session, turn_id])?;
                 // A terminal before request persistence still closes this turn. The
                 // terminal's log ID is used as its lifecycle anchor; no request exists.
                 tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id) VALUES(?,?,?,'finished',?,?) ON CONFLICT(turn_id) DO UPDATE SET state='finished', terminal_log_id=excluded.terminal_log_id WHERE session_id=excluded.session_id AND owner_id=excluded.owner_id AND state='started'", params![turn_id, session, owner, next, next])?;
@@ -627,6 +636,7 @@ impl SqliteTurnStore {
         } else {
             None
         };
+        let recovery = self.recovery.clone();
         // The turn's first entry is the user message, so only the starting append carries segments.
         let segments = if start.is_some() {
             self.display_segments.clone()
@@ -657,6 +667,11 @@ impl SqliteTurnStore {
                 if let Some(turn_id) = &turn_id {
                     ensure_lifecycle_schema(&tx)?;
                     tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id) VALUES(?,?,?,'started',?)", params![turn_id,session,owner,next+1])?;
+                    if let Some((selection, attempts)) = recovery {
+                        tx.execute("INSERT INTO rust_chat_recovery(session_id,turn_id,selection,attempts) VALUES(?,?,?,?)
+                            ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id, selection=excluded.selection, attempts=excluded.attempts",
+                            params![session,turn_id,selection,attempts])?;
+                    }
                 }
                 let (count, bytes): (i64, i64) = tx.query_row(
                     "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
@@ -768,7 +783,123 @@ impl TurnPersistence for SqliteTurnStore {
 }
 // Runtime-private metadata: no production schema version is claimed by this opt-in runtime.
 fn ensure_lifecycle_schema(db: &rusqlite::Connection) -> Result<(), crate::routes::auth::Error> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS rust_chat_turns (turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, owner_id TEXT NOT NULL, state TEXT NOT NULL, request_log_id INTEGER NOT NULL, terminal_log_id INTEGER); CREATE UNIQUE INDEX IF NOT EXISTS rust_chat_turns_active ON rust_chat_turns(session_id) WHERE state='started';")?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS rust_chat_turns (turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, owner_id TEXT NOT NULL, state TEXT NOT NULL, request_log_id INTEGER NOT NULL, terminal_log_id INTEGER); CREATE UNIQUE INDEX IF NOT EXISTS rust_chat_turns_active ON rust_chat_turns(session_id) WHERE state='started';
+        CREATE TABLE IF NOT EXISTS rust_chat_recovery (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+            turn_id TEXT NOT NULL REFERENCES rust_chat_turns(turn_id),
+            selection TEXT NOT NULL,
+            attempts INTEGER NOT NULL
+        );")?;
+    Ok(())
+}
+
+pub(crate) struct RestartCandidate {
+    pub session_id: String,
+    pub turn_id: String,
+    pub owner: crate::security::http_auth::AuthUser,
+    pub selection: String,
+    pub attempts: i64,
+}
+
+const PENDING_CHAT: &str = "t.state='interrupted' AND s.status='active' AND t.owner_id=s.user_id";
+
+pub(crate) fn list_restart_candidates(
+    db: &Connection,
+    after: Option<&str>,
+) -> rusqlite::Result<Vec<RestartCandidate>> {
+    let mut statement = db.prepare(&format!(
+        "SELECT r.session_id, r.turn_id, u.id, u.username, r.selection, r.attempts
+         FROM rust_chat_recovery r JOIN rust_chat_turns t ON t.turn_id=r.turn_id
+         JOIN sessions s ON s.id=r.session_id JOIN users u ON u.id=s.user_id
+         WHERE {PENDING_CHAT} AND r.attempts < ?2 AND (?1 IS NULL OR r.session_id > ?1)
+         ORDER BY r.session_id LIMIT 32"
+    ))?;
+    statement
+        .query_map(
+            params![after, super::execution_sessions::MAX_RESTART_ATTEMPTS],
+            |row| {
+                Ok(RestartCandidate {
+                    session_id: row.get(0)?,
+                    turn_id: row.get(1)?,
+                    owner: crate::security::http_auth::AuthUser {
+                        id: row.get(2)?,
+                        username: row.get(3)?,
+                    },
+                    selection: row.get(4)?,
+                    attempts: row.get(5)?,
+                })
+            },
+        )?
+        .collect()
+}
+
+pub(crate) fn claim_restart(
+    db: &Connection,
+    candidate: &RestartCandidate,
+) -> rusqlite::Result<bool> {
+    Ok(db.execute(&format!(
+        "UPDATE rust_chat_recovery AS r SET attempts=attempts+1
+         WHERE r.session_id=?1 AND r.turn_id=?2 AND r.attempts=?3 AND r.attempts < ?5
+         AND EXISTS (SELECT 1 FROM rust_chat_turns t JOIN sessions s ON s.id=t.session_id
+                     WHERE t.turn_id=r.turn_id AND t.session_id=r.session_id AND t.owner_id=?4 AND {PENDING_CHAT})"
+    ), params![candidate.session_id, candidate.turn_id, candidate.attempts, candidate.owner.id,
+               super::execution_sessions::MAX_RESTART_ATTEMPTS])? == 1)
+}
+
+/// Close the last tool batch with an explicit unknown outcome for each missing result.
+/// A crash can happen after an effect but before its result is committed.
+pub(crate) fn record_interrupted_tools(db: &Connection, session: &str) -> Result<(), Error> {
+    let mut statement = db.prepare(
+        "SELECT CASE WHEN length(CAST(payload AS BLOB)) <= ?3 THEN payload END
+         FROM session_events WHERE session_id=?1 AND type=?2 ORDER BY log_id DESC LIMIT 129",
+    )?;
+    let mut rows = statement.query(params![session, EVENT_TYPE, MAX_EVENT_BYTES as i64])?;
+    let mut recorded = std::collections::HashSet::new();
+    let calls = loop {
+        let Some(row) = rows.next()? else {
+            return Ok(());
+        };
+        let Some(payload) = row.get::<_, Option<String>>(0)? else {
+            return Ok(());
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&payload) else {
+            return Ok(());
+        };
+        if value["version"] != 1 {
+            return Ok(());
+        }
+        match serde_json::from_value::<TurnEvent>(value["event"].clone()) {
+            Ok(TurnEvent::Tool { tool_call_id, .. }) => {
+                recorded.insert(tool_call_id);
+            }
+            Ok(TurnEvent::Assistant { tool_calls, .. }) => break tool_calls,
+            _ => return Ok(()),
+        }
+    };
+    drop(rows);
+    let mut next: i64 = db.query_row(
+        "SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?",
+        [session],
+        |row| row.get(0),
+    )?;
+    let now = chrono::Utc::now().timestamp_millis();
+    for call in calls
+        .into_iter()
+        .filter(|call| !recorded.contains(&call.id))
+    {
+        let result = ToolResult::message(
+            false,
+            "Gateway restarted before the tool result was recorded. The outcome is unknown. Verify any side effects before retrying.",
+        );
+        let payload = encode_event_envelope(&TurnEvent::Tool {
+            tool_call_id: call.id,
+            name: call.function.name,
+            result,
+        })?;
+        db.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+            params![session, next, EVENT_TYPE, payload, now])?;
+        next += 1;
+    }
     Ok(())
 }
 
@@ -805,6 +936,7 @@ async fn reconcile_startup_inner(
                 // A transferred, archived or deleted session must not receive the old owner's frame.
                 let owned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND user_id=? AND status='active')", params![session,owner], |row| row.get(0))?;
                 let terminal = if owned {
+                    record_interrupted_tools(&tx, session)?;
                     let next: i64 = tx.query_row("SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?", [session], |row| row.get(0))?;
                     let data = json!({"type":"error","message":"Chat turn interrupted by gateway restart"}).to_string();
                     tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session,next,STREAM_EVENT_TYPE,data,chrono::Utc::now().timestamp_millis()])?;

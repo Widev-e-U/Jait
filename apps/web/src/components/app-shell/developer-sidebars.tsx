@@ -23,6 +23,8 @@ interface DeveloperSidebarsProps {
   renderAgentChats?: (query: string) => ReactNode
   recentChats?: readonly RecentChat[]
   onSelectRecentAgent?: (agentId: string) => void
+  onSelectRecentRoom?: (roomId: string) => void
+  activeTeamRoomId?: string | null
   changedFilesCount?: number
   account: SidebarAccount
   voiceControls?: VoiceSidebarControlProps
@@ -91,6 +93,8 @@ export function DeveloperSidebars({
   renderAgentChats,
   recentChats,
   onSelectRecentAgent,
+  onSelectRecentRoom,
+  activeTeamRoomId,
   changedFilesCount = 0,
   account,
   voiceControls,
@@ -214,6 +218,8 @@ export function DeveloperSidebars({
               renderAgentChats={renderAgentChats}
               recentChats={recentChats}
               onSelectRecentAgent={onSelectRecentAgent}
+              onSelectRecentRoom={onSelectRecentRoom}
+              activeTeamRoomId={activeTeamRoomId}
               activeProjectId={activeProjectId}
               activeSessionId={activeSessionId}
               openSessionIds={openSessionIds}

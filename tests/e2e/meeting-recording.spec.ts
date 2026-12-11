@@ -3,13 +3,16 @@ import path from 'node:path'
 
 const setup = { configured: true, hasObsidianToken: false, parakeetUrl: 'http://127.0.0.1:18170', nemotronUrl: 'http://127.0.0.1:18172/v1',
   nemotronModel: 'nemotron' }
+const screenshotPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 
 test('floating desktop recorder keeps the main app usable and saves live edits', async ({ page, context }) => {
   await page.setViewportSize({ width: 1120, height: 740 })
   await page.addInitScript(() => localStorage.setItem('jait-auth-token', 'fixture-token'))
   let floating: Page | undefined
+  let chatFloating: Page | undefined
   let visible = false
-  await page.exposeFunction('meetingWindowFixture', async (action: 'prepare' | 'show' | 'hide' | 'message', message?: unknown) => {
+  let chatVisible = false
+  await page.exposeFunction('meetingWindowFixture', async (action: 'prepare' | 'show' | 'hide' | 'show_chat' | 'hide_chat' | 'message', message?: unknown) => {
     if (action === 'prepare') {
       if (!floating) {
         floating = await context.newPage()
@@ -29,9 +32,35 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
       }
       return
     }
+    if (action === 'show_chat') {
+      if (!chatFloating) {
+        chatFloating = await context.newPage()
+        await chatFloating.setViewportSize({ width: 380, height: 480 })
+        await chatFloating.exposeFunction('sendMeetingChatFixture', async message => {
+          await page.evaluate(detail => window.dispatchEvent(new CustomEvent('jait:meeting-window', { detail })), message)
+        })
+        await chatFloating.addInitScript(() => {
+          Object.assign(window, { __JAIT_MEETING_CHAT__: true, dragCalls: 0 })
+          window.jaitMeetingWindow = {
+            send: (window as any).sendMeetingChatFixture,
+            startDrag: async () => { (window as any).dragCalls++ },
+          }
+        })
+        await chatFloating.goto('/src/e2e-fixtures/index.html')
+        await chatFloating.evaluate(() => import('/src/e2e-fixtures/meeting-recording.tsx'))
+      }
+      chatVisible = true
+      return
+    }
+    if (action === 'hide_chat') { chatVisible = false; return }
     if (action === 'message') {
-      await floating?.evaluate(detail => window.dispatchEvent(new CustomEvent('jait:meeting-window', { detail })), message)
-    } else visible = action === 'show'
+      const type = (message as { type?: string } | undefined)?.type ?? ''
+      const target = type.startsWith('chat') ? chatFloating : floating
+      await target?.evaluate(detail => window.dispatchEvent(new CustomEvent('jait:meeting-window', { detail })), message)
+    } else {
+      visible = action === 'show'
+      if (!visible) chatVisible = false
+    }
   })
   const captureReady = Promise.withResolvers<void>()
   await page.exposeFunction('waitForMeetingCaptureFixture', () => captureReady.promise)
@@ -57,6 +86,8 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
   let uploaded = 0
   let transcript = ''
   let receivedFullClip = false
+  const askRequests: Array<{ transcript: string; question: string; history: Array<{ role: string; content: string }> }> = []
+  const attachRequests: Array<{ attachments: Array<{ id: string; name: string; mimeType: string; data: string }> }> = []
   const entry = { id: 'meeting-fixture', path: 'Meetings/2026/11/2026-11-28 Meeting.md', startedAt: '2026-11-28T09:00:00.000Z' }
   let revision = 1
   let markdown = `# Release planning
@@ -69,6 +100,10 @@ The team agreed to ship the release on Thursday after the design review.
 
 - Maya will update the release notes.
 - Jakob will confirm the launch checklist.
+
+## Screenshots
+
+![screen.png](attachments/11111111-2222-4333-8444-555555555555)
 
 ## Transcript
 
@@ -112,6 +147,26 @@ The team agreed to ship the release on Thursday after the design review.
         { start: 0, speaker: 'Jakob', text: 'Let’s ship the dashboard on Friday. I’ll update the release notes.' },
         { start: 5, text: 'Can you also include the mobile screenshots?' },
       ] })
+    }
+    if (pathname.endsWith('/ask')) {
+      const payload = route.request().postDataJSON()
+      expect(payload.transcript).toContain('Thursday')
+      askRequests.push(payload)
+      const answer = String(payload.question).includes('decided')
+        ? 'So far nothing is recorded as decided; Thursday was mentioned for the dashboard.'
+        : 'Jakob ships the dashboard; Maya updates the release notes.'
+      return route.fulfill({ json: { answer } })
+    }
+    if (method === 'GET' && pathname.includes('/attachments/')) {
+      return route.fulfill({ contentType: 'image/png', body: Buffer.from(screenshotPngBase64, 'base64') })
+    }
+    if (pathname.endsWith('/attachments') && method === 'POST') {
+      const payload = route.request().postDataJSON()
+      expect(payload.attachments[0].name).toBe('screen.png')
+      attachRequests.push(payload)
+      return route.fulfill({ json: payload.attachments.map((item: { id: string; name: string; mimeType: string; data: string }) => ({
+        id: item.id, name: item.name, mimeType: item.mimeType, size: Buffer.from(item.data, 'base64').length,
+      })) })
     }
     if (pathname.endsWith('/audio')) {
       const payload = route.request().postDataJSON()
@@ -194,11 +249,48 @@ The team agreed to ship the release on Thursday after the design review.
   await expect.poll(() => visible).toBe(true)
   await expect(dialog.getByLabel('Speaker at 00:00:00').nth(1)).toHaveValue('Maya')
   await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-floating-desktop.png'), animations: 'disabled' })
+  const dropArea = dialog.getByRole('button', { name: 'Drop screenshots' })
+  await expect(dropArea).toBeVisible()
+  expect((await dropArea.boundingBox())!.x).toBeLessThan((await dialog.getByRole('button', { name: 'Stop recording' }).boundingBox())!.x)
+  await dialog.locator('input[type="file"][aria-label="Add screenshots to this meeting"]').setInputFiles({
+    name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from(screenshotPngBase64, 'base64'),
+  })
+  await expect(dialog.getByText('screen.png')).toBeVisible()
+  const chatToggle = header.getByRole('button', { name: 'Ask about this meeting' })
+  await expect(chatToggle).toBeVisible()
+  expect((await chatToggle.boundingBox())!.x).toBeLessThan((await hide.boundingBox())!.x)
+  await chatToggle.click()
+  await expect.poll(() => chatVisible).toBe(true)
+  await expect(dialog).toBeVisible()
+  const chatWindow = chatFloating!.getByRole('main', { name: 'Meeting chat window' })
+  await expect(chatWindow).toBeVisible()
+  const chat = chatFloating!.getByRole('complementary', { name: 'Meeting chat' })
+  await chat.getByRole('button', { name: 'What was decided so far?' }).click()
+  await expect(chat.getByText('So far nothing is recorded as decided; Thursday was mentioned for the dashboard.')).toBeVisible()
+  expect(askRequests).toHaveLength(1)
+  expect(askRequests[0]!.question).toBe('What was decided so far?')
+  expect(askRequests[0]!.history).toEqual([])
+  await chat.getByLabel('Ask about this meeting').fill('Who agreed to do what?')
+  await chat.getByRole('button', { name: 'Send question' }).click()
+  await expect(chat.getByText('Jakob ships the dashboard; Maya updates the release notes.')).toBeVisible()
+  expect(askRequests).toHaveLength(2)
+  expect(askRequests[1]!.history).toEqual([
+    { role: 'user', content: 'What was decided so far?' },
+    { role: 'assistant', content: 'So far nothing is recorded as decided; Thursday was mentioned for the dashboard.' },
+  ])
+  await chatFloating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-live-chat-window.png'), animations: 'disabled' })
+  await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-with-chat-window.png'), animations: 'disabled' })
+  await chat.getByRole('button', { name: 'Minimize meeting chat' }).click()
+  await expect.poll(() => chatVisible).toBe(false)
+  await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Stop recording' }).click()
   const review = dialog.getByRole('textbox', { name: 'Transcript', exact: true })
   await expect(review).toHaveValue(/Jakob: .*Thursday.*Maya: I’ll update the release notes/s)
   const editedTranscript = (await review.inputValue()).replace('Thursday', 'Friday after design review')
   await review.fill(editedTranscript)
+  await expect.poll(() => attachRequests.length).toBe(1)
+  expect(attachRequests[0]!.attachments[0]).toMatchObject({ name: 'screen.png', mimeType: 'image/png' })
+  expect(Buffer.from(attachRequests[0]!.attachments[0]!.data, 'base64').length).toBe(Buffer.from(screenshotPngBase64, 'base64').length)
   await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-review.png'), animations: 'disabled' })
   await dialog.getByRole('button', { name: 'Summarize and save' }).click()
   await expect(dialog.getByText('Summarizing with Nemotron')).toBeVisible()
@@ -214,6 +306,7 @@ The team agreed to ship the release on Thursday after the design review.
   await expect(page).toHaveURL(/\/memory\?meeting=meeting-fixture$/)
   await expect(page.getByRole('tab', { name: 'Meetings', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('heading', { name: 'Release planning' })).toBeVisible()
+  await expect(page.getByAltText('screen.png')).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'Meeting folders' }).getByText('November')).toBeVisible()
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/memory-meetings.png'), animations: 'disabled' })
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
@@ -265,6 +358,16 @@ test('Android foreground recorder shows speech and preserves edits on a narrow s
       const text = Buffer.from(audio, 'base64').length < 188 * 32 ? 'I can confirm' : 'I can confirm the timeline with design.'
       return route.fulfill({ json: [{ start: 2, text }] })
     }
+    if (url.endsWith('/ask')) {
+      expect(route.request().postDataJSON().transcript).toContain('I can confirm')
+      return route.fulfill({ json: { answer: 'Maya bestätigt die Timeline mit Design.' } })
+    }
+    if (url.endsWith('/attachments') && route.request().method() === 'POST') {
+      const payload = route.request().postDataJSON()
+      return route.fulfill({ json: payload.attachments.map((item: { id: string; name: string; mimeType: string; data: string }) => ({
+        id: item.id, name: item.name, mimeType: item.mimeType, size: Buffer.from(item.data, 'base64').length,
+      })) })
+    }
     if (url.endsWith('/audio')) uploadedBytes += Buffer.from(route.request().postDataJSON().audio, 'base64').length
     if (url.endsWith('/submit')) {
       const review = route.request().postDataJSON()
@@ -298,6 +401,19 @@ test('Android foreground recorder shows speech and preserves edits on a narrow s
   await expect(dialog).toHaveCount(0)
   await page.getByRole('button', { name: 'View meeting recording' }).click()
   await expect(dialog.getByLabel('Speaker at 00:00:02')).toHaveValue('Maya')
+  await dialog.locator('input[type="file"][aria-label="Add screenshots to this meeting"]').setInputFiles({
+    name: 'timeline.png', mimeType: 'image/png', buffer: Buffer.from(screenshotPngBase64, 'base64'),
+  })
+  await expect(dialog.getByText('timeline.png')).toBeVisible()
+  await header.getByRole('button', { name: 'Ask about this meeting' }).click()
+  const androidChat = dialog.getByRole('complementary', { name: 'Meeting chat' })
+  await expect(androidChat).toBeVisible()
+  await androidChat.getByLabel('Ask about this meeting').fill('Wer bestätigt die Timeline?')
+  await androidChat.getByRole('button', { name: 'Send question' }).click()
+  await expect(androidChat.getByText('Maya bestätigt die Timeline mit Design.')).toBeVisible()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-live-chat-android.png'), animations: 'disabled' })
+  await androidChat.getByRole('button', { name: 'Close meeting chat' }).click()
+  await expect(androidChat).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Stop recording' }).click()
   const review = dialog.getByRole('textbox', { name: 'Transcript', exact: true })
   await expect(review).toHaveValue('[00:00:02] Maya: I can confirm the timeline with design.')
@@ -331,15 +447,16 @@ test('a long transcript scrolls inside the floating recorder', async ({ page }) 
     ['Maya', 'I’ll add the deployment status to the agenda.'],
     ['Jakob', 'Thanks. We’ll pick up the remaining items next week.'],
   ].map(([speaker, text], index) => ({ id: String(index), start: index * 45, speaker, text }))
-  const publish = (lines: typeof rows) => page.evaluate(lines => {
+  const publish = (lines: typeof rows, overrides: Record<string, unknown> = {}) => page.evaluate(([lines, overrides]) => {
     window.dispatchEvent(new CustomEvent('jait:meeting-window', { detail: {
       type: 'state', dark: false, state: {
         configured: true, phase: 'recording', seconds: 332,
         transcript: { lines, queued: 0, hasGap: false }, suggestedSpeakerLabels: [],
         job: null, pending: false, error: '', saving: false, review: '',
+        ...overrides,
       },
     } }))
-  }, lines)
+  }, [lines, overrides] as const)
   await publish(rows.slice(0, -1))
   const region = page.getByRole('region', { name: 'Transcript', exact: true })
   const position = () => region.evaluate(el => ({ top: el.scrollTop, overflow: el.scrollHeight - el.clientHeight }))
@@ -357,6 +474,14 @@ test('a long transcript scrolls inside the floating recorder', async ({ page }) 
   await publish(rows)
   await expect(region.getByRole('textbox', { name: 'Transcript at 00:05:15', exact: true })).toHaveCount(1)
   expect((await position()).top).toBe(0)
+  const chatToggle = page.getByRole('button', { name: /Ask about this meeting|Close meeting chat/ })
+  await chatToggle.click()
+  await publish(rows, { chatOpen: true })
+  await expect(chatToggle).toHaveAttribute('aria-expanded', 'true')
+  // In the floating recorder the chat lives in its own attached window, not docked inside this one.
+  await expect(page.getByRole('complementary', { name: 'Meeting chat' })).toHaveCount(0)
+  await publish(rows, { chatOpen: false })
+  await expect(chatToggle).toHaveAttribute('aria-expanded', 'false')
 })
 
 test('keeps summary model configuration in meeting settings', async ({ page }) => {

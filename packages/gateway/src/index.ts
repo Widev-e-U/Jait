@@ -22,6 +22,7 @@ import { attentionKey, getPersonalChatNodeId, mergeSavedProjectLayout, resolvePr
 import { threadCompletionNotificationId } from "./tools/user-notify-tool.js";
 import { shouldSyncProjectSurfaceUi } from "./surfaces/project-ui-sync.js";
 import { createToolRegistry, type ToolRegistryDeps } from "./tools/index.js";
+import { LOOP_TOOL_NAMES } from "./tools/loop-tools.js";
 import { findRegisteredMcpToolName } from "./tools/mcp-tool-names.js";
 import { TeamChatService } from "./services/team-chat.js";
 import { notifySessionsOfGatewayRestart, publishInvitedReply, syncActiveCliRuntimeMode } from "./routes/chat.js";
@@ -215,7 +216,6 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
 
   // Agent threads + provider registry
   const threadService = new ThreadService(db);
-  threadService.queueRestartRecovery();
   const sessionSearchService = new SessionSearchService(sqlite);
   const sessionSqlService = new SessionSqlService(sqlite);
   const chatTracesService = new ChatTracesService(sqlite);
@@ -853,6 +853,14 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       if (allowedTools && !allowedTools.includes(toolName)) {
         return { ok: false, message: "The active profile or team handoff does not allow tool " + toolName + "." };
       }
+      // Core hierarchy: agents are loops by behaviour, so agent chats never use
+      // loop tools (docs/map/chat-sessions-threads.md). Reject here for every
+      // provider path, and stamp the persona on the context so the loop tools
+      // themselves refuse as a second line of defence.
+      if (profile && (LOOP_TOOL_NAMES as readonly string[]).includes(toolName)) {
+        return { ok: false, message: "Loop tools are not available in agent chats. Agents decide their own continuation and delegate through threads (thread.control / team.chat) instead." };
+      }
+      if (profile) context = { ...context, personaAgentId: typeof agentId === "string" && agentId ? agentId : (typeof profile.id === "string" ? profile.id : undefined) };
       if (toolName === "team.chat") context = {
         ...context,
         runtimeMode: sourceSupervised ? "supervised" : context.runtimeMode,

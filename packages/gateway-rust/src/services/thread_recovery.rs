@@ -36,7 +36,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// Status while boot recovery records interrupted work for manual continuation.
 pub const RESTART_ERROR: &str = "Gateway restarted. Resume this thread to continue saved work.";
-pub(crate) const MAX_RESTART_ATTEMPTS: i64 = 3;
 pub(crate) const RESTART_ATTEMPTS_EXHAUSTED: &str =
     "Automatic recovery stopped after repeated gateway failures. Resume this thread manually.";
 /// Activity summary recorded alongside the interrupted status.
@@ -214,6 +213,13 @@ pub fn queue_restart_recovery(connection: &mut Connection, now: &str) -> Result<
     }
     drop(rows);
     drop(statement);
+
+    connection.execute(
+        "UPDATE agent_threads SET provider_session_id = NULL
+         WHERE status = 'blocked' AND provider_session_id IS NOT NULL
+           AND (execution_node_id IS NULL OR execution_node_id = 'gateway')",
+        [],
+    )?;
 
     let mut queued = Vec::with_capacity(targets.len());
     for thread in targets {
@@ -422,6 +428,24 @@ mod tests {
         insert_thread(&connection, "a", "running", Some("sess-a"));
         insert_thread(&connection, "b", "interrupted", None);
         insert_thread(&connection, "c", "completed", Some("sess-c"));
+        insert_thread(
+            &connection,
+            "local-blocked",
+            "blocked",
+            Some("dead-session"),
+        );
+        insert_thread(
+            &connection,
+            "paired-blocked",
+            "blocked",
+            Some("paired-session"),
+        );
+        connection
+            .execute(
+                "UPDATE agent_threads SET execution_node_id='paired' WHERE id='paired-blocked'",
+                [],
+            )
+            .unwrap();
         connection
             .execute(
                 "insert into thread_recovery (thread_id, attempts, pending) values ('b', 2, 0)",
@@ -447,6 +471,15 @@ mod tests {
 
         // `c` never had resumable work.
         assert!(get_recovery(&connection, "c").expect("read").is_none());
+        for (id, session) in [
+            ("local-blocked", None),
+            ("paired-blocked", Some("paired-session")),
+        ] {
+            let blocked = get_thread(&connection, id).unwrap().unwrap();
+            assert_eq!(blocked.status, "blocked");
+            assert_eq!(blocked.provider_session_id.as_deref(), session);
+            assert!(get_recovery(&connection, id).unwrap().is_none());
+        }
     }
 
     #[test]

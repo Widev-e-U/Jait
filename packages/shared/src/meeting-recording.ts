@@ -5,6 +5,10 @@ export const MEETING_MAX_SECONDS = 7200;
 export const MEETING_PREVIEW_SECONDS = 8;
 export const MEETING_LIVE_DRAFT_MAX_LENGTH = 256_000;
 export const MEETING_TRANSCRIPT_MAX_LENGTH = 2 * 1024 * 1024 + MEETING_LIVE_DRAFT_MAX_LENGTH + 1024;
+export const MEETING_ASK_TRANSCRIPT_MAX_LENGTH = 512_000;
+export const MEETING_ASK_QUESTION_MAX_LENGTH = 2_000;
+export const MEETING_ASK_HISTORY_MAX_MESSAGES = 20;
+export const MEETING_ASK_MESSAGE_MAX_LENGTH = 8_000;
 
 export interface MeetingSettings {
   parakeetUrl: string;
@@ -61,6 +65,43 @@ export interface MeetingTranscriptReview {
   complete: boolean;
   /** The full live draft, or just the user's live edits when batch recovery is needed. */
   transcript: string;
+}
+
+export interface MeetingChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface MeetingChatRequest {
+  /** Transcript snapshot (live lines or review text) sent fresh with every question. */
+  transcript: string;
+  question: string;
+  /** Earlier Q&A in this meeting only; never persisted server-side. */
+  history: MeetingChatMessage[];
+}
+
+export interface MeetingChatResponse {
+  answer: string;
+}
+
+export const MEETING_ATTACHMENT_MAX_BYTES = 4 * 1024 * 1024;
+export const MEETING_ATTACHMENTS_MAX_COUNT = 10;
+export const MEETING_ATTACHMENTS_MAX_BYTES = 12 * 1024 * 1024;
+export const MEETING_ATTACHMENT_MIME_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+
+export interface MeetingAttachmentInput {
+  id: string;
+  name: string;
+  mimeType: string;
+  /** Base64-encoded image bytes. */
+  data: string;
+}
+
+export interface MeetingAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
 }
 
 export interface MeetingVoiceProfile {

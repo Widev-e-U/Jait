@@ -1,7 +1,7 @@
 //! Differential contract against the live TypeScript thread router.
 //! Requires Bun and the repository source tree; no network or persistent state.
 use jait_gateway::services::thread_router::{
-    MIN_TURN_SKILL_SCORE, RoutingSkill, format_routing_plan_for_prompt,
+    MIN_TURN_SKILL_SCORE, RoutingSkill,
     match_explicit_skill_invocations, match_skills, route_thread, select_turn_skills,
     turn_skill_shortlist,
 };
@@ -80,7 +80,7 @@ fn typescript_and_rust_thread_routing_contract() {
         })
         .collect();
     let script = r#"
-import { routeThread, matchSkills, matchExplicitSkillInvocations, formatRoutingPlanForPrompt, MIN_TURN_SKILL_SCORE } from './packages/gateway/src/services/thread-router.ts';
+import { routeThread, matchSkills, matchExplicitSkillInvocations, MIN_TURN_SKILL_SCORE } from './packages/gateway/src/services/thread-router.ts';
 const { cases, skills, minTurnScore } = JSON.parse(process.argv[1]);
 if (minTurnScore !== MIN_TURN_SKILL_SCORE) throw new Error(`MIN_TURN_SKILL_SCORE drift: ts=${MIN_TURN_SKILL_SCORE} rust=${minTurnScore}`);
 const result = cases.map(c => {
@@ -89,7 +89,7 @@ const result = cases.map(c => {
   const turnMatches = new Set(matchSkills(c.message, skills, MIN_TURN_SKILL_SCORE));
   const turn = skills.filter(skill => turnMatches.has(skill.id)).map(skill => skill.id);
   return { explicit: matchExplicitSkillInvocations(c.message, skills), matched: matchSkills(c.message, skills), turn,
-    shortlist: skills.filter(skill => !matchExplicitSkillInvocations(c.message, skills).includes(skill.id) && matchSkills(c.message, [skill], 1).includes(skill.id)).map(skill => skill.id), plan, prompt: formatRoutingPlanForPrompt(plan, c.length ?? undefined) };
+    shortlist: skills.filter(skill => !matchExplicitSkillInvocations(c.message, skills).includes(skill.id) && matchSkills(c.message, [skill], 1).includes(skill.id)).map(skill => skill.id), plan };
 });
 console.log(JSON.stringify(result));
 "#;
@@ -116,7 +116,7 @@ console.log(JSON.stringify(result));
     let expected: Vec<Value> =
         serde_json::from_slice(&output.stdout).expect("TypeScript oracle must return JSON");
     assert_eq!(expected.len(), cases.len());
-    for (index, (message, pinned, delegation, length)) in cases.iter().enumerate() {
+    for (index, (message, pinned, delegation, _length)) in cases.iter().enumerate() {
         let pinned: Vec<String> = pinned.iter().map(|s| (*s).to_owned()).collect();
         let plan = route_thread(message, &skills, &pinned, *delegation, ROUTED_AT.into());
         let actual = json!({
@@ -124,7 +124,6 @@ console.log(JSON.stringify(result));
             "matched": match_skills(message, &skills),
             "turn": select_turn_skills(message, &skills, None),
             "shortlist": turn_skill_shortlist(message, &skills),
-            "prompt": format_routing_plan_for_prompt(&plan, *length),
             "plan": plan,
         });
         assert_eq!(

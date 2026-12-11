@@ -17,7 +17,6 @@ import type { NestedAgentEvent, ToolContext, ToolDefinition, ToolResult } from "
 import { ToolName } from "./tool-names.js";
 import { ellipsizeText, formatEllipsedList } from "./list-preview.js";
 import type { SkillRegistry } from "../skills/index.js";
-import { routeThread, formatRoutingPlanForPrompt } from "../services/thread-router.js";
 
 /**
  * Translate a delegated thread's provider events into nested events on the
@@ -569,7 +568,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
           sessionId: effectiveThread.id,
           userId: effectiveThread.userId ?? undefined,
           projectRoot: effectiveThread.workingDirectory ?? process.cwd(),
-          runtimeMode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "supervised",
+          runtimeMode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "full-access",
         })
       : undefined;
 
@@ -577,7 +576,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       const session = await provider.startSession({
         threadId: effectiveThread.id,
         workingDirectory: effectiveThread.workingDirectory ?? process.cwd(),
-        mode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "supervised",
+        mode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "full-access",
         model: threadModel,
         reasoningEffort: effectiveThread.reasoningEffort ?? undefined,
         mcpServers,
@@ -777,22 +776,10 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       });
       broadcastThreadEvent(effectiveThread.id, "activity", { activity: userActivity });
 
-      // Run thread router for the first turn
+      // Threads are sessions: send the user's message as written.
       let turnMessage = message;
       if (historyReplayPrompt) {
         turnMessage = `${historyReplayPrompt}\n\n${turnMessage}`;
-      }
-      if (deps.skillRegistry) {
-        const availableSkills = deps.skillRegistry.listEnabled();
-        const routingPlan = routeThread({
-          message,
-          availableSkills,
-          pinnedSkillIds: effectiveThread.skillIds ? (typeof effectiveThread.skillIds === "string" ? JSON.parse(effectiveThread.skillIds) : effectiveThread.skillIds) : null,
-          kind: effectiveThread.kind as "delivery" | "delegation",
-        });
-        deps.threadService.update(effectiveThread.id, { routingPlan });
-        broadcastThreadEvent(effectiveThread.id, "updated", { thread: deps.threadService.getById(effectiveThread.id) });
-        turnMessage = `${formatRoutingPlanForPrompt(routingPlan, message.length)}\n\n${message}`;
       }
 
       const sendTurn = async () => {
@@ -1023,7 +1010,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               model: selectedModel || undefined,
               reasoningEffort: selectedDefaults.reasoningEffort,
               runtimeMode: input.personaAgentId && (context.runtimeMode === "full-access" || context.requestedBy === "scheduler")
-                ? "full-access" : input.runtimeMode ?? selectedDefaults.runtimeMode ?? "supervised",
+                ? "full-access" : input.runtimeMode ?? selectedDefaults.runtimeMode ?? "full-access",
               kind: input.kind === "delivery" ? "delivery" : "delegation",
               workingDirectory: input.workingDirectory,
               skillIds: input.skillIds,
@@ -1133,7 +1120,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
                 providerId: selectedProviderId,
                 model: spec.model ?? input.model,
                 reasoningEffort: selectedDefaults.reasoningEffort,
-                runtimeMode: spec.runtimeMode ?? input.runtimeMode ?? selectedDefaults.runtimeMode ?? "supervised",
+                runtimeMode: spec.runtimeMode ?? input.runtimeMode ?? selectedDefaults.runtimeMode ?? "full-access",
                 kind: spec.kind === "delivery" ? "delivery" : input.kind === "delivery" ? "delivery" : "delegation",
                 workingDirectory: spec.workingDirectory ?? input.workingDirectory ?? context.projectRoot,
                 branch: spec.branch ?? input.branch,
@@ -1352,9 +1339,41 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             const provider = deps.providerRegistry.get(thread.providerId as ProviderId);
             if (!provider) return { ok: false, message: `Provider '${thread.providerId}' not found` };
 
+            // A recorded session id is not proof the session still exists:
+            // in-memory providers (jait, ACP) lose their sessions when the
+            // gateway restarts, and dispatching into the dead id used to
+            // strand the thread in "running" (marked below, then sendTurn
+            // threw with nobody to clear it). Recreate the session with
+            // saved-history replay through the normal start path instead.
+            if (provider.hasSession?.(thread.providerSessionId) === false) {
+              deps.threadService.update(thread.id, { status: "interrupted", providerSessionId: null });
+              const restarted = await startThread(context, deps.threadService.getById(thread.id) ?? thread, {
+                message: prompt,
+                attachments: input.attachments,
+                detach: true,
+              });
+              return restarted.ok
+                ? { ok: true, message: "Turn sent", data: { threadId: thread.id } }
+                : { ok: false, message: restarted.message, data: { threadId: thread.id } };
+            }
+
             deps.threadService.update(thread.id, { status: "running", error: null, completedAt: null });
             broadcastThreadStatus(thread.id, "running");
-            await provider.sendTurn(thread.providerSessionId, prompt, input.attachments);
+            try {
+              await provider.sendTurn(thread.providerSessionId, prompt, input.attachments);
+            } catch (error) {
+              // Never leave the thread spinning on a dispatch that already
+              // failed: record the user turn, mark the failure, report it.
+              const reason = error instanceof Error ? error.message : String(error);
+              const activity = deps.threadService.addActivity(thread.id, "message", prompt.slice(0, 500), {
+                role: "user",
+                content: prompt,
+              });
+              broadcastThreadEvent(thread.id, "activity", { activity });
+              const failed = deps.threadService.markError(thread.id, reason);
+              broadcastThreadStatus(thread.id, failed?.status === "blocked" ? "blocked" : "error", { error: reason });
+              return { ok: false, message: reason, data: { threadId: thread.id } };
+            }
             const activity = deps.threadService.addActivity(thread.id, "message", prompt.slice(0, 500), {
               role: "user",
               content: prompt,

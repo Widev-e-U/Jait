@@ -303,6 +303,7 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("Prefer Jait tools as the primary way to act.");
     // It still gets identity + safety (internal provider keeps the wrapper shell).
     expect(prompt).toContain("Your name is Jait");
+    expect(prompt).toContain("Do not introduce yourself by name unless the user asks");
     expect(prompt).toContain("Follow the user's requirements carefully");
     // Core instructions + keep-going contract
     expect(prompt).toContain("You are a highly sophisticated automated coding agent");

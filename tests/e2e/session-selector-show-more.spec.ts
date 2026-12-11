@@ -822,7 +822,7 @@ test('the mobile sidebar applies live events and catches up after being hidden',
   })
 })
 
-test('shows the five latest chats and agent conversations above Projects', async ({ page }) => {
+test('shows the latest chats and agent conversations above Projects', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 900 })
   await page.goto('/src/e2e-fixtures/index.html?recent=1')
   await loadSidebar(page)
@@ -831,7 +831,8 @@ test('shows the five latest chats and agent conversations above Projects', async
   const recent = sidebar.getByRole('region', { name: 'Recent chats' })
   const projects = sidebar.getByRole('region', { name: 'Projects', exact: true })
   const releaseAssistant = recent.getByRole('button', { name: 'Release assistant', exact: true })
-  await expect(recent.getByRole('button')).toHaveCount(6)
+  // Header button plus every pooled chat (8), under the 10-row Recent cap.
+  await expect(recent.getByRole('button')).toHaveCount(9)
   await expect(recent.getByText('Outside visible projects 2')).toBeVisible()
   await expect(releaseAssistant).toBeVisible()
   await expect(projectRow(page, 'project-12')).toHaveCount(0)

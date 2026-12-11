@@ -16,6 +16,14 @@ import type { ToolDefinition, ToolCategory } from "./contracts.js";
 import type { ToolRegistry } from "./registry.js";
 import { toOpenAIName } from "./agent-loop.js";
 import { ellipsizeText, formatEllipsedList, summarizeWithPreview } from "./list-preview.js";
+import { LOOP_TOOL_NAMES } from "./loop-tools.js";
+
+/** Core hierarchy: agent chats never discover loop tools (docs/map/chat-sessions-threads.md). */
+function withoutLoopToolsForAgent<T extends { name: string }>(tools: T[], personaAgentId?: string): T[] {
+  if (!personaAgentId) return tools;
+  const loopNames = LOOP_TOOL_NAMES as readonly string[];
+  return tools.filter((tool) => !loopNames.includes(tool.name));
+}
 
 // ── tools.list ───────────────────────────────────────────────────────
 
@@ -62,7 +70,10 @@ export function createToolsListTool(registry: ToolRegistry): ToolDefinition<Tool
       const visibleNames = context.requestedBy === "mcp-client"
         ? new Set(registry.listForMcp().map((tool) => tool.name))
         : undefined;
-      let tools = registry.listInfo().filter((tool) => !visibleNames || visibleNames.has(tool.name));
+      let tools = withoutLoopToolsForAgent(
+        registry.listInfo().filter((tool) => !visibleNames || visibleNames.has(tool.name)),
+        context.personaAgentId,
+      );
 
       if (input.category) {
         tools = tools.filter((t) => t.category === input.category);
@@ -137,7 +148,10 @@ export function createToolsSearchTool(registry: ToolRegistry): ToolDefinition<To
     source: "builtin",
     async execute(input, context) {
       const limit = Math.max(1, Math.min(20, Math.floor(input.limit ?? 3)));
-      const candidates = context.requestedBy === "mcp-client" ? registry.listForMcp() : undefined;
+      const candidates = withoutLoopToolsForAgent(
+        context.requestedBy === "mcp-client" ? registry.listForMcp() : registry.list(),
+        context.personaAgentId,
+      );
       const ranked = await registry.rankSearchWithSystemOne(input.query, { candidates, limit }, context.apiKeys);
 
       if (ranked.length === 0) {

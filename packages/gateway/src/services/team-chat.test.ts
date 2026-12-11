@@ -42,6 +42,20 @@ describe("persistent team coordination", () => {
   afterEach(() => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); });
   const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
 
+  it("lists rooms by latest message activity, with creation time for empty rooms", () => {
+    const other = service.createRoom(owner, { name: "Review crew", memberIds: ["Developer", "QA"] });
+    const message = post("Ship it", "activity-order", []);
+    // Pin the latest message far ahead so the order cannot tie with creation times.
+    opened.sqlite.prepare("UPDATE team_room_messages SET data = json_set(data, '$.createdAt', ?) WHERE id = ?").run("2999-01-01T00:00:00.000Z", message.id);
+    const listed = service.list(owner);
+    expect(listed.map(found => found.id)).toEqual([room.id, other.id]);
+    expect(listed[0]?.lastActiveAt).toBe("2999-01-01T00:00:00.000Z");
+    // A room with no messages falls back to its UUIDv7 creation time.
+    const created = Date.parse(listed[1]?.lastActiveAt ?? "");
+    expect(created).toBeGreaterThan(0);
+    expect(created).toBeLessThan(Date.parse("2999-01-01T00:00:00.000Z"));
+  });
+
   it("ignores legacy approval flags when opening a saved agent's direct chat", () => {
     opened.sqlite.prepare("UPDATE persona_agents SET data = json_set(data, '$.requiresApproval', 1) WHERE id = ?").run("Developer");
     expect(profiles.getPersonaAgent("Developer", owner)?.requiresApproval).toBe(false);
@@ -88,6 +102,8 @@ describe("persistent team coordination", () => {
     expect(service.isDirectProfileChat(owner, chat.id)).toBe(true);
     const context = service.context(owner, chat.id)!;
     expect(context).toContain("never creates a team chat");
+    expect(context).toContain("Do not introduce yourself by name");
+    expect(context).toContain("only when the user asks who you are");
     expect(context).not.toContain("creates the hierarchy room");
     expect(context).toContain("user.notify");
     expect(service.findRoom(owner, "Developer")!.id).toBe(room.id);
@@ -96,6 +112,7 @@ describe("persistent team coordination", () => {
     expect(service.hierarchyMemberCount(owner, "Research")).toBe(1);
     const soloContext = service.context(owner, soloThread.id)!;
     expect(soloContext).toContain("no team chat to create");
+    expect(soloContext).toContain("Do not introduce yourself by name");
     expect(soloContext).toContain("user.notify");
     expect(soloContext).not.toContain("team.chat");
   });

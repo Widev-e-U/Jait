@@ -1,6 +1,6 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, SquarePen, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing } from 'lucide-react'
+import { CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, SquarePen, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing, MessagesSquare } from 'lucide-react'
 import { buildProjectTree, flattenProjectTree, readChatLoop, resolveProjectColor, validateProjectMove } from '@jait/shared'
 import { ProjectColorDot } from '@/components/project/project-color-picker'
 import { getSessionContextMenuHeight, SessionContextMenu } from '@/components/chat/session-context-menu'
@@ -24,13 +24,14 @@ import { getProjectMoveTargets } from '@/components/project/project-move-targets
 import type { ProjectRecord, ProjectSearchResults, ProjectSession } from '@/hooks/useProjects'
 import type { SessionInfo } from '@/hooks/useChat'
 import type { FsNode } from '@jait/shared'
-import { buildChatDragPayload, buildProjectDragPayload, JAIT_CHAT_REF_MIME, JAIT_PROJECT_REF_MIME, setDragImageRow } from '@/lib/jait-dnd'
+import { buildChatDragPayload, buildProjectDragPayload, buildTeamDragPayload, JAIT_CHAT_REF_MIME, JAIT_PROJECT_REF_MIME, JAIT_TEAM_REF_MIME, setDragImageRow } from '@/lib/jait-dnd'
 import type { AutomationRepository } from '@/lib/automation-repositories'
 import { primarySessionWaits, type SessionWaitMap } from '@/lib/session-waits'
 import { isReadOnlyChatSession } from '@/lib/project-sessions'
 import { parseSessionChatError } from '@/lib/session-chat-selection'
 import { getProjectRepository } from '@/lib/project-repositories'
 import { AgentAvatar } from '@/components/manager/agent-avatar'
+import { TeamAvatar } from '@/components/manager/team-avatar'
 import { SessionRow, isSessionUnread } from '@/components/chat/session-row'
 import { SidebarSectionToggle, useSidebarSection } from '@/components/chat/sidebar-section'
 import { formatAgo } from '@/lib/relative-time'
@@ -38,6 +39,7 @@ import { sessionSidebarBranches } from '@/lib/session-sidebar-branches'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useTouchSidebarDrag } from '@/hooks/useTouchSidebarDrag'
 import { moveSidebarItem, orderSidebarItems, orderSidebarProjects, readSidebarOrder, writeSidebarOrder, type SidebarOrder } from '@/lib/sidebar-order'
+import { RECENT_CHAT_LIMIT } from '@/hooks/useRecentChats'
 
 export { moveSidebarItem, orderSidebarItems, orderSidebarProjects } from '@/lib/sidebar-order'
 
@@ -45,7 +47,16 @@ export type SessionSelectorView = 'combined' | 'projects' | 'chats'
 
 export interface RecentChat {
   session: ProjectSession
-  agent?: { id: string; name: string; avatar: string; providerId?: string; model?: string | null }
+  /** Team-chat row: session is a synthetic recency-dated row; select via onSelectRecentRoom. */
+  room?: {
+    id: string; name: string
+    members: readonly { id: string; name: string; avatar: string }[]
+  }
+  agent?: {
+    id: string; name: string; avatar: string; providerId?: string; model?: string | null
+    /** True while the agent has a running delivery thread (its chat may be idle). */
+    running?: boolean
+  }
 }
 
 interface SessionSelectorProps {
@@ -55,6 +66,8 @@ interface SessionSelectorProps {
   renderAgentChats?: (query: string) => ReactNode
   recentChats?: readonly RecentChat[]
   onSelectRecentAgent?: (agentId: string) => void
+  onSelectRecentRoom?: (roomId: string) => void
+  activeTeamRoomId?: string | null
   activeProjectId: string | null
   openSessionIds?: ReadonlySet<string>
   activeSessionId?: string | null
@@ -242,6 +255,8 @@ export function SessionSelector({
   renderAgentChats,
   recentChats,
   onSelectRecentAgent,
+  onSelectRecentRoom,
+  activeTeamRoomId,
   activeProjectId,
   activeSessionId,
   openSessionIds,
@@ -973,27 +988,56 @@ export function SessionSelector({
                   <SidebarSectionToggle {...recentSection.toggleProps}>Recent</SidebarSectionToggle>
                 </div>
                 <div {...recentSection.contentProps} className="space-y-0.5 px-1.5 pb-1.5">
-                  {recentChats.map(({ session, agent }) => (
+                  {recentChats.slice(0, RECENT_CHAT_LIMIT).map(({ session, agent, room }) => {
+                    // Same liveness rule as the project/personal lists plus the
+                    // agent's delivery threads: chat streaming alone misses
+                    // agents that are working in a thread instead of this chat,
+                    // and goal loops that report only through session metadata.
+                    const running = isRunning(session) || Boolean(agent?.running)
+                    const label = room?.name || agent?.name || session.name || 'Untitled session'
+                    return (
                     <SessionRow
                       key={session.id}
                       asButton
-                      session={agent ? { ...session, name: agent.name } : session}
-                      avatar={agent && <AgentAvatar avatar={agent.avatar} running={streamingSessionIds?.has(session.id)} className="size-6 shrink-0" />}
-                      fallbackLabel={session.projectId ? 'Project chat' : 'Personal chat'}
+                      session={(agent || room) ? { ...session, name: label } : session}
+                      avatar={room ? (room.members.length ? <TeamAvatar members={room.members} size={24} className="shrink-0" /> : <MessagesSquare aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />) : (agent && <AgentAvatar avatar={agent.avatar} running={running} className="size-6 shrink-0" />)}
+                      fallbackLabel={room ? 'Team chat' : session.projectId ? 'Project chat' : 'Personal chat'}
                       fallbackProvider={agent?.providerId ? { provider: agent.providerId, model: agent.model ?? null, reasoningEffort: null } : undefined}
-                      isActive={activeSessionId === session.id}
-                      isStreaming={streamingSessionIds?.has(session.id)}
+                      isActive={room ? activeTeamRoomId === room.id : activeSessionId === session.id}
+                      isStreaming={running}
                       isWaitingForApproval={approvalSessionIds?.has(session.id)}
                       isAwaitingAnswer={questionSessionIds?.has(session.id)}
                       wait={waitBySessionId?.get(session.id)}
+                      dragHandle={(
+                        <span aria-hidden className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-muted-foreground/50 group-hover:text-muted-foreground active:cursor-grabbing">
+                          <GripVertical className="h-3.5 w-3.5" />
+                        </span>
+                      )}
+                      dragProps={{
+                        draggable: !isMobile,
+                        onDragStart: (e) => {
+                          e.dataTransfer.effectAllowed = 'copy'
+                          if (room) {
+                            e.dataTransfer.setData(JAIT_TEAM_REF_MIME, JSON.stringify(buildTeamDragPayload(room.id, label, room.members.map((member) => member.avatar))))
+                          } else {
+                            e.dataTransfer.setData(
+                              JAIT_CHAT_REF_MIME,
+                              JSON.stringify(buildChatDragPayload(session.id, label, agent?.avatar)),
+                            )
+                          }
+                          setDragImageRow(e, room ? 'team' : 'chat', label)
+                        },
+                      }}
                       onRowClick={() => {
                         onDismiss?.()
-                        if (agent) onSelectRecentAgent?.(agent.id)
+                        if (room) onSelectRecentRoom?.(room.id)
+                        else if (agent) onSelectRecentAgent?.(agent.id)
                         else if (session.projectId) onSelectProjectSession?.(session.projectId, session.id)
                         else onSelectPersonalSession?.(session.id)
                       }}
                     />
-                  ))}
+                    )
+                  })}
                 </div>
               </section>
             )}

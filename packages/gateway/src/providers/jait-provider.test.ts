@@ -9,38 +9,10 @@ vi.mock("../tools/index.js", async (importOriginal) => ({
 import { ToolRegistry } from "../tools/registry.js";
 import type { ToolContext } from "../tools/contracts.js";
 import type { ProviderEvent } from "./contracts.js";
-import { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } from "./jait-provider.js";
+import { JaitProvider, prepareThreadFileInput } from "./jait-provider.js";
 
 beforeEach(() => {
   runAgentLoopMock.mockReset();
-});
-
-describe("prepareJaitThreadSandboxToolInput", () => {
-  it("forces command tools through the read-write sandbox", () => {
-    expect(prepareJaitThreadSandboxToolInput("execute", {
-      command: "bun test",
-      explanation: "Run tests",
-    })).toMatchObject({
-      command: "bun test",
-      explanation: "Run tests",
-      sandbox: true,
-      sandboxMountMode: "read-write",
-    });
-
-    expect(prepareJaitThreadSandboxToolInput("terminal.run", {
-      command: "git status",
-      sandbox: false,
-    })).toMatchObject({
-      command: "git status",
-      sandbox: true,
-      sandboxMountMode: "read-write",
-    });
-  });
-
-  it("leaves non-command tools unchanged", () => {
-    const input = { path: "packages/gateway/src/providers/jait-provider.ts" };
-    expect(prepareJaitThreadSandboxToolInput("file.read", input)).toBe(input);
-  });
 });
 
 describe("JaitProvider reasoning effort", () => {
@@ -165,7 +137,7 @@ describe("JaitProvider command sandboxing", () => {
     } finally { release(); await stop; }
   });
 
-  it("lazily starts and reuses a thread sandbox for command tools", async () => {
+  it("lazily starts a thread sandbox only when a command tool explicitly requests it", async () => {
     const starts: string[] = [];
     const stops: string[] = [];
     const executions: Array<{ toolName: string; input: unknown; context: ToolContext }> = [];
@@ -207,7 +179,7 @@ describe("JaitProvider command sandboxing", () => {
 
     await (provider as any).executeTool(
       "terminal.run",
-      { command: "pwd", sandbox: false },
+      { command: "pwd", sandbox: true },
       "session-1",
       undefined,
       undefined,
@@ -228,10 +200,12 @@ describe("JaitProvider command sandboxing", () => {
     expect(executions[0].input).toMatchObject({
       command: "pwd",
       sandbox: true,
-      sandboxMountMode: "read-write",
     });
     expect(executions[0].context.sandboxContainerName).toBe("jait-agent-sb-test");
-    expect(executions[1].context.sandboxContainerName).toBe("jait-agent-sb-test");
+    // Without an explicit sandbox request the command runs host-side:
+    // no sandbox is started and the input is passed through unchanged.
+    expect(executions[1].input).toEqual({ command: "ls", explanation: "List files" });
+    expect(executions[1].context.sandboxContainerName).toBeUndefined();
 
     await provider.stopSession("session-1");
     expect(stops).toEqual(["jait-agent-sb-test"]);

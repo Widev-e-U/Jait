@@ -37,6 +37,10 @@ public class WearQuestionActivity extends AppCompatActivity {
         CHATS,
         CHAT,
         REQUESTS,
+        SETTINGS,
+        PROJECT,
+        RECORD,
+        LIVE_TALK,
         QUESTION
     }
 
@@ -48,6 +52,7 @@ public class WearQuestionActivity extends AppCompatActivity {
     private Screen screen = Screen.HOME;
     private int page = 0;
     private WearSnapshotStore.Chat selectedChat;
+    private WearSnapshotStore.ProjectGroup selectedProject;
 
     private final WearDashboardView.Listener dashboardListener = new WearDashboardView.Listener() {
         @Override
@@ -93,8 +98,29 @@ public class WearQuestionActivity extends AppCompatActivity {
         }
 
         @Override
-        public void onToggleTheme() {
-            WearTheme.toggle(WearQuestionActivity.this);
+        public void onSettings() {
+            renderSettings();
+        }
+
+        @Override
+        public void onRecord() {
+            renderRecord();
+        }
+
+        @Override
+        public void onLiveTalk() {
+            renderLiveTalk();
+        }
+
+        @Override
+        public void onOpenProject(WearSnapshotStore.ProjectGroup project) {
+            selectedProject = project;
+            renderProject();
+        }
+
+        @Override
+        public void onThemeMode(String mode) {
+            WearTheme.setMode(WearQuestionActivity.this, mode);
             refreshCurrentScreen();
         }
     };
@@ -219,6 +245,42 @@ public class WearQuestionActivity extends AppCompatActivity {
         ));
     }
 
+    private void renderSettings() {
+        requestId = "";
+        selectedChat = null;
+        screen = Screen.SETTINGS;
+        setContentView(new WearDashboardView(this).buildSettings(dashboardListener));
+    }
+
+    private void renderProject() {
+        if (selectedProject == null) {
+            renderHome();
+            return;
+        }
+        requestId = "";
+        selectedChat = null;
+        screen = Screen.PROJECT;
+        setContentView(new WearDashboardView(this).buildProjectChats(
+            selectedProject,
+            WearSnapshotStore.read(this),
+            dashboardListener
+        ));
+    }
+
+    private void renderRecord() {
+        requestId = "";
+        selectedChat = null;
+        screen = Screen.RECORD;
+        setContentView(new WearDashboardView(this).buildRecordInfo(dashboardListener));
+    }
+
+    private void renderLiveTalk() {
+        requestId = "";
+        selectedChat = null;
+        screen = Screen.LIVE_TALK;
+        setContentView(new WearDashboardView(this).buildLiveTalkInfo(dashboardListener));
+    }
+
     private void handleResult(JSONObject result, boolean cancelled) {
         String completedRequestId = requestId;
         if (completedRequestId.isEmpty()) return;
@@ -339,6 +401,15 @@ public class WearQuestionActivity extends AppCompatActivity {
                 }
             }
         }
+        if (screen == Screen.PROJECT && selectedProject != null) {
+            WearSnapshotStore.Snapshot snapshot = WearSnapshotStore.read(this);
+            for (WearSnapshotStore.ProjectGroup project : snapshot.projects) {
+                if (selectedProject.id.equals(project.id)) {
+                    selectedProject = project;
+                    break;
+                }
+            }
+        }
         refreshCurrentScreen();
     }
 
@@ -347,6 +418,10 @@ public class WearQuestionActivity extends AppCompatActivity {
         else if (screen == Screen.CHATS) renderChats(page);
         else if (screen == Screen.CHAT) renderChat(page);
         else if (screen == Screen.REQUESTS) renderRequests(page);
+        else if (screen == Screen.SETTINGS) renderSettings();
+        else if (screen == Screen.PROJECT) renderProject();
+        else if (screen == Screen.RECORD) renderRecord();
+        else if (screen == Screen.LIVE_TALK) renderLiveTalk();
     }
 
     /**
@@ -385,7 +460,9 @@ public class WearQuestionActivity extends AppCompatActivity {
             handleResult(null, true);
         } else if (screen == Screen.CHAT) {
             renderChats(0);
-        } else if (screen == Screen.CHATS || screen == Screen.REQUESTS) {
+        } else if (screen == Screen.CHATS || screen == Screen.REQUESTS
+            || screen == Screen.SETTINGS || screen == Screen.PROJECT
+            || screen == Screen.RECORD || screen == Screen.LIVE_TALK) {
             renderHome();
         } else {
             finish();

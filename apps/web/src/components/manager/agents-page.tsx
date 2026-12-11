@@ -23,7 +23,7 @@ import { useChat, type ChatAttachment } from '@/hooks/useChat'
 import { activitiesToMessages } from '@/lib/activity-to-messages'
 import { mergeAttachmentsIntoSegments } from '@/lib/message-segment-builders'
 import { appendUploadedAttachmentPromptBlock, getUploadedAttachmentDisplayLabel } from '@/lib/uploaded-attachment-prompt'
-import { userMessageTextFromSegments, type UserMessageSegment } from '@/lib/user-message-segments'
+import { buildReferencedChatTeamPromptSections, userMessageTextFromSegments, type UserMessageSegment } from '@/lib/user-message-segments'
 import { getAuthToken } from '@/lib/auth-token'
 import { getApiUrl } from '@/lib/gateway-url'
 import { jobsApi } from '@/lib/jobs-api'
@@ -330,7 +330,9 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   const askAgent = async (_chipFiles?: ReferencedFile[], attachments?: ChatAttachment[], segments?: UserMessageSegment[]) => {
     if (!selected || busy || activeChatStatus === 'running') return
     const message = (segments?.length ? userMessageTextFromSegments(segments) : chatInput).trim()
-    const prompt = appendUploadedAttachmentPromptBlock(message, attachments) || (attachments?.length ? 'Please review the attached file.' : '')
+    const referenceSections = buildReferencedChatTeamPromptSections(segments)
+    const expandedMessage = [message, ...referenceSections].filter(Boolean).join('\n\n')
+    const prompt = appendUploadedAttachmentPromptBlock(expandedMessage, attachments) || (attachments?.length ? 'Please review the attached file.' : '')
     if (!prompt) return
     const displayContent = message || getUploadedAttachmentDisplayLabel(attachments)
     const displaySegments = mergeAttachmentsIntoSegments(segments, attachments)
@@ -350,7 +352,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           // Commit the new session before sending so useChat attaches its event stream.
           flushSync(() => save({ ...selected, chatSessionId: createdId, updatedAt: new Date().toISOString() }))
         }
-        const result = await sessionChat.sendMessage(activeChatSessionId && sessionChat.messages.length > 0 ? message : agentTaskPrompt(selected, message, agents), {
+        const result = await sessionChat.sendMessage(activeChatSessionId && sessionChat.messages.length > 0 ? expandedMessage : agentTaskPrompt(selected, expandedMessage, agents), {
           sessionId, personaAgentId: selected.id, mode: 'agent', provider: selected.providerId,
           model: selected.model, runtimeMode: 'full-access',
           displayContent, displaySegments: displaySegments?.length ? displaySegments : [{ type: 'text', text: displayContent }],

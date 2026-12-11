@@ -1020,8 +1020,7 @@ impl Application {
             acp_definitions.clone(),
             &state_dir,
         )?);
-        if let Err(error) =
-            super::chat_store::reconcile_startup_owned(&auth, database_owner.clone()).await
+        if let Err(error) = super::execution_sessions::prepare(&auth, database_owner.clone()).await
         {
             auth.shutdown().await?;
             return Err(error);
@@ -2491,10 +2490,10 @@ impl Application {
         let error_slot = shutdown_error.clone();
         let chat = self.chat;
         let shutdown_chat = chat.as_ref().map(|owner| owner.0.clone());
-        let thread_recovery = shutdown_chat.as_ref().map(|worker| {
+        let session_recovery = shutdown_chat.as_ref().map(|worker| {
             let worker = worker.clone();
             let stopped = scheduler_stop.clone();
-            tokio::spawn(async move { worker.run_thread_restart_recovery(stopped).await })
+            tokio::spawn(async move { super::execution_sessions::recover(&worker, stopped).await })
         });
         let store_close = self.store_supervisor.as_ref().map(|owner| owner.0.clone());
         let messenger_conn_task = {
@@ -2603,7 +2602,7 @@ impl Application {
             None => Ok(()),
         };
         drop(chat);
-        let thread_recovery_result = match thread_recovery {
+        let session_recovery_result = match session_recovery {
             Some(task) => task.await,
             None => Ok(()),
         };
@@ -2617,8 +2616,8 @@ impl Application {
         meeting_result
             .map_err(|_| ApplicationError::from("Meeting worker task failed".to_owned()))?;
         plan_result.map_err(|_| ApplicationError::from("Plan worker task failed".to_owned()))?;
-        thread_recovery_result.map_err(|_| {
-            ApplicationError::from("Thread restart recovery task failed".to_owned())
+        session_recovery_result.map_err(|_| {
+            ApplicationError::from("Execution session recovery task failed".to_owned())
         })?;
         recovered?;
         cleanup?;

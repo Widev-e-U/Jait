@@ -17,7 +17,7 @@ import { SessionStateService } from "../services/session-state.js";
 import { SkillRegistry } from "../skills/index.js";
 import { ThreadService } from "../services/threads.js";
 import { UserService } from "../services/users.js";
-import { registerThreadRoutes } from "./threads.js";
+import { registerThreadRoutes, selectThreadSnapshotThreads } from "./threads.js";
 import type { WsControlPlane } from "../ws.js";
 import { interventionRunResumeRegistry } from "../services/intervention-run-resume.js";
 
@@ -48,6 +48,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -101,6 +102,44 @@ class MockThreadProvider implements CliProviderAdapter {
     this.emitter.emit("event", event);
   }
 }
+
+describe("selectThreadSnapshotThreads", () => {
+  const thread = (id: string) => ({ id });
+
+  it("keeps a still-running thread ahead of the recency window", () => {
+    // A long turn never advances its row updated_at, so the running thread is
+    // older than every recent thread — it must still be in the snapshot.
+    const recent = Array.from({ length: 11 }, (_, i) => thread(`recent-${i}`));
+    const { threads, hasMore } = selectThreadSnapshotThreads([thread("running-old")], recent, 10);
+    expect(threads.map((t) => t.id)).toEqual(["running-old", ...recent.slice(0, 9).map((t) => t.id)]);
+    expect(hasMore).toBe(true);
+  });
+
+  it("includes every running thread even beyond the limit", () => {
+    const running = Array.from({ length: 12 }, (_, i) => thread(`run-${i}`));
+    const { threads, hasMore } = selectThreadSnapshotThreads(running, [thread("done-1")], 10);
+    expect(threads.map((t) => t.id)).toEqual([...running.map((t) => t.id), "done-1"].slice(0, 12));
+    expect(threads).toHaveLength(12);
+    expect(hasMore).toBe(true);
+  });
+
+  it("does not duplicate a running thread that is also recent", () => {
+    const { threads, hasMore } = selectThreadSnapshotThreads(
+      [thread("a")],
+      [thread("a"), thread("b")],
+      10,
+    );
+    expect(threads.map((t) => t.id)).toEqual(["a", "b"]);
+    expect(hasMore).toBe(false);
+  });
+
+  it("caps at the limit with hasMore when the recent fetch overflowed", () => {
+    const recent = Array.from({ length: 11 }, (_, i) => thread(`r-${i}`));
+    const { threads, hasMore } = selectThreadSnapshotThreads([], recent, 10);
+    expect(threads).toHaveLength(10);
+    expect(hasMore).toBe(true);
+  });
+});
 
 describe("CLI execution safeguards", () => {
   it("requires an explicit thread approval decision and request identity", async () => {
@@ -162,6 +201,51 @@ describe("CLI execution safeguards", () => {
       expect(provider.startSessionCalls).toHaveLength(2);
       expect(provider.sendTurn.mock.calls[1]?.[1]).toContain("Remember the parser accepts UTF-8");
       expect(provider.sendTurn.mock.calls[1]?.[1]).toContain("Continue with the parser");
+    } finally { await app.close(); sqlite.close(); }
+  });
+
+  it("reopens a blocked thread on a follow-up when its provider session died with the gateway", async () => {
+    const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const thread = service.create({ userId: "user-1", title: "Blocked fixture", providerId: "jait", workingDirectory: process.cwd(), model: "mock-model" });
+    service.addActivity(thread.id, "message", "Remember the parser accepts UTF-8", { role: "user", content: "Remember the parser accepts UTF-8" });
+    service.update(thread.id, { status: "blocked", providerSessionId: "dead-session", error: "Execution blocked: fixture" });
+    const provider = new MockThreadProvider("jait");
+    provider.hasSession.mockReturnValue(false);
+    const registry = new ProviderRegistry(); registry.register(provider);
+    const app = Fastify(); const config = { ...loadConfig(), nodeEnv: "test" as const };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry });
+    try {
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      const followup = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Continue with the parser", titleTask: "" } });
+      expect(followup.statusCode).toBe(200);
+      await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+      expect(provider.startSessionCalls).toHaveLength(1);
+      expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Remember the parser accepts UTF-8");
+      expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Continue with the parser");
+    } finally { await app.close(); sqlite.close(); }
+  });
+
+  it("reconciles a running thread whose provider session no longer exists", async () => {
+    const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const dead = service.create({ userId: "user-1", title: "Zombie", providerId: "jait", workingDirectory: process.cwd() });
+    service.update(dead.id, { status: "running", providerSessionId: "dead-session" });
+    const alive = service.create({ userId: "user-1", title: "Alive", providerId: "jait", workingDirectory: process.cwd() });
+    service.update(alive.id, { status: "running", providerSessionId: "alive-session" });
+    const provider = new MockThreadProvider("jait");
+    provider.hasSession.mockImplementation((sessionId: string) => sessionId === "alive-session");
+    const registry = new ProviderRegistry(); registry.register(provider);
+    const app = Fastify(); const config = loadConfig();
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry });
+    try {
+      const reconcile = (app as unknown as { reconcileDeadThreadSessions?: () => number }).reconcileDeadThreadSessions;
+      expect(typeof reconcile).toBe("function");
+      expect(reconcile!()).toBe(1);
+      expect(service.getById(dead.id)?.status).toBe("interrupted");
+      expect(service.getById(dead.id)?.providerSessionId).toBeNull();
+      expect(service.getById(alive.id)?.status).toBe("running");
     } finally { await app.close(); sqlite.close(); }
   });
 
@@ -424,6 +508,66 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
+  it("automatically continues an execution-blocked thread with the blocker evidence", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const users = new UserService(db);
+    const user = users.createUser("blocked-owner", "password123");
+    const thread = service.create({ title: "Blocked work", providerId: "codex", userId: user.id, workingDirectory: process.cwd() });
+    service.markRunning(thread.id, "blocked-session");
+    service.markError(thread.id, "Execution blocked: the same tool failure persisted after two retries. Fix the underlying cause before resuming.");
+    expect(service.getRecovery(thread.id)).toMatchObject({ pending: true, attempts: 0, staleProviderSessionId: "blocked-session" });
+    const provider = new MockThreadProvider();
+    const registry = new ProviderRegistry();
+    registry.register(provider);
+    const config = { ...loadConfig(), nodeEnv: "test" as const };
+    const app = Fastify();
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry, userService: users });
+    await (app as typeof app & { recoverInterruptedThreadTurns: () => Promise<number> }).recoverInterruptedThreadTurns();
+    await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+    expect(service.getById(thread.id)?.status).toBe("running");
+    const sent = String(provider.sendTurn.mock.calls[0]?.[1] ?? "");
+    expect(sent).toContain("execution guard");
+    expect(sent).toContain("the same tool failure persisted");
+    expect(sent).toContain("Do NOT repeat the identical failing tool call");
+    provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+    await waitFor(() => service.getById(thread.id)?.status === "completed");
+    expect(service.getRecovery(thread.id)).toBeUndefined();
+    await app.close();
+    sqlite.close();
+  });
+
+  it("stops automatic continuation after repeated execution blocks", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const users = new UserService(db);
+    const user = users.createUser("blocked-loop-owner", "password123");
+    const thread = service.create({ title: "Looping blocked work", providerId: "codex", userId: user.id, workingDirectory: process.cwd() });
+    for (let i = 0; i < 3; i++) {
+      service.markRunning(thread.id, "blocked-session");
+      service.markError(thread.id, "Execution blocked: fixture.");
+      expect(service.claimRecovery(thread.id)).toBe(true);
+    }
+    // The third continuation blocks again: queued with attempts exhausted.
+    service.markRunning(thread.id, "blocked-session");
+    service.markError(thread.id, "Execution blocked: fixture.");
+    expect(service.getRecovery(thread.id)).toMatchObject({ pending: true, attempts: 3 });
+    const provider = new MockThreadProvider();
+    const registry = new ProviderRegistry();
+    registry.register(provider);
+    const config = { ...loadConfig(), nodeEnv: "test" as const };
+    const app = Fastify();
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry, userService: users });
+    await (app as typeof app & { recoverInterruptedThreadTurns: () => Promise<number> }).recoverInterruptedThreadTurns();
+    expect(provider.startSessionCalls).toHaveLength(0);
+    expect(service.getById(thread.id)).toMatchObject({ status: "error", error: expect.stringContaining("Automatic continuation stopped") });
+    expect(service.getRecovery(thread.id)).toBeUndefined();
+    await app.close();
+    sqlite.close();
+  });
+
   it("bounds repeated gateway crashes and recovers a crash between claim and start", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
@@ -635,7 +779,7 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
-  it("preserves chat references in persisted start and follow-up messages", async () => {
+  it("preserves chat and team references in persisted start and follow-up messages", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
 
@@ -649,7 +793,8 @@ describe("thread routes", () => {
     const headers = await authHeader(config.jwtSecret, "user-1");
     const segments = [
       { type: "text", text: "See " },
-      { type: "chat", sessionId: "referenced-chat", name: "Earlier chat" },
+      { type: "chat", sessionId: "referenced-chat", name: "Earlier chat", avatar: "Pixel" },
+      { type: "team", roomId: "referenced-room", name: "Earlier team", avatars: ["Nova", "Atlas"] },
       { type: "text", text: " please" },
     ];
     const first = threadService.create({
@@ -927,7 +1072,7 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
-  it("prepends the auto-matched skills block on the first thread turn", async () => {
+  it("prepends the auto-matched skills discovery block on the first thread turn", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
 
@@ -971,12 +1116,13 @@ describe("thread routes", () => {
     expect(response.statusCode).toBe(200);
     await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
     const turnMessage = provider.sendTurn.mock.calls.at(-1)?.[1] as string;
-    // Discovery-first contract: no eager <available_skills> catalog with file
-    // paths — just the lazy <skillDiscovery> instruction, with the auto-matched
-    // skill named in the routing summary.
+    // Discovery-first contract: no eager catalog with file paths and no
+    // routing summary — just the lazy <skillDiscovery> instruction. The
+    // matched skill is named in the skill.active activity, not the prompt.
     expect(turnMessage).toContain("<skillDiscovery>");
     expect(turnMessage).toContain("skills.search");
-    expect(turnMessage).toContain("Word / DOCX");
+    expect(turnMessage).not.toContain("Word / DOCX");
+    expect(turnMessage).not.toContain("<orchestration>");
     expect(turnMessage).toContain("Inspect the DOCX template");
     expect(turnMessage).not.toContain("<available_skills>");
     expect(turnMessage).not.toContain("C:/skills/word-docx/SKILL.md");
@@ -1038,12 +1184,16 @@ describe("thread routes", () => {
     expect(response.statusCode).toBe(200);
     await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
     const turnMessage = provider.sendTurn.mock.calls.at(-1)?.[1] as string;
-    // Only the pinned skill is auto-activated; the unpinned one is not named,
-    // and neither leaks its file path — skills are discovered lazily.
+    // Only the pinned skill activates the discovery block; neither skill is
+    // named in the prompt or leaks its file path — skills are discovered
+    // lazily. The pinned skill is named in the skill.active activity.
     expect(turnMessage).toContain("<skillDiscovery>");
-    expect(turnMessage).toContain("Word / DOCX");
+    expect(turnMessage).not.toContain("Word / DOCX");
     expect(turnMessage).not.toContain("Browser Research");
     expect(turnMessage).not.toContain("C:/skills/");
+    const skillActivity = threadService.getActivities(thread.id).find((a) => a.kind === "skill.active");
+    expect(skillActivity?.summary).toContain("Word / DOCX");
+    expect(skillActivity?.summary).not.toContain("Browser Research");
 
     await app.close();
     sqlite.close();
@@ -1453,7 +1603,7 @@ describe("thread routes", () => {
   });
   
   
-  it("adds existing PR instructions to follow-up send turns", async () => {
+  it("sends follow-up messages as written, without injected PR instructions", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
 
@@ -1491,14 +1641,11 @@ describe("thread routes", () => {
     });
 
     expect(response.statusCode).toBe(200);
+    // Threads are sessions: the follow-up message is sent exactly as
+    // written. No PR instructions are injected into the prompt.
     expect(provider.sendTurn).toHaveBeenCalledWith(
       "mock-session-1",
-      expect.stringContaining("This thread already has an open pull request: https://github.com/acme/repo/pull/42."),
-      undefined,
-    );
-    expect(provider.sendTurn).toHaveBeenCalledWith(
-      "mock-session-1",
-      expect.stringContaining("commit and push them to the same branch"),
+      "Address the review feedback",
       undefined,
     );
 
@@ -1506,7 +1653,7 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
-  it("adds existing PR instructions when restarting a completed thread with a new message", async () => {
+  it("sends restart messages as written, without injected PR instructions", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
 
@@ -1550,7 +1697,8 @@ describe("thread routes", () => {
     expect(provider.sendTurn.mock.calls.some(([sessionId, content]) =>
       sessionId === "mock-session-1"
       && typeof content === "string"
-      && content.includes("Apply this follow-up work to the existing PR on branch `feature/existing-pr`."),
+      && content.includes("Fix the failing test")
+      && !content.includes("existing PR"),
     )).toBe(true);
     
     await app.close();

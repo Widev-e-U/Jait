@@ -1005,7 +1005,19 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
             assert_eq!(body.as_ref(), b"abc");
             Json(json!({"segments":[{"start":0.5,"text":"  one\n two  "},{"start":1,"text":"  "}]}))
         }))
-        .route("/redirect/health", get(|| async { Redirect::temporary("/health") }));
+        .route("/redirect/health", get(|| async { Redirect::temporary("/health") }))
+        .route("/chat/completions", post(|body: Bytes| async move {
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["model"], "configured-model");
+            assert_eq!(body["stream"], false);
+            assert_eq!(body["temperature"], 0.3);
+            assert!(body["messages"][0]["content"].as_str().unwrap().contains("live meeting assistant"));
+            assert!(body["messages"][1]["content"].as_str().unwrap().contains("Launch ist am Freitag."));
+            assert_eq!(body["messages"][2]["role"], "user");
+            assert_eq!(body["messages"][3]["role"], "assistant");
+            assert_eq!(body["messages"][4]["content"], "Was wurde zum Launch gesagt?");
+            Json(json!({"choices":[{"message":{"content":"Geplant ist der Launch am Freitag."}}]}))
+        }));
     let mock = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
@@ -1201,6 +1213,66 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
         .unwrap();
     assert_eq!(cleared["configured"], true);
     assert_eq!(cleared["hasObsidianToken"], false);
+    let ask_url = format!("{base}/ask");
+    let ask_input = json!({
+        "transcript": "[00:02:00] Maya: Launch ist am Freitag.",
+        "question": "Was wurde zum Launch gesagt?",
+        "history": [
+            {"role": "user", "content": "Wann ist der Launch?"},
+            {"role": "assistant", "content": "Das wurde noch nicht gesagt."},
+        ],
+    });
+    assert_eq!(
+        client
+            .post(&ask_url)
+            .json(&ask_input)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        client
+            .post(&ask_url)
+            .bearer_auth(&other)
+            .json(&ask_input)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let mut invalid_ask = ask_input.clone();
+    invalid_ask["transcript"] = json!("  ");
+    let invalid = client
+        .post(&ask_url)
+        .bearer_auth(&owner)
+        .json(&invalid_ask)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 400);
+    assert_eq!(
+        invalid.json::<Value>().await.unwrap(),
+        json!({"error":"Invalid meeting question."})
+    );
+    let answered: Value = client
+        .post(&ask_url)
+        .bearer_auth(&owner)
+        .json(&ask_input)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        answered,
+        json!({"answer":"Geplant ist der Launch am Freitag."})
+    );
     mock.abort();
 }
 
@@ -1485,6 +1557,103 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
         review["transcript"],
         "[01:01:01] Some speech\n\nLive edits and speaker assignments\nA live edit"
     );
+    let attachment_id = "b1c2c3d4-1234-4abc-8def-0123456789ab";
+    let attachments_url = format!("{jobs}/{id}/attachments");
+    let attachment_read = format!(
+        "{}/{id}/attachments/{attachment_id}",
+        url(&gateway.base, "notes")
+    );
+    let attachment_input = json!({"attachments":[{"id":attachment_id,"name":"../screen.png","mimeType":"image/png","data":"AQID"}]});
+    assert_eq!(
+        client
+            .post(&attachments_url)
+            .bearer_auth(&guest)
+            .json(&attachment_input)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let mut invalid_attachment = attachment_input.clone();
+    invalid_attachment["attachments"][0]["mimeType"] = json!("text/plain");
+    assert_eq!(
+        client
+            .post(&attachments_url)
+            .bearer_auth(&owner)
+            .json(&invalid_attachment)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let added: Value = client
+        .post(&attachments_url)
+        .bearer_auth(&owner)
+        .json(&attachment_input)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        added,
+        json!([{"id":attachment_id,"name":"screen.png","mimeType":"image/png","size":3}])
+    );
+    let fetched = client
+        .get(&attachment_read)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fetched.status(), 200);
+    assert_eq!(fetched.headers()["content-type"], "image/png");
+    assert_eq!(fetched.bytes().await.unwrap().as_ref(), [1, 2, 3]);
+    assert_eq!(
+        client
+            .get(&attachment_read)
+            .bearer_auth(&guest)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .delete(format!("{attachments_url}/{attachment_id}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .get(&attachment_read)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        client
+            .post(&attachments_url)
+            .bearer_auth(&owner)
+            .json(&attachment_input)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
     client
         .post(format!("{jobs}/{id}/save"))
         .bearer_auth(&owner)
@@ -1582,6 +1751,9 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
             .unwrap()
             .ends_with("## Transcript\n\n    Reviewed content\n")
     );
+    assert!(note["markdown"].as_str().unwrap().contains(&format!(
+        "## Screenshots\n\n![screen.png](attachments/{attachment_id})\n"
+    )));
     for (revision, status) in [(1.5, 400), (1.0, 200), (1.0, 409)] {
         assert_eq!(
             client

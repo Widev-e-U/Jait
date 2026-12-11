@@ -953,6 +953,7 @@ impl<'a> TeamChatService<'a> {
                     .unwrap_or_else(|| "undefined".into())
             ),
             "Your persistent identity is independent of your work conversations.".to_string(),
+            "Do not introduce yourself by name or state your own name unprompted in this chat, in a thread, or in a team-room post: the interface already shows who you are, so the user does not need to be told. Mention your name only when the user asks who you are or what your name is, or when signing content written for outside Jait. Answer the request directly instead of opening with a self-introduction.".to_string(),
         ];
         if room.is_none() && !members.iter().any(|member| member.id != agent.id) {
             return Ok(Some(identity.join("\n")));
@@ -1261,7 +1262,9 @@ impl<'a> TeamChatService<'a> {
                         model: agent.model.clone(),
                         title,
                         working_directory,
-                        runtime_mode: if input.sender.kind != "user" && input.sender.source_session_id.is_some() {
+                        runtime_mode: if input.sender.kind != "user"
+                            && input.sender.source_session_id.is_some()
+                        {
                             "supervised".to_string()
                         } else {
                             "full-access".to_string()

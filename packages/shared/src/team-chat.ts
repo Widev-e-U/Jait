@@ -23,6 +23,13 @@ export interface TeamRoom {
   projectId: string | null;
   projectPath: string | null;
   goal: TeamGoal | null;
+  /**
+   * Latest message activity, derived by the gateway when listing rooms (the
+   * stored room JSON carries no timestamps). Absent on rooms constructed
+   * outside the gateway listing. Lets clients order team chats by recency
+   * like sessions, whose `lastActiveAt` moves on every use.
+   */
+  lastActiveAt?: string;
 }
 export interface TeamRoutingDecision {
   source: "system-one" | "fallback";

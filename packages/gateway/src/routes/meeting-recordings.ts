@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { MEETING_LIVE_DRAFT_MAX_LENGTH, MEETING_MAX_BYTES, MEETING_NOTE_BODY_LIMIT, MEETING_TRANSCRIPT_MAX_LENGTH, MEETING_UPLOAD_CHUNK } from "@jait/shared";
+import { MEETING_ASK_HISTORY_MAX_MESSAGES, MEETING_ASK_MESSAGE_MAX_LENGTH, MEETING_ASK_QUESTION_MAX_LENGTH, MEETING_ASK_TRANSCRIPT_MAX_LENGTH, MEETING_ATTACHMENTS_MAX_BYTES, MEETING_ATTACHMENTS_MAX_COUNT, MEETING_ATTACHMENT_MAX_BYTES, MEETING_LIVE_DRAFT_MAX_LENGTH, MEETING_MAX_BYTES, MEETING_NOTE_BODY_LIMIT, MEETING_TRANSCRIPT_MAX_LENGTH, MEETING_UPLOAD_CHUNK } from "@jait/shared";
 import type { SqliteDatabase } from "../db/sqlite-shim.js";
 import { requireAuth } from "../security/http-auth.js";
 import type { UserService } from "../services/users.js";
@@ -23,6 +23,22 @@ const previewSchema = z.object({
   mimeType: z.enum(["audio/wav", "audio/aac"]),
   identifySpeaker: z.boolean().optional(),
 });
+const askSchema = z.object({
+  transcript: z.string().trim().min(1).max(MEETING_ASK_TRANSCRIPT_MAX_LENGTH),
+  question: z.string().trim().min(1).max(MEETING_ASK_QUESTION_MAX_LENGTH),
+  history: z.array(z.object({
+    role: z.enum(["user", "assistant"]),
+    content: z.string().min(1).max(MEETING_ASK_MESSAGE_MAX_LENGTH),
+  }).strict()).max(MEETING_ASK_HISTORY_MAX_MESSAGES),
+}).strict();
+const attachmentsSchema = z.object({
+  attachments: z.array(z.object({
+    id: jobId,
+    name: z.string().min(1).max(500),
+    mimeType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+    data: z.string().min(4).max(Math.ceil(MEETING_ATTACHMENT_MAX_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  }).strict()).min(1).max(MEETING_ATTACHMENTS_MAX_COUNT),
+}).strict();
 const chunkSchema = z.object({
   offset: z.number().int().min(0).max(MEETING_MAX_BYTES),
   audio: z.string().min(4).max(Math.ceil(MEETING_UPLOAD_CHUNK / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
@@ -36,6 +52,7 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
   const notes = new MeetingNotes(sqlite);
   let testing = false;
   let previewing = false;
+  let asking = false;
   app.addHook("onReady", async () => { jobs.start(); });
   app.addHook("onClose", async () => { await jobs.close(); });
   void app.register(async (routes) => {
@@ -136,6 +153,21 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
       }
     });
 
+    routes.post("/ask", { bodyLimit: MEETING_ASK_TRANSCRIPT_MAX_LENGTH * 6 + 65_536 }, async (request, reply) => {
+      const configuration = read(owner(request));
+      if (!meetingSetup(configuration).configured) return reply.code(409).send({ error: "Complete meeting settings first." });
+      const parsed = askSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: "Invalid meeting question." });
+      if (asking) return reply.code(409).send({ error: "A meeting question is already running." });
+      asking = true;
+      try {
+        const { transcript, question, history } = parsed.data;
+        return { answer: await new MeetingEndpoints(configuration).ask(transcript, history, question) };
+      } catch {
+        return reply.code(502).send({ error: "The local meeting model could not answer that question." });
+      } finally { asking = false; }
+    });
+
     routes.get("/notes", async (request, reply) => {
       reply.header("Cache-Control", "no-store");
       return notes.list(owner(request));
@@ -145,6 +177,13 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
       const { id } = request.params;
       const note = jobId.safeParse(id).success && notes.read(owner(request), id);
       return note || reply.code(404).send({ error: "Meeting note not found." });
+    });
+    routes.get<{ Params: { id: string; attachmentId: string } }>("/notes/:id/attachments/:attachmentId", async (request, reply) => {
+      const { id, attachmentId } = request.params;
+      const found = jobId.safeParse(id).success && jobId.safeParse(attachmentId).success
+        && jobs.attachment(owner(request), id, attachmentId);
+      if (!found) return reply.code(404).send({ error: "Meeting attachment not found." });
+      return reply.header("Cache-Control", "private, max-age=31536000, immutable").type(found.mimeType).send(found.data);
     });
     routes.put<{ Params: { id: string } }>("/notes/:id", { bodyLimit: MEETING_NOTE_BODY_LIMIT }, async (request, reply) => {
       const parsed = meetingNoteEdit.safeParse(request.body);
@@ -188,6 +227,23 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
       if (!parsed.success) return reply.code(400).send({ error: "Invalid meeting transcript." });
       return jobs.save(userId, request.params.id, parsed.data.transcript)
         ?? reply.code(409).send({ error: "The recording is not ready for review." });
+    });
+    routes.post<{ Params: { id: string } }>("/jobs/:id/attachments", { bodyLimit: MEETING_ATTACHMENTS_MAX_BYTES * 2 + 65_536 }, async (request, reply) => {
+      const userId = owner(request);
+      const parsed = attachmentsSchema.safeParse(request.body);
+      if (!parsed.success || !jobId.safeParse(request.params.id).success) {
+        return reply.code(400).send({ error: "Invalid meeting attachment." });
+      }
+      return jobs.addAttachments(userId, request.params.id, parsed.data.attachments)
+        ?? reply.code(409).send({ error: "This meeting cannot accept those attachments." });
+    });
+    routes.delete<{ Params: { id: string; attachmentId: string } }>("/jobs/:id/attachments/:attachmentId", async (request, reply) => {
+      const { id, attachmentId } = request.params;
+      if (!jobId.safeParse(id).success || !jobId.safeParse(attachmentId).success
+        || !jobs.removeAttachment(owner(request), id, attachmentId)) {
+        return reply.code(409).send({ error: "This attachment cannot be removed." });
+      }
+      return { ok: true };
     });
     routes.delete<{ Params: { id: string } }>("/jobs/:id", async (request, reply) => {
       return jobs.discard(owner(request), request.params.id)

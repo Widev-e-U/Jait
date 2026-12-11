@@ -11,17 +11,9 @@ struct Signal {
     pattern: String,
     weight: f64,
 }
-#[derive(Clone, Debug, Deserialize)]
-struct Phase {
-    name: String,
-    steps: Vec<String>,
-}
 #[derive(Deserialize)]
 struct Data {
     signals: Vec<Signal>,
-    common: Vec<Phase>,
-    phases: std::collections::HashMap<String, Vec<Phase>>,
-    fallback: Vec<Phase>,
     generic: HashSet<String>,
 }
 static DATA: LazyLock<Data> = LazyLock::new(|| {
@@ -287,50 +279,6 @@ pub fn route_thread(
         routed_at,
     }
 }
-pub fn format_routing_plan_for_prompt(plan: &RoutingPlan, message_length: Option<usize>) -> String {
-    let mut lines = vec![
-        "<orchestration>".into(),
-        format!("Classification: {} — {}", plan.intent, plan.reason),
-    ];
-    if message_length.unwrap_or(0) < 200 && plan.topology != "delegated" {
-        lines.extend(["", "This looks like a straightforward task. Proceed directly — read the relevant code, make the change, and verify it compiles.", "</orchestration>"].map(str::to_owned));
-        return lines.join("\n");
-    }
-    lines.extend(["", "You MUST follow this problem-solving process:", ""].map(str::to_owned));
-    let phases = DATA
-        .common
-        .iter()
-        .chain(DATA.phases.get(&plan.intent).unwrap_or(&DATA.fallback));
-    for (index, phase) in phases.enumerate() {
-        lines.push(format!("Phase {}: {}", index + 1, phase.name));
-        lines.extend(phase.steps.iter().map(|step| format!("  - {step}")));
-        lines.push(String::new());
-    }
-    if plan.topology == "delegated"
-        && let Some(subtasks) = &plan.subtasks
-        && !subtasks.is_empty()
-    {
-        lines.push("Identified subtasks for parallel execution:".into());
-        lines.extend(subtasks.iter().map(|task| format!("  - {task}")));
-        lines.extend(
-            [
-                "",
-                "Use thread.control create_many to spawn helper threads for independent subtasks.",
-                "Each helper should be kind: delegation so it auto-completes after one turn.",
-                "",
-            ]
-            .map(str::to_owned),
-        );
-    }
-    lines.extend(
-        [
-            "IMPORTANT: Do NOT skip phases. Show your reasoning at each phase before proceeding.",
-            "</orchestration>",
-        ]
-        .map(str::to_owned),
-    );
-    lines.join("\n")
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,15 +415,11 @@ mod tests {
         assert!(p.subtasks.is_none());
     }
     #[test]
-    fn utf16_threshold_and_prompt_phases() {
+    fn utf16_threshold_delegates_long_coding_prompt() {
         let m = format!("implement and {}", "😀".repeat(145));
         let p = route_thread(&m, &[], &[], false, "now".into());
         assert_eq!(p.topology, "delegated");
-        let out = format_routing_plan_for_prompt(&p, Some(301));
-        assert!(out.contains("Phase 1: ANALYZE"));
-        assert!(out.contains("Phase 2: PLAN"));
         let p = route_thread("hello", &[], &[], false, "now".into());
-        assert!(!format_routing_plan_for_prompt(&p, None).contains("Phase 1:"));
-        assert!(format_routing_plan_for_prompt(&p, Some(200)).contains("Phase 2: EXECUTE"));
+        assert_eq!(p.topology, "single");
     }
 }

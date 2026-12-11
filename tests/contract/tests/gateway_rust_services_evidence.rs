@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 mod thread_router {
 
     use jait_gateway::services::thread_router::{
-        RoutingPlan, RoutingSkill, classify_intent, format_routing_plan_for_prompt, match_skills,
+        RoutingPlan, RoutingSkill, classify_intent, match_skills,
         route_thread,
     };
 
@@ -174,29 +174,6 @@ mod thread_router {
         assert_eq!(forced.reason, "Classified as code implementation.");
     }
 
-    // TS: formatRoutingPlanForPrompt short-circuits short non-delegated plans and
-    // otherwise emits the full phase list.
-    #[test]
-    fn format_routing_plan_short_circuits_short_messages() {
-        let plan = RoutingPlan {
-            intent: "coding".into(),
-            reason: "Classified as code implementation.".into(),
-            suggested_skill_ids: vec![],
-            topology: "single".into(),
-            subtasks: None,
-            routed_at: "t0".into(),
-        };
-        assert_eq!(
-            format_routing_plan_for_prompt(&plan, Some(10)),
-            "<orchestration>\nClassification: coding — Classified as code implementation.\n\n\
-This looks like a straightforward task. Proceed directly — read the relevant code, make the change, and verify it compiles.\n\
-</orchestration>"
-        );
-        let long = format_routing_plan_for_prompt(&plan, Some(500));
-        assert!(long.contains("You MUST follow this problem-solving process:"));
-        assert!(long.contains("Phase 1: "));
-        assert!(!long.contains("This looks like a straightforward task"));
-    }
 }
 
 mod preview_runner {

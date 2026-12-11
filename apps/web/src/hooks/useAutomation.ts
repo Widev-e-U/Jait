@@ -126,6 +126,27 @@ function mergeRemoteProviders(fromGateway: RemoteProviderInfo[], nodes: NodeStat
 }
 
 /**
+ * Advance one thread's `updatedAt` to a newer progress time, returning the
+ * same array when nothing changed. A running thread's row `updatedAt` never
+ * advances server-side (activities are separate rows), so live activity
+ * events bump it client-side: sidebar recency ordering and the
+ * running-agent bump read thread `updatedAt` as last-progress time, and
+ * without this a spinning agent's progress freezes at thread start.
+ */
+export function bumpThreadProgressTime<T extends { id: string; updatedAt: string }>(
+  threads: readonly T[],
+  threadId: string,
+  at: string,
+): T[] {
+  if (!at) return threads as T[]
+  const index = threads.findIndex(t => t.id === threadId)
+  if (index < 0 || threads[index].updatedAt >= at) return threads as T[]
+  const next = [...threads]
+  next[index] = { ...threads[index], updatedAt: at }
+  return next
+}
+
+/**
  * Which provider/model/effort a thread turn runs with. Grouped rather than
  * passed as four positional arguments so adding a dimension (reasoning effort
  * was the fourth) can't silently shift the arguments after it.
@@ -393,6 +414,9 @@ export function useAutomation(enabled = true) {
         const threadId = payload.threadId as string | undefined
         const activity = payload.activity as ThreadActivity | undefined
         if (threadId && activity) {
+          if (activity.createdAt) {
+            setThreads(prev => bumpThreadProgressTime(prev, threadId, activity.createdAt))
+          }
           const nextActivities = mergeActivities(
             activityCacheRef.current.get(threadId) ?? [],
             [activity],
@@ -812,7 +836,7 @@ export function useAutomation(enabled = true) {
     ) => {
       const {
         providerId = 'jait',
-        runtimeMode = 'supervised',
+        runtimeMode = 'full-access',
         model,
         reasoningEffort,
       } = selection

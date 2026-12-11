@@ -37,6 +37,7 @@ describe("chat mode prompts", () => {
     expect(prompt).toContain("agent tool");
     expect(prompt).toContain("concurrently");
     expect(prompt).toContain("Don't wait for the user to switch to Swarm mode");
+    expect(prompt).toContain("Do not introduce yourself by name unless the user asks");
   });
 
   it("gives agent-mode final answers concrete Codex-style brevity limits", () => {

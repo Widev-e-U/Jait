@@ -140,34 +140,52 @@ describe("deterministic team execution end to end", () => {
       fixtureTool(`fixture.${name}`, { ok: false, message: "fatal: not a git repository: /host/.git" });
       scripted.push(stream(toolReply(`fixture_${name}`, { attempt: i }, `failure-${i}`)));
     }
-    // An unresolved dependency parks the worker; it cannot be repaired by a duplicate manager turn.
+    // An unresolved dependency blocks the worker; automatic continuations
+    // retry it a bounded number of times before the delivery fails honestly.
     await post("bounded-failure");
-    await eventually(async () => (await snapshot()).deliveries[0]?.status === "blocked", "execution guard");
-    const state = await snapshot(); const thread = threads.getById(state.deliveries[0].sessionId)!;
-    expect(state.deliveries).toHaveLength(1);
+    await eventually(async () => (await snapshot()).deliveries[0]?.status === "running"
+      && threads.getById((await snapshot()).deliveries[0].sessionId)?.status === "blocked", "execution guard");
+    const first = await snapshot(); const firstThread = threads.getById(first.deliveries[0].sessionId)!;
+    expect(first.deliveries).toHaveLength(1);
     expect(executed).toHaveLength(3); expect(requests).toHaveLength(3);
-    expect(thread.status).toBe("blocked"); expect(thread.error).toContain("two retries");
-    expect(threads.getExecutionCheckpoint(thread.id)?.calls).toBe(3);
+    expect(firstThread.error).toContain("two retries");
+    expect(threads.getExecutionCheckpoint(firstThread.id)?.calls).toBe(3);
+    expect(threads.getRecovery(firstThread.id)).toMatchObject({ pending: true, attempts: 0 });
+    const names = ["lookup", "repair", "verify"];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      for (const [i, name] of names.entries()) scripted.push(stream(toolReply(`fixture_${name}`, { attempt: attempt * 3 + i }, `retry-${attempt}-${i}`)));
+      await (app as any).recoverInterruptedThreadTurns();
+      await eventually(() => threads.getById(firstThread.id)?.status === "blocked", `blocked retry ${attempt + 1}`);
+    }
+    await (app as any).recoverInterruptedThreadTurns();
+    await eventually(async () => (await snapshot()).deliveries[0]?.status === "failed", "bounded exhaustion");
+    const thread = threads.getById(firstThread.id)!;
+    expect(executed).toHaveLength(12); expect(requests).toHaveLength(12);
+    expect(thread.error).toContain("Automatic continuation stopped");
+    expect(threads.getRecovery(thread.id)).toBeUndefined();
+    const state = await snapshot();
+    expect(state.messages.filter((message: any) => message.kind === "blocked")).toHaveLength(1);
   });
 
-  it("resumes the same blocked task and completes after its dependency is repaired", async () => {
+  it("automatically resumes the same blocked task and completes after its dependency is repaired", async () => {
     const dependency: ToolResult = { ok: false, message: "fatal: not a git repository: /fixture/.git" };
     fixtureTool("fixture.dependency", dependency);
     for (let i = 0; i < 3; i++) scripted.push(stream(toolReply("fixture_dependency", { attempt: i }, `blocked-${i}`)));
     await post("repairable-task");
-    await eventually(async () => (await snapshot()).deliveries[0]?.status === "blocked", "parked task");
+    await eventually(async () => threads.getById((await snapshot()).deliveries[0].sessionId)?.status === "blocked", "blocked task");
     const first = await snapshot();
     const id = first.deliveries[0].sessionId;
-    expect(threads.getById(id)?.providerSessionId).toBeTruthy();
+    // The blocked session is retired into the queued continuation.
+    expect(threads.getById(id)?.providerSessionId).toBeNull();
+    expect(threads.getRecovery(id)?.staleProviderSessionId).toBeTruthy();
+    expect(first.deliveries[0].status).toBe("running");
 
     dependency.ok = true;
     dependency.message = "Dependency repaired; original task succeeded.";
     scripted.push(stream(toolReply("fixture_dependency", { attempt: 4 }, "repaired")), stream(finalReply));
-    const resumed = await app.inject({ method: "POST", url: `/api/team-rooms/${roomId}/messages`, headers,
-      payload: { content: "Dependency repaired. Resume the original task and finish it.", kind: "assignment",
-        recipientIds: ["Developer"], targetSessionId: id, clientKey: "resume-repaired-task" } });
-    expect(resumed.statusCode).toBe(201);
+    await (app as any).recoverInterruptedThreadTurns();
     await eventually(() => threads.getById(id)?.status === "completed", "same task completed");
+    await eventually(async () => (await snapshot()).deliveries[0]?.status === "completed", "delivery completed");
     expect(opened.sqlite.prepare("SELECT count(*) AS n FROM agent_threads").get()).toMatchObject({ n: 1 });
     expect(executed).toHaveLength(4);
     expect(requests).toHaveLength(5);
@@ -176,14 +194,17 @@ describe("deterministic team execution end to end", () => {
   it("halts repetitive successful reads when a full window produces no new evidence", async () => {
     fixtureTool("fixture.read", { ok: true, message: "Read complete", data: { content: "Unchanged fixture content" } });
     for (let i = 0; i < 40; i++) scripted.push(stream(toolReply("fixture_read", { attempt: i }, `read-${i}`)));
-    // No-progress work is parked without spending another model turn on the same loop.
+    // No-progress work blocks with an automatic continuation queued; no
+    // further model turn is spent until the recovery sweep runs it.
     await post("no-progress");
-    await eventually(async () => (await snapshot()).deliveries[0]?.status === "blocked", "no-progress cutoff");
+    await eventually(async () => threads.getById((await snapshot()).deliveries[0].sessionId)?.status === "blocked", "no-progress cutoff");
     const state = await snapshot(); const thread = threads.getById(state.deliveries[0].sessionId)!;
     expect(state.deliveries).toHaveLength(1);
+    expect(state.deliveries[0].status).toBe("running");
     expect(executed).toHaveLength(40); expect(requests).toHaveLength(40);
     expect(thread.error).toContain("no new evidence");
-    expect(state.messages.filter((message: any) => message.kind === "blocked")).toHaveLength(1);
+    expect(threads.getRecovery(thread.id)).toMatchObject({ pending: true });
+    expect(state.messages.filter((message: any) => message.kind === "blocked")).toHaveLength(0);
   });
 
   it("rejects relay/helper thread creation by a saved-team agent", async () => {
@@ -213,6 +234,9 @@ describe("deterministic team execution end to end", () => {
     expect(outbound).toContain("Latest instruction: Only change parser.ts; preserve its API.");
     expect(threads.getById(thread.id)?.routingPlan?.intent).not.toBe("review");
     expect(threads.getExecutionCheckpoint(thread.id)?.calls).toBe(3);
-    await (app as any).recoverInterruptedThreadTurns(); expect(requests).toHaveLength(1);
+    // The recovered turn blocked, so the next sweep automatically continues
+    // it with a fresh failure budget (one new provider round is attempted;
+    // the fixture script is exhausted, so no tool call executes).
+    await (app as any).recoverInterruptedThreadTurns(); expect(requests).toHaveLength(2); expect(executed).toHaveLength(1);
   });
 });

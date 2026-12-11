@@ -34,6 +34,11 @@ final class WearSnapshotStore {
         final String providerId;
         final String updatedAt;
         final List<Message> messages;
+        /** Owning saved agent when the phone could resolve one (persona thread or agent chat). */
+        final String agentId;
+        final String agentName;
+        /** Agent creature key (persona avatar name or legacy emoji); empty for plain chats. */
+        final String avatar;
 
         Chat(
             String id,
@@ -43,12 +48,93 @@ final class WearSnapshotStore {
             String updatedAt,
             List<Message> messages
         ) {
+            this(id, title, status, providerId, updatedAt, messages, "", "", "");
+        }
+
+        Chat(
+            String id,
+            String title,
+            String status,
+            String providerId,
+            String updatedAt,
+            List<Message> messages,
+            String agentId,
+            String agentName,
+            String avatar
+        ) {
             this.id = id;
             this.title = title;
             this.status = status;
             this.providerId = providerId;
             this.updatedAt = updatedAt;
             this.messages = messages;
+            this.agentId = agentId;
+            this.agentName = agentName;
+            this.avatar = avatar;
+        }
+    }
+
+    /**
+     * One Recent row, mirroring the web chat panel: an agent chat (with its
+     * creature avatar), a plain session chat, or a team room (member avatars).
+     * Rows arrive pre-ordered and capped by the phone; the watch only renders.
+     */
+    static final class RecentEntry {
+        final String id;
+        final String title;
+        final String status;
+        final String updatedAt;
+        final String kind;
+        final String agentId;
+        final String agentName;
+        final String avatar;
+        final boolean running;
+        final List<String> memberAvatars;
+        final List<Message> messages;
+
+        RecentEntry(
+            String id,
+            String title,
+            String status,
+            String updatedAt,
+            String kind,
+            String agentId,
+            String agentName,
+            String avatar,
+            boolean running,
+            List<String> memberAvatars,
+            List<Message> messages
+        ) {
+            this.id = id;
+            this.title = title;
+            this.status = status;
+            this.updatedAt = updatedAt;
+            this.kind = kind;
+            this.agentId = agentId;
+            this.agentName = agentName;
+            this.avatar = avatar;
+            this.running = running;
+            this.memberAvatars = memberAvatars;
+            this.messages = messages;
+        }
+
+        Chat toChat() {
+            return new Chat(
+                id, title, status, "jait", updatedAt, messages, agentId, agentName, avatar
+            );
+        }
+    }
+
+    /** One project on the home list (Dec 8 design) with its chats as Recent-style rows. */
+    static final class ProjectGroup {
+        final String id;
+        final String title;
+        final List<RecentEntry> entries;
+
+        ProjectGroup(String id, String title, List<RecentEntry> entries) {
+            this.id = id;
+            this.title = title;
+            this.entries = entries;
         }
     }
 
@@ -60,6 +146,12 @@ final class WearSnapshotStore {
         final int activeThreads;
         final int updatedToday;
         final List<Chat> chats;
+        /** Chat-panel Recent mirror (max 10, phone-ordered); empty on old payloads. */
+        final List<RecentEntry> recent;
+        /** Projects for the home list; empty on payloads from before Projects existed. */
+        final List<ProjectGroup> projects;
+        /** Personal chats for the home list; empty on older payloads. */
+        final List<RecentEntry> personal;
 
         Snapshot(
             boolean connected,
@@ -70,6 +162,34 @@ final class WearSnapshotStore {
             int updatedToday,
             List<Chat> chats
         ) {
+            this(connected, error, syncedAt, totalThreads, activeThreads, updatedToday, chats, new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        }
+
+        Snapshot(
+            boolean connected,
+            String error,
+            long syncedAt,
+            int totalThreads,
+            int activeThreads,
+            int updatedToday,
+            List<Chat> chats,
+            List<RecentEntry> recent
+        ) {
+            this(connected, error, syncedAt, totalThreads, activeThreads, updatedToday, chats, recent, new ArrayList<>(), new ArrayList<>());
+        }
+
+        Snapshot(
+            boolean connected,
+            String error,
+            long syncedAt,
+            int totalThreads,
+            int activeThreads,
+            int updatedToday,
+            List<Chat> chats,
+            List<RecentEntry> recent,
+            List<ProjectGroup> projects,
+            List<RecentEntry> personal
+        ) {
             this.connected = connected;
             this.error = error;
             this.syncedAt = syncedAt;
@@ -77,6 +197,9 @@ final class WearSnapshotStore {
             this.activeThreads = activeThreads;
             this.updatedToday = updatedToday;
             this.chats = chats;
+            this.recent = recent;
+            this.projects = projects;
+            this.personal = personal;
         }
 
         static Snapshot empty() {
@@ -116,31 +239,34 @@ final class WearSnapshotStore {
             for (int chatIndex = 0; chatIndex < rawChats.length(); chatIndex++) {
                 JSONObject rawChat = rawChats.optJSONObject(chatIndex);
                 if (rawChat == null) continue;
-                List<Message> messages = new ArrayList<>();
-                JSONArray rawMessages = rawChat.optJSONArray("messages");
-                if (rawMessages != null) {
-                    for (int messageIndex = 0; messageIndex < rawMessages.length(); messageIndex++) {
-                        JSONObject rawMessage = rawMessages.optJSONObject(messageIndex);
-                        if (rawMessage == null) continue;
-                        String content = rawMessage.optString("content", "").trim();
-                        if (content.isEmpty()) continue;
-                        messages.add(new Message(
-                            rawMessage.optString("role", ""),
-                            content,
-                            rawMessage.optString("createdAt", "")
-                        ));
-                    }
-                }
                 chats.add(new Chat(
                     rawChat.optString("id", ""),
                     rawChat.optString("title", "Untitled chat"),
                     rawChat.optString("status", "idle"),
                     rawChat.optString("providerId", "jait"),
                     rawChat.optString("updatedAt", ""),
-                    messages
+                    parseMessages(rawChat),
+                    rawChat.optString("agentId", ""),
+                    rawChat.optString("agentName", ""),
+                    rawChat.optString("avatar", "")
                 ));
             }
         }
+        List<RecentEntry> recent = parseRecentEntries(raw.optJSONArray("recent"));
+        List<ProjectGroup> projects = new ArrayList<>();
+        JSONArray rawProjects = raw.optJSONArray("projects");
+        if (rawProjects != null) {
+            for (int projectIndex = 0; projectIndex < rawProjects.length(); projectIndex++) {
+                JSONObject rawProject = rawProjects.optJSONObject(projectIndex);
+                if (rawProject == null) continue;
+                projects.add(new ProjectGroup(
+                    rawProject.optString("id", ""),
+                    rawProject.optString("title", "Untitled project"),
+                    parseRecentEntries(rawProject.optJSONArray("sessions"))
+                ));
+            }
+        }
+        List<RecentEntry> personal = parseRecentEntries(raw.optJSONArray("personal"));
         return new Snapshot(
             raw.optBoolean("connected", false),
             raw.optString("error", ""),
@@ -148,7 +274,60 @@ final class WearSnapshotStore {
             raw.optInt("totalThreads", chats.size()),
             raw.optInt("activeThreads", 0),
             raw.optInt("updatedToday", 0),
-            chats
+            chats,
+            recent,
+            projects,
+            personal
         );
+    }
+
+    private static List<RecentEntry> parseRecentEntries(JSONArray rawEntries) {
+        List<RecentEntry> entries = new ArrayList<>();
+        if (rawEntries != null) {
+            for (int entryIndex = 0; entryIndex < rawEntries.length(); entryIndex++) {
+                JSONObject rawEntry = rawEntries.optJSONObject(entryIndex);
+                if (rawEntry == null) continue;
+                List<String> memberAvatars = new ArrayList<>();
+                JSONArray rawMembers = rawEntry.optJSONArray("memberAvatars");
+                if (rawMembers != null) {
+                    for (int memberIndex = 0; memberIndex < rawMembers.length(); memberIndex++) {
+                        memberAvatars.add(rawMembers.optString(memberIndex, ""));
+                    }
+                }
+                entries.add(new RecentEntry(
+                    rawEntry.optString("id", ""),
+                    rawEntry.optString("title", "Untitled session"),
+                    rawEntry.optString("status", "idle"),
+                    rawEntry.optString("updatedAt", ""),
+                    rawEntry.optString("kind", "chat"),
+                    rawEntry.optString("agentId", ""),
+                    rawEntry.optString("agentName", ""),
+                    rawEntry.optString("avatar", ""),
+                    rawEntry.optBoolean("running", false),
+                    memberAvatars,
+                    parseMessages(rawEntry)
+                ));
+            }
+        }
+        return entries;
+    }
+
+    private static List<Message> parseMessages(JSONObject rawChat) {
+        List<Message> messages = new ArrayList<>();
+        JSONArray rawMessages = rawChat.optJSONArray("messages");
+        if (rawMessages != null) {
+            for (int messageIndex = 0; messageIndex < rawMessages.length(); messageIndex++) {
+                JSONObject rawMessage = rawMessages.optJSONObject(messageIndex);
+                if (rawMessage == null) continue;
+                String content = rawMessage.optString("content", "").trim();
+                if (content.isEmpty()) continue;
+                messages.add(new Message(
+                    rawMessage.optString("role", ""),
+                    content,
+                    rawMessage.optString("createdAt", "")
+                ));
+            }
+        }
+        return messages;
     }
 }

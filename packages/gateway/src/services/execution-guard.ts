@@ -13,6 +13,17 @@ export interface ExecutionCheckpoint {
   stopReason?: string;
 }
 
+/**
+ * Checkpoint for an automatic continuation after an execution block: keep
+ * lifetime calls and evidence (repeated reads still count as no progress)
+ * but clear the stop reason and failure counters that ended the last turn.
+ * The recovery attempt cap bounds how often this refresh happens.
+ */
+export function continuationCheckpoint(checkpoint?: ExecutionCheckpoint): ExecutionCheckpoint | undefined {
+  if (!checkpoint?.stopReason?.startsWith("Execution blocked:")) return checkpoint;
+  return { ...checkpoint, stopReason: undefined, failures: {}, failureByTool: {}, infrastructureFailures: 0, windowCalls: 0 };
+}
+
 /** Deterministic limits; aliases and model-generated status prose cannot reset them. */
 export class ExecutionGuard {
   private state: ExecutionCheckpoint;

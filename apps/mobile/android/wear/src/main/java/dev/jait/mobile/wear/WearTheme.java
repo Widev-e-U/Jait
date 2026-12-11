@@ -1,6 +1,7 @@
 package dev.jait.mobile.wear;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 
@@ -12,21 +13,48 @@ import android.graphics.Color;
 final class WearTheme {
     private static final String PREFS = "jait-wear-theme";
     private static final String KEY_DARK = "dark";
+    private static final String KEY_MODE = "mode";
+
+    /** Theme choices offered in watch Settings (Dec 8 design); system is the default. */
+    static final String MODE_SYSTEM = "system";
+    static final String MODE_LIGHT = "light";
+    static final String MODE_DARK = "dark";
 
     private WearTheme() {
     }
 
-    static boolean isDark(Context context) {
+    /**
+     * The selected appearance mode. Defaults to the watch system theme (the
+     * Dec 8 design); a legacy dark/light boolean from the old header toggle
+     * migrates to the matching explicit mode.
+     */
+    static String mode(Context context) {
         SharedPreferences preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        return preferences.getBoolean(KEY_DARK, true);
+        String saved = preferences.getString(KEY_MODE, null);
+        if (MODE_SYSTEM.equals(saved) || MODE_LIGHT.equals(saved) || MODE_DARK.equals(saved)) {
+            return saved;
+        }
+        if (preferences.contains(KEY_DARK)) {
+            return preferences.getBoolean(KEY_DARK, true) ? MODE_DARK : MODE_LIGHT;
+        }
+        return MODE_SYSTEM;
     }
 
-    static void toggle(Context context) {
-        boolean nextTheme = !isDark(context);
+    static void setMode(Context context, String mode) {
+        String next = MODE_LIGHT.equals(mode) || MODE_DARK.equals(mode) ? mode : MODE_SYSTEM;
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_DARK, nextTheme)
+            .putString(KEY_MODE, next)
             .apply();
+    }
+
+    static boolean isDark(Context context) {
+        String selected = mode(context);
+        if (MODE_DARK.equals(selected)) return true;
+        if (MODE_LIGHT.equals(selected)) return false;
+        int night = context.getResources().getConfiguration().uiMode
+            & Configuration.UI_MODE_NIGHT_MASK;
+        return night == Configuration.UI_MODE_NIGHT_YES;
     }
 
     /** --background (page + notification background); OLED-dark, deeper than the web shell. */

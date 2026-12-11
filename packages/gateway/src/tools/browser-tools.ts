@@ -1103,6 +1103,25 @@ export function createWebSearchTool(guard = new SSRFGuard()): ToolDefinition<Web
           ?? DEFAULT_OPENAI_WEB_SEARCH_MODEL,
       };
 
+      // In auto mode a resolved provider that fails upstream (e.g. Perplexity
+      // via OpenRouter returning HTTP 402) should degrade to OpenAI web_search
+      // instead of failing every agent search. Explicit providers are honoured.
+      const withAutoFallback = async (pending: Promise<ToolResult>, providerName: string): Promise<ToolResult> => {
+        const resolved = await pending;
+        if (requestedProvider !== "auto" || resolved.ok || context?.signal?.aborted) return resolved;
+        if (!openaiOptions.apiKey) return resolved;
+        const status = (resolved.data as { status?: unknown } | undefined)?.status;
+        return searchOpenAI(
+          guard,
+          input.query,
+          limit,
+          openaiOptions,
+          `${providerName} web search failed${typeof status === "number" ? ` (HTTP ${status})` : ""}, falling back to openai web_search`,
+          providerName,
+          "upstream_http",
+        );
+      };
+
       if (provider === "brave") {
         const apiKey = getApiKey("BRAVE_API_KEY");
         if (!apiKey) {
@@ -1115,7 +1134,7 @@ export function createWebSearchTool(guard = new SSRFGuard()): ToolDefinition<Web
             "brave",
           );
         }
-        return searchBrave(guard, input.query, limit, apiKey);
+        return withAutoFallback(searchBrave(guard, input.query, limit, apiKey), "brave");
       }
 
       if (provider === "perplexity") {
@@ -1131,7 +1150,7 @@ export function createWebSearchTool(guard = new SSRFGuard()): ToolDefinition<Web
             "perplexity",
           );
         }
-        return searchPerplexity(guard, input.query, limit, { perplexityKey, openRouterKey });
+        return withAutoFallback(searchPerplexity(guard, input.query, limit, { perplexityKey, openRouterKey }), "perplexity");
       }
 
       if (provider === "grok") {
@@ -1146,7 +1165,7 @@ export function createWebSearchTool(guard = new SSRFGuard()): ToolDefinition<Web
             "grok",
           );
         }
-        return searchGrok(guard, input.query, limit, apiKey);
+        return withAutoFallback(searchGrok(guard, input.query, limit, apiKey), "grok");
       }
 
       if (provider === "gemini") {
@@ -1161,7 +1180,7 @@ export function createWebSearchTool(guard = new SSRFGuard()): ToolDefinition<Web
             "gemini",
           );
         }
-        return searchGemini(guard, input.query, limit, apiKey);
+        return withAutoFallback(searchGemini(guard, input.query, limit, apiKey), "gemini");
       }
 
       if (provider === "kimi") {
@@ -1176,7 +1195,7 @@ export function createWebSearchTool(guard = new SSRFGuard()): ToolDefinition<Web
             "kimi",
           );
         }
-        return searchKimi(guard, input.query, limit, apiKey);
+        return withAutoFallback(searchKimi(guard, input.query, limit, apiKey), "kimi");
       }
 
       if (provider === "openai") {
@@ -1233,10 +1252,14 @@ function resolveWebSearchProvider(
   if (provider !== "auto") {
     return provider;
   }
+  // Dedicated search credentials first. An OpenRouter key is a generic chat
+  // credential: on its own it must not hijack auto search to Perplexity via
+  // OpenRouter (paid sonar-pro, often HTTP 402) when OpenAI web_search is
+  // available, so it is only used for Perplexity after OpenAI.
   if (getApiKey("BRAVE_API_KEY")) return "brave";
-  if (getApiKey("PERPLEXITY_API_KEY") || getApiKey("OPENROUTER_API_KEY")) {
-    return "perplexity";
-  }
+  if (getApiKey("PERPLEXITY_API_KEY")) return "perplexity";
+  if (getApiKey("OPENAI_API_KEY")) return "openai";
+  if (getApiKey("OPENROUTER_API_KEY")) return "perplexity";
   if (getApiKey("XAI_API_KEY")) return "grok";
   if (getApiKey("GEMINI_API_KEY")) return "gemini";
   if (getApiKey("MOONSHOT_API_KEY")) return "kimi";
@@ -1254,8 +1277,9 @@ async function searchOpenAI(
   },
   prefixMessage?: string,
   requestedProvider?: string,
+  fallbackReason = "missing_provider_key",
 ): Promise<ToolResult> {
-  const fallback = requestedProvider ? { requestedProvider, fallbackReason: "missing_provider_key" } : {};
+  const fallback = requestedProvider ? { requestedProvider, fallbackReason } : {};
   const apiKey = normalizeApiKey(options.apiKey);
   if (!apiKey) {
     return {

@@ -3,6 +3,9 @@ import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
 import type { ChatLoopService } from "../services/chat-loops.js";
 import { publicLoopView } from "../services/loop-checks.js";
 
+/** The whole loop-tool surface. Agent chats never discover or execute these (core hierarchy in docs/map/chat-sessions-threads.md). */
+export const LOOP_TOOL_NAMES = ["loop.goal", "loop.status", "loop.check", "loop.resume"] as const;
+
 const ACTIONS: Record<string, string> = { "loop.goal": "Loop goal set.", "loop.check": "Loop checked.", "loop.pause": "Loop paused.", "loop.resume": "Loop resumed." };
 const clip = (text: string, max = 240) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -40,6 +43,7 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
   const execute = (tool: string, run: (input: LoopInput, context: ToolContext) => unknown) => async (input: unknown, context: ToolContext): Promise<ToolResult> => {
     try {
       if (!context.userId || (context.threadId && context.threadId !== context.sessionId)) throw new Error("Loop tools require an authenticated chat; thread workers cannot start chat loops");
+      if (context.personaAgentId) throw new Error("Loop tools are not available in agent chats. Agents decide their own continuation and delegate through threads (thread.control / team.chat) instead.");
       // Hidden check commands never reach the model.
       const data = publicLoopView((await run(input as LoopInput, context)) as ChatLoop | null);
       return { ok: true, message: describeLoop(tool, data), data };

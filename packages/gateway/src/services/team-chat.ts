@@ -13,6 +13,12 @@ import { intersectTeamTools, normalizeProjectPathForScope, publicTeamMessage, re
 
 export const THREAD_BRIEFING_MESSAGE_PREFIX = "thread-briefing:";
 
+/** Creation timestamp embedded in a UUIDv7 (first 48 bits), as ISO. Room ids are UUIDv7s. */
+function uuidV7Time(id: string): string {
+  const ms = Number.parseInt(id.replace(/-/g, "").slice(0, 12), 16);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : new Date(0).toISOString();
+}
+
 export function teamRoot(agentId: string, agents: PersonaAgentProfile[]): string {
   const byId = new Map(agents.map(agent => [agent.id, agent]));
   let current = byId.get(agentId);
@@ -273,7 +279,18 @@ export class TeamChatService {
     return room;
   }
   list(userId: string): TeamRoom[] {
-    return this.db.select().from(teamRooms).where(eq(teamRooms.userId, userId)).orderBy(desc(teamRooms.id)).all().map(row => JSON.parse(row.data));
+    // Rooms carry no stored timestamps, so activity is derived: the latest
+    // message's createdAt, falling back to the room id's creation time for
+    // rooms without messages yet. Most recently used rooms list first, the
+    // same recency rule sessions get from `lastActiveAt`.
+    const rooms = this.db.select().from(teamRooms).where(eq(teamRooms.userId, userId)).orderBy(desc(teamRooms.id)).all().map(row => {
+      const room = JSON.parse(row.data) as TeamRoom;
+      const latest = this.db.select({ data: teamMessages.data }).from(teamMessages)
+        .where(eq(teamMessages.roomId, room.id)).orderBy(sql`${teamMessages}.rowid desc`).limit(1).get();
+      const createdAt = latest ? (JSON.parse(latest.data) as { createdAt?: unknown }).createdAt : undefined;
+      return { ...room, lastActiveAt: typeof createdAt === "string" && createdAt ? createdAt : uuidV7Time(room.id) };
+    });
+    return rooms.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt) || b.id.localeCompare(a.id));
   }
   get(userId: string, roomId: string): TeamRoom {
     const row = this.db.select().from(teamRooms).where(and(eq(teamRooms.id, roomId), eq(teamRooms.userId, userId))).get();
@@ -537,7 +554,8 @@ export class TeamChatService {
     const room = work ? this.get(userId, work.roomId) : this.findRoom(userId, agent.id);
     const rootAgentId = room?.rootAgentId ?? teamRoot(agent.id, this.agents(userId));
     const memberProfiles = room ? this.roomMembers(userId, room.id) : this.members(userId, rootAgentId);
-    const identity = ["You are " + agent.name + ". " + agent.persona, "Your persistent identity is independent of your work conversations."];
+    const identity = ["You are " + agent.name + ". " + agent.persona, "Your persistent identity is independent of your work conversations.",
+      "Do not introduce yourself by name or state your own name unprompted in this chat, in a thread, or in a team-room post: the interface already shows who you are, so the user does not need to be told. Mention your name only when the user asks who you are or what your name is, or when signing content written for outside Jait. Answer the request directly instead of opening with a self-introduction."];
     const members = memberProfiles.map(member => ({ id: member.id, name: member.name, role: member.role, reportsToId: member.reportsToId, paused: member.paused }));
     // A direct chat with the user is one-to-one: it never creates a team room
     // and carries no team-coordination instructions.
@@ -608,10 +626,14 @@ export class TeamChatService {
         this.requestCompletionCheck(row.userId, room, outcome);
       }
       for (const delivery of this.deliveries(row.userId, row.id)) {
-        if (delivery.status !== "failed" || !delivery.error || delivery.error.startsWith("Execution blocked:")) continue;
+        // Blocked deliveries whose thread exhausted automatic continuation
+        // (terminal error) still escalate to the manager for review.
+        const blockedExhausted = delivery.status === "blocked" && !!delivery.error?.startsWith("Execution blocked:")
+          && !!delivery.sessionId && this.profiles.getById(delivery.sessionId)?.status === "error";
+        if (!blockedExhausted && (delivery.status !== "failed" || !delivery.error || delivery.error.startsWith("Execution blocked:"))) continue;
         if (room.goal && (room.goal.status !== "active" || !this.historyAfter(row.userId, row.id, room.goal.verificationAfterId ?? "").some(message => message.id === delivery.messageId))) continue;
         const agent = this.agent(delivery.agentId, row.userId);
-        if (agent && !agent.paused && !this.abandonedByStop(delivery.sessionId)) this.requestRecovery(row.userId, delivery, agent, delivery.error);
+        if (agent && !agent.paused && !this.abandonedByStop(delivery.sessionId)) this.requestRecovery(row.userId, delivery, agent, delivery.error ?? "Execution blocked.");
       }
     }
     await this.pump();

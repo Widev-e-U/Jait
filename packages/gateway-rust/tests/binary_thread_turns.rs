@@ -146,6 +146,13 @@ impl Model {
             text_event("Note written.")
         } else {
             match last["content"].as_str().unwrap_or_default() {
+                content
+                    if content.starts_with(
+                        "The gateway process terminated during the previous turn.",
+                    ) =>
+                {
+                    text_event("Saved work resumed.")
+                }
                 content if content.contains("start the note") => tool_call_event(),
                 "ask for a color" => tool_call_for(
                     "call_question",
@@ -2822,6 +2829,105 @@ async fn session_fork_freezes_live_chat_progress_through_the_binary() {
         "{parent}"
     );
     assert!(!parent.contains("incomplete snapshot"), "{parent}");
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn execution_sessions_recover_chat_and_thread_waiting_for_approval() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let mut gateway = Gateway::start();
+    let client = client();
+    let base = gateway.base.clone();
+    let token = register(&client, &base).await;
+    configure_model(&client, &base, &token, &model_base).await;
+    let chat_root = gateway.directory.join("chat");
+    std::fs::create_dir(&chat_root).unwrap();
+    let chat = new_chat_session(&client, &base, &token, &chat_root).await;
+    let (thread, thread_session) = new_thread(&client, &base, &token, &gateway.directory).await;
+    let mut ws = WsClient::connect(&base, &token).await;
+
+    let chat_response = client.post(format!("{base}/api/chat"))
+        .bearer_auth(&token)
+        .json(&json!({"sessionId":chat,"content":"start the note in chat","model":"chosen-chat-model"}))
+        .send().await.unwrap();
+    assert_eq!(chat_response.status(), 200);
+    let approval = ws.until("consent.required", WAIT).await.unwrap();
+    assert_eq!(approval["payload"]["toolName"], "file.write");
+
+    let (status, body) = post_json(
+        &client,
+        &base,
+        &token,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message":"start the note in the thread"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let approval = ws.until("consent.required", WAIT).await.unwrap();
+    assert_eq!(approval["payload"]["toolName"], "file.write");
+    assert_eq!(
+        thread_json(&client, &base, &token, &thread).await["status"],
+        "running"
+    );
+
+    gateway.restart();
+    wait_for_message(&client, &gateway.base, &token, &chat, "Saved work resumed.").await;
+    wait_for_status(&client, &gateway.base, &token, &thread, "completed").await;
+    wait_for_message(
+        &client,
+        &gateway.base,
+        &token,
+        &thread_session,
+        "Saved work resumed.",
+    )
+    .await;
+    assert!(!chat_root.join("thread-note.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
+        "original\n"
+    );
+
+    {
+        let requests = model.requests.lock().unwrap();
+        let resumed: Vec<_> = requests
+            .iter()
+            .filter(|request| {
+                request["messages"]
+                    .as_array()
+                    .and_then(|messages| messages.last())
+                    .and_then(|message| message["content"].as_str())
+                    .is_some_and(|text| {
+                        text.starts_with("The gateway process terminated during the previous turn.")
+                    })
+            })
+            .collect();
+        assert_eq!(resumed.len(), 2);
+        for (original, model) in [
+            ("start the note in chat", "chosen-chat-model"),
+            ("start the note in the thread", "test-model"),
+        ] {
+            let request = resumed
+                .iter()
+                .find(|request| {
+                    request["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|message| message["content"] == original)
+                })
+                .unwrap();
+            assert_eq!(request["model"], model);
+            let messages = request["messages"].as_array().unwrap();
+            assert!(messages.iter().any(|message| {
+                message["role"] == "tool"
+                    && message["content"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains("outcome is unknown")
+            }));
+        }
+    }
     model_task.abort();
 }
 

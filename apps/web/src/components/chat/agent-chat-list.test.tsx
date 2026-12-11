@@ -117,6 +117,19 @@ describe('AgentChatList ordering and drag', () => {
     expect(markup.indexOf('Captain Standup · Team')).toBeGreaterThanOrEqual(0)
   })
 
+  it('orders team rooms by latest activity, most recent first', () => {
+    const room = (id: string, name: string, lastActiveAt?: string) => ({ id, rootAgentId: 'old', name, projectId: null, projectPath: null, goal: null, lastActiveAt })
+    const markup = renderList({
+      rooms: [
+        room('room-old', 'Old crew', '2026-01-01T00:00:00.000Z'),
+        room('room-new', 'New crew', '2026-12-11T00:00:00.000Z'),
+        room('room-none', 'Quiet crew'),
+      ],
+    })
+    expect(markup.indexOf('New crew')).toBeLessThan(markup.indexOf('Old crew'))
+    expect(markup.indexOf('Old crew')).toBeLessThan(markup.indexOf('Quiet crew'))
+  })
+
   it('gives team chats the same drag grip and draggable row as agents', () => {
     const markup = renderList({
       rooms: [{ id: 'room-1', rootAgentId: 'old', name: 'Captain Standup · Team', projectId: null, projectPath: null, goal: null }],
@@ -125,6 +138,12 @@ describe('AgentChatList ordering and drag', () => {
     expect(markup.split('lucide-grip-vertical').length - 1).toBeGreaterThanOrEqual(5)
     const roomRow = markup.slice(Math.max(0, markup.indexOf('data-dnd-key="room:room-1"') - 200), markup.indexOf('Captain Standup · Team'))
     expect(roomRow).toContain('draggable="true"')
+  })
+
+  it('keeps search-result rows draggable so they can be referenced in chat', () => {
+    const markup = renderList({ query: 'new' })
+    expect(markup).toContain('New agent')
+    expect(markup).toContain('draggable="true"')
   })
 
   it('gives the mobile team-chat grip a Drag label', () => {
@@ -157,10 +176,13 @@ describe('AgentChatList ordering and drag', () => {
     expect(positions).toEqual([...positions].sort((a, b) => a - b))
   })
 
-  it('disables dragging while searching', () => {
+  it('keeps rows draggable while searching, but refuses reorder', () => {
     const markup = renderList({ query: 'agent' })
     expect(markup).toContain('New agent')
-    expect(markup).not.toContain('draggable="true"')
+    // Dragging a search result into the composer is the point; the reorder
+    // handlers themselves return early while searching (see the
+    // manual-order test below).
+    expect(markup).toContain('draggable="true"')
   })
 
   it('lets a saved manual order win over usage date, except while searching', () => {

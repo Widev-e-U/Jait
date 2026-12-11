@@ -33,7 +33,8 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { cn } from '@/lib/utils'
 import { alternateStreamingAction, resolvePromptSubmitAction, type DefaultStreamingAction } from '@/lib/prompt-submit-routing'
-import { JAIT_TERMINAL_REF_MIME, JAIT_PROJECT_REF_MIME, JAIT_CHAT_REF_MIME } from '@/lib/jait-dnd'
+import { JAIT_TERMINAL_REF_MIME, JAIT_PROJECT_REF_MIME, JAIT_CHAT_REF_MIME, JAIT_TEAM_REF_MIME } from '@/lib/jait-dnd'
+import { agentAvatarSvgString } from '@/components/manager/agent-avatar'
 import { getAttachmentDraftForKey, persistAttachmentDraft } from '@/lib/prompt-input-attachment-draft'
 import { API_URL } from '@/lib/gateway-url'
 import { getAuthToken } from '@/lib/auth-token'
@@ -50,6 +51,7 @@ import {
   type UserProjectReference,
   type UserSkillReference,
   type UserChatReference,
+  type UserTeamReference,
   type UserImageAttachment,
   type UserFileAttachment,
 } from '@/lib/user-message-segments'
@@ -83,6 +85,7 @@ type PromptChipReference =
   | ({ type: 'project' } & UserProjectReference)
   | ({ type: 'terminal' } & UserTerminalReference)
   | ({ type: 'chat' } & UserChatReference)
+  | ({ type: 'team' } & UserTeamReference)
   | ({ type: 'skill' } & UserSkillReference)
 
 interface PromptInputProps {
@@ -206,6 +209,7 @@ function getChipRefKey(ref: PromptChipReference): string {
     return `terminal:${ref.terminalId}${rangeKey}${selectionKey}`
   }
   if ('type' in ref && ref.type === 'chat') return `chat:${ref.sessionId}`
+  if ('type' in ref && ref.type === 'team') return `team:${ref.roomId}`
   if ('type' in ref && ref.type === 'skill') return `skill:${ref.id}`
   return `file:${ref.path}${rangeKey}`
 }
@@ -295,6 +299,12 @@ function createChipNode(file: PromptChipReference | ({ type: 'image' } & UserIma
     chip.setAttribute('data-segment-type', 'chat')
     chip.setAttribute('data-chat-id', file.sessionId)
     chip.setAttribute('data-chip-name', file.name)
+    if (file.avatar) chip.setAttribute('data-agent-avatar', file.avatar)
+  } else if ('type' in file && file.type === 'team') {
+    chip.setAttribute('data-segment-type', 'team')
+    chip.setAttribute('data-team-id', file.roomId)
+    chip.setAttribute('data-chip-name', file.name)
+    if (file.avatars?.length) chip.setAttribute('data-team-avatars', file.avatars.join(','))
   } else if ('type' in file && file.type === 'skill') {
     chip.setAttribute('data-segment-type', 'skill')
     chip.setAttribute('data-skill-id', file.id)
@@ -318,14 +328,21 @@ function createChipNode(file: PromptChipReference | ({ type: 'image' } & UserIma
   if ('type' in file && file.type === 'terminal') {
     icon.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-muted-foreground"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>'
   } else if ('type' in file && file.type === 'chat') {
-    icon.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-muted-foreground"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/></svg>'
+    icon.innerHTML = file.avatar
+      ? agentAvatarSvgString(file.avatar, 20)
+      : '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-muted-foreground"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>'
+  } else if ('type' in file && file.type === 'team') {
+    icon.innerHTML = file.avatars?.length
+      ? file.avatars.slice(0, 4).map((avatar, avatarIndex) => `<span class="inline-block shrink-0${avatarIndex ? ' -ml-2.5' : ''}">${agentAvatarSvgString(avatar, 20)}</span>`).join('')
+      : '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-muted-foreground"><path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/></svg>'
   } else if ('type' in file && file.type === 'skill') {
     icon.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-muted-foreground"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>'
+  } else if ('type' in file && file.type === 'project') {
+    // Same outline folder as project rows in the sidebar.
+    icon.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-muted-foreground"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>'
   } else {
     const image = document.createElement('img')
-    image.src = 'type' in file && file.type === 'project'
-      ? folderIconUrl('')
-      : 'kind' in file && file.kind === 'dir' ? folderIconUrl(file.name) : fileIconUrl(file.name)
+    image.src = 'kind' in file && file.kind === 'dir' ? folderIconUrl(file.name) : fileIconUrl(file.name)
     image.alt = ''
     image.className = 'h-3.5 w-3.5'
     image.draggable = false
@@ -587,10 +604,24 @@ function getComposerSegments(el: HTMLElement): UserMessageSegment[] {
       if (segmentType === 'chat') {
         const sessionId = node.getAttribute('data-chat-id')
         if (!sessionId) return
+        const avatar = node.getAttribute('data-agent-avatar')
         segments.push({
           type: 'chat',
           sessionId,
           name: node.getAttribute('data-chip-name') || sessionId,
+          ...(avatar ? { avatar } : {}),
+        })
+        return
+      }
+      if (segmentType === 'team') {
+        const roomId = node.getAttribute('data-team-id')
+        if (!roomId) return
+        const avatars = node.getAttribute('data-team-avatars')?.split(',').filter(Boolean) ?? []
+        segments.push({
+          type: 'team',
+          roomId,
+          name: node.getAttribute('data-chip-name') || roomId,
+          ...(avatars.length ? { avatars } : {}),
         })
         return
       }
@@ -696,7 +727,7 @@ function appendSegmentNode(
     parent.appendChild(document.createTextNode(segment.text))
     return
   }
-  if (segment.type === 'file' || segment.type === 'project' || segment.type === 'terminal' || segment.type === 'skill' || segment.type === 'chat' || segment.type === 'image' || segment.type === 'attachment') {
+  if (segment.type === 'file' || segment.type === 'project' || segment.type === 'terminal' || segment.type === 'skill' || segment.type === 'chat' || segment.type === 'team' || segment.type === 'image' || segment.type === 'attachment') {
     parent.appendChild(createChipNode(segment, onRemove))
     return
   }
@@ -1813,7 +1844,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         const insertedAtCaret = selection?.isCollapsed && node?.nodeType === Node.TEXT_NODE && el.contains(node)
           && (node.textContent ?? '').slice(offset - inputEvent.data.length, offset) === inputEvent.data
         const entireDraft = text === inputEvent.data && !hasChipRefs(el)
-        if (segments.some(segment => segment.type === 'chat') && (insertedAtCaret || entireDraft)) {
+        if (segments.some(segment => segment.type === 'chat' || segment.type === 'team') && (insertedAtCaret || entireDraft)) {
           if (insertedAtCaret && selection && node) {
             const range = document.createRange()
             range.setStart(node, offset - inputEvent.data.length)
@@ -2433,6 +2464,15 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       try {
         const chat = JSON.parse(jaitChat) as UserChatReference
         appendChip({ type: 'chat', ...chat })
+      } catch { /* invalid JSON */ }
+      return
+    }
+
+    const jaitTeam = e.dataTransfer.getData(JAIT_TEAM_REF_MIME)
+    if (jaitTeam) {
+      try {
+        const team = JSON.parse(jaitTeam) as UserTeamReference
+        appendChip({ type: 'team', ...team })
       } catch { /* invalid JSON */ }
       return
     }

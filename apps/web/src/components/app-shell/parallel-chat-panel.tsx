@@ -43,7 +43,7 @@ function buildParallelPrompt(
   const text = (displaySegments?.length ? userMessageTextFromSegments(displaySegments) : rawValue).trim()
   const uploads = collectAttachments(attachments, displaySegments)
   const references = (displaySegments ?? []).filter(segment => (
-    segment.type === 'project' || segment.type === 'terminal' || segment.type === 'chat' || (!text && segment.type === 'file')
+    segment.type === 'project' || segment.type === 'terminal' || segment.type === 'chat' || segment.type === 'team' || (!text && segment.type === 'file')
   ))
   const content = [text, ...references.map(reference => serializeUserMessageSegmentsToMarkdown([reference]))]
     .filter(Boolean).join('\n')

@@ -80,10 +80,23 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
         const invited = message.sender.kind === "chat" && message.kind === "question" && Boolean(message.targetSessionId);
         if (operation === "steer" && !invited) return { content: "", delivered: true };
         // /start returns as soon as execution is scheduled. Completion must reflect the real turn.
+        let blockedSince: number | undefined;
         while (!service.isClosed()) {
           const current = service.threadById(user.id, thread.id);
           if (!current) throw new Error("Work thread was deleted.");
-          if (current.status === "error" || current.status === "blocked" || current.status === "interrupted") throw new Error(current.error ?? "Thread interrupted.");
+          if (current.status === "blocked") {
+            // Execution-blocked threads queue an automatic continuation;
+            // wait through it (bounded per blocked episode) instead of
+            // failing this delivery while the agent recovers on its own.
+            blockedSince ??= Date.now();
+            if (threads.getRecovery(current.id) && Date.now() - blockedSince < 10 * 60_000) {
+              await delay(100);
+              continue;
+            }
+            throw new Error(current.error ?? "Thread blocked.");
+          }
+          blockedSince = undefined;
+          if (current.status === "error" || current.status === "interrupted") throw new Error(current.error ?? "Thread interrupted.");
           if (current.status === "completed") {
             // Activities are newest first. Ignore partial checkpoints and earlier turns.
             const answer = service.threadActivities(user.id, thread.id)

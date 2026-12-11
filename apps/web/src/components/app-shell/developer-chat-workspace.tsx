@@ -35,6 +35,8 @@ import { ConsentQueue, useConsentQueue } from '@/components/consent'
 import { TrajectoryPanel } from '@/components/debug/trajectory-panel'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { AgentComposerLurk, type ComposerAgent } from '@/components/chat/agent-composer-lurk'
+import { AgentActiveThreadsCard } from '@/components/chat/agent-active-threads-card'
+import type { AgentActiveThread } from '@/lib/agent-active-threads'
 import { Button } from '@/components/ui/button'
 import { TooltipHint } from '@/components/ui/tooltip'
 import type { ContextUsage } from '@/hooks/useChat'
@@ -61,6 +63,9 @@ interface DeveloperChatWorkspaceProps {
   teamActivity?: ReactNode
   newChatContext?: ReactNode
   chatAgent?: ComposerAgent
+  /** The addressed agent's in-flight threads, shown as a card in its chat. */
+  agentActiveThreads?: readonly AgentActiveThread[]
+  onOpenAgentThread?: (threadId: string) => void
   activeProject: any
   activeProjectId: string | null
   activeProjectDisplayName: string | null
@@ -196,6 +201,8 @@ export function DeveloperChatWorkspace({
   teamActivity,
   newChatContext,
   chatAgent,
+  agentActiveThreads,
+  onOpenAgentThread,
   activeProject,
   activeProjectId,
   activeProjectDisplayName,
@@ -521,6 +528,19 @@ export function DeveloperChatWorkspace({
     </TooltipHint>
   ) : null
 
+  // The addressed agent's in-flight threads as a little chat-list card. It
+  // starts collapsed to a chip on touch and narrow panels so it never covers
+  // the conversation; wider panels show the spinning rows straight away.
+  const agentThreadsCard = chatAgent && agentActiveThreads?.length ? (
+    <AgentActiveThreadsCard
+      key={chatAgent.name}
+      agentName={chatAgent.name}
+      threads={agentActiveThreads}
+      onOpenThread={onOpenAgentThread}
+      compact={isMobile || (chatPanelWidth > 0 && chatPanelWidth < 640)}
+    />
+  ) : null
+
   useEffect(() => {
     setEditingMessageId(null)
   }, [activeSessionId])
@@ -593,6 +613,7 @@ export function DeveloperChatWorkspace({
       >
         {panelHideButton}
         <div ref={newChatStackRef} className={getNewChatStackClassName(isMobile)}>
+          {agentThreadsCard && <div className="flex justify-start">{agentThreadsCard}</div>}
           {chatAgent ? (
             <h1 className="text-center text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">
               What do you want to ask {chatAgent.name}?
@@ -859,10 +880,17 @@ export function DeveloperChatWorkspace({
               />
             </div>
           )}
-          {!readOnly && !showDebugPanel && loop && activeSessionId && (
+          {!showDebugPanel && ((!readOnly && loop && activeSessionId) || agentThreadsCard) && (
+            // Goal card and agent threads share the left gutter between the
+            // panel edge and the transcript column, stacked when both exist.
             <ChatLoopGoalPlacement mobile={isMobile} panelWidth={chatPanelWidth} top={goalTop}
               headerHeight={activityHeaderHeight} composerHeight={composerDockHeight}>
-              <ChatLoopGoal loop={loop} sessionId={activeSessionId} token={token} mobile={isMobile} />
+              <div className="flex min-h-0 max-h-full flex-col gap-2">
+                {!readOnly && loop && activeSessionId && (
+                  <ChatLoopGoal loop={loop} sessionId={activeSessionId} token={token} mobile={isMobile} />
+                )}
+                {agentThreadsCard}
+              </div>
             </ChatLoopGoalPlacement>
           )}
           {shouldShowChatContextIndicator(Boolean(contextUsage), showDebugPanel) && contextUsage && (

@@ -5,6 +5,35 @@ use serde::{Deserialize, Serialize};
 pub const MAX_BYTES: u32 = 96 * 1024 * 1024;
 pub const LIVE_DRAFT_LIMIT: usize = 256_000;
 pub const TRANSCRIPT_LIMIT: usize = 2 * 1024 * 1024 + LIVE_DRAFT_LIMIT + 1024;
+pub const ATTACHMENT_MAX_BYTES: usize = 4 * 1024 * 1024;
+pub const ATTACHMENTS_MAX_COUNT: usize = 10;
+pub const ATTACHMENTS_MAX_BYTES: usize = 12 * 1024 * 1024;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingAttachment {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub size: usize,
+}
+
+pub struct AttachmentInput {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub data: Vec<u8>,
+}
+
+fn attachment_name(name: &str) -> String {
+    name.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(200)
+        .collect()
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -248,6 +277,111 @@ impl MeetingJobStore<'_> {
         }
     }
 
+    pub fn attachments_list(
+        &self,
+        owner: &str,
+        meeting_id: &str,
+    ) -> rusqlite::Result<Vec<MeetingAttachment>> {
+        let mut statement = self.0.prepare(
+            "SELECT id, name, mime_type, LENGTH(data) FROM meeting_attachments
+            WHERE user_id = ? AND meeting_id = ? ORDER BY rowid",
+        )?;
+        let rows = statement.query_map(params![owner, meeting_id], |row| {
+            let size: i64 = row.get(3)?;
+            Ok(MeetingAttachment {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                mime_type: row.get(2)?,
+                size: size as usize,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn add_attachments(
+        &self,
+        owner: &str,
+        id: &str,
+        inputs: Vec<AttachmentInput>,
+    ) -> rusqlite::Result<Option<Vec<MeetingAttachment>>> {
+        let Some(row) = self.find(owner, id)? else {
+            return Ok(None);
+        };
+        if row.stage == "complete" {
+            return Ok(None);
+        }
+        let existing = self.attachments_list(owner, id)?;
+        let fresh: Vec<AttachmentInput> = inputs
+            .into_iter()
+            .filter(|input| !existing.iter().any(|current| current.id == input.id))
+            .collect();
+        if existing.len() + fresh.len() > ATTACHMENTS_MAX_COUNT {
+            return Ok(None);
+        }
+        let total: usize = existing.iter().map(|item| item.size).sum::<usize>()
+            + fresh.iter().map(|input| input.data.len()).sum::<usize>();
+        if total > ATTACHMENTS_MAX_BYTES
+            || fresh
+                .iter()
+                .any(|input| input.data.is_empty() || input.data.len() > ATTACHMENT_MAX_BYTES)
+        {
+            return Ok(None);
+        }
+        let mut prepared = Vec::with_capacity(fresh.len());
+        for input in fresh {
+            let name = attachment_name(&input.name);
+            if name.is_empty() {
+                return Ok(None);
+            }
+            prepared.push((input, name));
+        }
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        for (input, name) in prepared {
+            tx.execute(
+                "INSERT OR IGNORE INTO meeting_attachments (user_id, id, meeting_id, name, mime_type, data, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)",
+                params![owner, input.id, id, name, input.mime_type, input.data, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Some(self.attachments_list(owner, id)?))
+    }
+
+    pub fn attachment(
+        &self,
+        owner: &str,
+        meeting_id: &str,
+        attachment_id: &str,
+    ) -> rusqlite::Result<Option<(String, Vec<u8>)>> {
+        self.0
+            .query_row(
+                "SELECT mime_type, data FROM meeting_attachments
+                WHERE user_id = ? AND meeting_id = ? AND id = ?",
+                params![owner, meeting_id, attachment_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+    }
+
+    pub fn remove_attachment(
+        &self,
+        owner: &str,
+        id: &str,
+        attachment_id: &str,
+    ) -> rusqlite::Result<bool> {
+        let Some(row) = self.find(owner, id)? else {
+            return Ok(false);
+        };
+        if !matches!(row.stage.as_str(), "uploading" | "reviewing") {
+            return Ok(false);
+        }
+        Ok(self.0.execute(
+            "DELETE FROM meeting_attachments WHERE user_id = ? AND meeting_id = ? AND id = ?",
+            params![owner, id, attachment_id],
+        )? != 0)
+    }
+
     pub fn discard(&self, owner: &str, id: &str) -> rusqlite::Result<bool> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let changed = tx.execute(
@@ -260,6 +394,7 @@ impl MeetingJobStore<'_> {
                 "DELETE FROM meeting_recording_chunks WHERE recording_id = ?",
                 [id],
             )?;
+            tx.execute("DELETE FROM meeting_attachments WHERE meeting_id = ?", [id])?;
         }
         tx.commit()?;
         Ok(changed != 0)

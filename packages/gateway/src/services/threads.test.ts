@@ -25,17 +25,30 @@ describe("ThreadService activity persistence", () => {
     sqlite.close();
   });
 
-  it("preserves a blocked delivery session and history for resumption", () => {
+  it("preserves blocked work and queues automatic continuation", () => {
     service.markRunning(threadId, "live-provider");
     service.addActivity(threadId, "message", "Work preserved", { content: "Patch prepared" });
     const blocked = service.markError(threadId, "Execution blocked: Required executable unavailable persisted after two retries.");
     expect(blocked?.status).toBe("blocked");
-    expect(blocked?.providerSessionId).toBe("live-provider");
+    // The blocked session is retired into the recovery row, not reused.
+    expect(blocked?.providerSessionId).toBeNull();
+    expect(service.getRecovery(threadId)).toMatchObject({ pending: true, attempts: 0, staleProviderSessionId: "live-provider" });
     expect(blocked?.completedAt).toBeNull();
     expect(service.getActivities(threadId)).toHaveLength(1);
     service.markRunning(threadId, "live-provider");
     expect(service.getById(threadId)?.error).toBeNull();
     expect(service.getActivities(threadId)).toHaveLength(1);
+  });
+
+  it("preserves blocked-recovery attempts across re-blocks and resets on completion", () => {
+    service.markRunning(threadId, "live-provider");
+    service.markError(threadId, "Execution blocked: first.");
+    expect(service.claimRecovery(threadId)).toBe(true);
+    service.markRunning(threadId, "live-provider");
+    service.markError(threadId, "Execution blocked: second.");
+    expect(service.getRecovery(threadId)).toMatchObject({ pending: true, attempts: 1 });
+    service.markCompleted(threadId);
+    expect(service.getRecovery(threadId)).toBeUndefined();
   });
 
   it("bounds persisted summaries and payloads", () => {

@@ -8,6 +8,7 @@ import { ChevronDown, ExternalLink } from 'lucide-react'
 import { teamChatApi, type TeamRoomSnapshot } from '@/lib/team-chat-api'
 import { PromptInput, type PromptInputHandle } from '@/components/chat/prompt-input'
 import type { ChatAttachment } from '@/hooks/useChat'
+import { buildReferencedChatTeamPromptSections, userMessageTextFromSegments, type UserMessageSegment } from '@/lib/user-message-segments'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { AgentAvatar } from './agent-avatar'
@@ -183,9 +184,11 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
     } catch { setHistoryFailed(true) }
     finally { loadingOlderRef.current = false; setLoadingOlder(false) }
   }
-  const send = async (attachments: ChatAttachment[] = []) => {
-    if ((!input.trim() && !attachments.length) || sending) return
-    const content = input.trim() || 'Please review the attached files.'
+  const send = async (attachments: ChatAttachment[] = [], segments?: UserMessageSegment[]) => {
+    const referenceSections = buildReferencedChatTeamPromptSections(segments)
+    const text = (segments?.length ? userMessageTextFromSegments(segments) : input).trim()
+    if ((!text && !attachments.length && referenceSections.length === 0) || sending) return
+    const content = [text, ...referenceSections].filter(Boolean).join('\n\n') || 'Please review the attached files.'
     const signature = JSON.stringify(attachments)
     const previous = retryKey.current
     const key = previous?.content === content && previous.signature === signature ? previous.key : crypto.randomUUID()
@@ -295,7 +298,7 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
       </DialogContent>
     </Dialog>
     <ConversationComposer>
-      <PromptInput key={roomId} ref={composer} layout="compact" draftStateKey={`team-room:${roomId}`} value={input} onChange={changeInput} onSubmit={(_files, attachments) => { void send(attachments) }}
+      <PromptInput key={roomId} ref={composer} layout="compact" draftStateKey={`team-room:${roomId}`} value={input} onChange={changeInput} onSubmit={(_files, attachments, segments) => { void send(attachments, segments) }}
         disabled={!snapshot || sending} submitLoading={sending} placeholder="Message the team…" showSendTargetSelector={false} />
       {!embedded && <p className="mt-2 text-xs text-muted-foreground">The team chooses who responds based on roles and conversation context.</p>}
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}

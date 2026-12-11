@@ -59,6 +59,8 @@ mod chat_flow_tests;
 
 pub mod chat_sessions;
 
+pub(crate) mod execution_sessions;
+
 pub mod chat_projection;
 
 pub mod chat_config;

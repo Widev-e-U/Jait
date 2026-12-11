@@ -45,6 +45,7 @@ export default defineConfig({
     'teams-tenant.spec.ts',
     'agent-controls.spec.ts',
     'agent-composer-lurk.spec.ts',
+    'agent-active-threads.spec.ts',
     'team-scroll.spec.ts',
     'team-compact-input.spec.ts',
     'team-chats-panel.spec.ts',

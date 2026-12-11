@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "d10b772fb547384b3863a52f88b938e721c5c60d394d2ecf466a304b9ca7e17d",
+  "source_sha256": "63c60349455cabd397a49bf2248b4ca8edf2a97c4268c32f89bc4803e317eda6",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -1901,6 +1901,22 @@
         {
           "kind": "sql",
           "sql": "CREATE INDEX idx_meeting_notes_path ON meeting_notes(user_id, path DESC)",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 93,
+      "name": "meeting_attachments",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "CREATE TABLE meeting_attachments (\n        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n        id TEXT NOT NULL,\n        meeting_id TEXT NOT NULL,\n        name TEXT NOT NULL,\n        mime_type TEXT NOT NULL,\n        data BLOB NOT NULL,\n        created_at TEXT NOT NULL,\n        PRIMARY KEY (user_id, id)\n      )",
+          "ignore_errors": false
+        },
+        {
+          "kind": "sql",
+          "sql": "CREATE INDEX idx_meeting_attachments_meeting ON meeting_attachments(user_id, meeting_id, created_at)",
           "ignore_errors": false
         }
       ]

@@ -1,3 +1,5 @@
+import { executionSessionsFor } from "../services/execution-sessions.js";
+import { ChatSessionTurns, type DurableActiveTurn } from "../services/chat-session-turns.js";
 import { sessionTeamHandoffAuthority } from "../services/team-handoff-authority.js";
 import { grantChatAttachmentAccess } from "../security/chat-attachment-access.js";
 import { chatAttachmentPreview } from "../tools/chat-attachment-tools.js";
@@ -9,7 +11,7 @@ import { terminalCheckRunner } from "../services/loop-checks.js";
 import type { UserQuestionService } from "../services/user-questions.js";
 import { backgroundWaitKey, sessionWaits } from "../services/session-waits.js";
 import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
-import { createLoopTools } from "../tools/loop-tools.js";
+import { createLoopTools, LOOP_TOOL_NAMES } from "../tools/loop-tools.js";
 import { getChatUsageHistory } from "../services/chat-usage-history.js";
 import { TurnUsageAccumulator, summarizeUsage } from "../providers/usage.js";
 import { agentHaltedBody, type AgentControlService, type AgentStopResult } from "../services/agent-control.js";
@@ -40,6 +42,8 @@ import { SessionStateService } from "../services/session-state.js";
 import type { MobilePushService } from "../services/mobile-push.js";
 import type { ProjectService } from "../services/projects.js";
 import type { ProviderRegistry } from "../providers/registry.js";
+import { evaluateCliMcpBindingBlindness, formatProviderToolCallingInstructions } from "../providers/tool-surface.js";
+import { getMcpSessionActivity } from "./mcp-server.js";
 import type { ProviderId, ProviderEvent, CliProviderAdapter, RuntimeMode } from "../providers/contracts.js";
 import { extractTodoResultItems } from "../providers/todo-result.js";
 import { RemoteCliProvider } from "../providers/remote-cli-provider.js";
@@ -467,14 +471,20 @@ export function resolveChatProviderNode(
 }
 
 export function buildCliProviderSystemPrompt(
-  _provider: ProviderId,
+  provider: ProviderId,
   _model: string | undefined,
   mode: ChatMode,
   promptCtx: PromptContext,
 ): string {
+  // Providers present Jait's MCP tools differently (direct functions vs
+  // OpenCode's Code Mode `execute`/`search()` sandbox vs not-yet-classified
+  // future providers). Teach the model this provider's actual calling
+  // surface; direct providers need no extra section (see tool-surface.ts).
+  const toolCallingInstructions = formatProviderToolCallingInstructions(provider);
   const parts = [
-    "Your name is Jait — Just Another Intelligent Tool. You are an AI coding assistant running through an external CLI provider.",
+    "Your name is Jait — Just Another Intelligent Tool. You are an AI coding assistant running through an external CLI provider. Do not introduce yourself by name unless the user asks who you are or what your name is: the interface already shows your name, so answer the request directly instead of opening with a self-introduction.",
     JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE,
+    ...(toolCallingInstructions ? [toolCallingInstructions] : []),
   ];
 
   const modeInstructions = getModeInstructions(mode);
@@ -978,7 +988,8 @@ interface QueuedChatMessage {
     | { type: "file"; path: string; name: string; lineRange?: UserDisplayLineRange }
     | { type: "project"; path: string; name: string }
     | { type: "terminal"; terminalId: string; name: string; projectRoot?: string; lineRange?: UserDisplayLineRange; selectedText?: string }
-    | { type: "chat"; sessionId: string; name: string }
+    | { type: "chat"; sessionId: string; name: string; avatar?: string }
+    | { type: "team"; roomId: string; name: string; avatars?: string[] }
     | { type: "skill"; id: string; name: string }
     | { type: "image"; name: string; mimeType: string; data: string }
     | { type: "attachment"; name: string; mimeType: string; data: string }
@@ -995,7 +1006,8 @@ function parseUserDisplaySegments(raw: unknown): Array<
   | { type: "file"; path: string; name: string; lineRange?: UserDisplayLineRange }
   | { type: "project"; path: string; name: string }
   | { type: "terminal"; terminalId: string; name: string; projectRoot?: string; lineRange?: UserDisplayLineRange; selectedText?: string }
-  | { type: "chat"; sessionId: string; name: string }
+  | { type: "chat"; sessionId: string; name: string; avatar?: string }
+  | { type: "team"; roomId: string; name: string; avatars?: string[] }
   | { type: "skill"; id: string; name: string }
   | { type: "image"; name: string; mimeType: string; data: string }
   | { type: "attachment"; name: string; mimeType: string; data: string }
@@ -1006,7 +1018,8 @@ function parseUserDisplaySegments(raw: unknown): Array<
     | { type: "file"; path: string; name: string; lineRange?: UserDisplayLineRange }
     | { type: "project"; path: string; name: string }
     | { type: "terminal"; terminalId: string; name: string; projectRoot?: string; lineRange?: UserDisplayLineRange; selectedText?: string }
-    | { type: "chat"; sessionId: string; name: string }
+    | { type: "chat"; sessionId: string; name: string; avatar?: string }
+    | { type: "team"; roomId: string; name: string; avatars?: string[] }
     | { type: "skill"; id: string; name: string }
     | { type: "image"; name: string; mimeType: string; data: string }
     | { type: "attachment"; name: string; mimeType: string; data: string }
@@ -1051,6 +1064,16 @@ function parseUserDisplaySegments(raw: unknown): Array<
         type: "chat",
         sessionId: record.sessionId,
         name: typeof record.name === "string" && record.name.trim() ? record.name : record.sessionId,
+        ...displayAvatarField(record),
+      });
+      continue;
+    }
+    if (record.type === "team" && typeof record.roomId === "string" && record.roomId.trim()) {
+      segments.push({
+        type: "team",
+        roomId: record.roomId,
+        name: typeof record.name === "string" && record.name.trim() ? record.name : record.roomId,
+        ...displayAvatarsField(record),
       });
       continue;
     }
@@ -1110,6 +1133,20 @@ function appendUploadedAttachmentPromptBlock(
   const block = buildUploadedAttachmentPromptBlock(attachments, recoverable);
   if (!block) return content;
   return content.trim() ? `${content}\n\n${block}` : block;
+}
+
+function displayAvatarField(record: Record<string, unknown>): { avatar: string } | Record<string, never> {
+  const avatar = typeof record["avatar"] === "string" ? record["avatar"].trim().slice(0, 64) : "";
+  return avatar ? { avatar } : {};
+}
+
+function displayAvatarsField(record: Record<string, unknown>): { avatars: string[] } | Record<string, never> {
+  if (!Array.isArray(record["avatars"])) return {};
+  const avatars = record["avatars"]
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    .map((entry) => entry.trim().slice(0, 64))
+    .slice(0, 4);
+  return avatars.length ? { avatars } : {};
 }
 
 function parseDisplayLineRange(record: Record<string, unknown>): UserDisplayLineRange | null {
@@ -1195,50 +1232,6 @@ const activeStreams = new Set<string>();
 const activeAssistantCheckpointIds = new Map<string, string>();
 const sessionAbortControllers = new Map<string, AbortController>();
 const drainingQueuedSessions = new Set<string>();
-
-const ACTIVE_TURN_STATE_KEY = "chat.activeTurn";
-const TURN_OUTCOME_STATE_KEY = "chat.turnOutcome";
-const MAX_AUTOMATIC_RECOVERY_ATTEMPTS = 3;
-const INTERRUPTED_TURN_RECOVERY_CONCURRENCY = 2;
-
-interface DurableActiveTurn {
-  personaAgentId?: string | null;
-  turnId: string;
-  startedAt: string;
-  mode: ChatMode;
-  responseStyle: ResponseStyle;
-  provider?: ProviderId;
-  runtimeMode?: RuntimeMode;
-  model?: string;
-  reasoningEffort?: string | null;
-  recoveryAttempts?: number;
-}
-
-function parseDurableActiveTurn(value: unknown): DurableActiveTurn | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (typeof record["turnId"] !== "string" || typeof record["startedAt"] !== "string") return null;
-  return {
-    ...(record["personaAgentId"] === null || typeof record["personaAgentId"] === "string" ? { personaAgentId: record["personaAgentId"] } : {}),
-    turnId: record["turnId"],
-    startedAt: record["startedAt"],
-    mode: isValidChatMode(record["mode"]) ? record["mode"] : "agent",
-    responseStyle: isResponseStyle(record["responseStyle"]) ? record["responseStyle"] : "normal",
-    ...(typeof record["provider"] === "string" ? { provider: record["provider"] as ProviderId } : {}),
-    ...(parseRuntimeMode(record["runtimeMode"]) ? { runtimeMode: parseRuntimeMode(record["runtimeMode"]) } : {}),
-    ...(typeof record["model"] === "string" && record["model"].trim() ? { model: record["model"].trim() } : {}),
-    ...(Object.prototype.hasOwnProperty.call(record, "reasoningEffort")
-      ? {
-          reasoningEffort: typeof record["reasoningEffort"] === "string" && record["reasoningEffort"].trim()
-            ? record["reasoningEffort"].trim()
-            : null,
-        }
-      : {}),
-    recoveryAttempts: typeof record["recoveryAttempts"] === "number"
-      ? Math.max(0, Math.floor(record["recoveryAttempts"]))
-      : 0,
-  };
-}
 
 // ── Consumed queued-message id tracking ───────────────────────────────
 // Tracks the ids of queued chat messages that have already been consumed —
@@ -1702,6 +1695,13 @@ const activeCliSessions = new Map<string, {
   providerSessionId: string;
   provider: CliProviderAdapter;
   /**
+   * When this provider session was started (epoch ms). Compared against the
+   * gateway MCP server's per-session activity to detect a session whose MCP
+   * binding died silently (established once, then never a tools/call) so it
+   * can be restarted and rebound instead of staying Jait-blind.
+   */
+  startedAt?: number;
+  /**
    * The remote node's WS clientId at the moment this session was started.
    * A device keeps a stable node id across reconnects, but a reconnect (app
    * restart, sleep/wake) wipes whatever in-memory provider process the node
@@ -1728,6 +1728,14 @@ const activeCliSessions = new Map<string, {
   awaitingFirstTurn?: boolean;
   workingDirectory?: string;
 }>();
+
+/** Last MCP-blind restart per Jait session — cooldown for evaluateCliMcpBindingBlindness. */
+const cliMcpBlindRestarts = new Map<string, number>();
+
+function cliSessionStartedAt(session?: { startedAt?: string }): number {
+  const parsed = session?.startedAt ? Date.parse(session.startedAt) : NaN;
+  return Number.isFinite(parsed) ? parsed : Date.now();
+}
 
 /**
  * In-flight CLI `startSession` calls, keyed by Jait session id.
@@ -3008,6 +3016,13 @@ export function registerChatRoutes(
     const session = sessionService.getById(sessionId);
     let loop = chatLoops.get(sessionId);
     if (!session?.userId || session.status !== "active" || loop?.status !== "running") return;
+    // Core hierarchy: loop auto-continuation never fires for an agent chat.
+    // A legacy loop goal on a persona-bound session pauses for the user; the
+    // agent keeps deciding for itself and delegates through threads.
+    if (teamChat?.profileForSession(session.userId, sessionId)) {
+      chatLoops.pauseForUser(sessionId, "Loop auto-continuation does not run in agent chats. Continue from the agent chat; delegation happens through threads.", session.userId);
+      return;
+    }
     watchBackgroundCommands(sessionId);
     if (loop.waitForExecution && backgroundCommandMonitor.inspectExecution(
       sessionId, loop.waitForExecution.terminalId, loop.waitForExecution.executionId,
@@ -3131,36 +3146,26 @@ export function registerChatRoutes(
   _dbRef = db;
   _appRef = app;
 
-  const recoveringInterruptedTurns = new Set<string>();
-
-  const recoverInterruptedTurn = async (
-    sessionId: string,
-    marker: DurableActiveTurn,
-  ): Promise<void> => {
-    if (
-      !db
-      || !sessionStateService
-      || !sessionService
-      || !userService
-      || activeStreams.has(sessionId)
-      || recoveringInterruptedTurns.has(sessionId)
-    ) return;
-
-    recoveringInterruptedTurns.add(sessionId);
-    try {
+  const executionSessions = executionSessionsFor(app, config.nodeEnv !== "test");
+  const chatTurns = sessionStateService ? new ChatSessionTurns(sessionStateService) : undefined;
+  const recoveryToken = randomUUID();
+  const recoverInterruptedChatTurns = executionSessions.register("chat", {
+    concurrency: 2,
+    pending: () => chatTurns?.pending() ?? [],
+    recover: async ({ id: sessionId, marker, attempts }, exhausted) => {
+      if (!db || !chatTurns || !sessionStateService || !sessionService || !userService
+        || isChatTurnActive(sessionId) || !chatTurns.isCurrent(sessionId, marker.turnId)) return false;
       const session = sessionService.getById(sessionId);
       if (!session || session.status !== "active" || !session.userId) {
-        sessionStateService.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null });
-        return;
+        chatTurns.finish(sessionId, marker.turnId);
+        return true;
       }
       const user = userService.findById(session.userId);
       if (!user) {
-        sessionStateService.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null });
-        return;
+        chatTurns.finish(sessionId, marker.turnId);
+        return true;
       }
 
-      const attempts = marker.recoveryAttempts ?? 0;
-      const exhausted = attempts >= MAX_AUTOMATIC_RECOVERY_ATTEMPTS;
       // Autonomous recovery is only allowed on the provider and model the user
       // recorded for this chat. Build the continuation up front so the message
       // we persist never promises an automatic continuation we will not start.
@@ -3218,7 +3223,7 @@ export function registerChatRoutes(
       }
 
       if (exhausted || !continuation) {
-        sessionStateService.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null, [TURN_OUTCOME_STATE_KEY]: "interrupted" });
+        chatTurns.finish(sessionId, marker.turnId, "interrupted");
         if (!continuation && !exhausted) {
           notifyLoopAttention(
             sessionId,
@@ -3226,16 +3231,15 @@ export function registerChatRoutes(
             "Pick a provider and model for this chat, then send Continue. Jait will not choose one for you.",
           );
         }
-        return;
+        return true;
       }
-      sessionStateService.set(sessionId, {
-        [ACTIVE_TURN_STATE_KEY]: { ...marker, recoveryAttempts: attempts + 1 },
-      });
       const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+      if (executionSessions.isClosed || isChatTurnActive(sessionId) || !chatTurns.isCurrent(sessionId, marker.turnId)) return false;
+      chatTurns.recordRecoveryAttempt(sessionId, marker, attempts + 1);
       const response = await app.inject({
         method: "POST",
         url: "/api/chat",
-        headers: getInternalChatRequestHeaders(config, token),
+        headers: { ...getInternalChatRequestHeaders(config, token), "x-jait-chat-recovery": recoveryToken },
         payload: {
           ...continuation,
           mode: marker.mode,
@@ -3247,50 +3251,20 @@ export function registerChatRoutes(
           ...(Object.prototype.hasOwnProperty.call(marker, "reasoningEffort")
             ? { reasoningEffort: marker.reasoningEffort ?? null }
             : {}),
+          _recoveryTurnId: marker.turnId,
           _recoveryAttempts: attempts + 1,
         },
       });
       if (response.statusCode >= 400) {
+        chatTurns.finish(sessionId, marker.turnId, "interrupted");
         app.log.error(
           { sessionId, statusCode: response.statusCode, body: response.body.slice(0, 500) },
           "Failed to automatically recover interrupted chat turn",
         );
       }
-    } catch (error) {
-      if (error instanceof LoopSelectionRequiredError) {
-        // Autonomous recovery must not pick a provider or model. Drop the
-        // marker so it is not retried, and leave the chat for the user.
-        sessionStateService?.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null, [TURN_OUTCOME_STATE_KEY]: "interrupted" });
-        app.log.warn({ sessionId }, "Interrupted turn not resumed: no user-selected provider/model");
-        notifyLoopAttention(sessionId, "Turn not resumed", error.message);
-        return;
-      }
-      app.log.error({ error, sessionId }, "Interrupted chat recovery failed");
-    } finally {
-      recoveringInterruptedTurns.delete(sessionId);
-    }
-  };
-
-  const recoverInterruptedChatTurns = async (): Promise<number> => {
-    if (!sessionStateService) return 0;
-    const interrupted = sessionStateService.getByKey(ACTIVE_TURN_STATE_KEY)
-      .flatMap(({ sessionId, value }) => {
-        const marker = parseDurableActiveTurn(value);
-        return marker ? [{ sessionId, marker }] : [];
-      });
-    let nextIndex = 0;
-    const workers = Array.from(
-      { length: Math.min(INTERRUPTED_TURN_RECOVERY_CONCURRENCY, interrupted.length) },
-      async () => {
-        while (nextIndex < interrupted.length) {
-          const entry = interrupted[nextIndex++];
-          if (entry) await recoverInterruptedTurn(entry.sessionId, entry.marker);
-        }
-      },
-    );
-    await Promise.all(workers);
-    return interrupted.length;
-  };
+      return response.statusCode < 400;
+    },
+  });
 
   const appWithRecovery = app as FastifyInstance & {
     recoverInterruptedChatTurns?: () => Promise<number>;
@@ -3604,7 +3578,7 @@ export function registerChatRoutes(
       // default. An external CLI/ACP provider resolves its own model (the user
       // picked it inside that provider), so a recorded CLI provider without a
       // gateway model is still a complete user choice.
-      const recordedTurn = parseDurableActiveTurn(sessionStateService?.get(question.sessionId, ["loop.turn-options"])["loop.turn-options"]);
+      const recordedTurn = chatTurns?.lastTurnOptions(question.sessionId);
       const providerOwnsModel = Boolean(
         recordedTurn?.provider
           && recordedTurn.provider !== "jait"
@@ -3979,6 +3953,7 @@ export function registerChatRoutes(
         reasoningEffort,
         providerSessionId: providerSession.id,
         provider: cliProvider,
+        startedAt: cliSessionStartedAt(providerSession),
         awaitingFirstTurn: true,
         workingDirectory: wsRoot,
       });
@@ -4085,7 +4060,8 @@ export function registerChatRoutes(
     const systemNotice = typeof body["_systemNotice"] === "string" && (body["_systemNotice"] as string).trim()
       ? (body["_systemNotice"] as string).trim()
       : undefined;
-    const recoveryAttempts = typeof body["_recoveryAttempts"] === "number"
+    const recovering = request.headers["x-jait-chat-recovery"] === recoveryToken;
+    const recoveryAttempts = recovering && typeof body["_recoveryAttempts"] === "number"
       ? Math.max(0, Math.floor(body["_recoveryAttempts"] as number))
       : 0;
 
@@ -4432,7 +4408,9 @@ export function registerChatRoutes(
     }
     const loopTurnStartedAt = performance.now();
     const loopAtTurnStart = chatLoops?.get(sessionId, authUser.id) ?? null;
-    const loopInstructions = chatLoopInstructions(loopAtTurnStart);
+    // Agent chats get no loop instructions: agents are loops by behaviour and
+    // must not be steered into loop.check calls (core hierarchy, docs/map/chat-sessions-threads.md).
+    const loopInstructions = personaProfile ? undefined : chatLoopInstructions(loopAtTurnStart);
     const teamInstructions = personaProfile ? teamChat?.context(authUser.id, sessionId, personaProfile) : undefined;
     const availableSkills = (skillRegistry?.listEnabled() ?? []).filter(skill => !personaProfile || personaProfile.usesAllSkills || personaProfile.skillIds.includes(skill.id));
     const promptCtx: PromptContext = {
@@ -4465,8 +4443,12 @@ export function registerChatRoutes(
     // The in-memory activeStreams set disappears on process death. Persist a
     // compact marker before recording the turn so startup can distinguish an
     // interrupted run from a normally completed chat and resume it.
+    if (recovering && (executionSessions.isClosed || isChatTurnActive(sessionId)
+      || typeof body["_recoveryTurnId"] !== "string" || !chatTurns?.isCurrent(sessionId, body["_recoveryTurnId"]))) {
+      return reply.status(409).send({ error: "Chat recovery superseded" });
+    }
     const activeTurnId = randomUUID();
-    if (sessionStateService) {
+    if (chatTurns) {
       const activeTurn: DurableActiveTurn = {
         personaAgentId: personaProfile?.id ?? null,
         turnId: activeTurnId,
@@ -4479,7 +4461,7 @@ export function registerChatRoutes(
         ...(requestReasoningEffortProvided ? { reasoningEffort: requestReasoningEffort ?? null } : {}),
         ...(recoveryAttempts > 0 ? { recoveryAttempts } : {}),
       };
-      sessionStateService.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: activeTurn, "loop.turn-options": activeTurn });
+      chatTurns.begin(sessionId, activeTurn);
     }
 
     // Build user message — multimodal if attachments are present. A background
@@ -4968,8 +4950,25 @@ export function registerChatRoutes(
         const prewarmRootMatches = cachedCliSession?.workingDirectory === undefined
           || cachedCliSession.workingDirectory === cliWsRoot;
 
+        // A reused session whose Jait MCP binding died silently (transport
+        // lost inside the provider after session/new; nothing errors) would
+        // keep working with provider-native tools only. Detect that from
+        // gateway-side MCP activity and restart the session to rebind
+        // instead of reusing a Jait-blind session. Pre-warmed sessions that
+        // have not sent a first turn yet are exempt — a freshly started
+        // provider may not have connected (or needed to) yet.
+        const mcpBindingBlind = cachedCliSession && !cachedCliSession.awaitingFirstTurn
+          ? evaluateCliMcpBindingBlindness({
+              startedAt: cachedCliSession.startedAt,
+              activity: getMcpSessionActivity(sessionId),
+              now: Date.now(),
+              lastBlindRestartAt: cliMcpBlindRestarts.get(sessionId),
+            })
+          : false;
+
         if (
           cachedCliSession
+          && !mcpBindingBlind
           && cachedCliSession.userId === authUser.id
           && cachedCliSession.registeredProvider === providerRegistry.getForUser(requestProvider, authUser.id)
           && cachedCliSession.provider.hasSession?.(cachedCliSession.providerSessionId) !== false
@@ -4997,6 +4996,10 @@ export function registerChatRoutes(
           if (cachedCliSession) {
             if (!remoteConnectionUnchanged) {
               console.warn(`[chat/cli] Remote node reconnected since session ${cachedCliSession.providerSessionId} was started — discarding stale session for ${sessionId}`);
+            }
+            if (mcpBindingBlind) {
+              cliMcpBlindRestarts.set(sessionId, Date.now());
+              console.warn(`[chat/cli] CLI session ${cachedCliSession.providerSessionId} for ${sessionId} appears MCP-blind (Jait binding established but no Jait tools/call since it started) — restarting to rebind MCP servers`);
             }
             try {
               await waitForCliProviderRequest(
@@ -5032,6 +5035,7 @@ export function registerChatRoutes(
             reasoningEffort: requestReasoningEffort,
             providerSessionId,
             provider: cliProvider,
+            startedAt: cliSessionStartedAt(sessionResult),
             remoteClientId: isRemote ? remoteNodeClientId : undefined,
           });
           console.log(`[chat/cli] Started new ${requestProvider}/${runtimeMode}${isRemote ? " (remote)" : ""} session ${providerSessionId} for ${sessionId}`);
@@ -5308,7 +5312,7 @@ export function registerChatRoutes(
 
         const responseStyleBlock = getResponseStyleInstructions(responseStyle);
         const cliSystemPrompt = buildCliProviderSystemPrompt(
-          requestProvider,
+          cliProvider?.providerType ?? requestProvider,
           typeof body["model"] === "string" ? body["model"] : undefined,
           chatMode,
           promptCtx,
@@ -5488,6 +5492,7 @@ export function registerChatRoutes(
             reasoningEffort: requestReasoningEffort,
             providerSessionId,
             provider: cliProvider,
+            startedAt: cliSessionStartedAt(freshSessionResult),
             remoteClientId: isRemote ? remoteNodeClientId : undefined,
           });
           console.log(`[chat/cli] Recovered with new ${requestProvider}/${runtimeMode} session ${providerSessionId}`);
@@ -5507,7 +5512,7 @@ export function registerChatRoutes(
           });
 
           const refreshedSystemPrompt = buildCliProviderSystemPrompt(
-            requestProvider,
+            cliProvider?.providerType ?? requestProvider,
             typeof body["model"] === "string" ? body["model"] : undefined,
             chatMode,
             promptCtx,
@@ -5716,9 +5721,13 @@ export function registerChatRoutes(
         const disabledTools = userSettings?.disabledTools?.length
           ? new Set(userSettings.disabledTools)
           : undefined;
+        // Agent chats neither discover nor execute loop tools (core hierarchy).
+        const effectiveDisabledTools = personaProfile
+          ? new Set([...(disabledTools ?? []), ...LOOP_TOOL_NAMES])
+          : disabledTools;
         const isLocalBackend = isLocalModelBackend(llmRuntime.backend);
         const toolSchemas = toolRegistry
-          ? await buildSystemOneToolSchemas(toolRegistry, disabledTools, {
+          ? await buildSystemOneToolSchemas(toolRegistry, effectiveDisabledTools, {
               ollamaEssentials: isLocalBackend,
               query: content,
             }, userApiKeys)
@@ -5839,7 +5848,7 @@ export function registerChatRoutes(
               continuous: true,
               parallel: true,
               toolRegistry,
-              disabledTools,
+              disabledTools: effectiveDisabledTools,
               mode: chatMode,
               onEvent,
               onContext: (round) => {
@@ -6105,7 +6114,7 @@ export function registerChatRoutes(
     try {
       const interrupted = sessionAbortControllers.get(sessionId)?.signal.aborted;
       const outcome = turnErrorMessage || loopErrorMessage ? "failed" : interrupted || turnCancelledOrErrored ? "interrupted" : "completed";
-      sessionStateService?.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null, [TURN_OUTCOME_STATE_KEY]: outcome });
+      chatTurns?.finish(sessionId, activeTurnId, outcome);
     } catch (error) {
       app.log.error({ error, sessionId }, "Failed to clear durable active-turn marker");
     }
@@ -6635,14 +6644,14 @@ export function registerChatRoutes(
       return reply.status(404).send({ error: "NOT_FOUND", details: "Session not found" });
     }
     const running = activeStreams.has(sessionId) && !sessionAbortControllers.get(sessionId)?.signal.aborted;
-    const saved = sessionStateService?.get(sessionId, [ACTIVE_TURN_STATE_KEY, TURN_OUTCOME_STATE_KEY, "queued_messages"]);
-    const turn = parseDurableActiveTurn(saved?.[ACTIVE_TURN_STATE_KEY]);
+    const saved = chatTurns?.snapshot(sessionId);
+    const turn = saved?.turn;
     if (running) {
       return { running, startedAt: turn?.startedAt ?? null,
         state: isSessionWaiting(sessionId, hasPendingConsent) ? "waiting" : "running" } satisfies import("@jait/shared").AgentRuntime;
     }
-    const outcome = saved?.[TURN_OUTCOME_STATE_KEY];
-    const queued = parseQueuedChatMessages(saved?.queued_messages).some(message => !message.held);
+    const outcome = saved?.outcome;
+    const queued = parseQueuedChatMessages(saved?.queuedMessages).some(message => !message.held);
     const state = turn ? "interrupted" : queued ? "queued"
       : outcome === "failed" || outcome === "interrupted" || outcome === "completed" ? outcome : "idle";
     return { running, startedAt: null, state } satisfies import("@jait/shared").AgentRuntime;
@@ -7572,17 +7581,6 @@ export function registerChatRoutes(
 
     return { ok: true, plan_id: plan.id, message: "Plan rejected and discarded." };
   });
-
-  // Route registration is synchronous; defer recovery until every endpoint is
-  // available. Tests invoke the decorated hook explicitly for deterministic
-  // fail-then-pass coverage.
-  if (config.nodeEnv !== "test") {
-    setTimeout(() => {
-      void recoverInterruptedChatTurns().then((count) => {
-        if (count > 0) app.log.warn({ count }, "Recovering interrupted chat turns after gateway restart");
-      });
-    }, 0);
-  }
 }
 
 // ══════════════════════════════════════════════════════════════════════

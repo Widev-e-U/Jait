@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ExecutionGuard } from "./execution-guard.js";
+import { continuationCheckpoint, ExecutionGuard } from "./execution-guard.js";
 
 describe("bounded execution", () => {
   it("reports the sharing blocker across browser tools instead of a generic failure", () => {
@@ -142,6 +142,28 @@ describe("bounded execution", () => {
       if (i === 119) guard = new ExecutionGuard(guard.snapshot(), Number.POSITIVE_INFINITY);
     }
     expect(guard.snapshot().calls).toBe(300);
+  });
+
+  it("refreshes failure counters for a blocked continuation but keeps calls and evidence", () => {
+    const guard = new ExecutionGuard();
+    for (let i = 0; i < 3; i++) {
+      guard.beforeCall();
+      guard.record("execute", { ok: true, message: `fact ${i}` });
+      guard.beforeCall();
+      guard.record("fixture.dependency", { ok: false, message: "fatal: not a git repository" });
+    }
+    expect(guard.stopReason).toContain("persisted after two retries");
+    const continued = continuationCheckpoint(guard.snapshot());
+    expect(continued?.stopReason).toBeUndefined();
+    expect(continued?.failures).toEqual({});
+    expect(continued?.infrastructureFailures).toBe(0);
+    expect(continued?.calls).toBe(guard.snapshot().calls);
+    expect(continued?.evidence).toEqual(guard.snapshot().evidence);
+    const resumed = new ExecutionGuard(continued);
+    expect(resumed.beforeCall()).toBeUndefined();
+    expect(resumed.record("fixture.dependency", { ok: false, message: "fatal: not a git repository" })).toBeUndefined();
+    // Non-block checkpoints pass through unchanged.
+    expect(continuationCheckpoint(undefined)).toBeUndefined();
   });
 
   it("enforces a hard limit despite new observations on every call", () => {

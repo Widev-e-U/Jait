@@ -47,6 +47,7 @@ import {
 import { uuidv7 } from "../db/uuidv7.js";
 import { AcpTerminal } from "./acp-terminal.js";
 import { isPiBasedProvider, provisionPiMcp } from "./pi-mcp-provision.js";
+import { buildOpenCodeConfigContent, providerToolSurfaceKind } from "./tool-surface.js";
 import { backgroundCommandMonitor } from "../services/background-command-monitor.js";
 import type {
   CliProviderAdapter,
@@ -1188,6 +1189,17 @@ export class AcpProvider implements CliProviderAdapter {
       }
     }
 
+    // OpenCode exposes Jait's MCP tools only inside its Code Mode `execute`
+    // tool, while its native shell/read/edit/... tools are always offered
+    // directly and bypass Jait visibility and consent (the ACP terminal/fs
+    // capabilities below do not gate OpenCode's internal tools). Deny the
+    // native tools via a per-session config overlay — verified on OpenCode
+    // 2.5.1: denied actions are removed from the model's catalog entirely,
+    // while `execute` (the gateway to Jait's MCP tools) stays available.
+    if (providerToolSurfaceKind(this.providerType) === "code-mode") {
+      env["OPENCODE_CONFIG_CONTENT"] = buildOpenCodeConfigContent(env["OPENCODE_CONFIG_CONTENT"]);
+    }
+
     const spawnSpec = resolveAgentSpawnSpec(
       this.config.command,
       this.spawnArgs(),
@@ -1682,8 +1694,11 @@ export class AcpProvider implements CliProviderAdapter {
         // Re-emit an enriched tool.start whenever an update streams in new
         // identity/argument metadata. The web merges by callId (upgrading the
         // existing card), so this fills in the file path / diff for agents that
-        // defer that data to updates instead of the initial tool_call.
-        if (hasToolCallMetadata(update)) {
+        // defer that data to updates instead of the initial tool_call. A
+        // completion whose result metadata resolves a Code Mode execute to
+        // its inner Jait tool also re-emits, upgrading the execute card.
+        if (hasToolCallMetadata(update)
+          || (update.rawOutput != null && call.tool !== getAcpToolName(merged))) {
           this.emitEvent({
             type: "tool.start",
             sessionId,
@@ -2188,6 +2203,391 @@ function getAcpJaitMcpCall(
   };
 }
 
+/**
+ * Code Mode `execute` (OpenCode v2, Codex) wraps Jait MCP calls in JavaScript,
+ * so ACP reports the outer `execute` tool instead of the Jait tool that
+ * actually ran. When the snippet contains exactly one Jait call, unwrap it so
+ * the card matches direct providers (e.g. `jait.terminal` with its real
+ * arguments). Presentation only — execution already happened inside the
+ * provider's sandbox. Ambiguous snippets (zero or several inner calls, or
+ * arguments that are not object literals) keep the `execute` card, whose
+ * summary lists the inner calls.
+ *
+ * The completion result is authoritative when present: Code Mode runtimes
+ * return `metadata.toolCalls` with the actual inputs, which also covers
+ * dynamic arguments the code parser cannot recover. The snippet is parsed
+ * with a literal-only parser, never evaluated.
+ */
+function getAcpCodeModeJaitCall(
+  update: Record<string, unknown>,
+  resolveName: AcpMcpToolNameResolver,
+): { tool: string; args: Record<string, unknown> } | undefined {
+  const input = readAcpToolRecord(update.rawInput) ?? {};
+  const codeValue = typeof input["code"] === "string"
+    ? input["code"]
+    : typeof input["Code"] === "string"
+      ? input["Code"]
+      : typeof update.rawInput === "string"
+        ? update.rawInput
+        : undefined;
+  const title = typeof update.title === "string" ? update.title.trim().toLowerCase() : "";
+  const name = typeof update.name === "string" ? update.name.trim().toLowerCase() : "";
+  const kind = typeof update.kind === "string" ? update.kind.trim().toLowerCase() : "";
+  const isExecute = kind === "execute" || title === "execute" || name === "execute";
+
+  // Result metadata is checked first: a bare completion frame may carry
+  // neither title nor rawInput, while its metadata.toolCalls envelope is
+  // itself proof this was a Code Mode execute.
+  const fromResult = getAcpCodeModeJaitCallFromResult(update.rawOutput, resolveName);
+  if (fromResult) return fromResult;
+  if (!isExecute && !codeValue) return undefined;
+  if (!codeValue || codeValue.length > 1_000_000) return undefined;
+
+  const innerPattern = /\btools\s*\.\s*(jait_core|jait)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g;
+  const matches = [...codeValue.matchAll(innerPattern)];
+  if (matches.length === 1) {
+    const match = matches[0];
+    const server = match?.[1];
+    const toolName = match?.[2];
+    const openParen = (match?.index ?? 0) + (match?.[0].length ?? 0) - 1;
+    const args = server && toolName ? parseCodeModeObjectLiteral(codeValue, openParen + 1) : undefined;
+    if (!args || !toolName || (server !== JAIT_CORE_MCP_SERVER_NAME && server !== JAIT_DEFERRED_MCP_SERVER_NAME)) {
+      return undefined;
+    }
+    return { tool: resolveName({ server, name: toolName }), args };
+  }
+  if (matches.length > 1) return undefined;
+
+  // Discovery-only snippets correspond to direct providers' tools.search.
+  const searchPattern = /(^|[^\w$.])search\s*\(/g;
+  const searchMatches = [...codeValue.matchAll(searchPattern)];
+  if (searchMatches.length !== 1) return undefined;
+  const searchMatch = searchMatches[0];
+  const searchArgs = parseCodeModeObjectLiteral(
+    codeValue,
+    (searchMatch?.index ?? 0) + (searchMatch?.[0].length ?? 0),
+  );
+  return searchArgs ? { tool: "tools.search", args: searchArgs } : undefined;
+}
+
+function getAcpCodeModeJaitCallFromResult(
+  rawOutput: unknown,
+  resolveName: AcpMcpToolNameResolver,
+): { tool: string; args: Record<string, unknown> } | undefined {
+  const entries = readCodeModeResultToolCalls(rawOutput);
+  if (!entries || entries.length === 0) return undefined;
+  const seen = new Set<string>();
+  const deduped = entries.filter((entry) => {
+    const key = JSON.stringify([entry.tool, entry.input ?? {}]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const jaitCalls = deduped
+    .map((entry) => ({ entry, reference: parseCodeModeJaitReference(entry.tool) }))
+    .filter((call) => call.reference !== undefined);
+  if (jaitCalls.length === 1) {
+    const call = jaitCalls[0];
+    if (!call?.reference) return undefined;
+    return { tool: resolveName(call.reference), args: call.entry.input ?? {} };
+  }
+  if (jaitCalls.length === 0 && deduped.length === 1) {
+    const only = deduped[0];
+    const onlyTool = only?.tool.trim().toLowerCase();
+    if (only && (onlyTool === "search" || onlyTool === "tools.search")) {
+      return { tool: "tools.search", args: only.input ?? {} };
+    }
+  }
+  return undefined;
+}
+
+function parseCodeModeJaitReference(tool: string): JaitMcpToolReference | undefined {
+  const trimmed = tool.trim();
+  const dotted = /^(?:tools\.)?(jait_core|jait)\.([A-Za-z0-9_$-]+(?:\.[A-Za-z0-9_$-]+)*)$/.exec(trimmed);
+  const server = dotted?.[1]?.toLowerCase();
+  const dottedName = dotted?.[2];
+  if (dottedName && (server === JAIT_CORE_MCP_SERVER_NAME || server === JAIT_DEFERRED_MCP_SERVER_NAME)) {
+    return { server, name: dottedName };
+  }
+  return parseJaitMcpToolReference(trimmed);
+}
+
+function readCodeModeResultToolCalls(
+  value: unknown,
+  depth = 0,
+): Array<{ tool: string; input?: Record<string, unknown> }> | undefined {
+  if (depth > 4 || value == null) return undefined;
+  let record: Record<string, unknown> | undefined;
+  if (typeof value === "string") {
+    try {
+      record = readAcpToolRecord(JSON.parse(value));
+    } catch {
+      return undefined;
+    }
+  } else {
+    record = readAcpToolRecord(value);
+  }
+  if (!record) return undefined;
+  const metadata = readAcpToolRecord(record["metadata"]);
+  const rawCalls = record["toolCalls"] ?? metadata?.["toolCalls"];
+  if (Array.isArray(rawCalls)) {
+    const calls: Array<{ tool: string; input?: Record<string, unknown> }> = [];
+    for (const entry of rawCalls) {
+      const entryRecord = readAcpToolRecord(entry);
+      const tool = typeof entryRecord?.["tool"] === "string"
+        ? entryRecord["tool"]
+        : typeof entryRecord?.["name"] === "string"
+          ? entryRecord["name"]
+          : typeof entryRecord?.["toolName"] === "string"
+            ? entryRecord["toolName"]
+            : "";
+      if (!tool.trim()) continue;
+      calls.push({
+        tool,
+        input: readAcpWrappedToolArgs(entryRecord?.["input"] ?? entryRecord?.["args"] ?? entryRecord?.["arguments"]),
+      });
+    }
+    return calls;
+  }
+  return readCodeModeResultToolCalls(record["result"], depth + 1)
+    ?? readCodeModeResultToolCalls(record["data"], depth + 1)
+    ?? readCodeModeResultToolCalls(record["metadata"], depth + 1);
+}
+
+/**
+ * Parse a JavaScript object literal (the argument object of a Code Mode call)
+ * without evaluating anything. Only literal values are accepted — strings,
+ * numbers, booleans, null, arrays, and nested objects. Identifiers, calls,
+ * spreads, and template interpolation fail the parse so the caller can fall
+ * back to the `execute` card (or the authoritative result metadata).
+ */
+function parseCodeModeObjectLiteral(code: string, start: number): Record<string, unknown> | undefined {
+  let index = start;
+  const MAX_DEPTH = 64;
+
+  function fail(): never {
+    throw new Error("not a literal object");
+  }
+
+  function skipTrivia(): void {
+    for (;;) {
+      while (index < code.length && /\s/.test(code[index] ?? "")) index += 1;
+      if (code.startsWith("//", index)) {
+        const newline = code.indexOf("\n", index + 2);
+        index = newline === -1 ? code.length : newline + 1;
+        continue;
+      }
+      if (code.startsWith("/*", index)) {
+        const end = code.indexOf("*/", index + 2);
+        if (end === -1) fail();
+        index = end + 2;
+        continue;
+      }
+      return;
+    }
+  }
+
+  function expectChar(char: string): void {
+    skipTrivia();
+    if (code[index] !== char) fail();
+    index += 1;
+  }
+
+  function parseIdentifier(): string {
+    skipTrivia();
+    const match = /^[A-Za-z_$][\w$]*/.exec(code.slice(index));
+    if (!match?.[0]) fail();
+    index += match[0].length;
+    return match[0];
+  }
+
+  function decodeEscape(): string {
+    const char = code[index] ?? "";
+    index += 1;
+    switch (char) {
+      case "n": return "\n";
+      case "t": return "\t";
+      case "r": return "\r";
+      case "b": return "\b";
+      case "f": return "\f";
+      case "v": return "\v";
+      case "0": return "\0";
+      case "\n": return "";
+      case "\r":
+        if (code[index] === "\n") index += 1;
+        return "";
+      case "u": {
+        if (code[index] === "{") {
+          const end = code.indexOf("}", index + 1);
+          if (end === -1) fail();
+          const hex = code.slice(index + 1, end);
+          if (!/^[0-9a-fA-F]{1,6}$/.test(hex)) fail();
+          index = end + 1;
+          return String.fromCodePoint(Number.parseInt(hex, 16));
+        }
+        const hex = code.slice(index, index + 4);
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail();
+        index += 4;
+        return String.fromCharCode(Number.parseInt(hex, 16));
+      }
+      case "x": {
+        const hex = code.slice(index, index + 2);
+        if (!/^[0-9a-fA-F]{2}$/.test(hex)) fail();
+        index += 2;
+        return String.fromCharCode(Number.parseInt(hex, 16));
+      }
+      default:
+        return char;
+    }
+  }
+
+  function parseString(quote: string): string {
+    index += 1; // opening quote
+    let result = "";
+    for (;;) {
+      const char = code[index];
+      if (char === undefined) fail();
+      index += 1;
+      if (char === quote) return result;
+      if (char === "\\") {
+        result += decodeEscape();
+        continue;
+      }
+      if (quote !== "`" && (char === "\n" || char === "\r")) fail();
+      result += char;
+    }
+  }
+
+  function parseTemplate(): string {
+    index += 1; // opening backtick
+    let result = "";
+    for (;;) {
+      const char = code[index];
+      if (char === undefined) fail();
+      index += 1;
+      if (char === "`") return result;
+      if (char === "$" && code[index] === "{") fail();
+      if (char === "\\") {
+        result += decodeEscape();
+        continue;
+      }
+      result += char;
+    }
+  }
+
+  function parseNumber(): number {
+    const match = /^[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(code.slice(index));
+    if (!match?.[0]) fail();
+    index += match[0].length;
+    const value = Number(match[0]);
+    if (!Number.isFinite(value)) fail();
+    return value;
+  }
+
+  function parseObject(depth: number): Record<string, unknown> {
+    expectChar("{");
+    const result: Record<string, unknown> = {};
+    skipTrivia();
+    if (code[index] === "}") {
+      index += 1;
+      return result;
+    }
+    for (;;) {
+      skipTrivia();
+      if (code.startsWith("...", index)) fail();
+      const quote = code[index];
+      const key = quote === "\"" || quote === "'" || quote === "`"
+        ? (quote === "`" ? parseTemplate() : parseString(quote))
+        : parseIdentifier();
+      expectChar(":");
+      const value = parseValue(depth + 1);
+      Object.defineProperty(result, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+      skipTrivia();
+      if (code[index] === ",") {
+        index += 1;
+        skipTrivia();
+        if (code[index] === "}") {
+          index += 1;
+          return result;
+        }
+        continue;
+      }
+      if (code[index] === "}") {
+        index += 1;
+        return result;
+      }
+      fail();
+    }
+  }
+
+  function parseArray(depth: number): unknown[] {
+    expectChar("[");
+    const result: unknown[] = [];
+    skipTrivia();
+    if (code[index] === "]") {
+      index += 1;
+      return result;
+    }
+    for (;;) {
+      if (code.startsWith("...", index)) fail();
+      result.push(parseValue(depth + 1));
+      skipTrivia();
+      if (code[index] === ",") {
+        index += 1;
+        skipTrivia();
+        if (code[index] === "]") {
+          index += 1;
+          return result;
+        }
+        continue;
+      }
+      if (code[index] === "]") {
+        index += 1;
+        return result;
+      }
+      fail();
+    }
+  }
+
+  function parseValue(depth: number): unknown {
+    if (depth > MAX_DEPTH) fail();
+    skipTrivia();
+    const char = code[index];
+    if (char === "{") return parseObject(depth);
+    if (char === "[") return parseArray(depth);
+    if (char === "\"" || char === "'") return parseString(char);
+    if (char === "`") return parseTemplate();
+    if (char === "(") {
+      index += 1;
+      const value = parseValue(depth + 1);
+      expectChar(")");
+      return value;
+    }
+    if (char === "-" || char === "+" || char === "." || (char !== undefined && char >= "0" && char <= "9")) {
+      return parseNumber();
+    }
+    const word = parseIdentifier();
+    if (word === "true") return true;
+    if (word === "false") return false;
+    if (word === "null") return null;
+    if (word === "undefined") return undefined;
+    return fail();
+  }
+
+  try {
+    skipTrivia();
+    if (code[index] !== "{") return undefined;
+    return parseObject(0);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Codex ACP reports collaboration operations as other tools with camelCase
  * titles and puts child state in rawInput, including on the final update. */
 function getAcpCodexCollab(update: unknown): { tool: string; args: Record<string, unknown> } | undefined {
@@ -2209,7 +2609,7 @@ function getAcpCodexCollab(update: unknown): { tool: string; args: Record<string
 
 function describeAcpToolCall(update: Record<string, unknown>, resolveName: AcpMcpToolNameResolver) {
   const collab = getAcpCodexCollab(update);
-  const call = collab ?? getAcpJaitMcpCall(update, resolveName);
+  const call = collab ?? getAcpJaitMcpCall(update, resolveName) ?? getAcpCodeModeJaitCall(update, resolveName);
   if (call) return { ...call, collab };
   return { tool: getAcpToolName(update), args: getAcpToolArgs(update), collab };
 }

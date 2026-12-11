@@ -1,10 +1,10 @@
-import type { MeetingJob, MeetingNote, MeetingNoteEntry, MeetingSettings, MeetingSetup, MeetingSpeechSegment, MeetingTranscriptReview, MeetingVoiceProfile } from '@jait/shared';
+import type { MeetingAttachment, MeetingAttachmentInput, MeetingChatRequest, MeetingChatResponse, MeetingJob, MeetingNote, MeetingNoteEntry, MeetingSettings, MeetingSetup, MeetingSpeechSegment, MeetingTranscriptReview, MeetingVoiceProfile } from '@jait/shared';
 
 export function createMeetingRecordingApi(fetchRequest: (path: string, init?: RequestInit) => Promise<Response>) {
-  async function call(path: string, method = 'GET', body?: unknown): Promise<Response> {
+  async function call(path: string, method = 'GET', body?: unknown, timeoutMs = 30_000): Promise<Response> {
     const response = await fetchRequest('/api/meeting-recordings' + path, {
       method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null) as { message?: string; error?: string } | null;
@@ -12,8 +12,8 @@ export function createMeetingRecordingApi(fetchRequest: (path: string, init?: Re
     }
     return response;
   }
-  async function request<T>(path: string, method?: string, body?: unknown): Promise<T> {
-    return (await call(path, method, body)).json() as Promise<T>;
+  async function request<T>(path: string, method?: string, body?: unknown, timeoutMs?: number): Promise<T> {
+    return (await call(path, method, body, timeoutMs)).json() as Promise<T>;
   }
   const jobPath = (id: string) => `/jobs/${encodeURIComponent(id)}`;
   const profilePath = (id: string) => `/speaker-profiles/${encodeURIComponent(id)}`;
@@ -37,6 +37,12 @@ export function createMeetingRecordingApi(fetchRequest: (path: string, init?: Re
     preview: (audio: string, mimeType: string, identifySpeaker = false) => request<MeetingSpeechSegment[]>('/preview', 'POST', { audio, mimeType, ...(identifySpeaker && { identifySpeaker }) }),
     submit: (id: string, review?: MeetingTranscriptReview) => request<MeetingJob>(`${jobPath(id)}/submit`, 'POST', review),
     save: (id: string, transcript: string) => request<MeetingJob>(`${jobPath(id)}/save`, 'POST', { transcript }),
+    // The local meeting model can think for a while over a long transcript.
+    ask: (input: MeetingChatRequest) => request<MeetingChatResponse>('/ask', 'POST', input, 240_000),
+    addAttachments: (id: string, attachments: MeetingAttachmentInput[]) =>
+      request<MeetingAttachment[]>(`${jobPath(id)}/attachments`, 'POST', { attachments }, 120_000),
+    removeAttachment: (id: string, attachmentId: string) =>
+      request<{ ok: true }>(`${jobPath(id)}/attachments/${encodeURIComponent(attachmentId)}`, 'DELETE'),
     retry: (id: string) => request<MeetingJob>(`${jobPath(id)}/retry`, 'POST'),
     discard: (id: string) => request<{ ok: true }>(jobPath(id), 'DELETE'),
   };

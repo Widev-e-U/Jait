@@ -14,6 +14,7 @@ import type {
 } from "../providers/contracts.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { SessionService } from "../services/sessions.js";
+import { ThreadService } from "../services/threads.js";
 import { SessionStateService } from "../services/session-state.js";
 import { UserService } from "../services/users.js";
 
@@ -57,7 +58,7 @@ class RecoveryCliProvider implements CliProviderAdapter {
     modes: ["full-access"],
   };
   readonly startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => ({
-    id: "recovery-provider-session",
+    id: `recovery-provider-session-${options.threadId}`,
     providerId: this.id,
     threadId: options.threadId,
     status: "running",
@@ -91,6 +92,62 @@ afterEach(() => {
 });
 
 describe("gateway crash chat recovery", () => {
+  it("recovers a chat and a thread through gateway startup", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const userService = new UserService(db);
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new RecoveryCliProvider();
+    providerRegistry.register(provider);
+    const user = userService.createUser("shared-restart-owner", "password123");
+    const chat = sessionService.create({ userId: user.id });
+    sessionState.set(chat.id, {
+      "chat.provider": "codex",
+      "chat.cliModels": { codex: "gpt-5-codex" },
+      "chat.activeTurn": {
+        turnId: "chat-at-restart",
+        startedAt: "2026-08-31T08:19:00.000Z",
+        mode: "agent",
+        responseStyle: "normal",
+        provider: "codex",
+        runtimeMode: "full-access",
+      },
+    });
+    const thread = threadService.create({ userId: user.id, title: "Running worker", providerId: "codex",
+      model: "test-model", runtimeMode: "full-access", workingDirectory: process.cwd(), kind: "delegation" });
+    threadService.markRunning(thread.id, "expired-provider-session");
+    const blocked = threadService.create({ userId: user.id, title: "Blocked worker", providerId: "codex" });
+    threadService.update(blocked.id, { status: "blocked", providerSessionId: "another-expired-session", error: "Execution blocked: dependency" });
+    Object.assign(provider, { hasSession: () => false });
+    const app = await createServer({ ...testConfig, nodeEnv: "development" }, {
+      db, sqlite, userService, sessionService, sessionState, threadService, providerRegistry,
+    });
+
+    try {
+      await app.ready();
+      await vi.waitFor(() => {
+        expect(sessionState.get(chat.id, ["chat.turnOutcome"])["chat.turnOutcome"]).toBe("completed");
+        expect(threadService.getById(thread.id)?.status).toBe("completed");
+        // Blocked work is automatically continued on startup, not left blocked.
+        expect(threadService.getById(blocked.id)?.status).toBe("completed");
+      });
+      expect(provider.startSession).toHaveBeenCalledTimes(3);
+      for (const id of [chat.id, thread.id]) {
+        expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ threadId: id, mode: "full-access" }));
+      }
+      // The blocked fixture stored no runtime mode, so its continuation runs supervised.
+      expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ threadId: blocked.id, mode: "supervised" }));
+      expect(threadService.getById(blocked.id)?.status).toBe("completed");
+      expect(threadService.getRecovery(blocked.id)).toBeUndefined();
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+  });
+
   it("points recovered CLI sessions at the gateway's configured MCP port", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

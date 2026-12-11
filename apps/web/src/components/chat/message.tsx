@@ -7,7 +7,7 @@ import { AttachmentList, collectAttachments } from './attachment-list'
 import { MessageAgentActivity } from './message-agent-activity'
 import { UserMessageImages, UserMessageImageReference } from './user-message-images'
 import { memo, useMemo, useEffect, useRef, useState, useCallback, type ReactNode, type ReactElement, type ComponentProps, type MouseEvent as ReactMouseEvent } from 'react'
-import { ArrowRight, BookOpen, Brain, Check, Copy, Eye, Loader2, MessageSquare, MoreVertical, Pencil, RotateCcw, X } from 'lucide-react'
+import { ArrowRight, BookOpen, Brain, Check, Copy, Eye, Folder, Loader2, MessageSquare, MessagesSquare, MoreVertical, Pencil, RotateCcw, X } from 'lucide-react'
 import { AssistantMarkdown } from './assistant-markdown'
 import {
   Message as AIMessage,
@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
-import { FileIcon, FolderIcon } from '@/components/icons/file-icons'
+import { FileIcon } from '@/components/icons/file-icons'
 import { Reasoning } from './reasoning'
 import { createUserMessageEditSubmission } from './message-edit'
 import { PromptInput, type PromptInputHandle } from './prompt-input'
@@ -1118,7 +1118,7 @@ function MessageInner({
                                   <span
                                     className="mx-[2px] inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs font-medium leading-normal text-foreground align-middle select-none"
                                   >
-                                    <FolderIcon name={segment.name} className="h-3.5 w-3.5 shrink-0" />
+                                    <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                                     <span className="max-w-[180px] truncate">{segment.name}</span>
                                   </span>
                                   </TooltipHint>
@@ -1140,12 +1140,35 @@ function MessageInner({
                                     <span className="max-w-[180px] truncate">/{segment.name}</span>
                                   </span>
                                   </TooltipHint>
+                                ) : segment.type === 'team' ? (
+                                  <TooltipHint key={`team-${segment.roomId}-${index}`} content={`Team chat: ${segment.roomId}`}>
+                                  <span
+                                    className="mx-[2px] inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs font-medium leading-normal text-foreground align-middle select-none"
+                                  >
+                                    {segment.avatars?.length ? (
+                                      <span className="inline-flex shrink-0">
+                                        {segment.avatars.slice(0, 4).map((avatar, avatarIndex) => (
+                                          <span key={avatarIndex} className={avatarIndex ? '-ml-2 inline-block shrink-0' : 'inline-block shrink-0'}>
+                                            <AgentAvatar avatar={avatar} className="h-5 w-5 shrink-0" stateBadge={false} />
+                                          </span>
+                                        ))}
+                                      </span>
+                                    ) : (
+                                      <MessagesSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                    )}
+                                    <span className="max-w-[180px] truncate">{segment.name}</span>
+                                  </span>
+                                  </TooltipHint>
                                 ) : segment.type === 'chat' ? (
                                   <TooltipHint key={`chat-${segment.sessionId}-${index}`} content={`Chat: ${segment.sessionId}`}>
                                   <span
                                     className="mx-[2px] inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs font-medium leading-normal text-foreground align-middle select-none"
                                   >
-                                    <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                    {segment.avatar ? (
+                                      <AgentAvatar avatar={segment.avatar} className="h-5 w-5 shrink-0" stateBadge={false} />
+                                    ) : (
+                                      <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                    )}
                                     <span className="max-w-[180px] truncate">{segment.name}</span>
                                   </span>
                                   </TooltipHint>

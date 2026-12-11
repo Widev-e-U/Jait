@@ -1,9 +1,13 @@
-import { MEETING_UPLOAD_CHUNK, type MeetingJob, type MeetingTranscriptReview } from "@jait/shared";
+import { MEETING_ATTACHMENTS_MAX_BYTES, MEETING_ATTACHMENTS_MAX_COUNT, MEETING_ATTACHMENT_MAX_BYTES, MEETING_UPLOAD_CHUNK, type MeetingAttachment, type MeetingAttachmentInput, type MeetingJob, type MeetingTranscriptReview } from "@jait/shared";
 import type { SqliteDatabase } from "../db/sqlite-shim.js";
 import { MeetingEndpoints, type MeetingConfiguration } from "./endpoints.js";
 
 import type { ParticipantVoices } from "./participant-voices.js";
 import { guestEnrollmentReady } from "./voice-profile.js";
+
+function attachmentName(name: string): string {
+  return name.split(/[\\/]/).pop()?.trim().slice(0, 200) ?? "";
+}
 
 function collectsVoices(configuration: MeetingConfiguration): boolean {
   return !!configuration.learnMeetingVoices && guestEnrollmentReady(configuration.voiceProfile);
@@ -94,6 +98,48 @@ export class MeetingJobs {
     return this.get(userId, id);
   }
 
+  private attachmentRows(userId: string, meetingId: string) {
+    return this.db.prepare("SELECT id, name, mime_type, LENGTH(data) AS size FROM meeting_attachments WHERE user_id = ? AND meeting_id = ? ORDER BY rowid")
+      .all(userId, meetingId) as { id: string; name: string; mime_type: string; size: number }[];
+  }
+
+  listAttachments(userId: string, meetingId: string): MeetingAttachment[] {
+    return this.attachmentRows(userId, meetingId).map(row => ({ id: row.id, name: row.name, mimeType: row.mime_type, size: row.size }));
+  }
+
+  addAttachments(userId: string, id: string, inputs: MeetingAttachmentInput[]): MeetingAttachment[] | null {
+    const row = this.row(userId, id);
+    if (!row || row.stage === "complete") return null;
+    const existing = this.attachmentRows(userId, id);
+    const fresh = inputs.filter(input => !existing.some(current => current.id === input.id));
+    if (existing.length + fresh.length > MEETING_ATTACHMENTS_MAX_COUNT) return null;
+    const decoded = fresh.map(input => ({ input, name: attachmentName(input.name), bytes: Buffer.from(input.data, "base64") }));
+    if (decoded.some(({ name, bytes }) => !name || bytes.length === 0 || bytes.length > MEETING_ATTACHMENT_MAX_BYTES)) return null;
+    const total = existing.reduce((sum, current) => sum + current.size, 0) + decoded.reduce((sum, { bytes }) => sum + bytes.length, 0);
+    if (total > MEETING_ATTACHMENTS_MAX_BYTES) return null;
+    const now = new Date().toISOString();
+    this.db.transaction(() => {
+      for (const { input, name, bytes } of decoded) {
+        this.db.prepare("INSERT OR IGNORE INTO meeting_attachments (user_id, id, meeting_id, name, mime_type, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .run(userId, input.id, id, name, input.mimeType, bytes, now);
+      }
+    }).immediate();
+    return this.listAttachments(userId, id);
+  }
+
+  attachment(userId: string, meetingId: string, attachmentId: string) {
+    const row = this.db.prepare("SELECT name, mime_type, data FROM meeting_attachments WHERE user_id = ? AND meeting_id = ? AND id = ?")
+      .get(userId, meetingId, attachmentId) as { name: string; mime_type: string; data: Uint8Array } | undefined;
+    return row ? { name: row.name, mimeType: row.mime_type, data: Buffer.from(row.data) } : undefined;
+  }
+
+  removeAttachment(userId: string, id: string, attachmentId: string): boolean {
+    const row = this.row(userId, id);
+    if (!row || !["uploading", "reviewing"].includes(row.stage)) return false;
+    return this.db.prepare("DELETE FROM meeting_attachments WHERE user_id = ? AND meeting_id = ? AND id = ? RETURNING id")
+      .get(userId, id, attachmentId) !== undefined;
+  }
+
   private checkpointTranscript(id: string, transcript: string, stage: "reviewing" | "summarizing", keepAudio: boolean): void {
     this.db.transaction(() => {
       this.db.prepare("UPDATE meeting_recordings SET transcript = ?, live_edits = NULL, stage = ? WHERE id = ?").run(transcript, stage, id);
@@ -115,6 +161,7 @@ export class MeetingJobs {
     if (row?.stage !== "uploading" && row?.stage !== "failed" && row?.stage !== "reviewing") return false;
     this.db.transaction(() => {
       this.deleteAudio(id);
+      this.db.prepare("DELETE FROM meeting_attachments WHERE meeting_id = ?").run(id);
       this.db.prepare("DELETE FROM meeting_recordings WHERE id = ?").run(id);
     }).immediate();
     return true;
@@ -173,7 +220,11 @@ export class MeetingJobs {
       stage = "saving";
       const date = row.started_at.slice(0, 10);
       const path = `Meetings/${date.slice(0, 4)}/${date.slice(5, 7)}/${date} Meeting ${row.id}.md`;
-      const body = `# Meeting ${date}\n\nRecorded at ${row.started_at}\n\n${summary}\n\n## Transcript\n\n${transcript.split("\n").map(line => `    ${line}`).join("\n")}\n`;
+      const screenshots = this.listAttachments(row.user_id, row.id);
+      const screenshotsSection = screenshots.length
+        ? `\n\n## Screenshots\n\n${screenshots.map(item => `![${item.name.replace(/[\[\]]/g, "")}](attachments/${item.id})`).join("\n\n")}`
+        : "";
+      const body = `# Meeting ${date}\n\nRecorded at ${row.started_at}\n\n${summary}${screenshotsSection}\n\n## Transcript\n\n${transcript.split("\n").map(line => `    ${line}`).join("\n")}\n`;
       const url = `/memory?meeting=${encodeURIComponent(row.id)}`;
       this.db.transaction(() => {
         const result = this.db.prepare(`UPDATE meeting_recordings SET stage = 'complete', note_path = ?, note_url = ?,

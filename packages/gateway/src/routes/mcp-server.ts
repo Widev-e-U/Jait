@@ -21,6 +21,7 @@ import type { UserService } from "../services/users.js";
 import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
 import { MCP_EXPOSED_CORE_TOOL_NAMES, type ToolRegistry } from "../tools/registry.js";
 import { encodeMcpToolName, listToolsForMcp, resolveMcpTool, type McpToolSet } from "../tools/mcp-tool-names.js";
+import type { McpSessionActivity } from "../providers/tool-surface.js";
 import type { ToolContext, ToolResult } from "../tools/contracts.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import type { ThreadService } from "../services/threads.js";
@@ -368,6 +369,67 @@ interface McpClient {
 
 const clients = new Map<string, McpClient>();
 
+// ── Per-session MCP binding activity ───────────────────────────────────
+// CLI providers receive Jait's MCP servers only at ACP `session/new`. If
+// that transport dies inside the provider (e.g. it exhausts reconnects
+// during a gateway blip), nothing errors on either side — the reused
+// provider session just stays blind to Jait tools. Recording binding
+// activity here lets the chat route detect that (see
+// evaluateCliMcpBindingBlindness in providers/tool-surface.ts) and restart
+// the CLI session to rebind instead of silently degrading.
+const mcpSessionActivity = new Map<string, McpSessionActivity>();
+
+export function getMcpSessionActivity(sessionId: string): McpSessionActivity | undefined {
+  return mcpSessionActivity.get(sessionId);
+}
+
+function recordMcpSessionActivity(
+  sessionId: string | undefined,
+  method?: string,
+): McpSessionActivity | undefined {
+  if (!sessionId) return undefined;
+  const now = Date.now();
+  let activity = mcpSessionActivity.get(sessionId);
+  if (!activity) {
+    if (mcpSessionActivity.size > 512) {
+      const cutoff = now - 24 * 60 * 60_000;
+      for (const [key, value] of mcpSessionActivity) {
+        if (value.lastSeenAt < cutoff && value.openStreams === 0) mcpSessionActivity.delete(key);
+      }
+    }
+    activity = {
+      firstSeenAt: now,
+      lastSeenAt: now,
+      initializeCount: 0,
+      toolsListCount: 0,
+      toolsCallCount: 0,
+      lastToolsCallAt: null,
+      openStreams: 0,
+    };
+    mcpSessionActivity.set(sessionId, activity);
+  }
+  activity.lastSeenAt = now;
+  if (method === "initialize") activity.initializeCount += 1;
+  else if (method === "tools/list") activity.toolsListCount += 1;
+  else if (method === "tools/call") {
+    activity.toolsCallCount += 1;
+    activity.lastToolsCallAt = now;
+  }
+  return activity;
+}
+
+function noteMcpStreamOpened(sessionId: string | undefined): (() => void) | undefined {
+  const activity = recordMcpSessionActivity(sessionId);
+  if (!activity || !sessionId) return undefined;
+  activity.openStreams += 1;
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    activity.openStreams = Math.max(0, activity.openStreams - 1);
+  };
+}
+
 interface McpBaseUrlRequestLike {
   headers: Record<string, unknown>;
   protocol?: string;
@@ -482,7 +544,11 @@ export function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): void {
     }
   };
 
-  app.get("/mcp", async (_request, reply) => {
+  app.get("/mcp", async (request, reply) => {
+    const closeStream = noteMcpStreamOpened(
+      readOptionalString((request.headers as Record<string, unknown>)["x-jait-session-id"])
+      ?? readOptionalString((request.query as Record<string, unknown> | undefined)?.["sessionId"]),
+    );
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
@@ -501,6 +567,7 @@ export function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): void {
 
     reply.raw.on("close", () => {
       clearInterval(interval);
+      closeStream?.();
     });
   });
 
@@ -584,6 +651,9 @@ export function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): void {
    */
   app.get("/mcp/sse", async (request, reply) => {
     const clientId = uuidv7();
+    const closeStream = noteMcpStreamOpened(
+      readOptionalString((request.query as Record<string, unknown> | undefined)?.["sessionId"]),
+    );
 
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream",
@@ -625,6 +695,7 @@ export function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): void {
       client.alive = false;
       clearInterval(interval);
       clients.delete(clientId);
+      closeStream?.();
     });
   });
 
@@ -691,6 +762,7 @@ export async function handleMcpRequest(
   toolSet: McpToolSet = "all",
   toolExecutor?: McpToolExecutor,
 ): Promise<McpResponse> {
+  recordMcpSessionActivity(contextOverrides.sessionId, request.method);
   switch (request.method) {
     case "initialize":
       return {

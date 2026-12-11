@@ -34,7 +34,7 @@ describe('Conversation', () => {
     const markup = renderToStaticMarkup(<TerminalReceiptGroup receipts={groups.get(0)!} />)
     expect(markup).toContain('2 terminal command results')
     expect(markup).toContain('1 failed or cancelled')
-    expect(markup).toContain('Terminal command result · failed (exit 1)')
+    expect(markup).toContain('Terminal command failed (exit 1)')
     expect(markup).toContain('<details')
   })
 

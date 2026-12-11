@@ -1,15 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 vi.mock("../tools/index.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../tools/index.js")>()), runAgentLoop: runAgentLoopMock }));
-import { JaitProvider, prepareJaitThreadSandboxToolInput } from "./jait-provider.js";
-describe("sandbox input validation", () => {
-  it("leaves malformed command inputs unchanged for downstream validation", () => {
-    const invalid = ["not", "an object"];
-    expect(prepareJaitThreadSandboxToolInput("execute", invalid)).toBe(invalid);
-    expect(prepareJaitThreadSandboxToolInput("execute", null)).toBeNull();
-  });
-
-});
+import { JaitProvider } from "./jait-provider.js";
 describe("JaitProvider tool discovery", () => {
   it("retains only the most recent valid discovered tool names", async () => {
     const names = Array.from({ length: 25 }, (_, i) => `tool.${i}`);

@@ -12,7 +12,9 @@ import {
   serializeUserMessageSegmentsForClipboard,
   serializeUserMessageSegmentsToMarkdown,
   userMessageTextFromSegments,
+  buildReferencedChatTeamPromptSections,
   userReferencedChatsFromSegments,
+  userReferencedTeamsFromSegments,
   userReferencedFilesFromSegments,
   type UserMessageSegment,
 } from '@/lib/user-message-segments'
@@ -157,12 +159,96 @@ describe('user message segment serialization', () => {
       { type: 'file', path: '/tmp/gateway.ts', name: 'gateway.ts' },
     ]
 
-    // Only files survive the legacy fallback path; image/attachment/chat are
+    // Only files survive the legacy fallback path; image/attachment/chat/team are
     // re-appended so the edit keeps referencing the linked conversation.
     expect(buildEditedUserMessageSegments('rewritten question', previous)).toEqual([
       { type: 'text', text: 'rewritten question' },
       { type: 'file', path: '/tmp/gateway.ts', name: 'gateway.ts' },
       { type: 'chat', sessionId: 'sess-abc', name: 'Gateway refactor' },
+    ])
+  })
+
+  it('round-trips team references through clipboard and markdown', () => {
+    const segments: UserMessageSegment[] = [
+      { type: 'team', roomId: 'room-abc', name: 'Captain Standup' },
+      { type: 'text', text: ' summarize this team chat' },
+    ]
+
+    const payload = serializeUserMessageSegmentsForClipboard(segments)
+    expect(payload).not.toBeNull()
+    expect(parseUserMessageClipboardPayload(payload!)).toEqual(segments)
+
+    const markdown = serializeUserMessageSegmentsToMarkdown(segments)
+    expect(markdown).toContain('[team:room-abc]')
+    expect(parseUserMessageMarkdown(markdown)).toEqual([
+      { type: 'team', roomId: 'room-abc', name: 'room-abc' },
+      { type: 'text', text: ' summarize this team chat' },
+    ])
+  })
+
+  it('keeps agent and team avatars on references as presentation only', () => {
+    const segments: UserMessageSegment[] = [
+      { type: 'chat', sessionId: 'ses-agent', name: 'James', avatar: 'Pixel' },
+      { type: 'team', roomId: 'room-abc', name: 'Captain Standup', avatars: ['Nova', 'Atlas', 'not-a-real-avatar', 'Echo', 'Sage', 'Bolt'] },
+    ]
+    const normalized = [
+      { type: 'chat', sessionId: 'ses-agent', name: 'James', avatar: 'Pixel' },
+      { type: 'team', roomId: 'room-abc', name: 'Captain Standup', avatars: ['Nova', 'Atlas', 'Nova', 'Echo'] },
+    ]
+    expect(normalizeUserMessageSegments(segments)).toEqual(normalized)
+    expect(parseUserMessageSegments(segments)).toEqual(normalized)
+    expect(parseUserMessageSegments([
+      { type: 'chat', sessionId: 'ses-x', name: 'X', avatar: 42 },
+      { type: 'team', roomId: 'room-x', name: 'Y', avatars: ['Nova', 7, null] },
+    ])).toEqual([
+      { type: 'chat', sessionId: 'ses-x', name: 'X' },
+      { type: 'team', roomId: 'room-x', name: 'Y', avatars: ['Nova'] },
+    ])
+    const markdown = serializeUserMessageSegmentsToMarkdown(segments)
+    expect(markdown).toContain('[chat:ses-agent]')
+    expect(markdown).toContain('[team:room-abc]')
+    expect(markdown).not.toContain('Pixel')
+  })
+  it('extracts team references for the send pipeline, deduped by room', () => {
+    const segments: UserMessageSegment[] = [
+      { type: 'text', text: 'continue from ' },
+      { type: 'team', roomId: 'room-abc', name: 'Captain Standup' },
+      { type: 'team', roomId: 'room-abc', name: 'Captain Standup' },
+    ]
+
+    expect(userReferencedTeamsFromSegments(segments)).toEqual([{ roomId: 'room-abc', name: 'Captain Standup' }])
+  })
+
+  it('builds named prompt sections for plain-text composers', () => {
+    const segments: UserMessageSegment[] = [
+      { type: 'chat', sessionId: 'ses-1', name: 'Earlier chat' },
+      { type: 'team', roomId: 'room-abc', name: 'Captain Standup' },
+    ]
+
+    expect(buildReferencedChatTeamPromptSections(segments)).toEqual([
+      'Referenced chats:\n- Earlier chat (ses-1)',
+      "Referenced team chats:\n- Captain Standup (team room room-abc)\nUse the team room ID with the team-chat tools when you need that room's history.",
+    ])
+    expect(buildReferencedChatTeamPromptSections([{ type: 'text', text: 'hi' }])).toEqual([])
+  })
+
+  it('recovers team references from plain pasted text', () => {
+    expect(parseUserMessageMarkdown('look at [team:room-abc] please')).toEqual([
+      { type: 'text', text: 'look at ' },
+      { type: 'team', roomId: 'room-abc', name: 'room-abc' },
+      { type: 'text', text: ' please' },
+    ])
+  })
+
+  it('keeps team references in place when the user edits a sent message', () => {
+    const previous: UserMessageSegment[] = [
+      { type: 'team', roomId: 'room-abc', name: 'Captain Standup' },
+      { type: 'text', text: 'orig with follow-up question' },
+    ]
+
+    expect(buildEditedUserMessageSegments('rewritten question', previous)).toEqual([
+      { type: 'text', text: 'rewritten question' },
+      { type: 'team', roomId: 'room-abc', name: 'Captain Standup' },
     ])
   })
 })

@@ -292,6 +292,23 @@ describe("ToolRegistry discovery ranking", () => {
     expect(list.data).toMatchObject({ total: 1 });
     expect((list.data as { catalogue: string }).catalogue).toContain("mcp.opengym.get_workout_history");
   });
+
+  it("hides loop tools from agent (persona) sessions in tools.list and tools.search", async () => {
+    const registry = new ToolRegistry();
+    registerDiscoveryTool(registry, "loop.goal", "Turn this chat into a persistent goal loop");
+    registerDiscoveryTool(registry, "thread.control", "Start or continue a thread worker");
+    const agentContext = { ...context(), personaAgentId: "agent-1" };
+
+    const list = await createToolsListTool(registry).execute({}, agentContext);
+    expect((list.data as { catalogue: string }).catalogue).not.toContain("loop.goal");
+    expect((list.data as { catalogue: string }).catalogue).toContain("thread.control");
+
+    const search = await createToolsSearchTool(registry).execute({ query: "persistent goal loop" }, agentContext);
+    expect(JSON.stringify(search.data)).not.toContain("loop.goal");
+
+    const plainList = await createToolsListTool(registry).execute({}, context());
+    expect((plainList.data as { catalogue: string }).catalogue).toContain("loop.goal");
+  });
 });
 
 describe("registry rebuild keeps the executing dependency set", () => {

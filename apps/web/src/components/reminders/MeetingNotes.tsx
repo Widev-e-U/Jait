@@ -5,12 +5,34 @@ import remarkGfm from 'remark-gfm'
 import type { MeetingNote, MeetingNoteEntry } from '@jait/shared'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { apiFetch } from '@/lib/api-fetch'
+import { getApiUrl } from '@/lib/gateway-url'
 import { meetingRecordingApi } from '@/lib/meeting-recording'
 import { cn } from '@/lib/utils'
 
 const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' })
 const meetingTime = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
 const dateOf = (note: MeetingNoteEntry) => new Date(note.startedAt)
+
+function MeetingAttachmentImage({ noteId, src, alt }: { noteId: string; src?: string; alt?: string }) {
+  const [url, setUrl] = useState('')
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const match = /^attachments\/([0-9a-fA-F-]{36})$/.exec(src ?? '')
+    if (!src?.startsWith('attachments/')) { setFailed(true); return }
+    if (!match) { setFailed(true); return }
+    let active = true
+    let objectUrl = ''
+    void apiFetch(`${getApiUrl()}/api/meeting-recordings/notes/${encodeURIComponent(noteId)}/attachments/${encodeURIComponent(match[1]!)}`)
+      .then(async response => { if (!response.ok) throw new Error('attachment unavailable'); return response.blob() })
+      .then(blob => { if (!active) return; objectUrl = URL.createObjectURL(blob); setUrl(objectUrl) })
+      .catch(() => { if (active) setFailed(true) })
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
+  }, [noteId, src])
+  if (failed) return <span>{alt ?? 'Meeting attachment'}</span>
+  if (!url) return <span className="text-sm text-muted-foreground">Loading screenshot…</span>
+  return <img src={url} alt={alt ?? ''} className="h-auto max-w-full rounded-md border" />
+}
 
 function MeetingDocument({ initial, onEditing }: { initial: MeetingNote; onEditing: (value: boolean) => void }) {
   const [note, setNote] = useState(initial)
@@ -64,7 +86,7 @@ function MeetingDocument({ initial, onEditing }: { initial: MeetingNote; onEditi
     {status && <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{status}</p>}
     {error && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{error}</p>}
     {draft === undefined ? <article className="prose prose-sm max-w-none break-words p-4 dark:prose-invert [&_pre]:overflow-auto [&_table]:block [&_table]:overflow-auto sm:p-6">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{note.markdown}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: props => <MeetingAttachmentImage noteId={note.id} src={props.src} alt={props.alt} /> }}>{note.markdown}</ReactMarkdown>
     </article> : <div className="p-4">
       <Textarea aria-label="Meeting Markdown" value={draft} disabled={busy} onChange={event => setDraft(event.target.value)} className="min-h-96 font-mono" />
     </div>}
