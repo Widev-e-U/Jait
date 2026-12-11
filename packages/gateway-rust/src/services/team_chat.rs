@@ -32,6 +32,7 @@ pub enum TeamChatError {
     AgentNotFound,
     HierarchyCycle,
     RoomNotFound,
+    PendingDeliveries,
     InvalidRoomInput,
     MembersNotSavedAgents,
     SourceChatNotFound,
@@ -58,6 +59,9 @@ impl TeamChatError {
             TeamChatError::AgentNotFound => "Agent not found.",
             TeamChatError::HierarchyCycle => "Agent hierarchy contains a cycle.",
             TeamChatError::RoomNotFound => "Team room not found.",
+            TeamChatError::PendingDeliveries => {
+                "This team chat still has queued or running work. Stop those threads first, then delete it."
+            }
             TeamChatError::InvalidRoomInput => "Provide a name and 1–50 team members.",
             TeamChatError::MembersNotSavedAgents => "Members must be your saved agents.",
             TeamChatError::SourceChatNotFound => "Source chat not found.",
@@ -291,6 +295,7 @@ pub trait SessionLookup {
 pub trait TeamChatStore {
     fn insert_room(&mut self, user_id: &str, room: &TeamRoom);
     fn update_room(&mut self, room: &TeamRoom);
+    fn delete_room(&mut self, room_id: &str);
     fn rooms_for_user(&self, user_id: &str) -> Vec<TeamRoom>;
     fn room_by_id(&self, room_id: &str) -> Option<TeamRoom>;
     /// Persisted user owner; an agent identity never grants user authority.
@@ -695,6 +700,22 @@ impl<'a> TeamChatService<'a> {
             .ok_or(TeamChatError::RoomNotFound)
     }
 
+    /// Delete a team room with its messages and deliveries. Refuses while
+    /// deliveries are pending (`queued` or `running`), matching the TS service.
+    pub fn delete_room(&mut self, user_id: &str, room_id: &str) -> TeamChatResult<TeamRoom> {
+        let room = self.get(user_id, room_id)?;
+        let pending = self
+            .store
+            .deliveries(room_id)
+            .iter()
+            .any(|delivery| delivery.status == "queued" || delivery.status == "running");
+        if pending {
+            return Err(TeamChatError::PendingDeliveries);
+        }
+        self.store.delete_room(room_id);
+        Ok(room)
+    }
+
     pub fn history(&self, user_id: &str, room_id: &str) -> TeamChatResult<Vec<TeamRoomMessage>> {
         self.get(user_id, room_id)?;
         Ok(self.store.messages(room_id))
@@ -1032,8 +1053,8 @@ impl<'a> TeamChatService<'a> {
         identity[1].clone(),
         if work.is_none() { "This is a direct chat with the user. Apply the team coordination instructions only when the user asks for team work.".to_string() } else { String::new() },
         "Coordinate through team.chat, not by starting other agents.".to_string(),
-        "Write team-room messages as a human teammate speaking directly to another person, usually in 1–3 short sentences. Address them by @display name in the text and their listed ID in recipientIds when they need to act. Examples: 'Hey @Captain, my fix is ready for review; the checks pass.' 'Hey @Developer, could you fix the upload bug in ticket #123?' 'Hey @Reviewer, I checked your change; one edge case still fails.' Use these only when the facts support them. Answer the actual question and continue the conversation rather than broadcasting a task report.".to_string(),
-        "Keep acceptance ledgers, detailed plans, command output, IDs and evidence in the task thread or issue. Give the room the outcome, needed action or blocker and a useful work link. Avoid headings, board field dumps, prompt-like instructions and repeated goal summaries. A brief reply that resolves a question or confirms a handoff is useful; avoid acknowledgement-only wakeups. Before finishing, explicitly post your short room update with team.chat so your detailed final report is not used as the chat message.".to_string(),
+        "Address team-room recipients by @display name in the text and their listed ID in recipientIds when they need to act. Examples: 'Hey @Captain, my fix is ready for review; the checks pass.' 'Hey @Developer, could you fix the upload bug in ticket #123?' 'Hey @Reviewer, I checked your change; one edge case still fails.' Use these only when the facts support them.".to_string(),
+        "Give the room the outcome, needed action or blocker and a useful work link, with detailed plans and evidence in the task thread or issue. Avoid repeated goal summaries and acknowledgement-only wakeups; a brief reply that resolves a question or confirms a handoff is useful. Before finishing, explicitly post your room update with team.chat so your detailed final report is not used as the chat message.".to_string(),
         format!("Coordinator: {}. Your manager: {}. Your direct reports: {}", root_agent_id, manager, reports.join(", ")),
         "Delegate to the member whose role fits the task. Escalate blockers, conflicts and decisions beyond your role to your manager; the coordinator resolves cross-team priorities. Use recipientIds with the listed IDs, and preserve existing authorization boundaries. Paused members cannot take work.".to_string(),
         format!("{}. Members: {}", match &room {
@@ -1323,6 +1344,13 @@ impl TeamChatStore for InMemoryTeamChatStore {
         if let Some(slot) = self.rooms.iter_mut().find(|(_, r)| r.id == room.id) {
             slot.1 = room.clone();
         }
+    }
+
+    fn delete_room(&mut self, room_id: &str) {
+        self.rooms.retain(|(_, room)| room.id != room_id);
+        self.messages.retain(|(room, _, _)| room != room_id);
+        self.deliveries
+            .retain(|delivery| delivery.room_id != room_id);
     }
 
     fn rooms_for_user(&self, user_id: &str) -> Vec<TeamRoom> {

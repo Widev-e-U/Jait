@@ -74,7 +74,7 @@ export const ROUTE_SITES = [
   { key: 'routes/sessions.ts|registerSessionRoutes', count: 17 },
   { key: 'routes/skills.ts|registerSkillRoutes', count: 3 },
   { key: 'routes/store.ts|registerStoreRoutes', count: 5 },
-  { key: 'routes/team-chat.ts|registerTeamChatRoutes', count: 5 },
+  { key: 'routes/team-chat.ts|registerTeamChatRoutes', count: 6 },
   { key: 'routes/terminals.ts|registerTerminalRoutes', count: 11 },
   { key: 'routes/threads.ts|registerThreadRoutes', count: 18 },
   { key: 'routes/trust.ts|registerTrustRoutes', count: 3 },

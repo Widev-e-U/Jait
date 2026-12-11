@@ -32,7 +32,7 @@ impl TeamChatRoutes {
         Router::new()
             .route("/api/persona-agents/{id}/chat", post(open_profile_chat))
             .route("/api/team-rooms", get(list).post(create))
-            .route("/api/team-rooms/{id}", get(get_room))
+            .route("/api/team-rooms/{id}", get(get_room).delete(delete_room))
             .route("/api/team-rooms/{id}/messages", post(post_message))
             .with_state(self)
     }
@@ -65,6 +65,20 @@ impl TeamChatStore for SqlStore<'_> {
                 serde_json::to_string(room).unwrap_or_default()
             ],
         );
+    }
+    fn delete_room(&mut self, room_id: &str) {
+        if let Ok(tx) = self.0.unchecked_transaction() {
+            let _ = tx.execute(
+                "DELETE FROM team_room_deliveries WHERE room_id=?1",
+                params![room_id],
+            );
+            let _ = tx.execute(
+                "DELETE FROM team_room_messages WHERE room_id=?1",
+                params![room_id],
+            );
+            let _ = tx.execute("DELETE FROM team_rooms WHERE id=?1", params![room_id]);
+            let _ = tx.commit();
+        }
     }
     fn rooms_for_user(&self, user_id: &str) -> Vec<TeamRoom> {
         let Ok(mut statement) = self
@@ -520,6 +534,17 @@ async fn get_room(
 ) -> Response {
     serve(state, request, move |service, user, _| {
         handlers::get_room(service, user, &id)
+    })
+    .await
+}
+
+async fn delete_room(
+    State(state): State<TeamChatRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    serve(state, request, move |service, user, _| {
+        handlers::delete_room(service, user, &id)
     })
     .await
 }

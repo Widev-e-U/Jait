@@ -5085,6 +5085,80 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
             .iter()
             .any(|m| m["content"] == "hello team")
     );
+    // The posted message queued a delivery for the unpaused agent, so the
+    // room cannot be deleted yet (TS `deleteRoom` refusal).
+    let refused = client
+        .delete(format!("{base}/api/team-rooms/{room}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 400);
+    let refused_body: serde_json::Value = refused.json().await.unwrap();
+    assert!(
+        refused_body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("queued or running"),
+        "{refused_body}"
+    );
+    let missing_delete = client
+        .delete(format!("{base}/api/team-rooms/no-such-room"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_delete.status(), 404);
+    // A fresh room with no pending deliveries deletes cleanly.
+    let created2 = client
+        .post(format!("{base}/api/team-rooms"))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({"name": "Second", "memberIds": [agent_id]}))
+        .send()
+        .await
+        .unwrap();
+    let status2 = created2.status();
+    let body2: serde_json::Value = created2.json().await.unwrap();
+    assert_eq!(status2, 200, "{body2}");
+    let room2 = body2["room"]["id"].as_str().unwrap().to_owned();
+    let anon_delete = client
+        .delete(format!("{base}/api/team-rooms/{room2}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anon_delete.status(), 401);
+    let deleted = client
+        .delete(format!("{base}/api/team-rooms/{room2}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), 204);
+    assert_eq!(deleted.text().await.unwrap(), "");
+    let gone = client
+        .get(format!("{base}/api/team-rooms/{room2}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gone.status(), 404);
+    let relisted: serde_json::Value = client
+        .get(format!("{base}/api/team-rooms"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(relisted["rooms"].as_array().unwrap().len(), 1);
+    let redeleted = client
+        .delete(format!("{base}/api/team-rooms/{room2}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(redeleted.status(), 404);
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)
         .await

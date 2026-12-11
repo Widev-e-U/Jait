@@ -1,7 +1,7 @@
 //! Native port of the HTTP surface in `packages/gateway/src/routes/team-chat.ts`.
 //!
-//! The TypeScript handler registers four Fastify routes plus a per-delivery
-//! dispatcher. The dispatcher drives the model turn (`/api/threads/:id/start`
+//! The TypeScript handler registers the team-room Fastify routes plus a
+//! per-delivery dispatcher. The dispatcher drives the model turn (`/api/threads/:id/start`
 //! injection, worktree preparation, halt assertions) and therefore belongs to
 //! the execution runtime, not to the transport layer; it is intentionally not
 //! ported here. The deterministic request handlers implement:
@@ -236,6 +236,28 @@ pub fn get_room(service: &TeamChatService<'_>, user: &AuthUser, room_id: &str) -
     }))
 }
 
+/// `DELETE /api/team-rooms/:id`
+pub fn delete_room(
+    service: &mut TeamChatService<'_>,
+    user: &AuthUser,
+    room_id: &str,
+) -> RouteResponse {
+    match service.delete_room(&user.id, room_id) {
+        Ok(_) => RouteResponse {
+            status: 204,
+            body: Value::Null,
+        },
+        Err(error) => RouteResponse::error(
+            if error.message().contains("not found") {
+                404
+            } else {
+                400
+            },
+            error.message(),
+        ),
+    }
+}
+
 /// `POST /api/team-rooms/:id/messages`
 pub fn post_message(
     service: &mut TeamChatService<'_>,
@@ -264,9 +286,10 @@ pub fn post_message(
 
 /// Route table, mirroring the Fastify registrations, for hosts that want to
 /// wire the handlers generically.
-pub const ROUTES: [(&str, &str); 4] = [
+pub const ROUTES: [(&str, &str); 5] = [
     ("GET", "/api/team-rooms"),
     ("POST", "/api/team-rooms"),
     ("GET", "/api/team-rooms/:id"),
+    ("DELETE", "/api/team-rooms/:id"),
     ("POST", "/api/team-rooms/:id/messages"),
 ];
