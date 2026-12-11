@@ -417,6 +417,27 @@ describe("team room routes and work chat integration", () => {
       !["queued", "running"].includes(item.status))).toBe(true), { timeout: 10_000 });
   });
 
+  it("continues a thread that completed without an answer instead of failing the handoff", async () => {
+    provider.replyContent = "";
+    let turns = 0;
+    provider.beforeSend = () => { turns++; if (turns >= 2) provider.replyContent = "Continued and finished."; };
+    await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
+      payload: { content: "Check the ticket", recipientIds: ["Developer"], clientKey: "empty-then-continue" } });
+    await vi.waitFor(async () => expect((await snapshot()).deliveries[0]?.status).toBe("completed"), { timeout: 10_000 });
+    expect(provider.sendTurn.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect((await snapshot()).messages.at(-1).content).toBe("Continued and finished.");
+  });
+
+  it("re-dispatches the same turn after a busy provider fault instead of failing the handoff", async () => {
+    provider.sendTurn.mockRejectedValueOnce(new Error("A turn is already in progress for this Jait session."));
+    await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
+      payload: { content: "Check the ticket", recipientIds: ["Developer"], clientKey: "busy-then-ok" } });
+    await vi.waitFor(async () => expect((await snapshot()).deliveries[0]?.status).toBe("completed"), { timeout: 10_000 });
+    expect(provider.sendTurn.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect((await snapshot()).messages.at(-1)).toMatchObject({ kind: "result", content: "Work checked and ready." });
+    expect((await snapshot()).deliveries.some((item: { status: string }) => item.status === "failed")).toBe(false);
+  });
+
   it("relays as the actual named normal chat and rejects empty or foreign-chat messages", async () => {
     const source = sessions.create({ userId: user.id, name: "Developer Chat" });
     const tool = registry.get("team.chat")!;

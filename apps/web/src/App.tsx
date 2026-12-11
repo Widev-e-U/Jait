@@ -5429,7 +5429,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           selectedThreadRepo={threadTargetRepo}
           sendTarget={sendTarget}
           threadRepoPickerDisabled={automation.creating}
-          getRuntimeInfo={automation.getRuntimeInfoForRepository}
           onAddRepository={handleFolderPickerOpen}
           onSendTargetChange={setSendTarget}
           onStartNewChat={handleStartNewChat}
@@ -5452,7 +5451,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       remainingPrompts,
       automation.repositories,
       automation.creating,
-      automation.getRuntimeInfoForRepository,
       automation.setSelectedRepoId,
       threadTargetRepo,
       sendTarget,
@@ -5586,7 +5584,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     <ManagerRepositoryPanel
       repositories={automation.repositories}
       selectedRepoId={selectedThreadRepository?.id ?? null}
-      getRuntimeInfo={automation.getRuntimeInfoForRepository}
       onSelect={(repoId) => openRepositoryTool(() => automation.setSelectedRepoId(repoId))}
       onAddRepository={() => openRepositoryTool(() => automation.setFolderPickerOpen(true))}
       onRemoveRepository={(repoId) => { void automation.removeRepository(repoId) }}
@@ -5630,7 +5627,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       showProject={showProject}
       showSidebar={showSidebar}
       showTerminal={showTerminal}
-      token={token}
       viewMode={viewMode}
       onBackFromManagerThread={() => {
         automation.setSelectedThreadId(null)

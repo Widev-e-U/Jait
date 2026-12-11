@@ -138,8 +138,10 @@ describe("gateway crash chat recovery", () => {
       for (const id of [chat.id, thread.id]) {
         expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ threadId: id, mode: "full-access" }));
       }
-      // The blocked fixture stored no runtime mode, so its continuation runs supervised.
-      expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ threadId: blocked.id, mode: "supervised" }));
+      // The blocked fixture specified no runtime mode, so it took the
+      // service default for programmatic threads (full-access, since
+      // a5318544) and its automatic continuation keeps that mode.
+      expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ threadId: blocked.id, mode: "full-access" }));
       expect(threadService.getById(blocked.id)?.status).toBe("completed");
       expect(threadService.getRecovery(blocked.id)).toBeUndefined();
     } finally {

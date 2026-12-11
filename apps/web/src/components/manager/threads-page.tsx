@@ -1,6 +1,6 @@
 import { ThreadApprovalNotice } from './thread-approval-notice'
 import { AlertTriangle, RefreshCw, Loader2 as SpinnerIcon } from 'lucide-react'
-import { useCallback, useRef, type ReactNode, type RefObject } from 'react'
+import { useCallback, useMemo, useRef, type ReactNode, type RefObject } from 'react'
 
 import { Conversation, Message, PromptInput, TodoList, MessageQueue } from '@/components/chat'
 import type { PromptInputHandle, ToolCallInfo } from '@/components/chat'
@@ -10,10 +10,9 @@ import {
   getChatTranscriptBoundaryClassName,
 } from '@/components/chat/message-edit-layout'
 import { ErrorBoundary } from '@/components/error-boundary'
-import { haveRenderInputsChanged } from '@/lib/message-element-cache'
+import { fingerprint, haveRenderInputsChanged, segmentsFingerprint, toolCallsFingerprint } from '@/lib/message-element-cache'
 import {
   ManagerRepoPicker,
-  ManagerRepoRuntimeMeta,
   ManagerThreadListItem,
   getVisibleThreadPrState,
 } from '@/components/manager/manager-thread-ui'
@@ -153,10 +152,16 @@ export function ThreadsPage({
   }, [activeThreadId, automation.refreshSelectedThread])
   const threadRunning = automation.selectedThread?.status === 'running'
   const threadProvider = automation.selectedThread?.providerId as ProviderId | undefined
+  // Only the fields thread-control items render (see mergeLiveThreadItems);
+  // updatedAt-only thread updates must not bust every cached message.
+  const threadControlFingerprint = useMemo(
+    () => fingerprint(managerThreads.map((thread: any) => [thread?.id, thread?.title, thread?.status, thread?.providerId, thread?.kind, thread?.branch, thread?.workingDirectory, thread?.error, thread?.prompt, thread?.message, thread?.task, thread?.description])),
+    [managerThreads],
+  )
   const sharedRenderInputs = [
     threadProvider,
     handleApprovalResponse,
-    managerThreads,
+    threadControlFingerprint,
     renderInlineSecretPrompt,
     onOpenMessagePath,
     onChangedFileClick,
@@ -165,6 +170,12 @@ export function ThreadsPage({
   const elementCacheRef = useRef<Map<string, {
     element: ReactNode
     renderInputs: readonly unknown[]
+    toolCallsRef: unknown
+    segmentsRef: unknown
+    contextFlowRef: unknown
+    toolCallsFingerprint: string
+    segmentsFingerprint: string
+    contextFlowFingerprint: string
   }>>(new Map())
   const sharedRenderInputsRef = useRef<readonly unknown[] | undefined>(undefined)
   const sharedRenderVersionRef = useRef(0)
@@ -177,14 +188,18 @@ export function ThreadsPage({
     sharedRenderInputsRef.current = sharedRenderInputs
     sharedRenderVersionRef.current += 1
   }
+  const messageElementsArrayRef = useRef<ReactNode[] | null>(null)
   const lastMsgId = automationMessages.length > 0 ? automationMessages[automationMessages.length - 1].id : null
-  const messageElements: ReactNode[] = []
+  let messageElements: ReactNode[] = []
   {
     const cache = elementCacheRef.current
     for (let idx = 0; idx < automationMessages.length; idx++) {
       const msg = automationMessages[idx]
       const isStreaming = threadRunning && msg.id === lastMsgId
       const cached = cache.get(msg.id)
+      const toolCallsFp = cached && cached.toolCallsRef === msg.toolCalls ? cached.toolCallsFingerprint : toolCallsFingerprint(msg.toolCalls)
+      const segmentsFp = cached && cached.segmentsRef === msg.segments ? cached.segmentsFingerprint : segmentsFingerprint(msg.segments)
+      const contextFlowFingerprint = cached && cached.contextFlowRef === msg.contextFlow ? cached.contextFlowFingerprint : fingerprint(msg.contextFlow)
       const renderInputs = [
         sharedRenderVersionRef.current,
         idx,
@@ -192,9 +207,10 @@ export function ThreadsPage({
         msg.role,
         msg.kind,
         msg.content,
-        msg.contextFlow,
-        msg.toolCalls,
-        msg.segments,
+        msg.thinking,
+        contextFlowFingerprint,
+        toolCallsFp,
+        segmentsFp,
         isStreaming,
       ]
       if (cached && !haveRenderInputsChanged(cached.renderInputs, renderInputs)) {
@@ -227,6 +243,12 @@ export function ThreadsPage({
       cache.set(msg.id, {
         element,
         renderInputs,
+        toolCallsRef: msg.toolCalls,
+        segmentsRef: msg.segments,
+        contextFlowRef: msg.contextFlow,
+        toolCallsFingerprint: toolCallsFp,
+        segmentsFingerprint: segmentsFp,
+        contextFlowFingerprint,
       })
       messageElements.push(element)
     }
@@ -236,13 +258,21 @@ export function ThreadsPage({
     }
   }
 
-  const composerContext = {
+  const previousMessageElements = messageElementsArrayRef.current
+  if (previousMessageElements && previousMessageElements.length === messageElements.length && previousMessageElements.every((element, index) => element === messageElements[index])) {
+    messageElements = previousMessageElements
+  } else {
+    messageElementsArrayRef.current = messageElements
+  }
+
+  const messageContents = useMemo(() => automationMessages.map((msg: any) => msg.content), [automationMessages])
+  const composerContext = useMemo(() => ({
     availableSkills,
     availableFiles,
     onSearchFiles,
     projectOpen: showProject,
     chatId: automation.selectedThread?.id ?? undefined,
-  }
+  }), [availableSkills, availableFiles, onSearchFiles, showProject, automation.selectedThread?.id])
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -258,7 +288,7 @@ export function ThreadsPage({
                 isStreaming={threadRunning}
                 loading={automation.loadingActivities}
                 loadingLabel="Loading activity"
-                messageContents={automationMessages.map((msg) => msg.content)}
+                messageContents={messageContents}
                 messageEstimateInputs={automationMessages}
               >
                 {automationMessages.length === 0 && !automation.loadingActivities && (
@@ -336,7 +366,6 @@ export function ThreadsPage({
                 </ErrorBoundary>
                 </div>
                 <div className="flex items-center gap-2 px-1 mt-1.5">
-                  {selectedThreadRepoRuntime && <ManagerRepoRuntimeMeta runtime={selectedThreadRepoRuntime} />}
                   {automation.selectedThread && automation.selectedThread.status !== 'running' && !automation.selectedThread.providerSessionId && (
                     <span className="text-xs text-muted-foreground truncate">Thread finished - start a new one</span>
                   )}
@@ -397,11 +426,9 @@ export function ThreadsPage({
                       compact={isMobile}
                       className={isMobile ? 'flex-1' : ''}
                       tooltipSide="bottom"
-                      getRuntimeInfo={automation.getRuntimeInfoForRepository}
                       onSelect={onSelectRepository}
                       onAddRepository={onAddRepository}
                     />
-                    {selectedRepoRuntime && <ManagerRepoRuntimeMeta runtime={selectedRepoRuntime} />}
                   </div>
                 </div>
               </div>

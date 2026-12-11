@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { buildSystemPrompt } from "./prompt-registry.js";
 import "./index.js";
 import type { Skill } from "../../skills/index.js";
-import { JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, PROJECT_ARTIFACT_INSTRUCTIONS, LIVE_BROWSER_UPDATE_INSTRUCTIONS } from "./shared-sections.js";
+import { JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, PROJECT_ARTIFACT_INSTRUCTIONS, LIVE_BROWSER_UPDATE_INSTRUCTIONS, PLAIN_LANGUAGE_INSTRUCTIONS } from "./shared-sections.js";
 
 describe("buildSystemPrompt", () => {
   it("includes artifact guidance in the direct CLI provider bootstrap", () => {
@@ -41,6 +41,16 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("call file.stat with its absolute path");
     expect(prompt).toContain("[Download filename](/api/project/download?path=<URL-encoded absolute file path>)");
     expect(prompt).toContain("50 MiB per file");
+  });
+
+  it.each([
+    { model: "gpt-4o", baseUrl: "https://api.openai.com/v1" },
+    { model: "glm-4.7", baseUrl: "https://openrouter.ai/api/v1", backend: "openrouter" },
+    { model: "llama3.2", baseUrl: "http://localhost:11434/v1", backend: "ollama" },
+  ])("includes plain-language rules for every agent ($model), once", (endpoint) => {
+    const prompt = buildSystemPrompt("agent", endpoint, { projectRoot: "/work/project" });
+    expect(prompt).toContain(PLAIN_LANGUAGE_INSTRUCTIONS);
+    expect(prompt.split(PLAIN_LANGUAGE_INSTRUCTIONS)).toHaveLength(2);
   });
 
   it("includes the shared Jait external provider instructions", () => {

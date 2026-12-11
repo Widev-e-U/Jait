@@ -253,4 +253,18 @@ describe("RemoteCliProvider", () => {
     expect(events).toContainEqual({ type: "turn.completed", sessionId: session.id });
     unsubscribe();
   });
+
+  it("reports session liveness so thread sends can restart a dead session", async () => {
+    const { ws } = createMockWs();
+    const provider = new RemoteCliProvider(ws, "node-1", "claude-code");
+    expect(provider.hasSession?.("missing-session")).toBe(false);
+    const session = await provider.startSession({
+      threadId: "thread-1",
+      workingDirectory: process.cwd(),
+      mode: "full-access",
+    });
+    expect(provider.hasSession?.(session.id)).toBe(true);
+    await provider.stopSession(session.id);
+    expect(provider.hasSession?.(session.id)).toBe(false);
+  });
 });

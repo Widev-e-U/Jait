@@ -264,6 +264,14 @@ export class RemoteCliProvider implements CliProviderAdapter {
     }
   }
 
+  hasSession(sessionId: string): boolean {
+    // Sessions live in this gateway-side map; after a gateway restart a
+    // recorded remote session id is unknown here, so thread sends treat it
+    // as stale and restart it via /start instead of stranding the thread on
+    // "Session ... not found".
+    return this.sessions.has(sessionId);
+  }
+
   async sendTurn(sessionId: string, message: string, attachments?: ProviderTurnAttachment[]): Promise<void> {
     const session = this.sessions.get(sessionId) as (ProviderSession & { providerThreadId?: string }) | undefined;
     if (!session) throw new Error(`Session ${sessionId} not found`);

@@ -14,6 +14,7 @@ import type { UserService } from "../services/users.js";
 import type { ProjectService } from "../services/projects.js";
 import type { MemoryService } from "../memory/contracts.js";
 import type { ToolRegistry } from "../tools/registry.js";
+import { pruneToolSchemaDepth } from "../tools/tool-schema-depth.js";
 import type { ToolContext, ToolResult } from "../tools/contracts.js";
 import type { CliProviderAdapter, ProviderEvent, ProviderId } from "../providers/contracts.js";
 import type { ProviderRegistry } from "../providers/registry.js";
@@ -1182,7 +1183,9 @@ export function getVoiceToolSchemas(
       type: "function",
       name,
       description: tool.description,
-      parameters: { type, properties, required },
+      // Same depth cap as the chat/agent-loop path: a deeply nested bridged
+      // schema must not make the realtime provider reject the whole session.
+      parameters: pruneToolSchemaDepth({ type, properties, required }) as Record<string, unknown>,
     });
   }
   return schemas;

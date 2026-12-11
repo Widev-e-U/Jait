@@ -16,7 +16,9 @@ export const personaAgentProfileSchema = z.object({
   usesAllSkills: z.boolean().optional(),
   allowedTools: ids,
   // Legacy clients may send this field. Saved agents always run autonomously.
-  requiresApproval: z.unknown().transform(() => false as const),
+  // Optional on input: create paths legitimately omit it (Zod 4 treats a
+  // bare z.unknown() object field as required/nonoptional).
+  requiresApproval: z.unknown().optional().transform(() => false as const),
   paused: z.boolean(),
   schedule: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("adaptive"), rules: z.string().max(10_000) }),

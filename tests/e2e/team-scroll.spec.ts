@@ -8,7 +8,9 @@ test('team conversation follows content growth, lets readers detach, and resumes
     id: String(id), roomId: 'fixture-room',
     sender: { kind: 'agent', id: 'lead', name: 'Actual agent', avatar: 'Atlas' },
     content: 'Message ' + id + '\n' + 'Earlier output for reading. '.repeat(10),
-    kind: 'discussion', recipientIds: [], createdAt: '2026-10-07T09:00:00Z', depth: 0,
+    // Six minutes apart: outside the shared 5-minute messenger grouping
+    // window, so each bubble is its own run and shows sender and avatar.
+    kind: 'discussion', recipientIds: [], createdAt: new Date(Date.UTC(2026, 9, 7, 9, 0) + id * 6 * 60_000).toISOString(), depth: 0,
   })
   const messages = Array.from({ length: 200 }, (_, i) => makeMessage(i))
   await page.route(/\/api\/team-rooms\/fixture-room(?:\?|$)/, route => route.fulfill({ json: {

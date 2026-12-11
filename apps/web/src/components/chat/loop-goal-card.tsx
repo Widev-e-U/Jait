@@ -69,19 +69,52 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
   const cardRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const milestoneViewportRef = useRef<HTMLDivElement>(null)
-  const milestoneDetailRef = useRef<HTMLDivElement>(null)
   const milestones = loop.milestones ?? loop.criteria
   const MilestoneArrow = horizontalMilestones ? ArrowRight : ArrowDown
   const completedMilestones = completed ? milestones.length : loop.completedMilestones ?? 0
   const focusedMilestone = Math.min(completedMilestones, milestones.length - 1)
   const [selection, setSelection] = useState<{ loopId: string; completedMilestones: number; index: number }>()
-  const selectedIndex = selection?.loopId === loop.id && selection.completedMilestones === completedMilestones
-    && selection.index < milestones.length ? selection.index : focusedMilestone
+  const explicitIndex = selection?.loopId === loop.id && selection.completedMilestones === completedMilestones
+    && selection.index < milestones.length ? selection.index : undefined
+  const selectedIndex = explicitIndex ?? focusedMilestone
   const selectMilestone = (index: number) => {
-    setSelection({ loopId: loop.id, completedMilestones, index })
+    // Clicking the milestone that owns the open popup closes it.
+    setSelection(current => current?.loopId === loop.id && current.completedMilestones === completedMilestones && current.index === index
+      ? undefined : { loopId: loop.id, completedMilestones, index })
     if (collapsed) toggleCollapsed()
   }
   const [height, setHeight] = useState<number>()
+  const popupRef = useRef<HTMLDivElement>(null)
+  const [popupPos, setPopupPos] = useState<{ left: number; top: number }>()
+  const popupOpen = !collapsed && explicitIndex !== undefined && explicitIndex === selectedIndex
+  useIsomorphicLayoutEffect(() => {
+    if (!popupOpen) return
+    const place = () => {
+      const button = milestoneViewportRef.current?.querySelector<HTMLElement>(`[data-milestone-index="${selectedIndex}"]`)
+      if (!button) return
+      const rect = button.getBoundingClientRect()
+      const width = 256
+      let left = rect.right + 8
+      if (left + width > window.innerWidth - 8) left = rect.left - width - 8 >= 8 ? rect.left - width - 8 : Math.max(8, window.innerWidth - width - 8)
+      const popupHeight = popupRef.current?.offsetHeight ?? 120
+      const top = Math.max(8, Math.min(rect.top, window.innerHeight - popupHeight - 8))
+      setPopupPos(current => current?.left === left && current?.top === top ? current : { left, top })
+    }
+    place()
+    // Expansion animates the card height, moving the anchor milestone.
+    const timer = window.setTimeout(place, 220)
+    const viewport = milestoneViewportRef.current
+    const card = cardRef.current
+    window.addEventListener('resize', place)
+    viewport?.addEventListener('scroll', place, { passive: true })
+    card?.addEventListener('scroll', place, { passive: true })
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('resize', place)
+      viewport?.removeEventListener('scroll', place)
+      card?.removeEventListener('scroll', place)
+    }
+  }, [popupOpen, selectedIndex])
 
   useIsomorphicLayoutEffect(() => {
     const content = contentRef.current
@@ -111,49 +144,47 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
     else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = bottom - viewport.clientHeight
   }, [loop.id, completedMilestones, selectedIndex, horizontalMilestones])
 
-  useIsomorphicLayoutEffect(() => {
-    const card = cardRef.current
-    const detail = milestoneDetailRef.current
-    if (!card || !detail || collapsed || selection?.index !== selectedIndex || selection.completedMilestones !== completedMilestones) return
-    const cardBounds = card.getBoundingClientRect()
-    const detailBounds = detail.getBoundingClientRect()
-    if (detailBounds.top < cardBounds.top) card.scrollTop += detailBounds.top - cardBounds.top - 8
-    else if (detailBounds.bottom > cardBounds.bottom) card.scrollTop += detailBounds.bottom - cardBounds.bottom + 8
-  }, [collapsed, selection, selectedIndex, completedMilestones])
 
   return (
     <div ref={cardRef} role="region" aria-label={ariaLabel} data-testid="loop-goal-card"
-      className={`pointer-events-auto relative min-h-0 w-full overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border bg-card/95 text-xs shadow-sm backdrop-blur-sm ${GOAL_TRANSITION} transition-[height]`}
+      className={`pointer-events-auto relative min-h-0 w-full overflow-x-hidden overflow-y-auto overscroll-contain text-xs ${GOAL_TRANSITION} transition-[height]`}
       style={{ height }}>
       <div ref={contentRef}>
         <div className="p-2">
           <div className="flex items-center justify-between gap-2 pl-1">
-            <span className="font-medium">Milestones</span>
-            <button type="button" onClick={toggleCollapsed} aria-expanded={!collapsed} aria-controls={contentId} aria-label={collapsed ? 'Expand goal card' : 'Collapse goal card'}
-              className="flex min-h-8 shrink-0 items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <span aria-live="polite" className="tabular-nums">{completedMilestones}/{milestones.length}</span>
-              <ChevronDown aria-hidden="true" className={`size-3.5 transition-transform motion-reduce:transition-none ${collapsed ? '' : 'rotate-180'}`} />
-            </button>
+            <span className="min-w-0 truncate font-medium">Milestones</span>
+            <div className="flex shrink-0 items-center gap-1">
+              {collapsed && onControl && !completed && <button type="button" disabled={pending} onClick={() => void control()} aria-label={running ? 'Pause goal loop' : 'Resume goal loop'} title={running ? 'Pause goal loop' : 'Resume goal loop'}
+                className="flex min-h-8 items-center justify-center rounded-md px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                {running ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+              </button>}
+              <button type="button" onClick={toggleCollapsed} aria-expanded={!collapsed} aria-controls={contentId} aria-label={collapsed ? 'Expand goal card' : 'Collapse goal card'}
+                className="flex min-h-8 shrink-0 items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <span aria-live="polite" className="tabular-nums">{completedMilestones}/{milestones.length}</span>
+                <ChevronDown aria-hidden="true" className={`size-3.5 transition-transform motion-reduce:transition-none ${collapsed ? '' : 'rotate-180'}`} />
+              </button>
+            </div>
           </div>
           <div ref={milestoneViewportRef} role="region" aria-label="Goal milestones" tabIndex={0}
-            className={`relative mt-1 overscroll-contain rounded-md focus-visible:outline-2 focus-visible:outline-ring ${horizontalMilestones ? 'overflow-x-auto overflow-y-hidden' : 'max-h-44 overflow-x-hidden overflow-y-auto'}`}>
+            className={`relative mt-1 overscroll-contain rounded-md focus-visible:outline-2 focus-visible:outline-ring ${horizontalMilestones ? 'overflow-x-auto overflow-y-hidden' : `${mobile ? 'max-h-44' : 'max-h-[min(22rem,45vh)]'} overflow-x-hidden overflow-y-auto`}`}>
             <ol role="list" className={`flex ${horizontalMilestones ? 'w-max min-w-full' : 'flex-col'}`}>
               {milestones.map((milestone, index) => {
                 const done = index < completedMilestones
                 const current = index === completedMilestones
                 const selected = index === selectedIndex
-                return <li key={index} aria-current={current ? 'step' : undefined} className={horizontalMilestones ? 'flex grow' : undefined}>
-                  {index > 0 && <MilestoneArrow aria-hidden="true" className={`size-3 text-muted-foreground ${horizontalMilestones ? 'shrink-0 self-center rtl:rotate-180' : 'mx-auto'}`} />}
-                  <button type="button" data-scroll-target={selected ? '' : undefined} onClick={() => selectMilestone(index)}
+                return <li key={index} aria-current={current ? 'step' : undefined} className={horizontalMilestones ? 'flex grow' : 'flex w-full flex-col'}>
+                  {horizontalMilestones && index > 0 && <MilestoneArrow aria-hidden="true" className="size-3 shrink-0 self-center text-muted-foreground rtl:rotate-180" />}
+                  <button type="button" data-scroll-target={selected ? '' : undefined} data-milestone-index={index} onClick={() => selectMilestone(index)}
                     aria-controls={milestoneDetailId} aria-pressed={!collapsed && selected}
-                    className={`flex min-h-8 items-center rounded-md border py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${horizontalMilestones ? 'w-[4.75rem] grow flex-col gap-1 px-0.5 text-center' : 'w-full gap-1.5 px-2 text-left'} ${selected ? 'border-primary/50 bg-primary/10 text-foreground' : done ? 'border-border bg-muted/35 text-foreground' : 'border-border text-muted-foreground'} ${current ? 'font-medium' : ''}`}>
-                    <span aria-hidden="true" className={`flex size-[1.125rem] shrink-0 items-center justify-center rounded-full text-[0.625rem] font-semibold ${current ? 'bg-primary text-primary-foreground' : done ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-muted'}`}>
+                    className={`flex min-h-8 items-center rounded-md border transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${horizontalMilestones ? 'w-[4.75rem] grow flex-col justify-center gap-1 px-0.5 py-1.5 text-center' : 'w-full gap-2 px-2.5 py-2 text-left'} ${selected ? 'border-primary/50 bg-primary/10 text-foreground hover:bg-primary/15' : done ? 'border-border bg-muted/40 text-foreground hover:bg-muted/55' : 'border-border bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground'} ${current ? 'font-medium' : ''}`}>
+                    <span aria-hidden="true" className={`flex size-[1.125rem] shrink-0 self-center items-center justify-center rounded-full text-[0.625rem] font-semibold ${current ? 'bg-primary text-primary-foreground' : done ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-muted'}`}>
                       {done ? <Check className="size-3" /> : index + 1}
                     </span>
                     <span className={`min-w-0 leading-tight [overflow-wrap:anywhere] ${horizontalMilestones ? 'line-clamp-3' : ''}`}>
                       {milestone}{done && <span className="sr-only"> (completed)</span>}
                     </span>
                   </button>
+                  {!horizontalMilestones && index < milestones.length - 1 && <span aria-hidden="true" className="flex justify-center py-0.5"><MilestoneArrow className="size-3 text-muted-foreground" /></span>}
                 </li>
               })}
             </ol>
@@ -165,14 +196,11 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
             </span>
             {collapsed && !running && !completed && loop.summary && <span className="truncate">{loop.summary}</span>}
           </div>
+          {collapsed && error && <p role="alert" className="mt-1.5 px-1 text-destructive">{error}</p>}
         </div>
         <div className="relative">
           <div id={contentId} hidden={collapsed && !closing} inert={collapsed} aria-hidden={collapsed || undefined}
             className={`px-3 pb-3 ${GOAL_TRANSITION} transition-opacity ${collapsed ? 'pointer-events-none absolute inset-x-0 top-0 opacity-0' : 'opacity-100'}`}>
-            {selectedIndex >= 0 && <div ref={milestoneDetailRef} id={milestoneDetailId} aria-live="polite" className="mb-2 rounded-md bg-muted/50 px-2.5 py-2 leading-relaxed">
-              <div className="text-muted-foreground">Milestone {selectedIndex + 1} of {milestones.length}</div>
-              <p className="mt-0.5 [overflow-wrap:anywhere]">{milestones[selectedIndex]}</p>
-            </div>}
             <p className="break-words font-medium leading-relaxed">{loop.goal}</p>
             {loop.summary && <p role={failed ? 'alert' : undefined} className={`mt-2 break-words ${failed ? 'text-destructive' : 'line-clamp-4 text-muted-foreground'}`}>{loop.summary}</p>}
             {failed && <p className="mt-2 text-muted-foreground">Automatic continuation stopped. Resolve the error, then resume the goal.</p>}
@@ -194,6 +222,12 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
           </div>
         </div>
       </div>
+      {popupOpen && selectedIndex >= 0 && <div ref={popupRef} id={milestoneDetailId} role="dialog" aria-label={`Milestone ${selectedIndex + 1} of ${milestones.length}`} aria-live="polite"
+        className="pointer-events-none fixed z-50 w-64 rounded-lg border bg-card p-3 leading-relaxed shadow-md"
+        style={popupPos ?? { left: -9999, top: 0 }}>
+        <div className="text-muted-foreground">Milestone {selectedIndex + 1} of {milestones.length}</div>
+        <p className="mt-0.5 [overflow-wrap:anywhere]">{milestones[selectedIndex]}</p>
+      </div>}
     </div>
   )
 }

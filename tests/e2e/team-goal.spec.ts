@@ -1,6 +1,7 @@
+import path from 'node:path'
 import { test, expect } from '@playwright/test'
 
-test('team milestones share a row and goal details persist independently per room', async ({ page }) => {
+test('team milestones stack vertically and goal details persist independently per room', async ({ page }) => {
   test.setTimeout(90_000)
   await page.setViewportSize({ width: 1060, height: 720 })
   await page.route('**/api/auth/refresh', route => route.fulfill({ status: 401, json: {} }))
@@ -23,8 +24,20 @@ test('team milestones share a row and goal details persist independently per roo
   await expect(second).toBeVisible()
   const firstBox = (await first.boundingBox())!
   const secondBox = (await second.boundingBox())!
-  expect(secondBox.y).toBeCloseTo(firstBox.y)
-  expect(secondBox.x).toBeGreaterThan(firstBox.x)
+  // Vertical stack: the second step sits below the first (arrow between them),
+  // aligned to the same left edge instead of sharing a truncated row.
+  expect(secondBox.y).toBeGreaterThan(firstBox.y + firstBox.height)
+  expect(secondBox.x).toBeCloseTo(firstBox.x)
+  const milestonesBox = (await milestones.boundingBox())!
+  const arrow = milestones.locator('svg.lucide-arrow-down')
+  await expect(arrow).toHaveCount(1)
+  const arrowBox = (await arrow.boundingBox())!
+  const arrowCenterX = arrowBox.x + arrowBox.width / 2
+  const milestonesCenterX = milestonesBox.x + milestonesBox.width / 2
+  expect(Math.abs(arrowCenterX - milestonesCenterX)).toBeLessThan(2)
+  expect(arrowBox.y).toBeGreaterThan(firstBox.y + firstBox.height - 1)
+  expect(arrowBox.y).toBeLessThan(secondBox.y)
+  await goal.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/team-milestones-vertical.png') })
 
   const collapse = goal.getByRole('button', { name: 'Collapse goal card' })
   const expand = goal.getByRole('button', { name: 'Expand goal card' })

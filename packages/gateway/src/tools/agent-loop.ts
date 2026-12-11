@@ -26,6 +26,7 @@ import { randomUUID } from "node:crypto";
 import type { NestedAgentEvent, ToolDefinition, ToolResult } from "./contracts.js";
 import type { ToolRegistry } from "./registry.js";
 import { validateToolInput } from "./validate.js";
+import { pruneToolSchemaDepth } from "./tool-schema-depth.js";
 import { type ChatMode, ASK_MODE_TOOLS, MUTATING_TOOLS, SWARM_ORCHESTRATION_TOOLS, type PlannedAction } from "./chat-modes.js";
 import { getReminderInstructions, type ModelEndpoint } from "./prompts/index.js";
 import { computeContextUsage, estimateMessageTokens, estimateTokens } from "./token-estimator.js";
@@ -1500,7 +1501,7 @@ function toToolSchemas(
       function: {
         name: providerName,
         description: tool.description,
-        parameters: tool.parameters,
+        parameters: pruneToolSchemaDepth(tool.parameters),
       },
     });
   }

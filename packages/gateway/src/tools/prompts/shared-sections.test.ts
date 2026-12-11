@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROJECT_ARTIFACT_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, getSwarmModeInstructions } from "./shared-sections.js";
+import { PROJECT_ARTIFACT_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, PLAIN_LANGUAGE_INSTRUCTIONS, getSwarmModeInstructions } from "./shared-sections.js";
 
 describe("shared prompt sections", () => {
   it("routes disposable output to managed storage while preserving source access", () => {
@@ -7,6 +7,16 @@ describe("shared prompt sections", () => {
     expect(PROJECT_ARTIFACT_INSTRUCTIONS).toContain("artifact-retention.py --run");
     expect(PROJECT_ARTIFACT_INSTRUCTIONS).toContain("reports, evidence, patches and authored source outside disposable");
     expect(PROJECT_ARTIFACT_INSTRUCTIONS).toContain("retain normal source editing access");
+  });
+
+  it("gives every agent plain-language rules for reader-facing messages", () => {
+    expect(PLAIN_LANGUAGE_INSTRUCTIONS).toContain("speaking directly to them");
+    expect(PLAIN_LANGUAGE_INSTRUCTIONS).toContain("1–3 short, plain sentences");
+    expect(PLAIN_LANGUAGE_INSTRUCTIONS).toContain("Explain any technical term");
+    expect(PLAIN_LANGUAGE_INSTRUCTIONS).toContain("Do not cram IDs, SHAs, test counts");
+    expect(PLAIN_LANGUAGE_INSTRUCTIONS).toContain("instead of repeating it");
+    expect(JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS).toContain(PLAIN_LANGUAGE_INSTRUCTIONS);
+    expect(JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE).toContain(PLAIN_LANGUAGE_INSTRUCTIONS);
   });
 
   it("makes swarm mode deploy a task-appropriate team of specialist sub-agents", () => {

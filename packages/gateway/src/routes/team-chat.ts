@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { requireAuth, signAuthToken } from "../security/http-auth.js";
-import type { TeamChatService } from "../services/team-chat.js";
+import { isRetryableDispatchFailure, type TeamChatService } from "../services/team-chat.js";
 import type { UserService } from "../services/users.js";
 import type { JaitDB } from "../db/connection.js";
 import { messages } from "../db/schema.js";
@@ -62,7 +62,7 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
         if (!thread.workingDirectory) throw new Error("Assign a project or repository before running team work.");
         thread = await prepareDeliveryWorktree(thread, threads, new GitService());
         if (service.isClosed()) return { content: "", delivered: true };
-        const previousActivityIds = new Set(service.threadActivities(user.id, thread.id).map(activity => activity.id));
+        let previousActivityIds = new Set(service.threadActivities(user.id, thread.id).map(activity => activity.id));
         const payload = {
           titleTask: "", // The addressed message already supplies a meaningful title.
           message: (service.context(user.id, thread.id) ?? "") + "\n\n" + prompt,
@@ -73,14 +73,37 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
               ...file, type: file.mimeType.startsWith("image/") ? "image" : "attachment",
             }))],
         };
-        const operation = thread.status === "running" ? "steer" : thread.providerSessionId ? "send" : "start";
-        const response = await app.inject({ method: "POST", url: "/api/threads/" + encodeURIComponent(thread.id) + "/" + operation, headers, payload });
-        if (response.statusCode === 409 && response.json().code === "agent_halted") throw new AgentHaltedError(undefined, "team_delivery");
+        let operation = thread.status === "running" ? "steer" : thread.providerSessionId ? "send" : "start";
+        let response = await app.inject({ method: "POST", url: "/api/threads/" + encodeURIComponent(thread.id) + "/" + operation, headers, payload });
+        // A 409 here is a dispatch race, not a failed handoff: the thread
+        // became busy, or stopped being steerable, between our read and the
+        // POST. Recompute the operation from fresh state and retry instead
+        // of recording the worker as failed. Bounded: a thread that stays
+        // unsteerable (zombie "running" with no live turn) must fail the
+        // delivery visibly instead of spinning here forever.
+        let dispatchAttempts = 0;
+        while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20) {
+          let halted = false;
+          try { halted = (response.json() as { code?: string }).code === "agent_halted"; } catch { halted = false; }
+          if (halted) throw new AgentHaltedError(undefined, "team_delivery");
+          await delay(250);
+          const fresh = service.threadById(user.id, thread.id);
+          if (!fresh) break;
+          thread = fresh;
+          operation = thread.status === "running" ? "steer" : thread.providerSessionId ? "send" : "start";
+          response = await app.inject({ method: "POST", url: "/api/threads/" + encodeURIComponent(thread.id) + "/" + operation, headers, payload });
+        }
+        if (response.statusCode === 409) {
+          let halted = false;
+          try { halted = (response.json() as { code?: string }).code === "agent_halted"; } catch { halted = false; }
+          if (halted) throw new AgentHaltedError(undefined, "team_delivery");
+        }
         if (response.statusCode >= 400) throw new Error("Thread delivery failed (" + response.statusCode + "): " + response.body.slice(0, 500));
         const invited = message.sender.kind === "chat" && message.kind === "question" && Boolean(message.targetSessionId);
         if (operation === "steer" && !invited) return { content: "", delivered: true };
         // /start returns as soon as execution is scheduled. Completion must reflect the real turn.
         let blockedSince: number | undefined;
+        let restarts = 0;
         while (!service.isClosed()) {
           const current = service.threadById(user.id, thread.id);
           if (!current) throw new Error("Work thread was deleted.");
@@ -96,7 +119,23 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
             throw new Error(current.error ?? "Thread blocked.");
           }
           blockedSince = undefined;
-          if (current.status === "error" || current.status === "interrupted") throw new Error(current.error ?? "Thread interrupted.");
+          if (current.status === "error" || current.status === "interrupted") {
+            const failure = current.error ?? "Thread interrupted.";
+            // Busy/stale-session provider faults (a turn raced a steer, an
+            // ACP session was reaped) are not worker failures: re-dispatch
+            // the same turn a bounded number of times before giving up.
+            // /send itself restarts a stale provider session via /start.
+            if (current.status === "error" && restarts < 3 && isRetryableDispatchFailure(failure)) {
+              restarts++;
+              const beforeIds = new Set(service.threadActivities(user.id, thread.id).map(activity => activity.id));
+              const retry = await app.inject({ method: "POST", url: "/api/threads/" + encodeURIComponent(thread.id) + "/send", headers, payload });
+              previousActivityIds = beforeIds;
+              if (retry.statusCode >= 400 && retry.statusCode !== 409) throw new Error(failure);
+              await delay(100);
+              continue;
+            }
+            throw new Error(failure);
+          }
           if (current.status === "completed") {
             // Activities are newest first. Ignore partial checkpoints and earlier turns.
             const answer = service.threadActivities(user.id, thread.id)
@@ -106,7 +145,24 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
             const content = (answer?.payload as { content?: string } | undefined)?.content ?? "";
             const posted = service.history(user.id, delivery.roomId).some(item => item.id > message.id &&
               item.sender.sourceSessionId === delivery.sessionId && ["result", "verification", "blocked"].includes(item.kind));
-            if (!content.trim() && !posted) throw new Error("Thread completed without an answer or explicit work result. Review the execution trace.");
+            if (!content.trim() && !posted) {
+              // The provider ended the turn with no answer and no room post:
+              // the model stopped early. Continue the same thread (bounded)
+              // instead of failing the handoff while the thread reads completed.
+              if (restarts >= 3) throw new Error("Thread completed without an answer or explicit work result. Review the execution trace.");
+              restarts++;
+              const beforeIds = new Set(service.threadActivities(user.id, thread.id).map(activity => activity.id));
+              const continued = await app.inject({ method: "POST", url: "/api/threads/" + encodeURIComponent(thread.id) + "/send", headers, payload: {
+                titleTask: "",
+                message: "Continue the delegated task from the saved history and current workspace. Finish the remaining steps, verify the outcome, and post your result to the team room with team.chat before finishing.",
+                displayContent: "Continue: " + message.content,
+                displaySegments: payload.displaySegments,
+              } });
+              if (continued.statusCode >= 400 && continued.statusCode !== 409) throw new Error("Thread completed without an answer or explicit work result. Review the execution trace.");
+              previousActivityIds = beforeIds;
+              await delay(100);
+              continue;
+            }
             return { content };
           }
           await delay(100);

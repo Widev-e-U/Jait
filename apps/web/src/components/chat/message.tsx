@@ -5,6 +5,7 @@ import { AgentAvatar } from '@/components/manager/agent-avatar'
 import type { ChatPersona } from '@/lib/chat-persona'
 import { AttachmentList, collectAttachments } from './attachment-list'
 import { MessageAgentActivity } from './message-agent-activity'
+import { PersonaProviderChip } from './persona-provider-chip'
 import { UserMessageImages, UserMessageImageReference } from './user-message-images'
 import { memo, useMemo, useEffect, useRef, useState, useCallback, type ReactNode, type ReactElement, type ComponentProps, type MouseEvent as ReactMouseEvent } from 'react'
 import { ArrowRight, BookOpen, Brain, Check, Copy, Eye, Folder, Loader2, MessageSquare, MessagesSquare, MoreVertical, Pencil, RotateCcw, X } from 'lucide-react'
@@ -910,13 +911,18 @@ function MessageInner({
         isUser ? 'max-w-[85%]' : 'w-full max-w-full',
         isUser && 'order-1',
       )}>
-        {!isUser && persona && <div data-persona-agent-id={persona.id} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <AgentAvatar avatar={persona.avatar} className="h-8 w-8" />
-          <span className="font-medium text-foreground">{persona.name}</span>
-          <span>{persona.providerId} · {persona.model ?? 'Default model'}</span>
-          {personaSource && <a className="text-primary underline-offset-2 hover:underline focus-visible:underline" href={personaSource.href} aria-label={`Open ${persona.name}’s ${personaSource.label.toLowerCase()}`}>{personaSource.label}</a>}
-          <MessageAgentActivity agent={{ id: persona.id, name: persona.name, avatar: persona.avatar }} />
+        {!isUser && persona && <div data-persona-agent-id={persona.id} className="flex min-w-0 gap-1.5">
+          <div data-avatar-gutter className="w-9 shrink-0 select-none pt-0.5"><AgentAvatar avatar={persona.avatar} className="h-8 w-8" /></div>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span className="font-semibold text-primary">{persona.name}</span>
+            <PersonaProviderChip persona={persona} />
+            {personaSource && <a className="text-primary underline-offset-2 hover:underline focus-visible:underline" href={personaSource.href} aria-label={`Open ${persona.name}’s ${personaSource.label.toLowerCase()}`}>{personaSource.label}</a>}
+            <MessageAgentActivity agent={{ id: persona.id, name: persona.name, avatar: persona.avatar }} />
+          </div>
         </div>}
+        <div data-persona-bubble={!isUser && persona ? '' : undefined} className={cn(!isUser && persona
+          ? 'ml-[2.625rem] min-w-0 space-y-2 rounded-xl rounded-tl-sm border border-border bg-muted px-3 py-2 shadow-sm'
+          : 'space-y-2')}>
         {!isUser && thinking && !hasThinkingSegment && (
           <Reasoning
             sessionId={conversationId}
@@ -1217,6 +1223,7 @@ function MessageInner({
             ) : null}
           </>
         )}
+        </div>
       </div>
     </AIMessage>
     </div>

@@ -6,7 +6,7 @@ import { ChatComposerSurface } from '@/components/chat/chat-composer-surface'
 import { ProviderUsageBadge } from '@/components/chat/provider-usage-badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import type { AutomationRepository, RepositoryRuntimeInfo } from '@/lib/automation-repositories'
+import type { AutomationRepository } from '@/lib/automation-repositories'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 interface DeveloperComposerControlRowProps {
@@ -22,7 +22,6 @@ interface DeveloperComposerControlRowProps {
   selectedThreadRepo: AutomationRepository | null
   sendTarget: SendTarget
   threadRepoPickerDisabled: boolean
-  getRuntimeInfo: (repo: AutomationRepository) => RepositoryRuntimeInfo
   onAddRepository: () => void
   onSendTargetChange: (target: SendTarget) => void
   onStartNewChat: () => void
@@ -45,7 +44,6 @@ export function DeveloperComposerControlRow({
   selectedThreadRepo,
   sendTarget,
   threadRepoPickerDisabled,
-  getRuntimeInfo,
   onAddRepository,
   onSendTargetChange,
   onStartNewChat,
@@ -62,7 +60,6 @@ export function DeveloperComposerControlRow({
       compact={compact}
       className={compact ? 'w-full' : ''}
       tooltipSide="bottom"
-      getRuntimeInfo={getRuntimeInfo}
       onSelect={onSelectRepo}
       onAddRepository={onAddRepository}
     />

@@ -1,6 +1,7 @@
 import type { UserQuestionService } from "../services/user-questions.js";
 import { projectToolEvidence } from "../tools/context-evidence.js";
 import { projectModelData, boundModelData } from "../tools/model-result.js";
+import { pruneToolSchemaDepth } from "../tools/tool-schema-depth.js";
 /**
  * MCP HTTP Server — exposes Jait's tool registry as MCP-compatible endpoints.
  *
@@ -794,7 +795,7 @@ export async function handleMcpRequest(
                 ...(tool.displayName ? { title: tool.displayName } : {}),
                 description: tool.description,
                 inputSchema: hasProperties
-                  ? { ...tool.parameters, type: "object" }
+                  ? { ...(pruneToolSchemaDepth(tool.parameters) as Record<string, unknown>), type: "object" }
                   : { type: "object", properties: {} },
                 annotations: {
                   ...(isReadOnly ? { readOnlyHint: true, idempotentHint: true } : {}),

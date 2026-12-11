@@ -309,6 +309,8 @@ interface AcpSessionState {
   turnError?: string;
   quotaError?: Error;
   promptInFlight?: boolean;
+  /** Identity of the turn currently owning the prompt slot; see sendTurn. */
+  promptTurn?: object;
   acceptingSteering?: boolean;
   steeringTransport?: AcpSteeringTransport;
   pendingSteering?: Promise<boolean>;
@@ -1387,7 +1389,17 @@ export class AcpProvider implements CliProviderAdapter {
     state.turnInterrupted = false;
     state.session.error = undefined;
     state.session.status = "running";
+    const promptTurn = {};
+    state.promptTurn = promptTurn;
     state.promptInFlight = true;
+    const releasePromptTurn = () => {
+      // A continuation flushed synchronously from a completion emit owns the
+      // prompt slot now; never clear state that belongs to that newer turn.
+      if (state.promptTurn === promptTurn) {
+        state.promptTurn = undefined;
+        state.promptInFlight = false;
+      }
+    };
     const prompt = [
       { type: "text" as const, text: message },
       ...(attachments ?? []).map((attachment) => typeof attachment === "string" ? ({
@@ -1458,19 +1470,25 @@ export class AcpProvider implements CliProviderAdapter {
       const failure = state.turnError ?? readAcpSessionFailure(result._meta);
       if (failure) throw new Error(failure);
       if (result.stopReason === "cancelled") {
+        releasePromptTurn();
         this.emitEvent({ type: "session.error", sessionId, error: "Turn cancelled" });
       }
       await this.trackDanglingTerminals(state);
+      // Release before emitting (as in JaitProvider): a handler may start the
+      // next turn synchronously from turn.completed, and this turn's finally
+      // must not then clear the newer turn's in-flight marker.
+      releasePromptTurn();
       this.emitEvent({ type: "turn.completed", sessionId });
     } catch (error) {
       const turnError = state.quotaError ?? error;
       const messageText = turnError instanceof Error ? turnError.message : "ACP prompt failed";
       state.session.status = "error";
       state.session.error = messageText;
+      releasePromptTurn();
       this.emitEvent({ type: "session.error", sessionId, error: messageText });
       throw turnError;
     } finally {
-      state.promptInFlight = false;
+      releasePromptTurn();
     }
   }
 

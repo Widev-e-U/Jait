@@ -84,6 +84,22 @@ describe("provider steering delivery", () => {
     dispatcher.dispose();
   });
 
+  it("blocks instead of re-delivering when an acknowledged message stays at the head", async () => {
+    const stuck = { message: "stuck" };
+    const queue = {
+      onPending: () => () => {},
+      peek: () => stuck,
+      consume: () => false,
+      get hasPending() { return true; },
+    } as unknown as SteeringController;
+    const deliver = vi.fn(async () => true);
+    const dispatcher = new ProviderSteeringDispatcher(queue, deliver, vi.fn(), vi.fn());
+    dispatcher.start();
+    await flush();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    dispatcher.dispose();
+  });
+
   it("detaches on cancellation without emitting a late transcript marker", async () => {
     const queue = new SteeringController();
     const ack = deferred<boolean>();

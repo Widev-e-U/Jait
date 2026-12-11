@@ -4,7 +4,7 @@ import { MessageText } from '@/components/ui/message-text'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { teamMessageDeliveryState, type AgentRuntimeState, type TeamDelivery, type TeamRoomMessage } from '@jait/shared'
 import { DeliveryIndicator } from '@/components/chat/delivery-indicator'
-import { ChevronDown, ExternalLink } from 'lucide-react'
+import { ChevronDown, ExternalLink, Paperclip } from 'lucide-react'
 import { teamChatApi, type TeamRoomSnapshot } from '@/lib/team-chat-api'
 import { PromptInput, type PromptInputHandle } from '@/components/chat/prompt-input'
 import type { ChatAttachment } from '@/hooks/useChat'
@@ -18,7 +18,12 @@ import { agentsApi } from '@/lib/agents-api'
 import { agentLiveStatePresentation, aggregateAgentLiveState } from '@/lib/agent-live-state'
 import { agentRuntimeState } from '@/lib/agent-runtime'
 import { Conversation } from '@/components/chat/conversation'
-import { ConversationBubble, ConversationMessageText } from '@/components/chat/conversation-bubble'
+import { ConversationBubble, ConversationDayDivider, ConversationMessageText, ConversationTypingIndicator } from '@/components/chat/conversation-bubble'
+import { messageGroupPositions } from '@/lib/message-grouping'
+import { needsDayDivider } from '@/lib/day-divider'
+import { useMessageArrival } from '@/hooks/useMessageArrival'
+import { isStandaloneEmoji } from '@/lib/standalone-emoji'
+import { UserMessageImages } from '@/components/chat/user-message-images'
 import { ConversationHeader } from '@/components/chat/conversation-header'
 import { ConversationComposer } from '@/components/chat/chat-composer-surface'
 import { LoopGoalCard } from '@/components/chat/loop-goal-card'
@@ -38,7 +43,7 @@ export function TeamMessageAvatar({ message }: { message: TeamRoomMessage }) {
 }
 export function TeamMessageBody({ content, members }: { content: string; members: readonly TeamMentionMember[] }) {
   const segments = segmentTeamMentions(content, members)
-  return <ConversationMessageText>{segments.map((segment, index) => segment.kind === 'text'
+  return <ConversationMessageText emojiOnly={isStandaloneEmoji(content)}>{segments.map((segment, index) => segment.kind === 'text'
     ? <span key={index}><MessageText>{segment.text}</MessageText></span>
     : <span key={index} className="inline-flex items-center gap-1 align-baseline" data-testid="team-mention">
         <AgentAvatar avatar={segment.member.avatar || 'Nova'} className="h-4 w-4 shrink-0" />
@@ -78,7 +83,7 @@ export function teamGoalAsLoop(roomId: string, goal: TeamGoal): ChatLoop {
 
 export function TeamGoalCard({ roomId, goal, mobile }: { roomId: string; goal: TeamGoal; mobile: boolean }) {
   return <LoopGoalCard key={roomId} sessionId={'team-room:' + roomId} loop={teamGoalAsLoop(roomId, goal)} mobile={mobile}
-    horizontalMilestones statusLabel={goal.status} showEvidence ariaLabel="Team goal" />
+    horizontalMilestones={false} statusLabel={goal.status} showEvidence ariaLabel="Team goal" />
 }
 
 export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false, initialInput = '', onInputChange, onRuntimeChange, backLabel = 'Back to agents', showBack = true }: {
@@ -114,6 +119,19 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
     }
     return grouped
   }, [snapshot?.deliveries])
+  // Group bubbles and animate arrivals exactly like Messenger room chats: both go through the shared grouping rules, day dividers and useMessageArrival.
+  const groupInputs = useMemo(() => messages?.map(message => ({
+    sender: message.sender.name,
+    senderId: `${message.sender.kind}:${message.sender.id}`,
+    own: message.sender.kind === 'user',
+    timestamp: Date.parse(message.createdAt),
+    hasAttachment: !!message.attachments?.length,
+  })) ?? [], [messages])
+  const groupPositions = useMemo(() => messageGroupPositions(groupInputs), [groupInputs])
+  const arrivalInputs = useMemo(() => messages?.map(message => ({
+    id: message.id, body: message.content, timestamp: Date.parse(message.createdAt), own: message.sender.kind === 'user',
+  })) ?? [], [messages])
+  const takeArrival = useMessageArrival(roomId, arrivalInputs)
   const retryKey = useRef<{ content: string; signature: string; key: string } | null>(null)
 
   useEffect(() => {
@@ -224,9 +242,10 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
   const goalGutterWidth = (transcriptAreaWidth - 2 * TRANSCRIPT_PADDING_PX - TRANSCRIPT_MAX_WIDTH_PX) / 2
   const goalInGutter = !mobile && goalGutterWidth >= 136
   const goal = snapshot?.room.goal ? <TeamGoalCard roomId={roomId} goal={snapshot.room.goal} mobile={mobile} /> : null
+  const activeMembers = (identity?.members ?? []).filter(member => { const state = memberStates.get(member.id); return state && state !== 'idle' })
+  const activeLabel = activeMembers.map(member => `${member.name} · ${agentLiveStatePresentation(memberStates.get(member.id)).label}`).join(' · ')
   return <div className="flex min-h-0 flex-1 flex-col">
     {!embedded && <ConversationHeader
-      compact
       back={showBack ? { label: backLabel, onClick: onBack } : undefined}
       title={identity?.name ?? 'Team conversation'}
       avatar={identity ? <TeamAvatar members={identity.members} memberStates={memberStates} size={32} />
@@ -244,19 +263,27 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
         style={{ width: Math.min(goalGutterWidth, 240) }}>{goal}</div>}
       {listError && <p role="alert" className="px-3 py-2 text-sm text-destructive">{listError}</p>}
       {messages?.length === 0 && <p className="px-3 py-10 text-center text-sm text-muted-foreground">Tell the team what you want to accomplish. The team will route your message to the right agent.</p>}
-      <Conversation key={roomId} variant="messenger" mobile={mobile} logLabel="Team conversation"
+      <Conversation key={roomId} variant="messenger" animateAppends mobile={mobile} logLabel="Team conversation"
         loading={!snapshot && !listError} messageContents={messageContents}
         hasMore={snapshot?.hasMore} onLoadMore={() => { void loadOlder() }}
         historyRequest={loadingOlder ? 'earlier' : undefined} historyError={historyFailed ? 'earlier' : undefined}
       >
-        {snapshot?.messages.map(message => {
+        {snapshot?.messages.map((message, index) => {
           const decision = message.routingDecision ?? messageById.get(message.parentMessageId ?? '')?.routingDecision
           const deliveries = deliveriesByMessage.get(message.id) ?? []
           const own = message.sender.kind === 'user'
-          return <ConversationBubble
-            key={message.id} messageId={message.id} sender={message.sender.name} own={own} showOwnSender
-            timestamp={Date.parse(message.createdAt)} avatar={<TeamMessageAvatar message={message} />}
-            articleProps={{ 'data-testid': 'team-message', className: 'pb-3' }}
+          const timestamp = Date.parse(message.createdAt)
+          const position = groupPositions[index] ?? { start: true, end: true }
+          const imageAttachments = (message.attachments ?? []).filter(attachment => attachment.mimeType.startsWith('image/'))
+          const fileAttachments = (message.attachments ?? []).filter(attachment => !attachment.mimeType.startsWith('image/'))
+          return <div key={message.id} className={position.end === false ? 'pb-1.5' : 'pb-3'}>
+            {needsDayDivider(groupInputs[index - 1]?.timestamp, timestamp) && <ConversationDayDivider timestamp={timestamp} />}
+            <ConversationBubble
+              messageId={message.id} sender={message.sender.name} own={own}
+              groupStart={position.start} groupEnd={position.end} takeArrival={takeArrival}
+              standalone={isStandaloneEmoji(message.content) ? 'emoji' : undefined}
+              timestamp={timestamp} avatar={<TeamMessageAvatar message={message} />}
+              articleProps={{ 'data-testid': 'team-message' }}
             headerStatus={message.kind !== 'discussion' && <span>{message.kind}</span>}
             headerActions={<DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -269,7 +296,8 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
             delivery={own && <DeliveryIndicator state={teamMessageDeliveryState(deliveries)} testId="team-delivery-state" />}
           >
             <TeamMessageBody content={message.content} members={snapshot.members} />
-            {message.attachments?.map((attachment, index) => <p key={index} className="mt-1 text-xs text-muted-foreground">📎 {attachment.name}</p>)}
+            {imageAttachments.length > 0 && <div className="mt-1"><UserMessageImages images={imageAttachments} /></div>}
+            {fileAttachments.map((attachment, index) => <p key={index} className="mt-1 text-xs text-muted-foreground"><a href={attachment.data.startsWith('data:') ? attachment.data : `data:${attachment.mimeType};base64,${attachment.data}`} download={attachment.name} className="inline-flex items-center gap-1 hover:text-foreground"><Paperclip className="size-icon-sm" aria-hidden="true" />{attachment.name}</a></p>)}
             {message.recipientIds.length > 0 && <p className="mt-2 text-xs text-muted-foreground">To: {message.recipientIds.map(id => snapshot.members.find(member => member.id === id)?.name ?? id).join(', ')}</p>}
             {message.sender.kind === 'chat' && message.sender.sourceSessionId && <a href={'/?sessionId=' + encodeURIComponent(message.sender.sourceSessionId)} className="mt-2 inline-flex items-center gap-1 text-xs text-primary">Source chat <ExternalLink className="h-3 w-3" /></a>}
             {message.workSessionId && <a href={message.workThreadId ? '/threads?threadId=' + encodeURIComponent(message.workThreadId) : '/?sessionId=' + encodeURIComponent(message.workSessionId)} className="mt-2 inline-flex items-center gap-1 text-xs text-primary">{message.workThreadId ? 'Work thread' : 'Work conversation'} <ExternalLink className="h-3 w-3" /></a>}
@@ -278,7 +306,8 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
               <span className={delivery.status === 'failed' || delivery.status === 'interrupted' ? 'text-destructive' : 'text-muted-foreground'}>{delivery.status}</span>
               {delivery.error && <span className="text-destructive">{delivery.error}</span>}
             </div>)}
-          </ConversationBubble>
+            </ConversationBubble>
+          </div>
         })}
       </Conversation>
     </div>
@@ -298,6 +327,7 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
       </DialogContent>
     </Dialog>
     <ConversationComposer>
+      {activeMembers.length > 0 && <ConversationTypingIndicator className="mb-1.5" label={activeLabel} />}
       <PromptInput key={roomId} ref={composer} layout="compact" draftStateKey={`team-room:${roomId}`} value={input} onChange={changeInput} onSubmit={(_files, attachments, segments) => { void send(attachments, segments) }}
         disabled={!snapshot || sending} submitLoading={sending} placeholder="Message the team…" showSendTargetSelector={false} />
       {!embedded && <p className="mt-2 text-xs text-muted-foreground">The team chooses who responds based on roles and conversation context.</p>}

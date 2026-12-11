@@ -282,13 +282,7 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
   const isMobile = useIsMobile()
   const hoverTimer = useRef<number | null>(null)
   const root = useRef<HTMLElement>(null)
-  useEffect(() => {
-    if (!takeArrival?.(message.id) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    root.current?.animate(
-      [{ opacity: 0.65, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }],
-      { duration: 180, easing: 'ease-out' },
-    )
-  }, [message.id, takeArrival])
+  // The arrival animation itself lives in ConversationBubble (shared with team chat); takeArrival claims the message here.
 
   const previousReactions = useRef<{ id: string; reactions: MessengerMessage['reactions'] } | null>(null)
   useLayoutEffect(() => {
@@ -498,7 +492,7 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
 
   return <ConversationBubble
     messageId={message.id} sender={message.sender} own={message.own} timestamp={message.timestamp}
-    variant={variant} groupStart={groupStart} groupEnd={groupEnd} albumTile={albumTile} editing={editing}
+    variant={variant} groupStart={groupStart} groupEnd={groupEnd} albumTile={albumTile} editing={editing} takeArrival={takeArrival}
     standalone={standaloneImage ? 'image' : emojiOnly ? 'emoji' : undefined}
     avatar={<MessengerPeerAvatar name={avatar?.name ?? message.sender} presence={avatar?.presence ?? 'unknown'}
       mxcUrl={avatar?.mxcUrl} />}

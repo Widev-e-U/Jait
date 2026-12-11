@@ -27,6 +27,7 @@ export default defineConfig({
       'src/e2e-fixtures/session-selector-show-more.tsx',
       'src/e2e-fixtures/message-attachment-regressions.tsx',
       'src/e2e-fixtures/message-send-status.tsx',
+      'src/e2e-fixtures/persona-message-bubble.tsx',
       'src/e2e-fixtures/queue-edit-workspace.tsx',
       'src/e2e-fixtures/queue-selection.tsx',
       'src/e2e-fixtures/queued-attachments.tsx',

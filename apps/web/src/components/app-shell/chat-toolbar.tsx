@@ -14,7 +14,6 @@ import {
 } from 'lucide-react'
 
 import { ThreadActions } from '@/components/automation/ThreadActions'
-import { ThreadSkillPicker } from '@/components/automation/ThreadSkillPicker'
 import {
   ManagerStatusDot,
   TitleSkeleton,
@@ -46,7 +45,6 @@ interface ChatToolbarProps {
   showProject: boolean
   showSidebar: boolean
   showTerminal: boolean
-  token: string | null
   viewMode: ViewMode
   onBackFromManagerThread: () => void
   onMobileProjectTargetAction: (target: MobileProjectTarget) => void
@@ -73,7 +71,6 @@ export function ChatToolbar({
   showProject,
   showSidebar,
   showTerminal,
-  token,
   viewMode,
   onBackFromManagerThread,
   onMobileProjectTargetAction,
@@ -351,11 +348,6 @@ export function ChatToolbar({
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-                <ThreadSkillPicker
-                  token={token}
-                  threadId={automation.selectedThread.id}
-                  selectedSkillIds={automation.selectedThread.skillIds}
-                />
                 {!isMobile && automation.selectedThread.branch && (
                   <Badge variant="outline" className="text-2xs px-1 py-0 font-mono">
                     {automation.selectedThread.branch}

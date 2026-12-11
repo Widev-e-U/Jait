@@ -25,7 +25,6 @@ function Harness() {
       selectedThreadRepo={null}
       sendTarget="agent"
       threadRepoPickerDisabled={false}
-      getRuntimeInfo={() => ({ hostType: 'gateway', nodeId: 'gateway', locationLabel: 'Local', online: true, loading: false, availableProviders: [] })}
       onAddRepository={noop}
       onSendTargetChange={noop}
       onStartNewChat={noop}

@@ -49,6 +49,26 @@ describe('team goals', () => {
     expect(loop.completedMilestones).toBe(1)
     expect(teamGoalAsLoop('room', { ...teamGoal, status: 'completed' }).completedMilestones).toBe(3)
   })
+  it('lays team milestones out vertically with a centered arrow below each step', () => {
+    const html = renderToStaticMarkup(createElement(TeamGoalCard, { roomId: 'room', goal: teamGoal, mobile: true }))
+    expect(html).not.toContain('line-clamp-3')
+    expect(html).not.toContain('overflow-x-auto')
+    expect(html).toContain('overflow-y-auto')
+    expect(html).toContain('flex-col')
+    expect(html).toContain('flex justify-center py-0.5')
+    expect(html.match(/lucide-arrow-down/g)).toHaveLength(teamGoal.criteria.length - 1)
+    const firstStep = html.indexOf('Issue closed')
+    const arrowBelowFirst = html.indexOf('lucide-arrow-down')
+    const secondStep = html.indexOf('Board updated')
+    expect(firstStep).toBeGreaterThan(-1)
+    expect(arrowBelowFirst).toBeGreaterThan(firstStep)
+    expect(secondStep).toBeGreaterThan(arrowBelowFirst)
+    // Mobile keeps the compact collapsed peek; desktop gets more height.
+    expect(html).toContain('max-h-44')
+  })
+  it('gives desktop milestones a taller capped viewport', () => {
+    expect(renderTeam(teamGoal)).toContain('max-h-[min(22rem,45vh)]')
+  })
   it('shows the team status and evidence without loop controls', () => {
     const html = renderTeam({ ...teamGoal, status: 'blocked' })
     expect(html).toContain('aria-label="Team goal"')

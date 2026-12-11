@@ -434,6 +434,12 @@ export class JaitProvider implements CliProviderAdapter {
           session.status = abort.signal.aborted ? "interrupted" : "running";
         }
         state.executionGuard = undefined;
+        // Clear turn state before emitting: completion handlers may flush a
+        // queued continuation turn synchronously, and it must not be refused
+        // as "already in progress" merely because this finally has not run.
+        state.currentTurnAbort = undefined;
+        state.currentTurn = undefined;
+        state.steering = undefined;
         this.emit({ type: "turn.completed", sessionId });
       } catch (error) {
         state.steering = undefined;
@@ -445,14 +451,21 @@ export class JaitProvider implements CliProviderAdapter {
           session.status = "error";
           session.error = message;
         }
+        state.currentTurnAbort = undefined;
+        state.currentTurn = undefined;
+        state.steering = undefined;
         this.emit({ type: "session.error", sessionId, error: message });
       } finally {
         const current = this.sessions.get(sessionId);
         if (current) {
           current.sandboxLastUsedAt = Date.now();
-          current.steering = undefined;
-          current.currentTurn = undefined;
-          current.currentTurnAbort = undefined;
+          // A continuation started from the completion emit owns the turn
+          // state now; only clear state that still belongs to this turn.
+          if (current.currentTurnAbort === abort) {
+            current.currentTurnAbort = undefined;
+            current.currentTurn = undefined;
+          }
+          if (current.steering === steering) current.steering = undefined;
         }
       }
     })();

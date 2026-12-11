@@ -364,6 +364,38 @@ describe("late-bound tool registry (advertised set must match the executing regi
   });
 });
 
+describe("JaitProvider turn lifecycle", () => {
+  it("allows a continuation flushed from turn.completed to start the next turn", async () => {
+    runAgentLoopMock.mockResolvedValue({ content: "ok", executedToolCalls: [] });
+    const provider = new JaitProvider({
+      config: {
+        openaiApiKey: "test",
+        openaiBaseUrl: "http://localhost:11434/v1",
+        openaiModel: "test",
+        ollamaUrl: "http://localhost:11434",
+        ollamaModel: "test",
+        ollamaContextWindow: 0,
+        agentMaxRounds: 0,
+      } as any,
+      threadService: { getById: () => ({ userId: "user-1" }) } as any,
+      userService: { getSettings: () => ({ apiKeys: {}, jaitBackend: "ollama" }) } as any,
+    });
+    const session = await provider.startSession({
+      threadId: "thread-1", workingDirectory: "/repo-worktree", mode: "full-access",
+    });
+    let continued: Promise<void> | undefined;
+    let completions = 0;
+    provider.onEvent((event) => {
+      if (event.type === "turn.completed" && ++completions === 1) {
+        continued = provider.sendTurn(session.id, "continue");
+      }
+    });
+    await provider.sendTurn(session.id, "first");
+    await continued;
+    expect(runAgentLoopMock).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("thread host file paths", () => {
   it("maps relative and sandbox paths into the active thread worktree", () => {
     expect(prepareThreadFileInput("file.read", { path: "src/parser.ts", limit: 20 }, "/tmp/delivery"))

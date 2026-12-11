@@ -332,7 +332,7 @@ public class PhoneWearListenerService extends WearableListenerService {
                 project.optJSONArray("sessions"), agentsBySession, activityByAgent, PROJECT_SESSION_LIMIT);
             if (entries.length() == 0) continue;
             String title = project.optString("title", "");
-            if (title.isEmpty()) {
+            if (title.isEmpty() || "null".equals(title)) {
                 String rootPath = project.optString("rootPath", "");
                 while (rootPath.endsWith("/")) rootPath = rootPath.substring(0, rootPath.length() - 1);
                 int slash = rootPath.lastIndexOf('/');
@@ -340,7 +340,7 @@ public class PhoneWearListenerService extends WearableListenerService {
             }
             JSONObject group = new JSONObject();
             group.put("id", project.optString("id", ""));
-            group.put("title", title.isEmpty() ? "Untitled project" : title);
+            group.put("title", title.isEmpty() || "null".equals(title) ? "Untitled project" : title);
             group.put("sessions", entries);
             groups.put(group);
         }
@@ -404,7 +404,7 @@ public class PhoneWearListenerService extends WearableListenerService {
         return bySession;
     }
 
-    private static Map<String, JSONObject> activityByAgent(JSONArray threads) {
+    private static Map<String, JSONObject> activityByAgent(JSONArray threads) throws JSONException {
         Map<String, JSONObject> activityByAgent = new HashMap<>();
         if (threads != null) {
             for (int index = 0; index < threads.length(); index++) {

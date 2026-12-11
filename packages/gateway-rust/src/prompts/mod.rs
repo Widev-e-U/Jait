@@ -320,6 +320,21 @@ impl PromptRegistry {
                 );
             }
         }
+        let plain_needle: Vec<u16> = "Write to the person reading you in plain language"
+            .encode_utf16()
+            .collect();
+        if !prompt
+            .windows(plain_needle.len())
+            .any(|w| w == plain_needle)
+        {
+            append(
+                &mut prompt,
+                &format!(
+                    "\n\n<plainLanguage>\n{}\n</plainLanguage>",
+                    shared("PLAIN_LANGUAGE_INSTRUCTIONS").unwrap()
+                ),
+            );
+        }
         append(
             &mut prompt,
             &format!("\n\n{}", shared("OPENUI_INSTRUCTIONS").unwrap()),
@@ -490,6 +505,33 @@ mod tests {
     }
 
     #[test]
+    fn plain_language_block_is_unconditional_and_once() {
+        let plain = shared("PLAIN_LANGUAGE_INSTRUCTIONS").expect("shared plain-language text");
+        // External resolver: the full external section already carries the
+        // text, so the tagged block must not duplicate it.
+        let external = built(&PromptContext::default());
+        assert_eq!(external.matches(plain).count(), 1);
+        assert_eq!(external.matches("<plainLanguage>").count(), 0);
+        // Internal resolver: no external section, so the tagged block carries it.
+        let glm = ModelEndpoint {
+            model: "glm-4.7".into(),
+            base_url: "https://openrouter.ai/api/v1".into(),
+            backend: Some("openrouter".into()),
+        };
+        let internal = PromptRegistry::builtin()
+            .build("agent", &glm, &PromptContext::default(), None)
+            .expect("builtin registry must build a prompt");
+        let internal = String::from_utf16(&internal.0).expect("prompt must be valid UTF-16");
+        let expected = format!("\n\n<plainLanguage>\n{plain}\n</plainLanguage>");
+        assert_eq!(internal.matches("<plainLanguage>").count(), 1);
+        assert!(
+            internal.contains(&expected),
+            "plain-language block missing or altered"
+        );
+        assert_eq!(internal.matches(plain).count(), 1);
+    }
+
+    #[test]
     fn live_browser_updates_block_is_unconditional() {
         let live = shared("LIVE_BROWSER_UPDATE_INSTRUCTIONS").expect("shared live-browser text");
         for ctx in [
@@ -529,16 +571,21 @@ mod tests {
         let artifacts = shared("PROJECT_ARTIFACT_INSTRUCTIONS").expect("shared project artifacts");
         let live = shared("LIVE_BROWSER_UPDATE_INSTRUCTIONS").expect("shared live-browser text");
         let openui = shared("OPENUI_INSTRUCTIONS").expect("shared openUI text");
+        let plain = shared("PLAIN_LANGUAGE_INSTRUCTIONS").expect("shared plain-language text");
         let lite = shared("JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE").expect("shared lite text");
         assert!(
-            lite.ends_with(&format!("\n{artifacts}\n{live}\n{openui}")),
-            "lite external section must end with the artifacts, live-browser, and OpenUI blocks"
+            lite.ends_with(&format!("\n{artifacts}\n{live}\n{openui}\n{plain}")),
+            "lite external section must end with the artifacts, live-browser, OpenUI, and plain-language blocks"
         );
 
         let full = shared("JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS").expect("shared full text");
         assert!(
             !full.contains(live) && !full.contains(openui),
             "full external section must omit the live-browser and OpenUI blocks"
+        );
+        assert!(
+            full.contains(plain),
+            "full external section must include the plain-language block"
         );
     }
 }

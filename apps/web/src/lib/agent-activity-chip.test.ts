@@ -133,7 +133,9 @@ describe('visibility and announcement rules', () => {
     const announcing = AGENT_LIVE_STATES.filter((state) =>
       shouldAnnounceAgentActivity(buildAgentActivityChipModel({ agent, runtime: runtime({ state }) })),
     )
-    expect(announcing).toEqual(['waiting', 'blocked'])
+    // `halted` (hard-stopped agents) has needed the operator since a7235d1a
+    // surfaced halted deliveries; it belongs in the announcement set.
+    expect(announcing).toEqual(['halted', 'waiting', 'blocked'])
   })
 
   it('does not announce a status it could not read', () => {

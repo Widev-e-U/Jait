@@ -399,8 +399,9 @@ public final class WearDashboardView {
         LinearLayout record = toolButton(R.drawable.ic_mic, "Record",
             WearTheme.card(context), WearTheme.foreground(context));
         record.setOnClickListener(v -> listener.onRecord());
+        // Dec 8 prototype: Record/Live talk grid is 0.9fr/1.1fr, gap 4px.
         LinearLayout.LayoutParams recordParams = new LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
         recordParams.setMargins(0, 0, dp(2), 0);
         tools.addView(record, recordParams);
 
@@ -408,7 +409,7 @@ public final class WearDashboardView {
             WearTheme.logoBackground(context), WearTheme.primary(context));
         liveTalk.setOnClickListener(v -> listener.onLiveTalk());
         LinearLayout.LayoutParams liveTalkParams = new LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
         liveTalkParams.setMargins(dp(2), 0, 0, 0);
         tools.addView(liveTalk, liveTalkParams);
         return tools;
@@ -419,13 +420,18 @@ public final class WearDashboardView {
         button.setOrientation(LinearLayout.HORIZONTAL);
         button.setGravity(Gravity.CENTER);
         button.setBackground(fill(22, fillColor));
-        button.setPadding(dp(10), dp(11), dp(10), dp(11));
+        // Prototype .home-tool padding is 0 4px: inside the round-face inset
+        // the wider Live talk pill has no room for 10dp side padding.
+        button.setPadding(dp(4), dp(11), dp(4), dp(11));
         button.setClickable(true);
         button.setFocusable(true);
         View icon = iconView(iconRes, textColor, 16);
         iconMargins(icon, 0, 0, 4, 0);
         button.addView(icon);
-        button.addView(text(label, 11, textColor, true));
+        TextView labelView = text(label, 11, textColor, true);
+        labelView.setMaxLines(1);
+        labelView.setEllipsize(TextUtils.TruncateAt.END);
+        button.addView(labelView);
         return button;
     }
 

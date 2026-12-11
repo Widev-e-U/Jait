@@ -177,6 +177,45 @@ describe("ACP steering negotiation", () => {
       expect(await provider.steerTurn(session.id, "steer message")).toBe(false);
     } finally { await provider.dispose(); }
   });
+  it("keeps the prompt slot owned by a continuation started from turn.completed", async () => {
+    const script = `
+      const readline = require("node:readline");
+      const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      let prompts = 0;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt") {
+          prompts += 1;
+          const respond = () => send(request.id, { stopReason: "end_turn" });
+          if (prompts === 1) respond(); else setTimeout(respond, 300);
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Test", command: process.execPath, args: ["-e", script] });
+    try {
+      const session = await provider.startSession({ threadId: "continuation-test", workingDirectory: process.cwd() });
+      const stateOf = () => (provider as unknown as { sessions: Map<string, { promptInFlight?: boolean }> }).sessions.get(session.id);
+      expect(stateOf()?.promptInFlight).toBeFalsy();
+      let completions = 0;
+      let continuation: Promise<void> | undefined;
+      provider.onEvent(event => {
+        if (event.type === "turn.completed" && ++completions === 1) {
+          continuation = provider.sendTurn(session.id, "continue");
+        }
+      });
+      await provider.sendTurn(session.id, "original message");
+      // The first turn's finally has run; the continuation it flushed is
+      // still awaiting the agent, so it must still own the prompt slot.
+      expect(stateOf()?.promptInFlight).toBe(true);
+      await continuation;
+      expect(completions).toBe(2);
+      expect(stateOf()?.promptInFlight).toBeFalsy();
+    } finally { await provider.dispose(); }
+  });
 });
 
 describe("ACP MCP transport configuration", () => {

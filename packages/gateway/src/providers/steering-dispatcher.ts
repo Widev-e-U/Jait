@@ -58,7 +58,15 @@ export class ProviderSteeringDispatcher {
           this.blocked = true;
           break;
         }
-        if (this.queue.consume(message) && !this.disposed) this.consumed(message);
+        const removed = this.queue.consume(message);
+        // Delivered but still at the head: re-delivering would tight-loop
+        // against the provider. Block instead, retaining it for the
+        // turn-boundary FIFO fallback like a rejected delivery.
+        if (!removed && this.queue.peek() === message) {
+          this.blocked = true;
+          break;
+        }
+        if (removed && !this.disposed) this.consumed(message);
       }
     }).finally(() => {
       this.pending = undefined;

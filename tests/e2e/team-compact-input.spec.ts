@@ -57,7 +57,9 @@ test('long team goals stay compact and scroll without crowding the conversation'
   const toggle = goal.getByRole('button', { name: 'Expand goal card' })
   await expect(toggle).toBeVisible()
   await expect(toggle).toContainText('0/12')
-  expect((await goal.boundingBox())!.height).toBeLessThanOrEqual(140)
+  // Collapsed card: header + status rows plus the vertical milestone list,
+  // which is height-capped (max-h-44) and scrolls internally.
+  expect((await goal.boundingBox())!.height).toBeLessThanOrEqual(240)
   await toggle.click()
   await expect(goal.getByRole('button', { name: 'Collapse goal card' })).toBeVisible()
   // The card is capped at 40% of the 844px viewport and scrolls internally.

@@ -144,7 +144,7 @@ test('mobile goal keeps horizontal milestones compact while browsing details', a
   const milestones = card.getByRole('region', { name: 'Goal milestones' })
   await expect(milestones.getByRole('listitem')).toHaveCount(4)
   await expect(milestones.locator('[aria-current="step"]')).toContainText('Fix the inventory check')
-  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toBeVisible()
   await expect(goal).toBeHidden()
   await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-mobile-compact.png') })
 
@@ -208,7 +208,7 @@ test('goal card remembers its collapsed state per chat across navigation and rel
   await collapse.press('Enter')
   await expect(card.getByRole('button', { name: 'Expand goal card' })).toHaveAttribute('aria-expanded', 'false')
   await expect(goal).toBeHidden()
-  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toBeHidden()
+  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toBeVisible()
   await expect(card.getByRole('status')).toHaveText('running')
 
   await page.getByRole('button', { name: 'Open chat B' }).click()
@@ -278,7 +278,7 @@ for (const width of [390, 900, 1440]) {
     const milestones = card.getByRole('listitem')
     await expect(milestones).toHaveCount(4)
     const steps = card.getByRole('region', { name: 'Goal milestones' }).getByRole('button')
-    const arrows = milestones.locator(':scope > svg')
+    const arrows = milestones.locator('svg.lucide-arrow-right, svg.lucide-arrow-down')
     await expect(arrows).toHaveCount(3)
     await expect(arrows.first()).toHaveClass(width < 768 ? /lucide-arrow-right/ : /lucide-arrow-down/)
     const first = (await steps.first().boundingBox())!

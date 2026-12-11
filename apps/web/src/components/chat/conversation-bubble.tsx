@@ -1,6 +1,7 @@
-import type { ComponentPropsWithRef, ReactNode } from 'react'
+import { useEffect, useRef, type ComponentPropsWithRef, type ReactNode } from 'react'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { dayDividerLabel } from '@/lib/day-divider'
 
 export function ConversationMessageTime({ timestamp }: { timestamp: number }) {
   if (!Number.isFinite(timestamp)) return null
@@ -21,6 +22,25 @@ export function ConversationMessageText({ children, emojiOnly, muted }: {
   </p>
 }
 
+/** Day pill shown between messages from different calendar days, in every room conversation. */
+export function ConversationDayDivider({ timestamp }: { timestamp: number }) {
+  return <p data-day-divider className="mx-auto my-2 w-fit rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">{dayDividerLabel(timestamp)}</p>
+}
+
+/** "X is typing" row with bouncing dots, shown above the composer in room conversations. */
+export function ConversationTypingIndicator({ label, className }: { label: string; className: string }) {
+  return (
+    <span role="status" className={`flex min-w-0 items-center gap-1.5 text-xs leading-4 ${className}`}>
+      <span className="truncate">{label}</span>
+      <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5">
+        {[0, 120, 240].map(delay => (
+          <span key={delay} className="size-1 rounded-full bg-current motion-safe:animate-bounce" style={{ animationDelay: `${delay}ms` }} />
+        ))}
+      </span>
+    </span>
+  )
+}
+
 interface ConversationBubbleProps {
   messageId: string
   sender: string
@@ -36,6 +56,8 @@ interface ConversationBubbleProps {
   delivery?: ReactNode
   afterBubble?: ReactNode
   standalone?: 'image' | 'emoji'
+  /** Claim this message as a fresh arrival (see useMessageArrival) and play the shared arrival animation. */
+  takeArrival?: (messageId: string) => boolean
   albumTile?: boolean
   editing?: boolean
   articleProps?: ComponentPropsWithRef<'article'> & { 'data-testid'?: string }
@@ -47,8 +69,22 @@ interface ConversationBubbleProps {
 export function ConversationBubble({
   messageId, sender, own, variant = 'chat', groupStart = true, groupEnd = true, timestamp,
   showOwnSender, avatar, headerActions, headerStatus, delivery, afterBubble, standalone,
-  albumTile, editing, articleProps, frameProps, children,
+  albumTile, editing, takeArrival, articleProps, frameProps, children,
 }: ConversationBubbleProps) {
+  const articleNode = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!takeArrival?.(messageId) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    articleNode.current?.animate(
+      [{ opacity: 0.65, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 180, easing: 'ease-out' },
+    )
+  }, [messageId, takeArrival])
+  const setArticleNode = (node: HTMLElement | null) => {
+    articleNode.current = node
+    const ref = articleProps?.ref
+    if (typeof ref === 'function') ref(node)
+    else if (ref && typeof ref === 'object') (ref as { current: HTMLElement | null }).current = node
+  }
   const channel = variant === 'channel'
   const showTimestamp = groupStart && !albumTile && timestamp !== undefined
   const showSender = showTimestamp && (!own || channel || showOwnSender)
@@ -60,7 +96,7 @@ export function ConversationBubble({
     ? (channel ? 'max-w-[92%] sm:max-w-[86%]' : 'max-w-[92%] sm:max-w-[420px]')
     : (channel ? 'max-w-[92%] sm:max-w-[86%]' : 'max-w-[88%] sm:max-w-[74%]')
 
-  return <article {...articleProps} data-message-id={messageId} aria-label={own ? 'Your message' : `Message from ${sender}`}
+  return <article {...articleProps} ref={setArticleNode} data-message-id={messageId} aria-label={own ? 'Your message' : `Message from ${sender}`}
     className={cn('group/message flex min-w-0 gap-1.5 [-webkit-touch-callout:none]',
       !channel && own ? 'justify-end' : 'justify-start', articleProps?.className)}>
     {!albumTile && !channel && !own && <div data-avatar-gutter className="w-9 shrink-0 select-none pt-0.5">

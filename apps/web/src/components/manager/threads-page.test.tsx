@@ -19,7 +19,6 @@ vi.mock('@/components/chat', () => ({
 }))
 vi.mock('@/components/manager/manager-thread-ui', () => ({
   ManagerRepoPicker: () => null,
-  ManagerRepoRuntimeMeta: () => null,
   ManagerThreadListItem: () => null,
   getVisibleThreadPrState: () => null,
 }))

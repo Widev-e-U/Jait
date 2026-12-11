@@ -35,10 +35,9 @@ import { canStopThread } from '@/lib/thread-status'
 import {
   inferThreadRepositoryName,
   type AutomationRepository,
-  type RepositoryRuntimeInfo,
 } from '@/lib/automation-repositories'
 import type { AgentThread } from '@/lib/agents-api'
-import { formatProviderLabel, providerTypeFromId } from '@jait/shared'
+import { SidePanel, SidePanelRow } from '@/components/ui/side-panel'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 const TITLE_PLACEHOLDER_SUFFIX = 'Generating title…'
@@ -116,42 +115,6 @@ export function ThreadKindBadge({ kind }: { kind: 'delivery' | 'delegation' }) {
   )
 }
 
-export function ManagerRepoRuntimeMeta({
-  runtime,
-  className = '',
-}: {
-  runtime: RepositoryRuntimeInfo
-  className?: string
-}) {
-  // `availableProviders` holds provider account ids ("codex-01J…",
-  // "antigravity-acp-01J…"); the badge shows one chip per underlying CLI, so
-  // map ids back to their type first and exclude the native Jait loop.
-  const cliProviders = [...new Set(runtime.availableProviders.map(providerTypeFromId))].filter(
-    (provider) => Boolean(provider) && provider !== 'jait',
-  )
-
-  return (
-    <div className={`flex min-w-0 flex-wrap items-center gap-1 text-2xs text-muted-foreground ${className}`.trim()}>
-      <span className="min-w-0 max-w-full truncate">{runtime.locationLabel}</span>
-      {runtime.loading ? (
-        <SpinnerIcon className="h-3 w-3 animate-spin text-muted-foreground" />
-      ) : !runtime.online && (
-        <Badge
-          variant="outline"
-          className="h-4 border-amber-500/30 bg-amber-500/10 px-1 py-0 text-2xs text-amber-700 dark:text-amber-300"
-        >
-          Offline
-        </Badge>
-      )}
-      {cliProviders.map((provider) => (
-        <Badge key={provider} variant="outline" className="h-4 px-1 py-0 text-2xs">
-          {formatProviderLabel(provider)}
-        </Badge>
-      ))}
-    </div>
-  )
-}
-
 interface ManagerRepoPickerProps {
   repositories: AutomationRepository[]
   selectedRepo: AutomationRepository | null
@@ -159,7 +122,6 @@ interface ManagerRepoPickerProps {
   compact?: boolean
   className?: string
   tooltipSide?: 'top' | 'bottom'
-  getRuntimeInfo: (repo: AutomationRepository) => RepositoryRuntimeInfo
   onSelect: (repoId: string) => void
   onAddRepository: () => void
 }
@@ -171,7 +133,6 @@ export function ManagerRepoPicker({
   compact = false,
   className = '',
   tooltipSide = 'top',
-  getRuntimeInfo,
   onSelect,
   onAddRepository,
 }: ManagerRepoPickerProps) {
@@ -195,28 +156,20 @@ export function ManagerRepoPicker({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="w-64 max-w-[calc(100vw-1rem)]">
         <DropdownMenuLabel>Repository</DropdownMenuLabel>
-        {repositories.map((repo) => {
-          const runtime = getRuntimeInfo(repo)
-          return (
+        {repositories.map((repo) => (
             <DropdownMenuItem key={repo.id} onSelect={() => onSelect(repo.id)} className="min-w-0">
-              <div className="flex min-w-0 w-full items-start gap-2">
-                <FolderOpen className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 truncate">{repo.name}</span>
-                    <span className="shrink-0 text-2xs text-muted-foreground">{repo.defaultBranch}</span>
-                    {repo.source === 'shared' && (
-                      <Badge variant="outline" className="h-4 px-1 py-0 text-2xs">
-                        Shared
-                      </Badge>
-                    )}
-                  </div>
-                  <ManagerRepoRuntimeMeta runtime={runtime} className="mt-1" />
-                </div>
+              <div className="flex min-w-0 w-full items-center gap-2">
+                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{repo.name}</span>
+                <span className="shrink-0 text-2xs text-muted-foreground">{repo.defaultBranch}</span>
+                {repo.source === 'shared' && (
+                  <Badge variant="outline" className="h-4 shrink-0 px-1 py-0 text-2xs">
+                    Shared
+                  </Badge>
+                )}
               </div>
             </DropdownMenuItem>
-          )
-        })}
+        ))}
         {repositories.length === 0 && (
           <div className="px-2 py-2 text-xs text-muted-foreground">No repositories yet.</div>
         )}
@@ -233,7 +186,6 @@ export function ManagerRepoPicker({
 interface ManagerRepositoryPanelProps {
   repositories: AutomationRepository[]
   selectedRepoId: string | null
-  getRuntimeInfo: (repo: AutomationRepository) => RepositoryRuntimeInfo
   onSelect: (repoId: string) => void
   onAddRepository: () => void
   onRemoveRepository: (repoId: string) => void
@@ -244,7 +196,6 @@ interface ManagerRepositoryPanelProps {
 export function ManagerRepositoryPanel({
   repositories,
   selectedRepoId,
-  getRuntimeInfo,
   onSelect,
   onAddRepository,
   onRemoveRepository,
@@ -252,60 +203,53 @@ export function ManagerRepositoryPanel({
   onOpenPlan,
 }: ManagerRepositoryPanelProps) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between border-b px-3 py-1">
-        <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-          Repositories
-        </span>
+    <SidePanel
+      label="Repositories"
+      title="Repositories"
+      actions={(
         <Button
           variant="ghost"
           size="sm"
-          className="h-10 gap-1.5 px-2 text-xs"
+          className="h-8 gap-1 px-2 text-xs"
           onClick={onAddRepository}
         >
-          <Plus className="h-3 w-3" />
+          <Plus className="size-icon-xs" />
           Add
         </Button>
-      </div>
-      <div className="flex-1 space-y-1 overflow-y-auto p-2">
-        {repositories.length === 0 ? (
-          <p className="py-4 text-center text-xs text-muted-foreground">
-            No repositories yet.
-            <br />
-            <button type="button" onClick={onAddRepository} className="mt-1 inline-block underline underline-offset-2 hover:text-foreground">
-              Add one
-            </button>
-          </p>
-        ) : (
-          repositories.map((repo) => {
-            const runtime = getRuntimeInfo(repo)
-            return (
-              <div key={repo.id} className={`flex items-center rounded-lg ${
-                selectedRepoId === repo.id ? 'bg-secondary text-secondary-foreground' : 'hover:bg-muted/50'
-              }`}>
-                <button
-                  type="button"
-                  aria-pressed={selectedRepoId === repo.id}
-                  className="flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-2 text-left text-xs focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                  onClick={() => onSelect(repo.id)}
-                >
-                  <FolderOpen className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">{repo.name}</div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                      <span className="text-2xs text-muted-foreground">{repo.defaultBranch}</span>
-                      {repo.source === 'shared' && (
-                        <Badge variant="outline" className="h-4 shrink-0 px-1 py-0 text-2xs">
-                          Shared
-                        </Badge>
-                      )}
-                    </div>
-                    <ManagerRepoRuntimeMeta runtime={runtime} className="mt-1" />
-                  </div>
-                </button>
+      )}
+    >
+      {repositories.length === 0 ? (
+        <p className="py-4 text-center text-xs text-muted-foreground">
+          No repositories yet.
+          <br />
+          <button type="button" onClick={onAddRepository} className="mt-1 inline-block underline underline-offset-2 hover:text-foreground">
+            Add one
+          </button>
+        </p>
+      ) : (
+        repositories.map((repo) => {
+          const selected = selectedRepoId === repo.id
+          return (
+            <SidePanelRow
+              key={repo.id}
+              label={repo.name}
+              icon={<FolderOpen className={`size-icon-sm ${selected ? 'text-primary' : 'text-muted-foreground'}`} />}
+              selected={selected}
+              onSelect={() => onSelect(repo.id)}
+              meta={(
+                <>
+                  <span className="truncate">{repo.defaultBranch}</span>
+                  {repo.source === 'shared' && (
+                    <Badge variant="outline" className="h-4 shrink-0 px-1 py-0 text-2xs">
+                      Shared
+                    </Badge>
+                  )}
+                </>
+              )}
+              actions={(
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="mr-0.5 shrink-0 sm:h-11 sm:w-11 [&_svg]:size-5" aria-label={`Actions for ${repo.name}`}>
+                    <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground [@media(pointer:coarse)]:size-11" aria-label={`Actions for ${repo.name}`}>
                       <MoreHorizontal />
                     </Button>
                   </DropdownMenuTrigger>
@@ -326,12 +270,12 @@ export function ManagerRepositoryPanel({
                     )}
                   </DropdownMenuContent>
                 </DropdownMenu>
-              </div>
-            )
-          })
-        )}
-      </div>
-    </div>
+              )}
+            />
+          )
+        })
+      )}
+    </SidePanel>
   )
 }
 

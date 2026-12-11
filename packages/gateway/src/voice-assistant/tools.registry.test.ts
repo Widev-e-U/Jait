@@ -57,6 +57,20 @@ describe("getVoiceToolSchemas registry merge", () => {
     expect(validateToolInput(tool.parameters, { type: "browser" }).valid).toBe(false);
   });
 
+  it("caps deeply nested registry schemas before they reach the realtime provider", () => {
+    let deep: Record<string, unknown> = { type: "string", description: "leaf" };
+    for (let i = 0; i < 20; i++) deep = { type: "object", properties: { child: deep } };
+    const tool = { ...fakeTool("deep.tool", "core"), parameters: { type: "object", properties: { child: deep } } };
+    const schema = getVoiceToolSchemas(fakeRegistry([tool])).find(({ name }) => name === "deep_tool");
+    const depth = (value: unknown): number => Array.isArray(value)
+      ? 1 + Math.max(0, ...value.map(depth))
+      : value !== null && typeof value === "object"
+        ? 1 + Math.max(0, ...Object.values(value).map(depth))
+        : 0;
+    expect(schema).toBeDefined();
+    expect(depth(schema!.parameters)).toBeLessThanOrEqual(10);
+  });
+
   it("built-in voice tools win on name collisions with registry tools", () => {
     const registry = fakeRegistry([fakeTool("get_time_and_date", "core")]);
     const schemas = getVoiceToolSchemas(registry);
