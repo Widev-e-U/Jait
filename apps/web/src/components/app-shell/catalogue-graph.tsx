@@ -274,7 +274,9 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
       {errors.join(' · ')} <button type="button" className="ml-2 rounded underline focus-visible:ring-2 focus-visible:ring-ring" onClick={update}>Retry</button>
     </div>}
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto md:flex-row md:overflow-hidden">
-      <div ref={containerRef} className="relative min-h-[7rem] min-w-0 flex-1 overflow-hidden rounded-lg border bg-muted/20 md:min-h-0" data-testid="catalogue-graph" aria-label="Interactive catalogue graph" role="region">
+      <div ref={containerRef} onPointerDownCapture={(event) => {
+        pointerStartRef.current = { x: event.clientX, y: event.clientY }
+      }} className="relative min-h-[7rem] min-w-0 flex-1 overflow-hidden rounded-lg border bg-muted/20 md:min-h-0" data-testid="catalogue-graph" aria-label="Interactive catalogue graph" role="region">
         {size.width > 0 && size.height > 0 && <ForceGraph2D
           ref={graphRef} width={size.width} height={size.height} graphData={graph} nodeId="id"
           dagMode={focusedPage ? undefined : 'radialout'} dagLevelDistance={90}
