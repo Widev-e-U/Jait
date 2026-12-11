@@ -3046,11 +3046,33 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
     assert_eq!(status, 201, "{branch}");
     let branch = branch["id"].as_str().unwrap();
 
-    for (prompt, expected_tools) in [
-        ("create the report", vec!["file_read", "file_list"]),
-        ("read the key", vec![]),
+    for (prompt, expected_tools, disable_file_tools) in [
+        (
+            "create the report",
+            vec![
+                "file_read",
+                "file_list",
+                "file_stat",
+                "jait_link",
+                "jait_catalog",
+                "tools_list",
+                "tools_search",
+            ],
+            false,
+        ),
+        (
+            "read the key",
+            vec![
+                "file_stat",
+                "jait_link",
+                "jait_catalog",
+                "tools_list",
+                "tools_search",
+            ],
+            true,
+        ),
     ] {
-        if expected_tools.is_empty() {
+        if disable_file_tools {
             let (status, settings) = send_json(
                 client
                     .patch(format!("{}/api/auth/settings", gateway.base))

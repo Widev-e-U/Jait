@@ -487,7 +487,10 @@ async fn session_sub_routes_are_owned_through_the_binary() {
             Some(user_id),
         )
         .unwrap_err();
-    assert!(error.contains("requires verification checks"), "{error}");
+    assert!(
+        error.contains("user-defined checks that have not passed"),
+        "{error}"
+    );
     let model_view = loop_service.get(&id, Some(user_id)).unwrap().unwrap();
     assert!(
         !serde_json::to_string(&model_view)

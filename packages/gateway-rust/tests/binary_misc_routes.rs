@@ -1013,7 +1013,7 @@ async fn persona_agent_chat_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert_eq!(state["chat.providerRuntimeMode"], "supervised");
+    assert_eq!(state["chat.providerRuntimeMode"], "full-access");
     let profiles = || {
         client
             .get(format!("{base}/api/persona-agents"))
