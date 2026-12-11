@@ -2524,12 +2524,17 @@ impl Application {
         let shutdown_channels = self.channels.clone();
         let shutdown_provider_updates = provider_updates.clone();
         let shutdown_provider_login_watches = self.provider_login_watches.clone();
+        let shutdown_surfaces = self.terminals.registry().clone();
         let ws = self.ws_transport.clone();
         #[cfg(unix)]
         let preview_runtime = self.preview_runtime;
         let shutdown = async move {
             shutdown.await;
             shutdown_provider_login_watches.stop();
+            // Match TypeScript shutdown: stop live terminal surfaces before cancelling
+            // scheduled work so a killed shell cannot leave backgrounded descendants
+            // running after the gateway has stopped.
+            shutdown_surfaces.stop_all(Some("shutdown")).await;
             scheduler_stop.cancel();
             retention_stop.cancel();
             disk_janitor_stop.cancel();
