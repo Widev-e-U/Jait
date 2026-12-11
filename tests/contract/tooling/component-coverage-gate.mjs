@@ -39,7 +39,15 @@ export function nonExecutableSource(file, repo = root) {
     const code = ts.transpileModule(readFileSync(resolve(repo, file), 'utf8'), {
       compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
     }).outputText;
-    const instrumenter = providerRequire('istanbul-lib-instrument').createInstrumenter({ esModules: true, produceSourceMap: false });
+    // Provider versions >=5 ship a scoped fork; older ones use the upstream
+    // package. Prefer what the provider declares so a clean install resolves.
+    let instrumenterPackage;
+    try {
+      instrumenterPackage = providerRequire('@vitest/istanbul-lib-instrument');
+    } catch {
+      instrumenterPackage = providerRequire('istanbul-lib-instrument');
+    }
+    const instrumenter = instrumenterPackage.createInstrumenter({ esModules: true, produceSourceMap: false });
     instrumenter.instrumentSync(code, file);
     const coverage = instrumenter.lastFileCoverage();
     return ['statementMap', 'branchMap', 'fnMap'].every(key => Object.keys(coverage[key]).length === 0);
