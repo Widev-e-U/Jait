@@ -15,6 +15,12 @@ pub struct LoopContext {
     pub session_id: String,
     pub user_id: Option<String>,
     pub thread_id: Option<String>,
+    /// Project directory of the turn, from authenticated dispatch (the
+    /// reference ToolContext.projectRoot). Checks run here and the
+    /// protected-file guard snapshots it.
+    pub project_root: Option<std::path::PathBuf>,
+    /// Execution node of the turn, from authenticated dispatch; never tool input.
+    pub execution_node_id: Option<String>,
     /// Credentials from authenticated dispatch, never tool input.
     pub api_keys: Option<std::collections::HashMap<String, String>>,
     /// Turn runtime mode for consent, from authenticated dispatch.
@@ -103,7 +109,15 @@ pub fn execute(
                     );
                 }
                 service
-                    .goal(id, input.get("goal"), input.get("criteria"), user)
+                    .goal_with_checks(
+                        id,
+                        input.get("goal"),
+                        input.get("criteria"),
+                        user,
+                        input.get("checks"),
+                        context.project_root.as_deref(),
+                        context.execution_node_id.as_deref(),
+                    )
                     .map(Some)
             }
             "loop.status" => service.get(id, user),
@@ -150,6 +164,9 @@ impl MonitoredLoopTools {
         context: &LoopContext,
         signal: Option<&crate::services::system_one::Cancellation>,
     ) -> LoopToolResult {
+        if name == "loop.goal" {
+            return self.goal(input, context).await;
+        }
         if name != "loop.check" {
             let name = name.to_owned();
             let input = input.clone();
@@ -187,6 +204,111 @@ impl MonitoredLoopTools {
                 message,
                 data: None,
             },
+        }
+    }
+    /// Create a goal; when it carries checks, snapshot the protected test
+    /// files afterwards, mirroring the reference `goalWithGuard`.
+    async fn goal(&self, input: &Value, context: &LoopContext) -> LoopToolResult {
+        let has_checks = input
+            .get("checks")
+            .and_then(Value::as_array)
+            .is_some_and(|checks| !checks.is_empty());
+        let name = "loop.goal".to_owned();
+        let input = input.clone();
+        let context = context.clone();
+        let phase_context = context.clone();
+        let runtime = self.runtime.clone();
+        let created = match self
+            .database
+            .run(move |db| {
+                Ok(execute(
+                    &name,
+                    &input,
+                    &context,
+                    &ChatLoopService::new(db, runtime),
+                ))
+            })
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                return LoopToolResult {
+                    ok: false,
+                    message: error.to_string(),
+                    data: None,
+                };
+            }
+        };
+        if !created.ok || !has_checks {
+            return created;
+        }
+        self.goal_guard_phase(created, &phase_context).await
+    }
+    #[cfg(target_os = "linux")]
+    async fn goal_guard_phase(
+        &self,
+        created: LoopToolResult,
+        context: &LoopContext,
+    ) -> LoopToolResult {
+        let unavailable = "Checks need a gateway-local project directory";
+        let fail = |message: String| LoopToolResult {
+            ok: false,
+            message,
+            data: None,
+        };
+        let Some(gate) = &self.gate else {
+            return fail(unavailable.into());
+        };
+        let Some(state) = created.data.clone().flatten() else {
+            return fail(unavailable.into());
+        };
+        let (Some(owner), Some(root)) = (
+            context.user_id.clone().filter(|user| !user.is_empty()),
+            context.project_root.clone(),
+        ) else {
+            return fail("Checks need the chat's project directory".into());
+        };
+        let guard = match gate.capture_guard(&owner, &context.session_id, root).await {
+            Ok(guard) => guard,
+            Err(message) => return fail(message),
+        };
+        let goal_id = String::from_utf16_lossy(&state.id.0);
+        let revision = state.revision;
+        let session_id = context.session_id.clone();
+        let user = context.user_id.clone();
+        let runtime = self.runtime.clone();
+        match self
+            .database
+            .run(move |db| {
+                Ok(ChatLoopService::new(db, runtime).attach_created_guard(
+                    &session_id,
+                    user.as_deref(),
+                    &goal_id,
+                    revision,
+                    &guard,
+                ))
+            })
+            .await
+        {
+            Ok(Ok(state)) => LoopToolResult {
+                ok: true,
+                message: describe_loop("loop.goal", Some(&state)),
+                data: Some(Some(state)),
+            },
+            Ok(Err(message)) => fail(message),
+            Err(error) => fail(error.to_string()),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    async fn goal_guard_phase(
+        &self,
+        _created: LoopToolResult,
+        _context: &LoopContext,
+    ) -> LoopToolResult {
+        LoopToolResult {
+            ok: false,
+            message: "Checks need a gateway-local project directory".into(),
+            data: None,
         }
     }
     async fn check(

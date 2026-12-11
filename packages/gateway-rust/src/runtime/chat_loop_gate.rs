@@ -5,7 +5,7 @@
 //! again after process-pool admission, immediately before spawn.
 
 use super::{
-    chat_loop_guard::LoopGuardStore,
+    chat_loop_guard::{LoopGuard, LoopGuardStore},
     preview_authority::{LocalPreviewScope, PinnedLocalWorkspace},
 };
 use crate::{
@@ -34,6 +34,7 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     num::NonZeroU16,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -333,6 +334,44 @@ impl LoopGateRunner {
             guard_reason,
         })
     }
+
+    /// Snapshot existing test files in the owner's pinned workspace for a
+    /// newly created checked goal. The workspace identity is revalidated
+    /// after capture, so a swapped directory never attaches a stale guard.
+    pub(crate) async fn capture_guard(
+        &self,
+        owner: &str,
+        session_id: &str,
+        root: PathBuf,
+    ) -> Result<LoopGuard, String> {
+        let unavailable = "Checks need a gateway-local project directory";
+        let workspace = self
+            .scope
+            .pin(owner.to_owned(), session_id.to_owned(), root.clone())
+            .await
+            .map_err(|_| unavailable.to_string())?;
+        let store = self.guards.clone();
+        let capture_root = workspace.path.clone();
+        let directory = workspace.directory.clone();
+        let session = session_id.to_owned();
+        let guard =
+            tokio::spawn(async move { store.capture(capture_root, directory, session).await })
+                .await
+                .map_err(|_| "Could not save the protected-file snapshot".to_string())?
+                .map_err(|error| error.to_string())?;
+        let current = self
+            .scope
+            .pin(owner.to_owned(), session_id.to_owned(), root)
+            .await
+            .map_err(|_| unavailable.to_string())?;
+        if !workspace
+            .matches(&current)
+            .map_err(|_| unavailable.to_string())?
+        {
+            return Err(unavailable.into());
+        }
+        Ok(guard)
+    }
 }
 
 async fn revalidate(
@@ -544,6 +583,75 @@ mod tests {
         assert!(!run.guard_passed);
         assert_eq!(run.guard_changed, ["tests/original.txt"]);
 
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[tokio::test]
+    async fn capture_guard_snapshots_protected_files_for_the_owner() {
+        let parent = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/gateway-rust/loop-gate-fixtures")
+            .join(uuid::Uuid::new_v4().to_string());
+        let state_dir = parent.join("state");
+        let workspace = parent.join("workspace");
+        std::fs::create_dir_all(workspace.join("tests")).unwrap();
+        std::fs::write(workspace.join("tests/original.txt"), "baseline\n").unwrap();
+        std::fs::write(workspace.join("src.txt"), "work\n").unwrap();
+        let state_dir = state_dir.canonicalize().unwrap_or_else(|_| {
+            std::fs::create_dir_all(&state_dir).unwrap();
+            state_dir.canonicalize().unwrap()
+        });
+        let workspace = workspace.canonicalize().unwrap();
+
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('owner','owner','fixture','now','now');",
+        )
+        .unwrap();
+        let project = ProjectService::new(&db)
+            .create(CreateProject {
+                user_id: Some("owner".into()),
+                title: Some("Capture fixture".into()),
+                root_path: Some(parent.to_str().unwrap().into()),
+                node_id: Some("gateway".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let session = SessionService::new(&db)
+            .create(CreateSession {
+                user_id: Some("owner".into()),
+                project_id: Some(project.id),
+                project_path: Some(workspace.to_str().unwrap().into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .id;
+        let auth = AuthState::new(db, "gate-test-secret".repeat(3)).unwrap();
+        let runner = LoopGateRunner::new(
+            auth,
+            ConsentManager::default(),
+            LoopGuardStore::new(state_dir),
+        );
+        let guard = runner
+            .capture_guard("owner", &session, workspace.clone())
+            .await
+            .unwrap();
+        let value = serde_json::to_value(&guard).unwrap();
+        assert_eq!(value["count"], 1, "{value}");
+        assert!(
+            value["digest"]
+                .as_str()
+                .is_some_and(|digest| !digest.is_empty())
+        );
+        assert_eq!(value["baseCommit"], serde_json::Value::Null);
+        let err = match runner.capture_guard("other", &session, workspace).await {
+            Ok(_) => panic!("another owner must not capture the guard"),
+            Err(error) => error,
+        };
+        assert!(
+            err.contains("Checks need a gateway-local project directory"),
+            "{err}"
+        );
         std::fs::remove_dir_all(&parent).unwrap();
     }
 }

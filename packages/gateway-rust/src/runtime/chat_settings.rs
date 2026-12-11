@@ -25,7 +25,7 @@ use crate::{
         http_auth::AuthUser,
     },
     services::{
-        chat_loops::{LoopRuntime, read_chat_loop},
+        chat_loops::LoopRuntime,
         jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
         jait_models::JaitBackend,
         sessions::SessionRecord,
@@ -100,7 +100,7 @@ impl TurnTools for SavedLoopTools {
         input: &'a Value,
         context: &'a ToolExecutionContext,
     ) -> BoxFuture<'a, Result<ToolResult, String>> {
-        if !matches!(name, "loop.status" | "loop.check") {
+        if !matches!(name, "loop.status" | "loop.check" | "loop.goal") {
             return TurnTools::execute(self.project.as_ref(), name, input, context);
         }
         Box::pin(async move {
@@ -124,6 +124,7 @@ impl TurnTools for SavedLoopTools {
             let loop_context = LoopContext {
                 session_id: context.session_id.clone(),
                 user_id: Some(context.user_id.clone()),
+                project_root: Some(context.project_root.clone()),
                 api_keys: Some(self.api_keys.clone()),
                 runtime_mode: context.runtime_mode,
                 gate_cancellation: context.cancellation.clone(),
@@ -533,9 +534,9 @@ impl ChatFactory for SettingsChatFactory {
                 self.auth.clone(),
                 self.project_root.clone(),
             );
-            let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops
-                && read_chat_loop(session.metadata.as_deref()).is_some()
-            {
+            // Loop tools are mounted for every chat, as in the reference registry,
+            // so a fresh chat can create its first goal (with checks) by tool call.
+            let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops {
                 tools.extend(
                     loop_tools::metadata()
                         .as_array()
@@ -543,7 +544,7 @@ impl ChatFactory for SettingsChatFactory {
                         .flatten()
                         .filter_map(|definition| {
                             let name = definition["name"].as_str()?;
-                            (matches!(name, "loop.status" | "loop.check")
+                            (matches!(name, "loop.status" | "loop.check" | "loop.goal")
                                 && allowed_tools
                                     .as_ref()
                                     .is_none_or(|allowed| allowed.contains(name))

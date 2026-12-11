@@ -461,6 +461,140 @@ pub(crate) fn attach_guard(
     Ok(doc.stringify())
 }
 
+/// Whether replacing the saved goal would erase user-defined grading that
+/// has not passed, mirroring the reference `goal` guard.
+fn replacement_blocked_by_user_checks(metadata: Option<&str>) -> bool {
+    let Some(doc) = metadata.and_then(|raw| JsonDocument::parse(raw).ok()) else {
+        return false;
+    };
+    let Some(loop_id) = doc.field(doc.root, "loop") else {
+        return false;
+    };
+    let user = Utf16Text::from("user");
+    let has_user_checks = doc
+        .field(loop_id, "checks")
+        .and_then(|id| match &doc.nodes[id] {
+            JsonValue::Array(checks) => Some(checks.iter().any(|&check| {
+                doc.field(check, "source")
+                    .and_then(|source| doc.string(source))
+                    == Some(&user)
+            })),
+            _ => None,
+        })
+        .unwrap_or(false);
+    if !has_user_checks {
+        return false;
+    }
+    let status = doc
+        .field(loop_id, "status")
+        .and_then(|id| doc.string(id))
+        .map(|text| String::from_utf16_lossy(&text.0))
+        .unwrap_or_default();
+    let retry_paused = doc
+        .field(loop_id, "completionRetry")
+        .and_then(|id| doc.field(id, "paused"))
+        .is_some_and(|id| matches!(doc.nodes[id], JsonValue::Boolean(true)));
+    if status != "running" && status != "waiting" && !retry_paused {
+        return false;
+    }
+    let passed = doc
+        .field(loop_id, "checkResults")
+        .and_then(|id| doc.field(id, "passed"))
+        .is_some_and(|id| matches!(doc.nodes[id], JsonValue::Boolean(true)));
+    !passed
+}
+
+fn js_truthy(value: &Value) -> bool {
+    match value {
+        Value::Bool(flag) => *flag,
+        Value::Null => false,
+        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+/// Validate agent-supplied checks at goal creation, mirroring the reference
+/// `buildChecks(..., "agent", ...)`: at most 20 checks, criterion bounds,
+/// and no hidden checks (only the user may define those).
+fn build_agent_checks(
+    inputs: Option<&Value>,
+    criteria_count: usize,
+) -> Result<Option<Vec<Value>>, String> {
+    let Some(inputs) = inputs.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let Some(inputs) = inputs.as_array() else {
+        return Err("At most 20 checks are allowed".into());
+    };
+    if inputs.len() > 20 {
+        return Err("At most 20 checks are allowed".into());
+    }
+    let mut checks = Vec::with_capacity(inputs.len());
+    for (index, input) in inputs.iter().enumerate() {
+        let index = index + 1;
+        let criterion = match input.get("criterion") {
+            None => None,
+            Some(value) => match value.as_f64() {
+                Some(n) if n.fract() == 0.0 && n >= 0.0 && (n as usize) < criteria_count => Some(n),
+                _ => return Err(format!("Check {index} names an invalid criterion")),
+            },
+        };
+        if input.get("hidden").is_some_and(js_truthy) {
+            return Err("Only the user can define hidden checks".into());
+        }
+        let mut issues = Vec::new();
+        let command = string_input(
+            input.get("command"),
+            vec![json!("command")],
+            1,
+            2000,
+            true,
+            &mut issues,
+        );
+        let timeout = match input.get("timeoutSeconds") {
+            None => None,
+            Some(value) => {
+                let path = vec![json!("timeoutSeconds")];
+                match value.as_f64() {
+                    None => {
+                        issues.push(type_issue("number", Some(value), path));
+                        None
+                    }
+                    Some(n) => {
+                        if n.fract() != 0.0 {
+                            issues.push(json!({"code":"invalid_type","expected":"integer","received":"float","message":"Expected integer, received float","path":path}));
+                        }
+                        if n <= 0.0 {
+                            issues.push(json!({"code":"too_small","minimum":0,"type":"number","inclusive":false,"exact":false,"message":"Number must be greater than 0","path":path}));
+                        }
+                        if n > 3600.0 {
+                            issues.push(json!({"code":"too_big","maximum":3600,"type":"number","inclusive":true,"exact":false,"message":"Number must be less than or equal to 3600","path":path}));
+                        }
+                        Some(n)
+                    }
+                }
+            }
+        };
+        schema_result(issues)?;
+        let mut check = serde_json::Map::new();
+        check.insert("id".into(), json!(format!("agent-{index}")));
+        check.insert(
+            "command".into(),
+            json!(String::from_utf16_lossy(&command.0)),
+        );
+        check.insert("source".into(), json!("agent"));
+        if let Some(criterion) = criterion {
+            check.insert("criterion".into(), json!(criterion));
+        }
+        if let Some(timeout) = timeout {
+            check.insert("timeoutSeconds".into(), json!(timeout));
+        }
+        checks.push(Value::Object(check));
+    }
+    Ok(Some(checks))
+}
+
 fn normalize_user_check(
     input: &Value,
     index: usize,
@@ -665,6 +799,9 @@ fn merge_metadata(metadata: Option<&str>, saved: String) -> String {
 enum LoopWrite {
     Replace {
         previous: Option<Utf16Text>,
+        checks: Option<String>,
+        workspace_root: Option<String>,
+        execution_node_id: Option<String>,
     },
     Update,
     Pause,
@@ -765,6 +902,35 @@ fn update_loop_metadata(
     write: LoopWrite,
 ) -> Result<String, String> {
     let saved = wire(state);
+    // A fresh goal replaces the saved loop wholesale (see the Replace branch
+    // below), so its verification fields travel with the new state instead of
+    // being inherited from the previous goal.
+    let saved = match &write {
+        LoopWrite::Replace {
+            checks,
+            workspace_root,
+            execution_node_id,
+            ..
+        } => {
+            let mut saved = saved;
+            for (key, value) in [
+                ("checks", checks.as_deref()),
+                ("workspaceRoot", workspace_root.as_deref()),
+                ("executionNodeId", execution_node_id.as_deref()),
+            ] {
+                if let Some(value) = value {
+                    saved.pop();
+                    saved.push_str(",\"");
+                    saved.push_str(key);
+                    saved.push_str("\":");
+                    saved.push_str(value);
+                    saved.push('}');
+                }
+            }
+            saved
+        }
+        _ => saved,
+    };
     let Some((doc, loop_id)) = metadata
         .and_then(|raw| JsonDocument::parse(raw).ok())
         .and_then(|doc| {
@@ -775,11 +941,7 @@ fn update_loop_metadata(
         return Ok(merge_metadata(metadata, saved));
     };
     if matches!(write, LoopWrite::Replace { .. }) {
-        return if verification_loop(&doc).is_some() {
-            Err(CHECKS_UNSUPPORTED.into())
-        } else {
-            Ok(merge_metadata(metadata, saved))
-        };
+        return Ok(merge_metadata(metadata, saved));
     }
     let JsonValue::Object(previous) = &doc.nodes[loop_id] else {
         return Ok(merge_metadata(metadata, saved));
@@ -853,7 +1015,7 @@ impl<'a> ChatLoopService<'a> {
             .ok_or("Active chat not found")?;
         let current = read_chat_loop(session.metadata.as_deref());
         let expected = match &write {
-            LoopWrite::Replace { previous } => previous.as_ref(),
+            LoopWrite::Replace { previous, .. } => previous.as_ref(),
             _ => Some(&state.id),
         };
         if current.as_ref().map(|value| &value.id) != expected
@@ -950,13 +1112,73 @@ impl<'a> ChatLoopService<'a> {
         criteria: Option<&Value>,
         user: Option<&str>,
     ) -> Result<ChatLoop, String> {
+        self.goal_with_checks(id, goal, criteria, user, None, None, None)
+    }
+    /// Set a new goal, optionally with agent-supplied verification checks.
+    /// `project_root`/`execution_node_id` come from the authenticated turn,
+    /// never from tool input. The protected-file guard is captured separately
+    /// (`attach_created_guard`) once the caller can pin the workspace.
+    #[allow(clippy::too_many_arguments)]
+    pub fn goal_with_checks(
+        &self,
+        id: &str,
+        goal: Option<&Value>,
+        criteria: Option<&Value>,
+        user: Option<&str>,
+        checks: Option<&Value>,
+        project_root: Option<&std::path::Path>,
+        execution_node_id: Option<&str>,
+    ) -> Result<ChatLoop, String> {
         // Generate identity in the same order as the reference, including failures.
         let key = (self.runtime.ids)();
         let old = self.get(id, user)?;
+        let previous = SessionService::new(self.db)
+            .get(id, user)
+            .map_err(|e| e.to_string())?;
+        if replacement_blocked_by_user_checks(
+            previous
+                .as_ref()
+                .and_then(|session| session.metadata.as_deref()),
+        ) {
+            return Err("This goal has user-defined checks that have not passed. Ask the user to pause or stop it before setting a new goal.".into());
+        }
+        let criteria_count = criteria.and_then(Value::as_array).map_or(0, Vec::len);
+        let checks = build_agent_checks(checks, criteria_count)?;
+        let has_checks = checks.as_ref().is_some_and(|items| !items.is_empty());
+        let workspace_root = project_root
+            .and_then(|root| root.to_str())
+            .filter(|root| !root.is_empty());
+        if has_checks && workspace_root.is_none() {
+            return Err("Checks need the chat's project directory".into());
+        }
+        let execution_node_id = execution_node_id.filter(|node| !node.is_empty());
         let mut issues = vec![];
         let goal = string_input(goal, vec![json!("goal")], 1, 8000, true, &mut issues);
         let criteria = array_input(criteria, "criteria", 1, 20, 1, 2000, true, &mut issues);
+        if let Some(root) = workspace_root
+            && root.encode_utf16().count() > 4000
+        {
+            issues.push(size_issue(
+                "string",
+                false,
+                4000,
+                vec![json!("workspaceRoot")],
+            ));
+        }
+        if let Some(node) = execution_node_id
+            && node.encode_utf16().count() > 200
+        {
+            issues.push(size_issue(
+                "string",
+                false,
+                200,
+                vec![json!("executionNodeId")],
+            ));
+        }
         schema_result(issues)?;
+        let checks = checks
+            .filter(|items| !items.is_empty())
+            .map(|items| serde_json::to_string(&Value::Array(items)).expect("checks serialize"));
         self.save(
             id,
             ChatLoop {
@@ -983,8 +1205,70 @@ impl<'a> ChatLoopService<'a> {
             user,
             LoopWrite::Replace {
                 previous: old.map(|state| state.id),
+                checks,
+                workspace_root: workspace_root
+                    .map(|root| serde_json::to_string(root).expect("workspace serialize")),
+                execution_node_id: execution_node_id
+                    .map(|node| serde_json::to_string(node).expect("execution node serialize")),
             },
         )
+    }
+    /// Attach the protected-file snapshot captured for a just-created checked
+    /// goal. Fails closed when the loop changed while the snapshot was taken.
+    pub(crate) fn attach_created_guard(
+        &self,
+        id: &str,
+        user: Option<&str>,
+        goal_id: &str,
+        revision: f64,
+        guard: &crate::runtime::chat_loop_guard::LoopGuard,
+    ) -> Result<ChatLoop, String> {
+        let changed = "Loop changed while protecting test files";
+        let sessions = SessionService::new(self.db);
+        let session = sessions
+            .get(id, user)
+            .map_err(|e| e.to_string())?
+            .filter(|session| session.status.as_deref() == Some("active"))
+            .ok_or(changed)?;
+        let metadata = session.metadata.as_deref().ok_or(changed)?;
+        let doc = JsonDocument::parse(metadata).map_err(|_| changed)?;
+        let loop_id = doc.field(doc.root, "loop").ok_or(changed)?;
+        let current = parse_at(&doc, loop_id).ok_or(changed)?;
+        if current.id != Utf16Text::from(goal_id) || current.revision != revision {
+            return Err(changed.into());
+        }
+        let updated_metadata = attach_guard(metadata, guard)?;
+        let owner = user.filter(|owner| !owner.is_empty());
+        let count = self
+            .db
+            .execute(
+                "UPDATE sessions SET metadata=?1 WHERE id=?2 AND (?3 IS NULL OR user_id=?3) \
+                 AND status='active' AND metadata IS ?4",
+                params![updated_metadata, id, owner, session.metadata],
+            )
+            .map_err(|e| e.to_string())?;
+        if count != 1 {
+            return Err(changed.into());
+        }
+        let updated = sessions
+            .get(id, user)
+            .map_err(|e| e.to_string())?
+            .ok_or(changed)?;
+        let state = self.get(id, user)?.ok_or(changed)?;
+        if let Some(user_id) = updated.user_id.as_deref().filter(|s| !s.is_empty())
+            && let Some(broadcast) = &self.runtime.broadcast
+        {
+            broadcast(
+                user_id,
+                json!({"type":"chat.updated","sessionId":id,"timestamp":state.updated_at,"payload":{"session":updated}}),
+            )?;
+        }
+        if state.status == "running"
+            && let Some(wake) = &self.runtime.wake
+        {
+            wake(id)?;
+        }
+        Ok(state)
     }
     pub fn control(&self, id: &str, action: &str, user: Option<&str>) -> Result<ChatLoop, String> {
         let mut state = self.get(id, user)?.ok_or("This chat has no loop goal")?;
@@ -2450,5 +2734,280 @@ mod gate_plan_tests {
         assert_eq!(results["results"][1]["detail"], "");
         assert_eq!(results["results"][1]["exitCode"], 3);
         assert_eq!(results["guard"]["changed"], json!(["tests/original.rs"]));
+    }
+
+    fn goal_checks_db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('owner','owner','unused','now','now');
+             INSERT INTO sessions(id,user_id,name,project_path,created_at,last_active_at,status)
+             VALUES('chat','owner','test','/fixture','now','now','active');",
+        )
+        .unwrap();
+        db
+    }
+
+    fn saved_loop(db: &Connection) -> Value {
+        let metadata: String = db
+            .query_row("SELECT metadata FROM sessions WHERE id='chat'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        serde_json::from_str::<Value>(&metadata).unwrap()["loop"].clone()
+    }
+
+    #[test]
+    fn agent_checks_persist_with_workspace_and_execution_node() {
+        let db = goal_checks_db();
+        let service = ChatLoopService::new(&db, Default::default());
+        let state = service
+            .goal_with_checks(
+                "chat",
+                Some(&json!("verify the change")),
+                Some(&json!(["tests pass", "lint passes"])),
+                Some("owner"),
+                Some(&json!([
+                    {"command":" bun test ","criterion":0,"timeoutSeconds":30},
+                    {"command":"make check"}
+                ])),
+                Some(std::path::Path::new("/fixture")),
+                Some("gateway"),
+            )
+            .unwrap();
+        assert_eq!(state.revision, 1.0);
+        let saved = saved_loop(&db);
+        assert_eq!(saved["workspaceRoot"], "/fixture");
+        assert_eq!(saved["executionNodeId"], "gateway");
+        let checks = &saved["checks"];
+        assert_eq!(checks[0]["id"], "agent-1");
+        assert_eq!(checks[0]["command"], "bun test");
+        assert_eq!(checks[0]["source"], "agent");
+        assert_eq!(checks[0]["criterion"], 0);
+        assert_eq!(checks[0]["timeoutSeconds"], 30);
+        assert_eq!(checks[1]["id"], "agent-2");
+        assert!(checks[1].get("criterion").is_none());
+        assert!(checks[1].get("timeoutSeconds").is_none());
+        let session = SessionService::new(&db)
+            .get("chat", Some("owner"))
+            .unwrap()
+            .unwrap();
+        let view = owner_loop_view(&session).unwrap();
+        assert_eq!(view["checks"], *checks);
+        assert_eq!(view["workspaceRoot"], "/fixture");
+    }
+
+    #[test]
+    fn agent_check_validation_matches_build_checks() {
+        let db = goal_checks_db();
+        let service = ChatLoopService::new(&db, Default::default());
+        let root = Some(std::path::Path::new("/fixture"));
+        let goal = Some(&json!("verify"));
+        let criteria = Some(&json!(["tests pass"]));
+        let err = service
+            .goal_with_checks(
+                "chat",
+                goal,
+                criteria,
+                Some("owner"),
+                Some(&json!([{"command":"x","hidden":true}])),
+                root,
+                None,
+            )
+            .unwrap_err();
+        assert!(
+            err.contains("Only the user can define hidden checks"),
+            "{err}"
+        );
+        let err = service
+            .goal_with_checks(
+                "chat",
+                goal,
+                criteria,
+                Some("owner"),
+                Some(&json!([{"command":"x","criterion":1}])),
+                root,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("Check 1 names an invalid criterion"), "{err}");
+        let err = service
+            .goal_with_checks(
+                "chat",
+                goal,
+                criteria,
+                Some("owner"),
+                Some(&json!([{"command":"x","criterion":"0"}])),
+                root,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("Check 1 names an invalid criterion"), "{err}");
+        let many = json!((0..21).map(|_| json!({"command":"x"})).collect::<Vec<_>>());
+        let err = service
+            .goal_with_checks(
+                "chat",
+                goal,
+                criteria,
+                Some("owner"),
+                Some(&many),
+                root,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("At most 20 checks are allowed"), "{err}");
+        let err = service
+            .goal_with_checks(
+                "chat",
+                goal,
+                criteria,
+                Some("owner"),
+                Some(&json!("bun test")),
+                root,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("At most 20 checks are allowed"), "{err}");
+        let err = service
+            .goal_with_checks(
+                "chat",
+                goal,
+                criteria,
+                Some("owner"),
+                Some(&json!([{"command":"x"}])),
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(err, "Checks need the chat's project directory");
+        let err = service
+            .goal_with_checks(
+                "chat",
+                goal,
+                criteria,
+                Some("owner"),
+                Some(&json!([{"command":"x","timeoutSeconds":0}])),
+                root,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("timeoutSeconds"), "{err}");
+        // Null checks are accepted as "no checks", like the reference.
+        service
+            .goal_with_checks(
+                "chat",
+                goal,
+                criteria,
+                Some("owner"),
+                Some(&Value::Null),
+                root,
+                None,
+            )
+            .unwrap();
+        assert!(saved_loop(&db).get("checks").is_none());
+    }
+
+    #[test]
+    fn replacement_blocked_by_unpassed_user_checks_and_clears_stale_fields() {
+        let db = goal_checks_db();
+        let service = ChatLoopService::new(&db, Default::default());
+        let root = Some(std::path::Path::new("/fixture"));
+        service
+            .goal_with_checks(
+                "chat",
+                Some(&json!("verify")),
+                Some(&json!(["tests pass"])),
+                Some("owner"),
+                Some(&json!([{"command":"make check"}])),
+                root,
+                Some("gateway"),
+            )
+            .unwrap();
+        db.execute(
+            "UPDATE sessions SET metadata=json_set(metadata, '$.loop.checks', json(?1)) WHERE id='chat'",
+            [json!([
+                {"id":"agent-1","source":"agent","command":"make check"},
+                {"id":"user-1","source":"user","command":"hidden-fixture","hidden":true}
+            ])
+            .to_string()],
+        )
+        .unwrap();
+        let err = service
+            .goal_with_checks(
+                "chat",
+                Some(&json!("replacement")),
+                Some(&json!(["other"])),
+                Some("owner"),
+                None,
+                root,
+                None,
+            )
+            .unwrap_err();
+        assert!(
+            err.contains("user-defined checks that have not passed"),
+            "{err}"
+        );
+        // A paused goal no longer blocks replacement, and the fresh goal
+        // does not inherit the previous verification fields.
+        db.execute(
+            "UPDATE sessions SET metadata=json_set(metadata, '$.loop.status', 'paused') WHERE id='chat'",
+            [],
+        )
+        .unwrap();
+        service
+            .goal_with_checks(
+                "chat",
+                Some(&json!("replacement")),
+                Some(&json!(["other"])),
+                Some("owner"),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let saved = saved_loop(&db);
+        assert!(saved.get("checks").is_none(), "{saved}");
+        assert!(saved.get("workspaceRoot").is_none(), "{saved}");
+        assert!(saved.get("executionNodeId").is_none(), "{saved}");
+        assert!(saved.get("guard").is_none(), "{saved}");
+    }
+
+    #[test]
+    fn attach_created_guard_requires_the_created_revision() {
+        let db = goal_checks_db();
+        let service = ChatLoopService::new(&db, Default::default());
+        let created = service
+            .goal_with_checks(
+                "chat",
+                Some(&json!("verify")),
+                Some(&json!(["tests pass"])),
+                Some("owner"),
+                Some(&json!([{"command":"make check"}])),
+                Some(std::path::Path::new("/fixture")),
+                None,
+            )
+            .unwrap();
+        let guard: crate::runtime::chat_loop_guard::LoopGuard = serde_json::from_value(json!({
+            "digest":"abc123","count":2,"takenAt":"2026-12-11T00:00:00.000Z"
+        }))
+        .unwrap();
+        let goal_id = String::from_utf16_lossy(&created.id.0);
+        let err = service
+            .attach_created_guard(
+                "chat",
+                Some("owner"),
+                &goal_id,
+                created.revision + 9.0,
+                &guard,
+            )
+            .unwrap_err();
+        assert_eq!(err, "Loop changed while protecting test files");
+        let attached = service
+            .attach_created_guard("chat", Some("owner"), &goal_id, created.revision, &guard)
+            .unwrap();
+        assert_eq!(attached.revision, created.revision + 1.0);
+        let saved = saved_loop(&db);
+        assert_eq!(saved["guard"]["digest"], "abc123");
+        assert_eq!(saved["guard"]["count"], 2);
     }
 }

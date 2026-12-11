@@ -1225,6 +1225,109 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str, completed_milestones
 }
 
 #[tokio::test]
+async fn settings_chat_creates_checked_goal_on_a_fresh_chat() {
+    use serde_json::{Value, json};
+
+    let (model_base, seen) = fake_model_calling(
+        "loop_goal",
+        json!({
+            "goal": "Verify the change",
+            "criteria": ["tests pass"],
+            "checks": [{ "command": "true", "criterion": 0 }],
+        }),
+    )
+    .await;
+    let (base, stop, task, dir) = start().await;
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::write(dir.join("tests/original.txt"), "baseline\n").unwrap();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let token = token(&client, &base).await;
+    client
+        .patch(format!("{base}/api/auth/settings"))
+        .bearer_auth(&token)
+        .json(&json!({
+            "api_keys": {
+                "OPENAI_BASE_URL": model_base, "OPENAI_API_KEY": "model-fixture-key"
+            },
+            "selected_model": "chat-model"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let session: Value = client
+        .post(format!("{base}/api/sessions"))
+        .bearer_auth(&token)
+        // projectPath links the session to a gateway project (as the web client does),
+        // which authorizes pinning the workspace for the protected-file guard.
+        .json(&json!({"projectPath": dir.to_str().unwrap()}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap();
+    let body = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&token)
+        .json(&json!({"sessionId": session_id, "content": "Start a checked goal loop"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains("Loop goal set"), "{body}");
+    let calls = seen.lock().unwrap().clone();
+    let tools = calls[0]["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "loop_goal")
+    );
+    let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+    let saved: String = db
+        .query_row(
+            "SELECT metadata FROM sessions WHERE id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["loop"]["checks"][0]["command"], "true", "{saved}");
+    assert_eq!(saved["loop"]["checks"][0]["source"], "agent");
+    assert_eq!(saved["loop"]["checks"][0]["criterion"], 0);
+    assert_eq!(saved["loop"]["workspaceRoot"], dir.to_str().unwrap());
+    assert!(
+        saved["loop"]["guard"]["digest"]
+            .as_str()
+            .is_some_and(|d| !d.is_empty()),
+        "{saved}"
+    );
+    assert!(
+        saved["loop"]["guard"]["count"]
+            .as_u64()
+            .is_some_and(|count| count >= 1),
+        "{saved}"
+    );
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn disabled_tool_is_not_advertised_or_executed_by_settings_chat() {
     let (model_base, seen) = fake_tool_model().await;
     let (base, stop, task, dir) = start_seeded(false, |d| {

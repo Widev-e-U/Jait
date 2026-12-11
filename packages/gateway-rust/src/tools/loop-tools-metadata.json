@@ -34,6 +34,30 @@
           "items": {
             "type": "number"
           }
+        },
+        "checks": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Preferred for any criterion a command can verify (tests, typecheck, lint, a script). The gateway runs these itself, in the project directory, when completion is claimed; completion is accepted only if they all exit 0 and existing test files are unchanged. Use the project's real test commands; don't write checks that cannot fail.",
+          "items": {
+            "type": "object",
+            "required": ["command"],
+            "properties": {
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "criterion": {
+                "type": "integer",
+                "description": "Zero-based index of the acceptance criterion this check verifies."
+              },
+              "timeoutSeconds": {
+                "type": "integer",
+                "description": "Seconds, 1 to 3600. Default 600."
+              }
+            }
+          }
         }
       },
       "required": [
