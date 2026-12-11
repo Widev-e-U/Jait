@@ -10,7 +10,7 @@ use crate::{
     security::consent_executor::{ToolDelegate, ToolExecutionContext, ToolResult},
 };
 use serde_json::Value;
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
@@ -127,14 +127,14 @@ fn convert_result(result: RegistryResult) -> Result<ToolResult, String> {
 }
 
 pub struct RegistryOwner {
-    registry: ToolRegistry<RegistryAuthority>,
+    registry: Rc<ToolRegistry<RegistryAuthority>>,
     audit: Option<AuditPort>,
     receiver: mpsc::Receiver<Request>,
     shutdown: ProcessCancellation,
 }
 impl RegistryOwner {
     pub fn new(
-        registry: ToolRegistry<RegistryAuthority>,
+        registry: impl Into<Rc<ToolRegistry<RegistryAuthority>>>,
         audit: Option<AuditPort>,
         capacity: std::num::NonZeroUsize,
     ) -> (Self, RegistryOwnerHandle) {
@@ -142,7 +142,7 @@ impl RegistryOwner {
         let shutdown = ProcessCancellation::default();
         (
             Self {
-                registry,
+                registry: registry.into(),
                 audit,
                 receiver,
                 shutdown: shutdown.clone(),

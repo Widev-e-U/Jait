@@ -33,6 +33,7 @@ struct ToolsState {
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     messenger: Arc<MessengerBridge>,
+    calendar: Arc<crate::tools::calendar::CalendarTools>,
 }
 
 pub fn tools_routes(
@@ -41,6 +42,7 @@ pub fn tools_routes(
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     messenger: Arc<MessengerBridge>,
+    calendar: Arc<crate::tools::calendar::CalendarTools>,
 ) -> Router {
     Router::new()
         .route("/api/tools", get(list_tools))
@@ -51,6 +53,7 @@ pub fn tools_routes(
             project_root,
             ws_hub,
             messenger,
+            calendar,
         })
 }
 
@@ -69,11 +72,13 @@ pub fn scheduled_tool_executor(
     project_root: PathBuf,
     cancellation: ProcessCancellation,
     messenger: Arc<MessengerBridge>,
+    calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
 ) -> crate::scheduler::service::ExecuteTool {
     std::sync::Arc::new(move |execution: Value| {
         let (auth, consent, gateway_root) = (auth.clone(), consent.clone(), project_root.clone());
         let cancellation = cancellation.clone();
         let messenger = messenger.clone();
+        let calendar = calendar.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Ok(json!({"ok":false,"message":"Cancelled"}));
@@ -186,6 +191,7 @@ pub fn scheduled_tool_executor(
                 chat_tools::ProjectToolOptions {
                     disabled_tools: disabled.into_iter().collect(),
                     messenger: Some(messenger),
+                    calendar,
                     ..Default::default()
                 },
             )?;
@@ -388,6 +394,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             disabled_tools,
             proposal_db: session.project_id.as_ref().map(|_| state.auth.worker()),
             messenger: Some(state.messenger.clone()),
+            calendar: Some(state.calendar.clone()),
             ..Default::default()
         },
     ) {
@@ -449,6 +456,7 @@ mod scheduler_owner_tests {
             root.clone(),
             ProcessCancellation::default(),
             Arc::new(MessengerBridge::default()),
+            None,
         );
         let result = execute(json!({
             "userId":"removed-owner","sessionId":"orphan","toolName":"file.write",

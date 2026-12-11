@@ -187,6 +187,99 @@ async fn calendar_routes_through_the_binary() {
     .await;
     assert_eq!(st, 200, "{b}");
     let account_id = b["account"]["id"].as_str().unwrap().to_owned();
+    let create_tool_session =
+        |token: String| call(M::POST, "/api/sessions".into(), token, Some(json!({})));
+    let (status, owner_session) = create_tool_session(o.clone()).await;
+    assert_eq!(status, 201, "{owner_session}");
+    let (status, other_session) = create_tool_session(x.clone()).await;
+    assert_eq!(status, 201, "{other_session}");
+
+    let execute_with_consent = |request: reqwest::RequestBuilder, token: String| {
+        let pending_url = url("/api/consent/pending");
+        let base = gateway.base.clone();
+        let client = client.clone();
+        async move {
+            let approve = async {
+                let request = tokio::time::timeout(Duration::from_secs(8), async {
+                    loop {
+                        let pending: Value = client
+                            .get(&pending_url)
+                            .bearer_auth(&token)
+                            .send()
+                            .await
+                            .unwrap()
+                            .error_for_status()
+                            .unwrap()
+                            .json()
+                            .await
+                            .unwrap();
+                        if let Some(id) = pending["requests"][0]["id"].as_str() {
+                            break id.to_owned();
+                        }
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                })
+                .await
+                .expect("calendar tools must request consent");
+                client
+                    .post(format!("{base}/api/consent/{request}/approve"))
+                    .bearer_auth(token)
+                    .json(&json!({}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap();
+            };
+            let (response, ()) = tokio::join!(request.send(), approve);
+            response
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let list_tool =
+        |token: &str, session: &Value| {
+            client.post(url("/api/tools/execute")).bearer_auth(token).json(&json!({
+            "tool":"calendar_list", "sessionId":session["id"], "input":{"accountId":account_id},
+        }))
+        };
+    let listed = execute_with_consent(list_tool(&o, &owner_session), o.clone()).await;
+    assert_eq!(listed["ok"], true, "{listed}");
+    assert_eq!(listed["data"]["calendars"][0]["id"], "work", "{listed}");
+    let hidden = execute_with_consent(list_tool(&x, &other_session), x.clone()).await;
+    assert_eq!(hidden["ok"], false, "{hidden}");
+    assert!(
+        hidden["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not found"),
+        "{hidden}"
+    );
+
+    let events = client
+        .post(url("/mcp"))
+        .bearer_auth(&o)
+        .header("x-jait-session-id", owner_session["id"].as_str().unwrap())
+        .json(
+            &json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
+                "name":"calendar_events", "arguments":{"accountId":account_id, "calendarId":"work",
+                    "timeMin":"2030-01-02T00:00:00.000Z", "timeMax":"2030-01-03T00:00:00.000Z"}
+            }}),
+        );
+    let events = execute_with_consent(events, o.clone()).await;
+    assert_eq!(events["result"]["isError"], false, "{events}");
+    let result: Value =
+        serde_json::from_str(events["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        result["data"]["events"].as_array().unwrap().len(),
+        1,
+        "{result}"
+    );
+    assert_eq!(result["data"]["events"][0]["id"], "earlier", "{result}");
     db.execute_batch("CREATE TRIGGER reject_snapshot_update BEFORE UPDATE ON device_calendar_snapshots BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
     let (st, _) = call(
         M::POST,

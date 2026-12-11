@@ -1,5 +1,6 @@
 //! Live capability catalog over an explicit registry port. Search ranking and
 //! MCP exposure belong to the registry; this adapter never activates a tool.
+use super::registry::{SearchOptions, ToolRegistry};
 use crate::text::{js_trim, js_whitespace};
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::LazyLock};
@@ -71,10 +72,51 @@ pub(crate) fn page_for(tool: &Value) -> Option<&str> {
 fn is_page_tool(tool: &Value, id: &str) -> bool {
     page_for(tool) == Some(id) || feature_ref(&source_data()["pages"][id], name(tool))
 }
-pub trait CatalogRegistry: Send + Sync {
+pub trait CatalogRegistry {
     fn list(&self, mcp: bool) -> Vec<Value>;
     fn search(&self, query: &str, candidates: Vec<Value>, limit: usize) -> Vec<Value>;
 }
+pub(crate) struct NativeCatalog<'a, C> {
+    pub registry: &'a ToolRegistry<C>,
+    pub disabled: &'a HashSet<String>,
+}
+
+impl<C: Clone> CatalogRegistry for NativeCatalog<'_, C> {
+    fn list(&self, mcp: bool) -> Vec<Value> {
+        let tools = if mcp {
+            self.registry.list_for_mcp(self.disabled)
+        } else {
+            self.registry.list()
+        };
+        tools
+            .iter()
+            .filter(|tool| {
+                !super::tool_names::is_tool_disabled(name(&tool.definition), self.disabled)
+            })
+            .map(|tool| tool.definition.clone())
+            .collect()
+    }
+
+    fn search(&self, query: &str, candidates: Vec<Value>, limit: usize) -> Vec<Value> {
+        let candidates = candidates
+            .iter()
+            .filter_map(|tool| self.registry.get(name(tool)))
+            .collect();
+        self.registry
+            .search(
+                query,
+                &SearchOptions {
+                    candidates: Some(candidates),
+                    limit: Some(limit as f64),
+                    disabled_tools: self.disabled.clone(),
+                },
+            )
+            .iter()
+            .map(|tool| tool.definition.clone())
+            .collect()
+    }
+}
+
 pub struct CatalogTool<R> {
     pub registry: R,
 }
@@ -99,6 +141,10 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         let mut detailed = vec![];
         for id in ids().filter(|id| page_id.is_none_or(|wanted| wanted == *id)) {
             let page = &source_data()["pages"][id];
+            let destinations: Vec<_> = super::links::destinations()
+                .iter()
+                .filter(|destination| destination["pageId"] == id)
+                .collect();
             let resolved: Vec<_> = tools.iter().filter(|t| is_page_tool(t, id)).collect();
             let mut text = vec![
                 id.to_string(),
@@ -111,6 +157,11 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                     .unwrap()
                     .iter()
                     .map(|v| v.as_str().unwrap().to_owned()),
+            );
+            text.extend(
+                destinations
+                    .iter()
+                    .filter_map(|destination| destination["title"].as_str().map(str::to_owned)),
             );
             if let Some(parameters) = page["queryParameters"].as_object() {
                 text.extend(parameters.values().map(|v| v.as_str().unwrap().to_owned()));
@@ -153,7 +204,7 @@ impl<R: CatalogRegistry> CatalogTool<R> {
                 })
                 .collect();
             let listed:Vec<_>=resolved.iter().skip(offset).take(15).map(|t|json!({"name":t["name"],"risk":t.get("risk").filter(|v|!v.is_null()).cloned().unwrap_or(json!("low")),"consent":t.get("defaultConsentLevel").filter(|v|!v.is_null()).cloned().unwrap_or(json!("none"))})).collect();
-            let mut out = json!({"id":id,"title":page["title"],"description":page["description"],"examples":page["examples"],"link":{"pageId":id,"title":page["title"],"href":page["path"]},"features":features,"toolCount":resolved.len(),"hasMoreTools":resolved.len()>offset.saturating_add(15),"tools":listed,"score":score});
+            let mut out = json!({"id":id,"title":page["title"],"description":page["description"],"examples":page["examples"],"link":{"pageId":id,"title":page["title"],"href":page["path"]},"features":features,"destinationCount":destinations.len(),"destinations":destinations,"toolCount":resolved.len(),"hasMoreTools":resolved.len()>offset.saturating_add(15),"tools":listed,"score":score});
             if let Some(parameters) = page.get("queryParameters") {
                 out["queryParameters"] = parameters.clone();
             }
@@ -163,7 +214,23 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         if !words.is_empty() && page_id.is_none() {
             detailed.truncate(3);
         }
-        let pages:Vec<_>=detailed.iter().map(|page|if page_id.is_some(){page.clone()}else{json!({"id":page["id"],"title":page["title"],"description":page["description"],"link":page["link"],"toolCount":page["toolCount"]})}).collect();
+        let pages: Vec<_> = detailed
+            .iter()
+            .map(|page| {
+                if page_id.is_some() {
+                    return page.clone();
+                }
+                let mut summary = json!({
+                    "id": page["id"], "title": page["title"], "description": page["description"],
+                    "link": page["link"], "toolCount": page["toolCount"],
+                    "destinationCount": page["destinationCount"],
+                });
+                if !query.is_empty() {
+                    summary["destinations"] = page["destinations"].clone();
+                }
+                summary
+            })
+            .collect();
         let candidates: Vec<_> = tools
             .iter()
             .filter(|tool| {

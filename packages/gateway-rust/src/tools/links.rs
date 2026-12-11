@@ -65,7 +65,70 @@ pub fn parse_jait_rendered_link(value: &Value) -> Option<Value> {
     }
     Some(json!({"kind":"jait-link","href":href,"label":label}))
 }
+pub(super) fn destinations() -> &'static [Value] {
+    static DESTINATIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("link-destinations.json")).expect("embedded destinations")
+    });
+    &DESTINATIONS
+}
+
+fn destination_href(id: &str, parameters: Option<&Value>) -> Option<String> {
+    let destination = destinations()
+        .iter()
+        .find(|destination| destination["id"] == id)?;
+    let keys = destination["parameters"].as_object()?;
+    let empty = serde_json::Map::new();
+    let parameters = match parameters {
+        None | Some(Value::Null) => &empty,
+        Some(value) => value.as_object()?,
+    };
+    if parameters.len() != keys.len() {
+        return None;
+    }
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    if let Some(selectors) = destination["query"].as_object() {
+        for (key, value) in selectors {
+            query.append_pair(key, value.as_str()?);
+        }
+    }
+    for key in keys.keys() {
+        let value = parameters.get(key)?.as_str()?;
+        if value.encode_utf16().count() > 512
+            || js_trim(value).is_empty()
+            || matches!(value, "." | "..")
+            || value.chars().any(char::is_control)
+        {
+            return None;
+        }
+        query.append_pair(key, value);
+    }
+    let path = destination["path"].as_str()?;
+    let query = query.finish();
+    Some(if query.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{query}")
+    })
+}
+
 pub fn render_link(input: &Value) -> Value {
+    if let Some(destination) = input.get("destination") {
+        if input.get("href").is_some() || input.get("search").is_some() {
+            return json!({"ok":false,"message":"Provide a destination with its parameters or an href with optional search."});
+        }
+        let result = destination
+            .as_str()
+            .and_then(|id| destination_href(id, input.get("parameters")))
+            .and_then(|href| {
+                parse_jait_rendered_link(&json!({"href":href,"label":input["label"]}))
+            });
+        return match result {
+            Some(data) => json!({"ok":true,"message":data["label"],"data":data}),
+            None => {
+                json!({"ok":false,"message":"Invalid destination, parameters, or label. Use jait.catalog for exact destination definitions."})
+            }
+        };
+    }
     let Some(data) = parse_jait_rendered_link(input) else {
         return json!({"ok":false,"message":"Provide a supported internal Jait path and a non-empty label of at most 160 characters. External URLs and fragments are not supported."});
     };

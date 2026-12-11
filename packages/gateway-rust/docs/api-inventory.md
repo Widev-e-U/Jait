@@ -614,8 +614,8 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `services/messenger-service.ts|SafeMatrixClient.doRequest` — services/messenger-service.ts:198 while (true) — reads one HTTP response body
 - `services/preview-runner.ts|detectPackageManager` — services/preview-runner.ts:38 while (true) — walks up to the filesystem root
 - `services/subscription-usage-fetchers.ts|fetchOllamaSettingsUsage` — services/subscription-usage-fetchers.ts:87 while (true) — reads one HTTP response body
-- `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1418 while (true) — parses one provider stream
-- `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1847 while (true) — parses one provider stream
+- `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1420 while (true) — parses one provider stream
+- `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1858 while (true) — parses one provider stream
 - `index.ts|main.reapBrowserResources` — index.ts:1811 browserSandboxManager.cleanupBrowserSandboxes — work already counted by the browser reaper timer
 
 ## Client path candidates (heuristic)

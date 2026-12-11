@@ -664,11 +664,16 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
     assert_eq!(
         names,
         [
+            "calendar_events",
+            "calendar_list",
             "file.batch",
             "file.list",
             "file.patch",
             "file.read",
+            "file.stat",
             "file.write",
+            "jait.catalog",
+            "jait.link",
             "messenger.attachment",
             "messenger.connect",
             "messenger.messages",
@@ -677,7 +682,9 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "messenger.search",
             "messenger.status",
             "skills.propose",
-            "terminal.run"
+            "terminal.run",
+            "tools.list",
+            "tools.search"
         ],
         "{catalogue}"
     );
@@ -804,4 +811,455 @@ async fn project_revocation_stops_running_terminal_effect() {
     // A surviving shell or sleep child would still create `finished` after its sleep.
     tokio::time::sleep(Duration::from_secs(10).saturating_sub(started_at.elapsed())).await;
     assert!(!original_root.join("finished").exists());
+}
+
+#[tokio::test]
+async fn file_stat_returns_metadata_for_allowed_paths_over_http_and_mcp() {
+    let gateway = Gateway::start();
+    let notes = gateway.directory.join("notes.txt");
+    let time = std::time::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123);
+    std::fs::File::open(&notes)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    let denied_dir = gateway.directory.join(".ssh");
+    std::fs::create_dir(&denied_dir).unwrap();
+    std::fs::write(denied_dir.join("private"), "blocked").unwrap();
+    std::os::unix::fs::symlink(&notes, gateway.directory.join("alias")).unwrap();
+    std::os::unix::fs::symlink(&denied_dir, gateway.directory.join("redirect")).unwrap();
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let registered: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let execute = |path: &str| {
+        client
+            .post(url("/api/tools/execute"))
+            .bearer_auth(token)
+            .json(&json!({
+                "tool":"file.stat", "sessionId":session["id"], "input":{"path":path},
+            }))
+    };
+    let result: Value = execute("notes.txt")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    let metadata = json!({
+        "path":"notes.txt", "size":20, "isDirectory":false, "modified":"2023-11-14T22:13:20.123Z",
+    });
+    let mut data = result["data"].clone();
+    data.as_object_mut().unwrap().remove("pageLinks");
+    assert_eq!(data, metadata);
+
+    let mcp: Value = client
+        .post(url("/mcp"))
+        .bearer_auth(token)
+        .header("x-jait-session-id", session["id"].as_str().unwrap())
+        .json(&json!({"jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":{"name":"file_stat", "arguments":{"path":"notes.txt"}}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(mcp["result"]["isError"], false, "{mcp}");
+    let mcp_result: Value =
+        serde_json::from_str(mcp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(mcp_result["data"], result["data"]);
+
+    let root: Value = execute(".")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(root["ok"], true, "{root}");
+    assert_eq!(root["data"]["isDirectory"], true);
+
+    for path in [
+        ".ssh/private",
+        "../outside",
+        "alias",
+        "redirect/private",
+        "missing",
+    ] {
+        let result: Value = execute(path)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], false, "{path}: {result}");
+        assert!(result["data"]["size"].is_null(), "{path}: {result}");
+        assert!(result["data"]["modified"].is_null(), "{path}: {result}");
+    }
+}
+
+#[tokio::test]
+async fn jait_link_renders_scoped_destinations_over_http_and_mcp() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let registered: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let execute = |input: Value| {
+        client
+            .post(url("/api/tools/execute"))
+            .bearer_auth(token)
+            .json(&json!({
+                "tool":"jait.link", "sessionId":session["id"], "input":input,
+            }))
+    };
+    let result: Value = execute(json!({
+        "destination":"agents.team", "parameters":{"teamRoom":"a&b c"}, "label":" Open team ",
+    }))
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["data"]["kind"], "jait-link");
+    assert_eq!(
+        result["data"]["href"],
+        "/?panel=team-chats&teamRoom=a%26b+c"
+    );
+    assert_eq!(result["data"]["label"], "Open team");
+    for input in [
+        json!({"href":"//example.invalid/agents", "label":"External"}),
+        json!({"destination":"agents.team", "parameters":{"roomId":"wrong key"}, "label":"Team"}),
+        json!({"destination":"agents.team", "href":"/agents", "label":"Both"}),
+    ] {
+        let result: Value = execute(input).send().await.unwrap().json().await.unwrap();
+        assert_eq!(result["ok"], false, "{result}");
+        assert!(result["data"]["href"].is_null(), "{result}");
+    }
+    let mcp: Value = client.post(url("/mcp")).bearer_auth(token)
+        .header("x-jait-session-id", session["id"].as_str().unwrap())
+        .json(&json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
+            "name":"jait_link", "arguments":{"href":"/emails?q=old", "search":"from:alice", "label":"Email"},
+        }})).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(mcp["result"]["isError"], false, "{mcp}");
+    let mcp_result: Value =
+        serde_json::from_str(mcp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(mcp_result["data"]["href"], "/emails?q=from%3Aalice");
+}
+
+#[tokio::test]
+async fn jait_catalog_reports_mounted_tools_and_exact_destinations_over_http_and_mcp() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let registered: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"disabled_tools":["file.read"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let result: Value = client
+        .post(url("/api/tools/execute"))
+        .bearer_auth(token)
+        .json(&json!({"tool":"jait.catalog", "sessionId":session["id"], "input":{"pageId":"chat"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    let page = &result["data"]["pages"][0];
+    assert_eq!(page["link"]["href"], "/");
+    assert_eq!(page["destinations"][0]["id"], "chat.session");
+    assert_eq!(
+        page["destinations"][0]["parameters"]["sessionId"],
+        "Chat session ID"
+    );
+    let names = page["tools"].as_array().unwrap();
+    assert!(names.iter().any(|tool| tool["name"] == "jait.link"));
+    assert!(names.iter().all(|tool| tool["name"] != "file.read"));
+
+    let mcp: Value = client
+        .post(url("/mcp"))
+        .bearer_auth(token)
+        .header("x-jait-session-id", session["id"].as_str().unwrap())
+        .json(
+            &json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
+                "name":"jait_catalog", "arguments":{"query":"team chat and members"},
+            }}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(mcp["result"]["isError"], false, "{mcp}");
+    let mcp_result: Value =
+        serde_json::from_str(mcp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let pages = mcp_result["data"]["pages"].as_array().unwrap();
+    assert!(
+        pages.iter().any(|page| page["id"] == "chat"
+            && page["destinations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|destination| destination["id"] == "agents.team")),
+        "{mcp_result}"
+    );
+}
+
+#[tokio::test]
+async fn tool_discovery_respects_visibility_over_http_and_mcp() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let registered: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"disabled_tools":["file.read", "jait.link"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let direct: Value = client
+        .post(url("/api/tools/execute"))
+        .bearer_auth(token)
+        .json(&json!({"tool":"tools.list", "sessionId":session["id"],
+            "input":{"category":"filesystem"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(direct["ok"], true, "{direct}");
+    assert_eq!(direct["data"]["categories"], json!(["filesystem"]));
+    let catalogue = direct["data"]["catalogue"].as_str().unwrap();
+    assert!(catalogue.contains("**file.list**"), "{direct}");
+    assert!(!catalogue.contains("**file.read**"), "{direct}");
+    assert!(!catalogue.contains("**tools.list**"), "{direct}");
+
+    let direct_search: Value = client
+        .post(url("/api/tools/execute"))
+        .bearer_auth(token)
+        .json(&json!({"tool":"tools.search", "sessionId":session["id"],
+            "input":{"query":"file stat", "limit":1}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(direct_search["ok"], true, "{direct_search}");
+    let matches = direct_search["data"]["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 1, "{direct_search}");
+    assert_eq!(matches[0]["name"], "file.stat", "{direct_search}");
+    assert_eq!(matches[0]["openai_name"], "file_stat", "{direct_search}");
+    assert_eq!(
+        matches[0]["parameters"]["type"], "object",
+        "{direct_search}"
+    );
+
+    let mcp = |method: &str, params: Value| {
+        client
+            .post(url("/mcp"))
+            .bearer_auth(token)
+            .header("x-jait-session-id", session["id"].as_str().unwrap())
+            .json(&json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params}))
+    };
+    let advertised: Value = mcp("tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        advertised["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "tools_list"),
+        "{advertised}"
+    );
+    let invoked: Value = mcp("tools/call", json!({"name":"tools_list", "arguments":{}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(invoked["result"]["isError"], false, "{invoked}");
+    let result: Value =
+        serde_json::from_str(invoked["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let catalogue = result["data"]["catalogue"].as_str().unwrap();
+    assert!(catalogue.contains("**tools.list**"), "{result}");
+    assert!(catalogue.contains("**jait.catalog**"), "{result}");
+    assert!(!catalogue.contains("**jait.link**"), "{result}");
+    assert!(catalogue.contains("**file.write**"), "{result}");
+    assert!(!catalogue.contains("**file.read**"), "{result}");
+
+    let searched: Value = mcp(
+        "tools/call",
+        json!({"name":"tools_search", "arguments":{"query":"file read", "limit":20}}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(searched["result"]["isError"], false, "{searched}");
+    let result: Value =
+        serde_json::from_str(searched["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let matches = result["data"]["matches"].as_array().unwrap();
+    assert!(
+        matches.iter().any(|tool| tool["name"] == "file.list"),
+        "{result}"
+    );
+    assert!(
+        matches.iter().all(|tool| tool["name"] != "file.read"),
+        "{result}"
+    );
 }

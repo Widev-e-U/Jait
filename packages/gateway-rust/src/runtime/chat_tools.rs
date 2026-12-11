@@ -27,14 +27,17 @@ use crate::{
     },
     services::messenger_bridge::{MessengerAbortSignal, MessengerBridge},
     tools::{
+        calendar::CalendarTools,
+        catalog::{self, CatalogTool, NativeCatalog},
         core_io::{HostError, HostPort},
         core_jait::JaitPort,
         file_tools::{
             FileTool, create_file_list_tool, create_file_patch_tool, create_file_read_tool,
-            create_file_write_tool, metadata,
+            create_file_stat_tool, create_file_write_tool, metadata,
         },
+        links,
         messenger::{MessengerTools, runnable_definitions as messenger_definitions},
-        project_skill_proposals,
+        meta_tools, project_skill_proposals,
         registry::{ExecutePort, RegistryContext, RegistryResult, ToolRegistry},
         registry_authority::RegistryAuthority,
         registry_owner::{RegistryOwner, consent_delegate},
@@ -202,6 +205,25 @@ fn host_port() -> HostPort<Ctx> {
                     .await
                     .map_err(|_| HostError::Error("Directory listing failed".into()))?
                 }
+                "stat" => {
+                    let root = ctx.capabilities.execution().project_root.clone();
+                    let path = relative(&root, args["path"].as_str().unwrap_or_default())?;
+                    tokio::task::spawn_blocking(move || {
+                        let stat = || -> std::io::Result<Value> {
+                            let info = crate::security::scoped_file::ScopedFileRoot::open(&root)?
+                                .metadata(&path)?;
+                            let modified = chrono::DateTime::<chrono::Utc>::from(info.modified()?);
+                            Ok(json!({
+                                "size": info.len(),
+                                "isDirectory": info.is_dir(),
+                                "modified": modified.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                            }))
+                        };
+                        stat().map_err(|e| HostError::Error(format!("Cannot stat file: {e}")))
+                    })
+                    .await
+                    .map_err(|_| HostError::Error("File stat failed".into()))?
+                }
                 "patch" => {
                     let root = ctx.capabilities.execution().project_root.clone();
                     let path = relative(&root, args["path"].as_str().unwrap_or_default())?;
@@ -363,6 +385,20 @@ fn execute_port(tool: Rc<FileTool<Ctx>>) -> ExecutePort<RegistryAuthority> {
     })
 }
 
+fn calendar_definitions() -> &'static [Value] {
+    crate::tools::calendar::metadata()
+        .as_array()
+        .expect("calendar tool definitions must be an array")
+}
+
+fn rendered_result(out: Value) -> RegistryResult {
+    RegistryResult {
+        ok: out["ok"].clone(),
+        message: Utf16Text::from(out["message"].as_str().unwrap_or_default().to_owned()),
+        data: out.get("data").cloned(),
+    }
+}
+
 /// Full definitions of the tools the gateway can execute today (the same set `project_tools` mounts).
 pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     let read = metadata("read")
@@ -382,17 +418,26 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     let patch = metadata("patch")
         .ok_or("file.patch definition missing")?
         .clone();
+    let stat = metadata("stat")
+        .ok_or("file.stat definition missing")?
+        .clone();
     Ok([
         read,
         write,
         terminal,
         list,
         patch,
+        stat,
+        links::metadata().clone(),
+        catalog::metadata().clone(),
+        meta_tools::list_metadata().clone(),
+        meta_tools::search_metadata().clone(),
         project_tool_batch::definition(),
         project_skill_proposals::definition(),
     ]
     .into_iter()
     .chain(messenger_definitions().cloned())
+    .chain(calendar_definitions().iter().cloned())
     .collect())
 }
 
@@ -489,6 +534,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
+    pub calendar: Option<Arc<CalendarTools>>,
     pub allowed_tools: Option<&'a HashSet<String>>,
 }
 
@@ -505,6 +551,7 @@ pub(crate) fn project_tools_with_terminals(
         terminals,
         proposal_db,
         messenger,
+        calendar,
         allowed_tools,
     } = options;
     let read_definition = metadata("read")
@@ -524,14 +571,29 @@ pub(crate) fn project_tools_with_terminals(
     let patch_definition = metadata("patch")
         .ok_or("file.patch definition missing")?
         .clone();
+    let stat_definition = metadata("stat")
+        .ok_or("file.stat definition missing")?
+        .clone();
     let mut turn_tools = vec![
         turn_tool(&read_definition, "file.read"),
         turn_tool(&write_definition, "file.write"),
         turn_tool(&terminal_definition, "terminal.run"),
         turn_tool(&list_definition, "file.list"),
         turn_tool(&patch_definition, "file.patch"),
+        turn_tool(&stat_definition, "file.stat"),
+        turn_tool(links::metadata(), "jait.link"),
+        turn_tool(catalog::metadata(), "jait.catalog"),
+        turn_tool(meta_tools::list_metadata(), "tools.list"),
+        turn_tool(meta_tools::search_metadata(), "tools.search"),
         turn_tool(&project_tool_batch::definition(), project_tool_batch::NAME),
     ];
+    if calendar.is_some() {
+        turn_tools.extend(
+            calendar_definitions()
+                .iter()
+                .map(|definition| turn_tool(definition, "")),
+        );
+    }
     let question_context = crate::tools::user_ask::AskContext {
         session_id: session_id.to_owned(),
         user_id: Some(user_id.to_owned()),
@@ -565,6 +627,9 @@ pub(crate) fn project_tools_with_terminals(
     }
     turn_tools
         .retain(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled_tools));
+    let list_disabled = disabled_tools.clone();
+    let search_disabled = disabled_tools.clone();
+    let catalog_disabled = disabled_tools.clone();
     let messenger_registry_definitions = messenger_definitions.clone();
     let terminal_definition_for_registry = terminal_definition.clone();
     let (handle_tx, handle_rx) = std::sync::mpsc::channel();
@@ -597,6 +662,17 @@ pub(crate) fn project_tools_with_terminals(
                 registry.register(
                     patch_definition,
                     execute_port(Rc::new(create_file_patch_tool(host_port()))),
+                );
+                registry.register(
+                    stat_definition,
+                    execute_port(Rc::new(create_file_stat_tool(host_port()))),
+                );
+                registry.register(
+                    links::metadata().clone(),
+                    Rc::new(|_definition, input, _ctx| {
+                        let out = rendered_result(links::render_link(&input.value()));
+                        Box::pin(async move { Ok(out) })
+                    }),
                 );
                 let terminal = Rc::new(TerminalTools::new(terminal_port(terminals)));
                 registry.register(
@@ -681,6 +757,26 @@ pub(crate) fn project_tools_with_terminals(
                         }),
                     );
                 }
+                if let Some(calendar) = calendar {
+                    for definition in calendar_definitions() {
+                        let calendar = calendar.clone();
+                        registry.register(
+                            definition.clone(),
+                            Rc::new(move |definition, input, ctx| {
+                                let calendar = calendar.clone();
+                                let name =
+                                    definition["name"].as_str().unwrap_or_default().to_owned();
+                                let input = input.value();
+                                let owner = ctx.capabilities.execution().user_id.clone();
+                                Box::pin(async move {
+                                    let result =
+                                        calendar.execute(&name, &input, Some(&owner)).await;
+                                    Ok(rendered_result(result))
+                                })
+                            }),
+                        );
+                    }
+                }
                 if let Some(questions) = questions {
                     registry.register(
                         crate::tools::user_ask::metadata().clone(),
@@ -709,6 +805,64 @@ pub(crate) fn project_tools_with_terminals(
                         }),
                     );
                 }
+                let registry = Rc::new_cyclic(
+                    |registry_ref: &std::rc::Weak<ToolRegistry<RegistryAuthority>>| {
+                        let list_registry = registry_ref.clone();
+                        registry.register(
+                            meta_tools::list_metadata().clone(),
+                            Rc::new(move |_definition, input, ctx| {
+                                let registry =
+                                    list_registry.upgrade().expect("registry owns tools.list");
+                                let mcp =
+                                    ctx.capabilities.execution().origin == crate::security::consent_executor::ExecutionOrigin::Mcp;
+                                let result = meta_tools::list_registered(
+                                    &registry,
+                                    &list_disabled,
+                                    &input.value(),
+                                    mcp,
+                                );
+                                Box::pin(async move { Ok(result) })
+                            }),
+                        );
+                        let search_registry = registry_ref.clone();
+                        registry.register(
+                            meta_tools::search_metadata().clone(),
+                            Rc::new(move |_definition, input, ctx| {
+                                let registry = search_registry
+                                    .upgrade()
+                                    .expect("registry owns tools.search");
+                                let mcp =
+                                    ctx.capabilities.execution().origin == crate::security::consent_executor::ExecutionOrigin::Mcp;
+                                let result = meta_tools::search_registered(
+                                    &registry,
+                                    &search_disabled,
+                                    &input.value(),
+                                    mcp,
+                                );
+                                Box::pin(async move { Ok(result) })
+                            }),
+                        );
+                        let registry_ref = registry_ref.clone();
+                        registry.register(
+                            catalog::metadata().clone(),
+                            Rc::new(move |_definition, input, ctx| {
+                                let catalog =
+                                    registry_ref.upgrade().expect("registry owns the catalog");
+                                let tool = CatalogTool::new(NativeCatalog {
+                                    registry: &catalog,
+                                    disabled: &catalog_disabled,
+                                });
+                                let context = match ctx.capabilities.execution().origin {
+                                    crate::security::consent_executor::ExecutionOrigin::Mcp => json!({"requestedBy":"mcp-client"}),
+                                    _ => Value::Null,
+                                };
+                                let out = tool.execute(&input.value(), &context);
+                                Box::pin(async move { Ok(rendered_result(out)) })
+                            }),
+                        );
+                        registry
+                    },
+                );
                 let (owner, handle) =
                     RegistryOwner::new(registry, None, NonZeroUsize::new(8).unwrap());
                 let _ = handle_tx.send(handle);
@@ -773,6 +927,36 @@ pub(crate) fn project_tools_with_terminals(
             "List a directory inside the project",
         ),
         permission(
+            "tools.list",
+            ConsentLevel::None,
+            Risk::Low,
+            "List available tools by category",
+        ),
+        permission(
+            "tools.search",
+            ConsentLevel::None,
+            Risk::Low,
+            "Search available tool schemas",
+        ),
+        permission(
+            "jait.catalog",
+            ConsentLevel::None,
+            Risk::Low,
+            "Discover available Jait capabilities",
+        ),
+        permission(
+            "jait.link",
+            ConsentLevel::None,
+            Risk::Low,
+            "Render an internal Jait link",
+        ),
+        permission(
+            "file.stat",
+            ConsentLevel::None,
+            Risk::Low,
+            "Get metadata for a path inside the project",
+        ),
+        permission(
             "file.patch",
             ConsentLevel::Once,
             Risk::Medium,
@@ -785,6 +969,15 @@ pub(crate) fn project_tools_with_terminals(
             "Create or overwrite a file inside the project",
         ),
     ]);
+    permissions.extend(calendar_definitions().iter().filter_map(|definition| {
+        let name = definition["name"].as_str()?;
+        Some(permission(
+            name,
+            ConsentLevel::Once,
+            Risk::Low,
+            definition["description"].as_str().unwrap_or_default(),
+        ))
+    }));
     permissions.extend(messenger_definitions.into_iter().map(|definition| {
         let name = definition["name"].as_str().unwrap_or_default();
         let (level, risk) = match name {

@@ -1,0 +1,149 @@
+[
+  {
+    "id": "chat.session",
+    "pageId": "chat",
+    "title": "Chat session",
+    "parameters": {
+      "sessionId": "Chat session ID"
+    },
+    "path": "/chat"
+  },
+  {
+    "id": "chat.change",
+    "pageId": "chat",
+    "title": "Recorded tool change",
+    "parameters": {
+      "sessionId": "Chat session ID",
+      "changeId": "Change record ID"
+    },
+    "path": "/chat"
+  },
+  {
+    "id": "threads.thread",
+    "pageId": "threads",
+    "title": "Execution thread",
+    "parameters": {
+      "threadId": "Thread ID"
+    },
+    "path": "/threads"
+  },
+  {
+    "id": "messenger.room",
+    "pageId": "messenger",
+    "title": "Messenger conversation",
+    "parameters": {
+      "roomId": "Messenger room ID"
+    },
+    "path": "/messenger"
+  },
+  {
+    "id": "agents.profile",
+    "pageId": "agents",
+    "title": "Agent profile and reporting line",
+    "parameters": {
+      "agentId": "Agent profile ID"
+    },
+    "path": "/agents",
+    "query": {
+      "agentTab": "profile"
+    }
+  },
+  {
+    "id": "agents.team",
+    "pageId": "chat",
+    "title": "Team chat and members",
+    "parameters": {
+      "teamRoom": "Team room ID"
+    },
+    "path": "/",
+    "query": {
+      "panel": "team-chats"
+    }
+  },
+  {
+    "id": "settings.channel",
+    "pageId": "settings",
+    "title": "Messaging channel settings",
+    "parameters": {
+      "channelId": "Channel ID"
+    },
+    "path": "/settings",
+    "query": {
+      "tab": "channels"
+    }
+  },
+  {
+    "id": "email.settings",
+    "pageId": "settings",
+    "title": "Email accounts and app credentials",
+    "parameters": {},
+    "path": "/settings",
+    "query": {
+      "tab": "email"
+    }
+  },
+  {
+    "id": "email.account",
+    "pageId": "settings",
+    "title": "Email account settings",
+    "parameters": {
+      "accountId": "Email account ID"
+    },
+    "path": "/settings",
+    "query": {
+      "tab": "email"
+    }
+  },
+  {
+    "id": "email.signature",
+    "pageId": "settings",
+    "title": "Email account signature",
+    "parameters": {
+      "accountId": "Email account ID"
+    },
+    "path": "/settings",
+    "query": {
+      "tab": "email",
+      "section": "signature"
+    }
+  },
+  {
+    "id": "email.message",
+    "pageId": "email",
+    "title": "Mailbox message",
+    "parameters": {
+      "accountId": "Email account ID",
+      "messageId": "Provider message ID"
+    },
+    "path": "/emails"
+  },
+  {
+    "id": "todo.item",
+    "pageId": "todo",
+    "title": "Repository todo",
+    "parameters": {
+      "repoId": "Repository ID",
+      "todoId": "Todo ID"
+    },
+    "path": "/todo"
+  },
+  {
+    "id": "jobs.job",
+    "pageId": "jobs",
+    "title": "Scheduled job configuration",
+    "parameters": {
+      "jobId": "Job ID"
+    },
+    "path": "/jobs"
+  },
+  {
+    "id": "jobs.run",
+    "pageId": "jobs",
+    "title": "Scheduled job run",
+    "parameters": {
+      "jobId": "Job ID",
+      "runId": "Run ID"
+    },
+    "path": "/jobs"
+  }
+]

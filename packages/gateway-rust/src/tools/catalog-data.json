@@ -3,11 +3,14 @@
     "chat": {
       "queryParameters": {
         "q": "Search personal chats and projects in the sidebar.",
-        "projectsQ": "Search the projects-only sidebar."
+        "projectsQ": "Search the projects-only sidebar.",
+        "panel": "Use team-chats to open Team Chats.",
+        "teamRoom": "Select a team room within Team Chats.",
+        "teamQ": "Filter team chats by name within Team Chats.",
+        "agentQ": "Search agents in the new team chat dialog within Team Chats."
       },
       "title": "Chat",
       "path": "/",
-      "mode": "developer",
       "description": "Ask Jait to work in a personal or project conversation, use tools, and inspect the results.",
       "examples": [
         "Start a chat",
@@ -30,6 +33,22 @@
           ]
         },
         {
+          "id": "team_chat",
+          "href": "/?panel=team-chats",
+          "examples": [
+            "Chat with my team",
+            "Team chat",
+            "Talk to my agents",
+            "Mit meinem Team tratschen",
+            "Mit meinem Team reden",
+            "Mit meinen Agenten chatten"
+          ],
+          "description": "Open or create team chats with saved agents, address handoffs, and participate in room conversations.",
+          "toolRefs": [
+            "team.chat"
+          ]
+        },
+        {
           "id": "goal_loop",
           "description": "Continue a chat towards an explicit goal across turns, with progress, verification evidence, pause/resume and quiet completion notifications.",
           "toolRefs": [
@@ -38,6 +57,44 @@
             "loop.check",
             "loop.pause",
             "loop.resume"
+          ]
+        },
+        {
+          "id": "meeting_recording",
+          "integration": "meetingRecording",
+          "href": "/settings?tab=voice&q=Parakeet",
+          "description": "Record and transcribe a meeting in the Jait desktop or Android app with Parakeet and Nemotron, then save the Markdown note in Memory.",
+          "examples": [
+            "Record a meeting",
+            "Transcribe a meeting",
+            "Meeting aufnehmen",
+            "Besprechung transkribieren",
+            "Parakeet"
+          ],
+          "toolRefs": [],
+          "uiOnlyReason": "Start recordings using the native app’s meeting control."
+        },
+        {
+          "id": "project_chat",
+          "description": "Create a separate project chat and start it with an initial message.",
+          "toolRefs": [
+            "project.chat.create"
+          ]
+        },
+        {
+          "id": "chat_control",
+          "description": "Check, send, queue, steer or stop messages in another existing chat.",
+          "toolRefs": [
+            "chat.control"
+          ]
+        },
+        {
+          "id": "attachments",
+          "description": "Find and read original uploads in this chat, or save an exact copy for local processing.",
+          "toolRefs": [
+            "chat.attachment.list",
+            "chat.attachment.read",
+            "chat.attachment.save"
           ]
         },
         {
@@ -77,17 +134,18 @@
       ]
     },
     "messenger": {
+      "integration": "messenger",
       "queryParameters": {
         "q": "Filter conversations by name or network.",
         "messageQ": "Search loaded decrypted message text; bounded to 50 joined rooms, not complete history.",
         "service": "Filter conversations by exact service label, e.g. WhatsApp.",
+        "filter": "Chat list filter: unread, direct, groups or hidden; omit for all. Combine with q and service.",
         "roomId": "Select a Matrix conversation.",
         "homeserver": "Prefill existing Matrix homeserver sign-in; no credentials.",
         "username": "Optional Matrix username to prefill."
       },
       "title": "Messenger",
       "path": "/messenger",
-      "mode": "developer",
       "description": "Read and reply to personal conversations through a Matrix homeserver and installed bridges. This inbox is independent of AI chat and assistant channels.",
       "examples": [
         "Open my messenger",
@@ -97,12 +155,20 @@
       "features": [
         {
           "id": "inbox",
+          "examples": [
+            "Read my WhatsApp messages",
+            "Open Messenger",
+            "Connect Matrix",
+            "WhatsApp-Nachrichten lesen",
+            "Matrix verbinden"
+          ],
           "description": "Gateway-owned Matrix connection shared across signed-in Jait devices, with encrypted messages, attachments, invitations, search, and bridge setup conversations. Login, sync, and encryption keys persist on the gateway. Assistant access explicitly shares requested messages with the configured model. Bridge coverage depends on the installed adapter; Teams tenant support is not guaranteed.",
           "toolRefs": [
             "messenger.connect",
             "messenger.status",
             "messenger.rooms",
             "messenger.messages",
+            "messenger.attachment",
             "messenger.search",
             "messenger.send",
             "messenger.open"
@@ -114,14 +180,8 @@
       ]
     },
     "agents": {
-      "queryParameters": {
-        "panel": "Use team-chats to open the team chats panel.",
-        "teamQ": "Filter team chats by name; use panel=team-chats.",
-        "agentQ": "Search agents in the new team chat dialog; use panel=team-chats."
-      },
       "title": "Agents",
       "path": "/agents",
-      "mode": "manager",
       "description": "Manage persistent Jait people and teams: profiles, personas, roles, reporting lines, providers, models, repositories, skills, and tool preferences. These are saved agents from the Agents page, distinct from temporary execution workers.",
       "examples": [
         "Set up a Scrum team",
@@ -133,17 +193,16 @@
       "features": [
         {
           "id": "profiles",
+          "examples": [
+            "Set up a Scrum team",
+            "Create an agent",
+            "Ein Team erstellen",
+            "Einen Agenten anlegen"
+          ],
           "description": "List, inspect, create, update, pause, and delete persistent agent profiles and configure reporting relationships.",
           "toolRefs": [
             "agent.profiles.inspect",
             "agent.profiles"
-          ]
-        },
-        {
-          "id": "team_chat",
-          "description": "Named team chats with selected agent membership, a room list and avatar grid on the Agents page, existing hierarchy rooms, addressed handoffs, user participation, and neutral source-chat relays.",
-          "toolRefs": [
-            "team.chat"
           ]
         },
         {
@@ -157,14 +216,12 @@
         }
       ],
       "toolPrefixes": [
-        "agent.profiles",
-        "team."
+        "agent.profiles"
       ]
     },
     "threads": {
       "title": "Threads",
       "path": "/threads",
-      "mode": "manager",
       "description": "Create, start, resume, interrupt, and review execution threads, including work assigned to saved agents.",
       "examples": [
         "Start work for this agent",
@@ -189,7 +246,6 @@
     "pulls": {
       "title": "Pull Requests",
       "path": "/pulls",
-      "mode": "developer",
       "description": "Inspect repository pull requests and prepare changes for review.",
       "examples": [
         "Show my pull requests",
@@ -215,7 +271,6 @@
       },
       "title": "Todo",
       "path": "/todo",
-      "mode": "developer",
       "description": "Manage saved follow-up tasks across chats and track multi-step work.",
       "examples": [
         "Save a task for later",
@@ -236,6 +291,7 @@
       ]
     },
     "email": {
+      "integration": "email",
       "queryParameters": {
         "q": "Provider mail search query (Gmail syntax or Outlook search); applied automatically on navigation.",
         "accountId": "Connected mailbox account ID.",
@@ -243,7 +299,6 @@
       },
       "title": "Email",
       "path": "/emails",
-      "mode": "developer",
       "description": "Read and organize mail using connected accounts and available channel tools.",
       "examples": [
         "Read my email",
@@ -252,15 +307,63 @@
       "features": [
         {
           "id": "mail",
-          "description": "Connect multiple Gmail, Outlook or secure IMAP/SMTP accounts, manage account signatures, and render messages in chat. Account setup requires the Email page; sending and deletion retain their tool consent checks.",
+          "examples": [
+            "Read my email",
+            "Connect my mailbox",
+            "E-Mails lesen",
+            "Postfach verbinden"
+          ],
+          "description": "Read connected Gmail, Outlook or IMAP mailboxes, save mailbox drafts, and render messages in chat. Manage accounts and signatures in Settings → Mail & Calendar; drafting, sending, and deletion use tool consent checks.",
           "toolRefs": [
             "email_accounts",
             "email_list",
             "email_read",
             "email_view",
+            "email_draft",
             "email_send",
             "email_tag",
-            "email_delete"
+            "email_delete",
+            "email_folders"
+          ]
+        },
+        {
+          "id": "outlook-drafts",
+          "integration": "outlook",
+          "description": "Edit or send Outlook drafts, save replies and forwards in a conversation, and transfer attachments between Outlook and a project.",
+          "toolRefs": [
+            "email_conversation_draft",
+            "email_draft_update",
+            "email_draft_send",
+            "email_attachments",
+            "email_attachment_save",
+            "email_draft_attachment_add",
+            "email_draft_attachment_remove"
+          ]
+        },
+        {
+          "id": "outlook-organization",
+          "integration": "outlook",
+          "description": "Organize Outlook folders and messages, including archiving, read state and follow-up flags.",
+          "toolRefs": [
+            "email_folder_create",
+            "email_folder_rename",
+            "email_folder_move",
+            "email_folder_copy",
+            "email_folder_delete",
+            "email_message_transfer",
+            "email_message_transfer_many",
+            "email_message_state"
+          ]
+        },
+        {
+          "id": "outlook-rules",
+          "integration": "outlook",
+          "description": "Manage server-side Outlook inbox rules. Microsoft may require reconnecting Outlook to grant access to mailbox settings.",
+          "toolRefs": [
+            "email_rules",
+            "email_rule_create",
+            "email_rule_update",
+            "email_rule_delete"
           ]
         }
       ],
@@ -273,9 +376,9 @@
       ]
     },
     "calendar": {
+      "integration": "calendar",
       "title": "Calendar",
       "path": "/calendar",
-      "mode": "developer",
       "description": "View and manage calendar events using connected calendar accounts.",
       "examples": [
         "Show my calendar",
@@ -284,6 +387,12 @@
       "features": [
         {
           "id": "events",
+          "examples": [
+            "Show my calendar",
+            "Find a calendar event",
+            "Kalender anzeigen",
+            "Meine Termine sehen"
+          ],
           "description": "Use available connected calendar adapters.",
           "toolRefs": [],
           "uiOnlyReason": "Calendar tool availability depends on connected accounts."
@@ -296,12 +405,12 @@
     "memory": {
       "title": "Memory",
       "path": "/memory",
-      "mode": "developer",
       "description": "Inspect and maintain durable memories, preferences, and reminders. Saved memory is separate from persisted chat history.",
       "examples": [
         "What do you remember",
         "Save this preference",
-        "Find my reminders"
+        "Find my reminders",
+        "Enter an API key privately and write it into a file"
       ],
       "features": [
         {
@@ -312,8 +421,37 @@
             "memory.save",
             "memory.list"
           ]
+        },
+        {
+          "id": "secrets",
+          "description": "Save credentials in the encrypted vault and approve private API key writes to files.",
+          "toolRefs": [
+            "file.write_secret"
+          ]
+        },
+        {
+          "id": "meeting-notes",
+          "description": "Browse and edit meeting notes in a Markdown tree.",
+          "href": "/memory?section=meetings",
+          "toolRefs": [
+            "meeting.notes.list",
+            "meeting.notes.read",
+            "meeting.notes.update"
+          ]
+        },
+        {
+          "id": "biometric-data",
+          "description": "Read voice profile training status, set your speaker name, and control automatic collection of other meeting voices.",
+          "toolRefs": [
+            "settings.get",
+            "settings.update"
+          ]
         }
       ],
+      "queryParameters": {
+        "section": "Open the meetings section with section=meetings.",
+        "meeting": "Open a saved meeting note by ID."
+      },
       "toolPrefixes": [
         "memory.",
         "reminder."
@@ -322,7 +460,6 @@
     "jobs": {
       "title": "Jobs",
       "path": "/jobs",
-      "mode": "developer",
       "description": "Manage scheduled and recurring work and inspect job execution.",
       "examples": [
         "Schedule a task",
@@ -351,7 +488,6 @@
     "network": {
       "title": "Network",
       "path": "/network",
-      "mode": "developer",
       "description": "Discover connected nodes and authorized network assets, manage assessment scopes, inspect evidence and findings, and verify improvements.",
       "examples": [
         "Show my network",
@@ -385,7 +521,7 @@
     "settings": {
       "queryParameters": {
         "q": "Search settings across tabs; overrides saved search, including q= to clear.",
-        "tab": "Settings tab: general, api, tools, extensions, skills, email, channels, nodes, shortcuts, usage, activity, changelog.",
+        "tab": "Settings tab: general, voice, api, tools, extensions, skills, email, channels, nodes, shortcuts, usage, activity, changelog.",
         "toolsQ": "Filter tools; use tab=tools.",
         "extensionsQ": "Filter extensions; use tab=extensions.",
         "skillsQ": "Filter installed skills; use tab=skills&skillsTab=installed.",
@@ -394,7 +530,6 @@
       },
       "title": "Settings",
       "path": "/settings",
-      "mode": "both",
       "description": "Configure Jait, providers, models, tool policies, skills, plugins, channels, and gateway services.",
       "examples": [
         "Configure Jait",
@@ -403,6 +538,14 @@
         "Manage skills"
       ],
       "features": [
+        {
+          "id": "account",
+          "description": "Read and update account preferences, provider defaults, default chat access, tool availability, and API, voice, or meeting options.",
+          "toolRefs": [
+            "settings.get",
+            "settings.update"
+          ]
+        },
         {
           "id": "discovery",
           "description": "Inspect available tools and the live product capability catalog.",
@@ -445,7 +588,7 @@
   "metadata": {
     "name": "jait.catalog",
     "displayName": "Jait capability catalog",
-    "description": "Discover what the Jait harness and its pages can do. Returns a live feature tree, explanations, exact tool references and schemas, missing tool coverage, and page links. For persistent teams choose agents; execution workers belong to threads.",
+    "description": "Discover what the Jait harness and its pages can do. Search by user goal for relevant features, availability and setup links. Returns a live feature tree, exact tool references and schemas, and page links. For persistent teams choose agents; execution workers belong to threads.",
     "tier": "core",
     "category": "meta",
     "source": "builtin",

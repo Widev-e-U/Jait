@@ -71,6 +71,7 @@ pub struct SettingsChatFactory {
     acp_definitions: Vec<AcpDefinition>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
     messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
+    calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
 
@@ -168,6 +169,7 @@ impl SettingsChatFactory {
             acp_definitions: Vec::new(),
             terminals: None,
             messenger: None,
+            calendar: None,
             loops: None,
         }
     }
@@ -197,6 +199,14 @@ impl SettingsChatFactory {
         messenger: Arc<crate::services::messenger_bridge::MessengerBridge>,
     ) -> Self {
         self.messenger = Some(messenger);
+        self
+    }
+
+    pub(crate) fn with_calendar(
+        mut self,
+        calendar: Arc<crate::tools::calendar::CalendarTools>,
+    ) -> Self {
+        self.calendar = Some(calendar);
         self
     }
 
@@ -270,6 +280,7 @@ impl SettingsChatFactory {
                 terminals: self.terminals.clone(),
                 proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                 messenger: self.messenger.clone(),
+                calendar: self.calendar.clone(),
                 allowed_tools: None,
             },
         )?;
@@ -502,6 +513,7 @@ impl ChatFactory for SettingsChatFactory {
                     terminals: self.terminals.clone(),
                     proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                     messenger: self.messenger.clone(),
+                    calendar: self.calendar.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                 },
             )?;

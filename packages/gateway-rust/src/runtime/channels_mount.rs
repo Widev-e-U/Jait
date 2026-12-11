@@ -1419,6 +1419,7 @@ struct ProjectMcpTools {
     auth: crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
+    calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
 }
 
@@ -1445,13 +1446,15 @@ impl ProjectMcpTools {
         consent: crate::security::consent_manager::ConsentManager,
         project_root: std::path::PathBuf,
         messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
+        calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
     ) -> Result<Self, String> {
         let descriptors = super::chat_tools::project_tool_definitions()?
             .iter()
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
-                    "file.read" | "file.list" => "read",
+                    "file.read" | "file.list" | "file.stat" | "jait.catalog" | "jait.link"
+                    | "tools.list" | "tools.search" | "calendar_list" | "calendar_events" => "read",
                     "terminal.run" => "execute",
                     name if name.starts_with("messenger.") => "read",
                     _ => "write",
@@ -1472,6 +1475,7 @@ impl ProjectMcpTools {
             auth,
             consent,
             messenger,
+            calendar,
             descriptors,
         })
     }
@@ -1550,6 +1554,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     disabled_tools,
                     proposal_db: Some(self.auth.worker()),
                     messenger: Some(self.messenger.clone()),
+                    calendar: Some(self.calendar.clone()),
                     ..Default::default()
                 },
             )?;
@@ -1563,7 +1568,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 session_id,
                 action_id: ctx.action_id,
                 project_root,
-                origin: crate::security::consent_executor::ExecutionOrigin::Agent,
+                origin: crate::security::consent_executor::ExecutionOrigin::Mcp,
                 runtime_mode: crate::security::consent_executor::RuntimeMode::Guarded,
                 cancellation: Default::default(),
                 on_output: None,
@@ -1591,6 +1596,7 @@ pub fn mcp_routes(
     consent: crate::security::consent_manager::ConsentManager,
     project_root: std::path::PathBuf,
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
+    calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
         crate::routes::mcp_server::McpRoutes::new()
@@ -1599,6 +1605,7 @@ pub fn mcp_routes(
                 consent,
                 project_root.clone(),
                 messenger,
+                calendar,
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),

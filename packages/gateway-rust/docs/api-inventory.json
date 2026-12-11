@@ -11816,14 +11816,14 @@
     {
       "key": "tools/agent-loop.ts|parseOllamaStream",
       "sites": [
-        "tools/agent-loop.ts:1418 while (true)"
+        "tools/agent-loop.ts:1420 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "tools/agent-loop.ts|parseOpenAIStream",
       "sites": [
-        "tools/agent-loop.ts:1847 while (true)"
+        "tools/agent-loop.ts:1858 while (true)"
       ],
       "reason": "parses one provider stream"
     },
