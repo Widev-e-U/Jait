@@ -24,6 +24,19 @@ const postSchema = z.object({
 });
 export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, service: TeamChatService, db: JaitDB, users: UserService, threads: ThreadService, agentControl?: AgentControlService) {
   service.setDecisionKeys(userId => users.getSettings(userId).apiKeys);
+  // Direct messages to a single agent start a turn in the agent's own profile
+  // chat — talking to one agent never creates a team room.
+  service.setDirectChatDispatcher(async (userId, agent, sessionId, prompt, authority) => {
+    const user = users.findById(userId);
+    if (!user) throw new Error("Agent owner unavailable.");
+    if (agentControl?.isHalted(userId)) throw new AgentHaltedError(undefined, "direct_chat");
+    const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+    const headers = getInternalChatRequestHeaders(config, token);
+    void app.inject({ method: "POST", url: "/api/chat", headers,
+      payload: { sessionId, content: prompt, mode: "agent", provider: agent.providerId, model: agent.model ?? undefined,
+        runtimeMode: authority?.runtimeMode === "supervised" ? "supervised" : "full-access" } })
+      .catch(error => app.log.warn({ error }, "direct agent chat delivery failed"));
+  });
   service.setDispatcher(async (delivery, agent, prompt, authority) => {
     const user = users.findById(service.owner(delivery.roomId));
     if (!user) throw new Error("Room owner unavailable.");
@@ -133,7 +146,19 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
     const user = await requireAuth(request, reply, config.jwtSecret); if (!user) return;
     const body = z.union([z.object({ name: z.string().trim().min(1).max(100), memberIds: z.array(z.string().min(1)).min(1).max(50), sourceSessionId: z.string().optional() }), z.object({ agentId: z.string().min(1), sourceSessionId: z.string().optional() })]).safeParse(request.body);
     if (!body.success) return reply.status(400).send({ error: "Invalid room request." });
-    try { return { room: "memberIds" in body.data ? service.createRoom(user.id, body.data) : service.ensureRoom(user.id, body.data.agentId, body.data.sourceSessionId) }; }
+    try {
+      if ("memberIds" in body.data) return { room: service.createRoom(user.id, body.data) };
+      // Hierarchy rooms are for multi-agent teams. Talking to a single agent —
+      // or from inside a direct agent chat — never creates a team chat.
+      if (body.data.sourceSessionId && service.isDirectProfileChat(user.id, body.data.sourceSessionId)) {
+        return reply.status(400).send({ error: "Direct chats never create team chats. Reply in the direct chat, or create a team chat explicitly from the Team Chats panel." });
+      }
+      const agent = service.profileById(user.id, body.data.agentId);
+      if (agent && service.hierarchyMemberCount(user.id, agent.id) <= 1) {
+        return reply.status(400).send({ error: `${agent.name} is a single saved agent without a team. Talk to them in their direct chat instead of creating a team chat.` });
+      }
+      return { room: service.ensureRoom(user.id, body.data.agentId, body.data.sourceSessionId) };
+    }
     catch (error) { return reply.status(400).send({ error: String(error) }); }
   });
   app.get<{ Params: { id: string }; Querystring: { limit?: string; before?: string } }>("/api/team-rooms/:id", async (request, reply) => {
@@ -149,6 +174,14 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
       }
       return { room, members: service.roomMembers(user.id, room.id), messages: service.history(user.id, room.id), deliveries: service.deliveries(user.id, room.id) };
     } catch { return reply.status(404).send({ error: "Team room not found." }); }
+  });
+  app.delete<{ Params: { id: string } }>("/api/team-rooms/:id", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret); if (!user) return;
+    try { service.deleteRoom(user.id, request.params.id); return reply.status(204).send(); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to delete team chat.";
+      return reply.status(message.includes("not found") ? 404 : 400).send({ error: message });
+    }
   });
   app.post<{ Params: { id: string } }>("/api/team-rooms/:id/messages", async (request, reply) => {
     const user = await requireAuth(request, reply, config.jwtSecret); if (!user) return;

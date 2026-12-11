@@ -176,6 +176,10 @@ describe('SessionRow', () => {
     expect(html).toContain('draggable="true"')
     expect(html).toContain('data-dnd-key="agent:agent-1"')
     expect(html).toContain('aria-label="Drag Deploy fix"')
+    // The avatar sits in its own fixed slot after the grip (not centered
+    // together with it in one w-6 box, which overflowed into the name).
+    expect(html).toContain('flex w-6 shrink-0 items-center justify-center')
+    expect(html.indexOf('aria-label="Drag Deploy fix"')).toBeLessThan(html.indexOf('>avatar<'))
   })
 })
 

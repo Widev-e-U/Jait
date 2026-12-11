@@ -22,6 +22,41 @@ it("uses the authenticated run's owner and identity and returns without waiting"
 });
 
 
+it("posts saved-agent updates into the direct chat instead of pushing, with or without completion", async () => {
+  const publish = vi.fn().mockReturnValue(true);
+  const deliverToChat = vi.fn().mockReturnValue({ sessionId: "agent-chat", content: "Done" });
+  const tool = createUserNotifyTool({
+    destination: () => ({
+      link: "/threads?threadId=run", threadId: "run", agentId: "j",
+      agent: { id: "j", name: "James", avatar: "Nova" }, chatSessionId: "agent-chat",
+    }),
+    deliverToChat, publish,
+  });
+  for (const input of [{ message: "Progress update" }, { message: "Final result", completion: true }]) {
+    const result = await tool.execute(input, { ...context, userId: "owner" });
+    expect(result).toMatchObject({ ok: true, data: { destinationLinks: [{ href: "/chat?sessionId=agent-chat", label: "Open the agent's chat" }] } });
+  }
+  expect(deliverToChat).toHaveBeenCalledTimes(2);
+  expect(deliverToChat.mock.calls[0]).toMatchObject(["owner", "j", expect.stringMatching(/^user-notification:/), "Progress update", "run"]);
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it("does not copy or push when the agent already speaks in its direct chat", async () => {
+  const publish = vi.fn().mockReturnValue(true);
+  const deliverToChat = vi.fn();
+  const tool = createUserNotifyTool({
+    destination: () => ({
+      link: "/chat?sessionId=agent-chat", agentId: "j", agent: { id: "j", name: "James" },
+      chatSessionId: "agent-chat", inAgentChat: true,
+    }),
+    deliverToChat, publish,
+  });
+  const result = await tool.execute({ message: "See my reply above" }, { ...context, userId: "owner" });
+  expect(result).toMatchObject({ ok: true, data: { destinationLinks: [{ href: "/chat?sessionId=agent-chat" }] } });
+  expect(deliverToChat).not.toHaveBeenCalled();
+  expect(publish).not.toHaveBeenCalled();
+});
+
 it("uses the automatic completion ID for an authored result without a title", async () => {
   const publish = vi.fn().mockReturnValue(true);
   const completionId = "thread-complete:run:start";

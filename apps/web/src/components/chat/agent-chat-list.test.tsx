@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentChatSummary } from '@jait/shared'
-import { AgentChatList, sortAgentsByUsageDate } from './agent-chat-list'
+import { AgentChatList, agentRunningState, sortAgentsByUsageDate, threadProgressByAgent } from './agent-chat-list'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 type Agent = Parameters<typeof AgentChatList>[0]['agents'][number]
@@ -54,6 +54,37 @@ describe('sortAgentsByUsageDate', () => {
     withCreatedOnly.set('new-chat', summary('new-chat', '', '2026-12-08T10:00:00.000Z'))
     expect(sortAgentsByUsageDate(agents, withCreatedOnly).map((item) => item.id)).toEqual(['mid', 'new', 'old', 'never'])
   })
+
+  it('counts delivery-thread progress as the latest usage', () => {
+    const threadTimes = new Map([['never', Date.parse('2026-12-11T09:00:00.000Z')]])
+    expect(sortAgentsByUsageDate(agents, sessions, threadTimes).map((item) => item.id)).toEqual(['never', 'new', 'mid', 'old'])
+  })
+})
+
+describe('threadProgressByAgent', () => {
+  it('keeps the latest update and any running thread per agent, ignoring unowned threads', () => {
+    expect(threadProgressByAgent([
+      { personaAgentId: 'a', status: 'completed', updatedAt: '2026-12-10T10:00:00.000Z' },
+      { personaAgentId: 'a', status: 'running', updatedAt: '2026-12-11T10:00:00.000Z' },
+      { personaAgentId: null, status: 'running', updatedAt: '2026-12-12T10:00:00.000Z' },
+    ])).toEqual(new Map([['a', { updatedAt: Date.parse('2026-12-11T10:00:00.000Z'), running: true }]]))
+    expect(threadProgressByAgent(undefined)).toEqual(new Map())
+  })
+})
+
+describe('agentRunningState', () => {
+  it('lets a live running thread win over a stale idle profile snapshot', () => {
+    const stale = { ...agent('a', 'A agent', 'a-chat'), liveState: 'idle' as const }
+    expect(agentRunningState(stale, undefined, undefined, true)).toBe('running')
+    expect(agentRunningState(stale, undefined, undefined, false)).toBe('idle')
+  })
+
+  it('keeps waiting ahead of running and honours the reported liveState', () => {
+    const waiting = { ...agent('a', 'A agent', 'a-chat'), liveState: 'waiting' as const }
+    expect(agentRunningState(waiting, undefined, undefined, true)).toBe('waiting')
+    const running = { ...agent('a', 'A agent', 'a-chat'), liveState: 'running' as const }
+    expect(agentRunningState(running, undefined)).toBe('running')
+  })
 })
 
 describe('AgentChatList ordering and drag', () => {
@@ -86,6 +117,46 @@ describe('AgentChatList ordering and drag', () => {
     expect(markup.indexOf('Captain Standup · Team')).toBeGreaterThanOrEqual(0)
   })
 
+  it('gives team chats the same drag grip and draggable row as agents', () => {
+    const markup = renderList({
+      rooms: [{ id: 'room-1', rootAgentId: 'old', name: 'Captain Standup · Team', projectId: null, projectPath: null, goal: null }],
+    })
+    expect(markup).toContain('data-dnd-key="room:room-1"')
+    expect(markup.split('lucide-grip-vertical').length - 1).toBeGreaterThanOrEqual(5)
+    const roomRow = markup.slice(Math.max(0, markup.indexOf('data-dnd-key="room:room-1"') - 200), markup.indexOf('Captain Standup · Team'))
+    expect(roomRow).toContain('draggable="true"')
+  })
+
+  it('gives the mobile team-chat grip a Drag label', () => {
+    const markup = renderList({
+      isMobile: true,
+      rooms: [{ id: 'room-1', rootAgentId: 'old', name: 'Captain Standup · Team', projectId: null, projectPath: null, goal: null }],
+    })
+    expect(markup).toContain('aria-label="Drag Captain Standup · Team"')
+    expect(markup).toContain('data-dnd-key="room:room-1"')
+    expect(markup).not.toContain('draggable="true"')
+  })
+
+  it('lets a saved mixed order place a team chat between agents', () => {
+    const store = new Map([['jait.sidebar.manualOrder.v1', JSON.stringify({ agents: ['new', 'mid', 'room:room-1', 'old', 'never'] })]])
+    vi.stubGlobal('window', {
+      innerWidth: 1200,
+      innerHeight: 800,
+      navigator: { userAgent: 'node' },
+      matchMedia: () => ({ matches: false }),
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => { store.set(key, value) },
+      },
+    })
+    const markup = renderList({
+      rooms: [{ id: 'room-1', rootAgentId: 'old', name: 'Captain Standup · Team', projectId: null, projectPath: null, goal: null }],
+    })
+    const positions = ['New agent', 'Mid agent', 'Captain Standup · Team', 'Old agent', 'Never agent'].map((name) => markup.indexOf(name))
+    expect(positions.every((position) => position >= 0)).toBe(true)
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
+  })
+
   it('disables dragging while searching', () => {
     const markup = renderList({ query: 'agent' })
     expect(markup).toContain('New agent')
@@ -112,5 +183,66 @@ describe('AgentChatList ordering and drag', () => {
     const searching = renderList({ query: 'agent' })
     const usagePositions = ['New agent', 'Mid agent', 'Old agent', 'Never agent'].map((name) => searching.indexOf(name))
     expect(usagePositions).toEqual([...usagePositions].sort((a, b) => a - b))
+  })
+
+  it('spins and bumps a working agent above a saved manual order', () => {
+    const store = new Map([['jait.sidebar.manualOrder.v1', JSON.stringify({ agents: ['old', 'never', 'mid', 'new'] })]])
+    vi.stubGlobal('window', {
+      innerWidth: 1200,
+      innerHeight: 800,
+      navigator: { userAgent: 'node' },
+      matchMedia: () => ({ matches: false }),
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => { store.set(key, value) },
+      },
+    })
+
+    const markup = renderList({
+      agentThreads: [{ personaAgentId: 'new', status: 'running', updatedAt: '2026-12-11T09:00:00.000Z' }],
+    })
+    // Manually last, but working: the row jumps to the top of the agent list…
+    expect(markup.indexOf('New agent')).toBeLessThan(markup.indexOf('Old agent'))
+    expect(markup.indexOf('New agent')).toBeLessThan(markup.indexOf('Never agent'))
+    // …and its creature carries the spinning/working state.
+    expect(markup).toContain('agent-creature-working')
+    expect(markup).toContain('agent-creature-spinner')
+  })
+
+  it('bumps an agent with an unread chat above a saved manual order, like chats', () => {
+    const store = new Map([['jait.sidebar.manualOrder.v1', JSON.stringify({ agents: ['new', 'mid', 'never', 'old'] })]])
+    vi.stubGlobal('window', {
+      innerWidth: 1200,
+      innerHeight: 800,
+      navigator: { userAgent: 'node' },
+      matchMedia: () => ({ matches: false }),
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => { store.set(key, value) },
+      },
+    })
+    const unreadSessions = new Map(sessions)
+    unreadSessions.set('old-chat', { ...summary('old-chat', '2026-12-07T10:00:00.000Z'), viewedAt: '2026-12-01T10:00:00.000Z' })
+
+    const markup = renderList({ sessions: unreadSessions })
+    expect(markup.indexOf('Old agent')).toBeLessThan(markup.indexOf('New agent'))
+  })
+
+  it('spins an agent whose reported liveState is running, without any thread', () => {
+    const markup = renderList({
+      agents: [{ ...agent('solo', 'Solo agent', 'solo-chat'), liveState: 'running' }],
+      sessions: new Map([['solo-chat', summary('solo-chat', '2026-12-10T10:00:00.000Z')]]),
+    })
+    expect(markup).toContain('agent-creature-working')
+    expect(markup).toContain('agent-creature-spinner')
+  })
+
+  it('shows the room spinner when a member thread is running', () => {
+    const markup = renderList({
+      rooms: [{ id: 'room-1', rootAgentId: 'old', name: 'Captain Standup · Team', projectId: null, projectPath: null, goal: null }],
+      agentThreads: [{ personaAgentId: 'old', status: 'running', updatedAt: '2026-12-11T09:00:00.000Z' }],
+    })
+    expect(markup).toContain('Captain Standup · Team, 1 member working')
+    expect(markup).toContain('animate-spin')
   })
 })

@@ -29,8 +29,8 @@ export function AgentAvatar({ avatar, running = false, stateBadge = true, classN
       {index >= 5 && <path d="M44 25 Q49 17 55 25" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" opacity=".5" />}
     </g>
     {running && <g className="agent-creature-spinner" aria-hidden="true">
-      <circle cx="50" cy="50" r="47" fill="none" stroke={colors[index]} strokeWidth="4" opacity=".22" />
-      <circle cx="50" cy="50" r="47" fill="none" stroke={colors[index]} strokeWidth="5" strokeLinecap="round" strokeDasharray="86 209" />
+      <circle cx="50" cy="50" r="47" fill="none" stroke={colors[index]} strokeWidth="6" opacity=".22" />
+      <circle cx="50" cy="50" r="47" fill="none" stroke={colors[index]} strokeWidth="7" strokeLinecap="round" strokeDasharray="86 209" />
     </g>}
     {running && stateBadge && <g data-agent-state="running">
       <circle cx="79" cy="77" r="11" fill="#243047" stroke="#fff" strokeWidth="2" />

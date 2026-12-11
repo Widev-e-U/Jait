@@ -2,7 +2,6 @@ import { GithubIntakeService } from "./services/github-intake.js";
 import { registerMessengerRoutes } from './routes/messenger.js';
 import { TeamsReauthService } from './services/bridge-reauth.js';
 import { bridgeStatuses, hasBridgeStatusProbe } from './services/bridge-status.js';
-import { notificationAgentContext, notificationTitleWithAgent } from "@jait/shared";
 import { TeamChatService } from "./services/team-chat.js";
 import { registerTeamChatRoutes } from "./routes/team-chat.js";
 import { createTeamChatTool } from "./tools/team-chat-tools.js";
@@ -485,25 +484,14 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     }) : undefined);
   if (teamChat && deps.db && deps.userService && deps.sessionService) {
     const sessions = deps.sessionService;
-    teamChat.onDeliveryCompletion = ({ userId, deliveryId, agent, threadId, invitedReply }) => {
+    // Delivery completion carries invited replies back to the inviting chat.
+    // It deliberately sends no notification: agents write to the user
+    // explicitly with user.notify into their direct chat when they choose.
+    teamChat.onDeliveryCompletion = ({ invitedReply }) => {
       if (invitedReply) {
         sessions.touch(invitedReply.sessionId);
         publishInvitedReply(invitedReply.sessionId, invitedReply);
       }
-      if (!threadId) return;
-      const notification = {
-        id: `team-complete:${deliveryId}`,
-        synchronized: true as const,
-        kind: "completion" as const,
-        link: `/threads?threadId=${encodeURIComponent(threadId)}`,
-        title: notificationTitleWithAgent("Team task completed", agent),
-        body: "",
-        level: "success" as const,
-        includeToast: true,
-        ...notificationAgentContext(agent),
-      };
-      if (deps.ws) deps.ws.publishUserNotification(userId, notification);
-      else void deps.mobilePush?.sendChatCompleted(userId, notification).catch(() => { /* best effort */ });
     };
     if (agentControl) teamChat.setHaltGuard(userId => agentControl.isHalted(userId));
     registerTeamChatRoutes(app, config, teamChat, deps.db, deps.userService, deps.threadService!, agentControl);

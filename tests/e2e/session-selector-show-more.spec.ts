@@ -157,6 +157,50 @@ test('archive confirmation has rounded corners and fits a mobile viewport', asyn
   await expect(dialog).toHaveCount(0)
 })
 
+test('offers Move chat to top from search results and applies it to the full lists', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 })
+  await page.goto('/src/e2e-fixtures/index.html?archive=1')
+  await loadSidebar(page)
+
+  const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
+  const search = sidebar.getByRole('searchbox', { name: 'Search chats and projects' })
+  const chatIds = (prefix: string) => sidebar.locator(`[data-dnd-key^="session:${prefix}-"]`).evaluateAll(
+    rows => rows.map(row => row.getAttribute('data-dnd-key')!.slice('session:'.length)),
+  )
+  const moveChatToTop = async (id: string) => {
+    await page.locator(`[data-dnd-key="session:${id}"]`).click({ button: 'right' })
+    const item = page.getByRole('menuitem', { name: 'Move chat to top' })
+    await expect(item).toBeVisible()
+    await expect(item).toBeEnabled()
+    return item
+  }
+
+  // A personal chat found by searching can be moved to the top of the
+  // personal list, even though it is the only search result.
+  await expect.poll(() => chatIds('Personal chat')).toEqual(['Personal chat-1', 'Personal chat-2', 'Personal chat-3'])
+  await search.fill('Personal chat 3')
+  await expect.poll(() => chatIds('Personal chat')).toEqual(['Personal chat-3'])
+  const personalMoveToTop = await moveChatToTop('Personal chat-3')
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/search-move-chat-to-top.png'), animations: 'disabled' })
+  await personalMoveToTop.click()
+  await search.clear()
+  await expect.poll(() => chatIds('Personal chat')).toEqual(['Personal chat-3', 'Personal chat-1', 'Personal chat-2'])
+
+  // A project chat moved while searching lands on top of its project's full
+  // list, preserving the manual order of the other chats ([2, 1] below)
+  // instead of falling back to the search display order.
+  await openProject(page).click()
+  await expect.poll(() => chatIds('Project chat')).toEqual(['Project chat-1', 'Project chat-2', 'Project chat-3'])
+  await (await moveChatToTop('Project chat-2')).click()
+  await expect.poll(() => chatIds('Project chat')).toEqual(['Project chat-2', 'Project chat-1', 'Project chat-3'])
+
+  await search.fill('Project chat ')
+  await expect.poll(() => chatIds('Project chat')).toEqual(['Project chat-1', 'Project chat-2', 'Project chat-3'])
+  await (await moveChatToTop('Project chat-3')).click()
+  await search.clear()
+  await expect.poll(() => chatIds('Project chat')).toEqual(['Project chat-3', 'Project chat-2', 'Project chat-1'])
+})
+
 test('Show more projects reveals older projects below the arranged ones', async ({ page }) => {
   await openSidebar(page, { order: savedOrder })
   await expect.poll(() => projectIds(page)).toEqual(savedOrder)

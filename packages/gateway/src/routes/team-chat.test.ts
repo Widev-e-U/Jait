@@ -181,6 +181,29 @@ describe("team room routes and work chat integration", () => {
     expect((await app.inject({ method: "POST", url: "/api/team-rooms", payload: { name: "No auth", memberIds: ["Developer"] } })).statusCode).toBe(401);
   });
 
+  it("refuses hierarchy rooms for solo agents and deletes team chats on request", async () => {
+    const profiles = new ThreadService(opened.db);
+    profiles.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id: "Solo", name: "Solo", persona: "Works alone.", avatar: "Nova", providerId: "codex",
+      repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+      schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+    }));
+    const solo = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Solo" } });
+    expect(solo.statusCode).toBe(400);
+    expect(solo.json().error).toContain("single saved agent");
+
+    const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { name: "Temporary", memberIds: ["Developer"] } });
+    expect(created.statusCode).toBe(200);
+    const temporaryId = created.json().room.id;
+    expect((await app.inject({ method: "DELETE", url: "/api/team-rooms/" + temporaryId, headers })).statusCode).toBe(204);
+    expect((await app.inject({ method: "GET", url: "/api/team-rooms/" + temporaryId, headers })).statusCode).toBe(404);
+    expect((await app.inject({ method: "DELETE", url: "/api/team-rooms/" + temporaryId, headers })).statusCode).toBe(404);
+    const outsider = users.createUser("Room outsider", "test-password");
+    const outsiderHeaders = { authorization: "Bearer " + await signAuthToken(outsider, config.jwtSecret) };
+    const foreign = await app.inject({ method: "DELETE", url: "/api/team-rooms/" + roomId, headers: outsiderHeaders });
+    expect(foreign.statusCode).toBe(404);
+  });
+
   it("automatically addresses role-matched team messages with shared-composer attachments", async () => {
     const response = await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
       payload: { content: "Developer, implement the fix", clientKey: "automatic", attachments: [{ name: "notes.txt", mimeType: "text/plain", data: "bm90ZXM=" }] } });
@@ -302,10 +325,9 @@ describe("team room routes and work chat integration", () => {
     expect(state.messages.at(-1).workThreadId).toBe(workId);
     expect(state.deliveries[0]).toMatchObject({ threadId: workId, threadStatus: "completed" });
     expect(sessions.getById(workId)).toBeUndefined();
-    expect(sendPush).toHaveBeenCalledWith(user.id, expect.objectContaining({
-      agentName: "Developer", agentAvatar: "Nova", title: expect.stringContaining("Developer"),
-      link: `/threads?threadId=${workId}`,
-    }));
+    // Finishing agent work sends no automatic notification; agents write to
+    // the user explicitly with user.notify into their direct chat.
+    expect(sendPush).not.toHaveBeenCalled();
     // Repeating the request creates neither a second message nor work session.
     await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
       payload: { content: "Check this ticket", recipientIds: ["Developer"], clientKey: "ticket" } });

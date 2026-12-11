@@ -351,3 +351,46 @@ it("requires a Go key and resolves the Go default instead of the OpenAI default"
   expect(resolved.openaiModel).toBe("glm-5.2");
   expect(resolved.openaiBaseUrl).toBe("https://opencode.ai/zen/go/v1");
 });
+
+it("strips an opencode-go #variant suffix into reasoningEffort", () => {
+  const routed = resolveJaitLlmConfig({
+    config,
+    apiKeys: {
+      JAIT_BACKEND_INSTANCES: serializeJaitBackendInstances([
+        { id: "go", type: "opencode-go", name: "Go", baseUrl: "https://opencode.ai/zen/go/v1", apiKey: "go-key" },
+      ]),
+    },
+    requestedModel: encodeJaitModelId("opencode-go", "go", "muse-ember-1.1-free#max"),
+  });
+  expect(routed.openaiModel).toBe("muse-ember-1.1-free");
+  expect(routed.reasoningEffort).toBe("max");
+
+  const direct = resolveJaitLlmConfig({
+    config,
+    apiKeys: { OPENCODE_GO_API_KEY: "go-key" },
+    requestedModel: "muse-ember-1.1-free#max",
+    jaitBackend: "opencode-go",
+  });
+  expect(direct.openaiModel).toBe("muse-ember-1.1-free");
+  expect(direct.reasoningEffort).toBe("max");
+});
+
+it("leaves unknown #suffixes and non-Go models untouched", () => {
+  const unknown = resolveJaitLlmConfig({
+    config,
+    apiKeys: { OPENCODE_GO_API_KEY: "go-key" },
+    requestedModel: "muse-ember-1.1-free#turbo",
+    jaitBackend: "opencode-go",
+  });
+  expect(unknown.openaiModel).toBe("muse-ember-1.1-free#turbo");
+  expect(unknown.reasoningEffort).toBeUndefined();
+
+  const openai = resolveJaitLlmConfig({
+    config,
+    apiKeys: { OPENAI_API_KEY: "k" },
+    requestedModel: "gpt-5#max",
+    jaitBackend: "openai",
+  });
+  expect(openai.openaiModel).toBe("gpt-5#max");
+  expect(openai.reasoningEffort).toBeUndefined();
+});

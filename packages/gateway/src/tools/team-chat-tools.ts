@@ -21,11 +21,11 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
   return {
     name: "team.chat", displayName: "Team group chat", page: "agents", tier: "standard", category: "agent", source: "builtin",
     risk: "medium", defaultConsentLevel: "once",
-    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. To ask a saved agent working in an existing thread for a reply in this normal chat, find the thread and use kind=question with that targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. Set a goal with criteria and close it only with evidence and independent verification.",
+    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. To ask a saved agent working in an existing thread for a reply in this normal chat, find the thread and use kind=question with that targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. Set a goal with criteria and close it only with evidence and independent verification. Talking to a single agent never creates a team chat: from a direct agent chat, reply there instead of posting to a new room, and a relay addressed only to a solo agent (an agent with no team) is delivered into that agent's direct chat.",
     discovery: { aliases: ["team room", "group chat", "handoff", "tell the team", "relay to agents"], examples: ["Tell the developer team what Jakob asked", "Ask QA to review my implementation"] },
     parameters: { type: "object", properties: {
       action: { type: "string", enum: ["list", "get", "send", "goal", "complete"] },
-      roomId: { type: "string" }, agentId: { type: "string", description: "A member of the hierarchy, used to find/create its persistent room." },
+      roomId: { type: "string" }, agentId: { type: "string", description: "A member of a multi-agent hierarchy, used to find or create its persistent room. For a solo agent with no team, relays go to the agent's direct chat and no room is created." },
       content: { type: "string", description: "Message body in your own words. Sender and source attribution are stored separately; no username or chat-title prefix is added." }, recipientIds: { type: "array", items: { type: "string" }, description: "Addressed members to wake. Omit on user relays to choose the best member automatically; use [] for a passive update." },
       kind: { type: "string", enum: ["discussion", "assignment", "question", "review", "result", "verification", "blocked", "relay"] },
       targetSessionId: { type: "string", description: "Steer this existing thread or legacy work chat instead of creating new execution. Recipient must own that work in this room." },
@@ -50,17 +50,59 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
       try {
         if (input.action === "list") return { ok: true, message: "Persistent team rooms.", data: { rooms: service.list(userId) } };
         const work = service.workForSession(userId, context.sessionId);
-        const roomId = input.roomId ?? work?.roomId ?? (input.agentId ? service.ensureRoom(userId, input.agentId, context.sessionId).id : undefined);
+        const directSender = typeof service.isDirectProfileChat === "function"
+          ? service.isDirectProfileChat(userId, context.sessionId) : false;
+        // Talking to a single agent never creates a team chat. A relay to a
+        // solo agent from an ordinary chat is delivered into that agent's
+        // direct chat instead of auto-creating a one-member "team" room.
+        if (input.action === "send" && !input.roomId && !work && input.agentId && !input.targetSessionId) {
+          const hierarchySize = typeof service.hierarchyMemberCount === "function"
+            ? service.hierarchyMemberCount(userId, input.agentId) : undefined;
+          if (hierarchySize !== undefined && hierarchySize <= 1) {
+            const agent = typeof service.profileById === "function" ? service.profileById(userId, input.agentId) : undefined;
+            const label = agent?.name ?? input.agentId;
+            if (directSender) {
+              return { ok: false, message: `This is a direct chat with ${label}; direct chats never create team chats. Reply here directly, or use user.notify from a work thread to post an update into this chat.` };
+            }
+            const senderProfile = typeof service.profileForSession === "function"
+              ? service.profileForSession(userId, context.sessionId) : undefined;
+            if (senderProfile) {
+              return { ok: false, message: `${label} is a single saved agent without a team, so there is no team chat to create. To update the user, use user.notify from your thread — it appears in your direct chat with them. To task ${label}, ask the user to write in ${label}'s direct chat.` };
+            }
+            if (!input.content?.trim()) return { ok: false, message: "Message content is required." };
+            const delivered = typeof service.deliverDirectChat === "function"
+              ? await service.deliverDirectChat(userId, input.agentId, input.content, {
+                  runtimeMode: context.runtimeMode === "full-access" ? "full-access" : "supervised",
+                  allowedTools: context.handoffToolScope ?? null,
+                  consentSessionId: context.consentSessionId ?? context.sessionId,
+                }) : undefined;
+            if (!delivered) return { ok: false, message: `Could not deliver to ${label}'s direct chat. The agent may be paused; ask the user to open ${label}'s direct chat.` };
+            const link = `/chat?sessionId=${encodeURIComponent(delivered.sessionId)}`;
+            return { ok: true, message: `Delivered to ${label}'s direct chat — no team chat was created.`, data: { agentId: input.agentId, sessionId: delivered.sessionId, destinationLinks: [{ href: link, label: `Open ${label}'s chat` }] } };
+          }
+        }
+        let roomId = input.roomId ?? work?.roomId;
+        if (!roomId && input.agentId) {
+          const existing = typeof service.findRoom === "function" ? service.findRoom(userId, input.agentId) : undefined;
+          if (existing) roomId = existing.id;
+          else if (directSender) {
+            return { ok: false, message: "Direct chats never create team chats. Reply here directly, or use user.notify from a work thread to post an update into this chat. For team work, ask the user to open or create a team chat in the Team Chats panel." };
+          } else roomId = service.ensureRoom(userId, input.agentId, context.sessionId).id;
+        }
         if (!roomId) return { ok: false, message: "Choose a roomId from action=list or provide agentId." };
-        const room = service.get(userId, roomId);
+        let room = service.get(userId, roomId);
         if (input.action === "get") return { ok: true, message: room.name, data: { room, members: service.roomMembers(userId, room.id), messages: service.history(userId, roomId), deliveries: service.deliveries(userId, roomId) } };
         const sender = service.sender(userId, context.sessionId, roomId);
+        // Relayed chat messages scope the room to their project, as before —
+        // binding never creates a room.
+        if (sender?.kind === "chat" && typeof service.bindRoomProject === "function") {
+          room = service.bindRoomProject(userId, roomId, context.sessionId);
+        }
         const destination = { teamRoom: roomId };
         if (input.action === "goal") return { ok: true, message: "Team goal recorded.", changeFields: ["goal", "criteria"], data: withJaitDestination({ room: service.setGoal(userId, roomId, input.content ?? "", input.criteria ?? [], sender) }, "agents.team", destination, "View team goal") };
         if (input.action === "complete") return { ok: true, message: "Team goal completed with verification.", changeFields: ["goalStatus", "verificationEvidence"], data: withJaitDestination({ room: service.completeGoal(userId, roomId, input.evidence ?? [], sender) }, "agents.team", destination, "View completed team goal") };
         if (input.action !== "send") return { ok: false, message: "Unknown team chat action." };
         if (!input.content?.trim()) return { ok: false, message: "Message content is required." };
-        if (sender.kind === "chat") service.ensureRoom(userId, room.rootAgentId, context.sessionId);
         const message = await service.postRouted(userId, roomId, {
           sender, content: input.content,
           kind: sender.kind === "chat" && !(input.kind === "question" && input.targetSessionId) ? "relay" : input.kind,

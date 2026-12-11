@@ -173,6 +173,12 @@ export interface LLMConfig {
   backend?: string;
   /** Requested context length (ollama num_ctx). Defaults to contextWindow. */
   numCtx?: number;
+  /**
+   * Model-implied reasoning effort (from an OpenCode-style `#variant` model
+   * suffix, resolved in jait-llm). Used when a turn does not choose an
+   * effort explicitly via auth; an explicit auth choice always wins.
+   */
+  reasoningEffort?: string;
 }
 
 /** Persisted record of a tool call execution */
@@ -3793,11 +3799,13 @@ export async function runAgentLoop(
       options.seed = Math.floor(Math.random() * 0x7fffffff);
     }
     repetitionResampleAttempt = 0;
-    // Reasoning effort (OpenAI o-series / GPT-5 reasoning models). Ollama's
-    // native /api/chat endpoint does not accept this field, so only send it to
-    // OpenAI-compatible backends when the user has explicitly chosen a level.
-    if (!isOllama && auth?.reasoningEffort) {
-      reqBody.reasoning_effort = auth.reasoningEffort;
+    // Reasoning effort (OpenAI o-series / GPT-5 reasoning models, OpenCode Go
+    // variants). Ollama's native /api/chat endpoint does not accept this
+    // field, so only send it to OpenAI-compatible backends. An explicit turn
+    // choice wins; otherwise the model's own `#variant` selection applies.
+    const reasoningEffort = auth?.reasoningEffort ?? llm.reasoningEffort;
+    if (!isOllama && reasoningEffort) {
+      reqBody.reasoning_effort = reasoningEffort;
     }
     if (hasTools && roundToolSchemas.length > 0) {
       reqBody.tools = roundToolSchemas;

@@ -51,14 +51,14 @@ describe("persistent team coordination", () => {
     expect(state.get(chat.id)["chat.providerRuntimeMode"]).toBe("full-access");
   });
 
-  it("delivers an owned thread summary once into the same direct chat the user opens", async () => {
+  it("delivers an owned thread summary once into the same direct chat the user opens, without pushing", async () => {
     const thread = profiles.create({ userId: owner, personaAgentId: "Developer", providerId: "codex", title: "Briefing" });
     const id = threadCompletionNotificationId(thread.id, "start");
-    const publish = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+    const publish = vi.fn().mockReturnValue(true);
     const tool = createUserNotifyTool({
-      destination: () => ({ threadId: thread.id, completionId: id, link: `/threads?threadId=${thread.id}`, agent: profile("Developer") }),
-      deliverToChat(userId, threadId, notificationId, content) {
-        const delivered = service.deliverThreadBriefing(userId, threadId, notificationId, content);
+      destination: () => ({ threadId: thread.id, completionId: id, link: `/threads?threadId=${thread.id}`, agent: profile("Developer"), agentId: "Developer", chatSessionId: "" }),
+      deliverToChat(userId, agentId, notificationId, content, sourceThreadId) {
+        const delivered = service.deliverProfileMessage(userId, agentId, notificationId, content, sourceThreadId);
         return delivered && { sessionId: delivered.session.id, content: delivered.content };
       },
       publish,
@@ -71,11 +71,57 @@ describe("persistent team coordination", () => {
     const link = `/chat?sessionId=${chat.id}`;
     expect(sent).toMatchObject({ ok: true, data: { id, destinationLinks: [{ href: link }] } });
     await tool.execute({ completion: true, message: "Retry with different text" }, { ...context, actionId: "retry" });
+    // A plain (non-completion) update from the same running thread also lands
+    // in the direct chat; finishing the thread itself never pushes.
+    await tool.execute({ message: "Zwischenstand: Unterlagen fast fertig." }, { ...context, actionId: "progress" });
     const rows = opened.db.select().from(messages).where(eq(messages.sessionId, chat.id)).all();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ role: "assistant", content });
-    expect(JSON.parse(rows[0]!.persona!)).toMatchObject({ id: "Developer", avatar: "Nova", sourceThreadId: thread.id });
-    expect(publish).toHaveBeenLastCalledWith(owner, expect.objectContaining({ id, link, body: content, title: "Developer" }));
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.content)).toEqual(expect.arrayContaining([content, "Zwischenstand: Unterlagen fast fertig."]));
+    const completionRow = rows.find(row => row.content === content)!;
+    expect(completionRow).toMatchObject({ role: "assistant", content });
+    expect(JSON.parse(completionRow.persona!)).toMatchObject({ id: "Developer", avatar: "Nova", sourceThreadId: thread.id });
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("treats profile chats as direct conversations that never create team rooms", () => {
+    const chat = service.openProfileChat(owner, "Developer")!;
+    expect(service.isDirectProfileChat(owner, chat.id)).toBe(true);
+    const context = service.context(owner, chat.id)!;
+    expect(context).toContain("never creates a team chat");
+    expect(context).not.toContain("creates the hierarchy room");
+    expect(context).toContain("user.notify");
+    expect(service.findRoom(owner, "Developer")!.id).toBe(room.id);
+    // A solo agent's work thread gets direct-chat update guidance, not team instructions.
+    const soloThread = profiles.create({ userId: owner, personaAgentId: "Research", providerId: "codex", title: "Solo work" });
+    expect(service.hierarchyMemberCount(owner, "Research")).toBe(1);
+    const soloContext = service.context(owner, soloThread.id)!;
+    expect(soloContext).toContain("no team chat to create");
+    expect(soloContext).toContain("user.notify");
+    expect(soloContext).not.toContain("team.chat");
+  });
+
+  it("delivers a direct message to a solo agent's profile chat without a room", async () => {
+    const dispatched: Array<{ sessionId: string; prompt: string }> = [];
+    service.setDirectChatDispatcher(async (_userId, _agent, sessionId, prompt) => { dispatched.push({ sessionId, prompt }); });
+    const delivered = await service.deliverDirectChat(owner, "Research", "Please check the migration notes.");
+    const chat = service.openProfileChat(owner, "Research")!;
+    expect(delivered).toMatchObject({ sessionId: chat.id });
+    expect(dispatched).toHaveLength(1);
+    expect(dispatched[0]!.prompt).toContain("Please check the migration notes.");
+    expect(service.findRoom(owner, "Research")).toBeUndefined();
+    profiles.savePersonaAgent(owner, { ...profile("Research"), paused: true });
+    expect(await service.deliverDirectChat(owner, "Research", "Still there?")).toBeUndefined();
+  });
+
+  it("deletes a team room with its history once no delivery is pending", () => {
+    const selected = service.createRoom(owner, { name: "Throwaway", memberIds: ["Developer", "QA"] });
+    service.post(owner, selected.id, { content: "Work", clientKey: "delete-room-work", sender: human, recipientIds: ["Developer"] });
+    expect(() => service.deleteRoom(owner, selected.id)).toThrow(/queued or running/);
+    opened.sqlite.prepare("UPDATE team_room_deliveries SET status = 'completed' WHERE room_id = ?").run(selected.id);
+    expect(service.deleteRoom(owner, selected.id).id).toBe(selected.id);
+    expect(service.list(owner).map(found => found.id)).not.toContain(selected.id);
+    expect(() => service.history(owner, selected.id)).toThrow("not found");
+    expect(() => service.deleteRoom("other", selected.id)).toThrow("not found");
   });
 
   it("runs independent tasks for the same agent concurrently while queuing same-thread follow-ups", async () => {

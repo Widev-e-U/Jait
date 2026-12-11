@@ -18,7 +18,7 @@ import { SessionStateService } from "./services/session-state.js";
 import { ProjectStateService } from "./services/project-state.js";
 import { AuditWriter } from "./services/audit.js";
 import { SurfaceRegistry, TerminalSurfaceFactory, FileSystemSurfaceFactory, RemoteFileSystemSurfaceFactory, BrowserSurfaceFactory, BrowserSurface, RemoteTerminalSurface } from "./surfaces/index.js";
-import { attentionKey, getPersonalChatNodeId, mergeSavedProjectLayout, notificationAgentContext, notificationTitleWithAgent, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
+import { attentionKey, getPersonalChatNodeId, mergeSavedProjectLayout, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
 import { threadCompletionNotificationId } from "./tools/user-notify-tool.js";
 import { shouldSyncProjectSurfaceUi } from "./surfaces/project-ui-sync.js";
 import { createToolRegistry, type ToolRegistryDeps } from "./tools/index.js";
@@ -963,20 +963,31 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         if (thread?.userId === userId) {
           const agent = thread.personaAgentId ? threadService.getPersonaAgent(thread.personaAgentId, userId) : null;
           const startedAt = thread.status === "running" ? threadService.getRunStartedAt(thread.id) : null;
+          const chatSessionId = agent && typeof agent.chatSessionId === "string" ? agent.chatSessionId : undefined;
           return {
             link: `/threads?threadId=${encodeURIComponent(thread.id)}`,
             agent: agent ?? undefined,
+            agentId: agent ? thread.personaAgentId! : undefined,
+            // The agent's direct chat gets the message unless the agent has
+            // never opened one; deliverProfileMessage creates it on demand.
+            chatSessionId: agent ? (chatSessionId ?? "") : undefined,
             threadId: thread.id,
             completionId: startedAt ? threadCompletionNotificationId(thread.id, startedAt) : undefined,
           };
         }
         const session = sessionService.getById(context.sessionId, userId);
         if (!session || session.status === "deleted") return null;
-        const agent = threadService.listPersonaAgents(userId).find(profile => profile.chatSessionId === session.id);
-        return { link: `/chat?sessionId=${encodeURIComponent(session.id)}`, agent };
+        const agent = teamChat.profileForSession(userId, session.id);
+        const isAgentChat = Boolean(agent && teamChat.isDirectProfileChat(userId, session.id));
+        const agentChatSessionId = typeof agent?.chatSessionId === "string" ? agent.chatSessionId : session.id;
+        return {
+          link: `/chat?sessionId=${encodeURIComponent(session.id)}`, agent: agent ?? undefined,
+          agentId: agent?.id, chatSessionId: agentChatSessionId,
+          inAgentChat: isAgentChat,
+        };
       },
-      deliverToChat(userId, threadId, notificationId, content) {
-        const delivery = teamChat.deliverThreadBriefing(userId, threadId, notificationId, content);
+      deliverToChat(userId, agentId, notificationId, content, sourceThreadId) {
+        const delivery = teamChat.deliverProfileMessage(userId, agentId, notificationId, content, sourceThreadId);
         if (!delivery) return;
         const { session, reply } = delivery;
         if (reply) {
@@ -1485,21 +1496,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     const session = userId ? sessionService.getById(sid, userId) : null;
     return Boolean(session && session.status !== "deleted");
   };
-  threadService.onFinished = (thread) => {
-    if (!thread.userId) return;
-    const agent = thread.personaAgentId ? threadService.getPersonaAgent(thread.personaAgentId, thread.userId) : null;
-    const completed = thread.status === "completed";
-    const blocked = thread.status === "blocked";
-    const startedAt = completed ? threadService.getRunStartedAt(thread.id) : null;
-    ws.publishUserNotification(thread.userId, {
-      id: threadCompletionNotificationId(thread.id, startedAt ?? thread.updatedAt),
-      synchronized: true, kind: "completion", includeToast: true,
-      link: `/threads?threadId=${encodeURIComponent(thread.id)}`,
-      title: notificationTitleWithAgent(completed ? "Thread finished" : blocked ? "Thread blocked" : "Thread failed", agent),
-      body: thread.title.slice(0, 200), level: completed ? "success" : "warning",
-      ...notificationAgentContext(agent),
-    });
-  };
+  // No automatic notification when a thread finishes: saved agents write to
+  // the user explicitly with user.notify, which posts into their direct chat.
   ws.onUserNotification = (userId, notification) => {
     void mobilePush.sendChatCompleted(userId, notification).catch(() => { /* best effort */ });
   };

@@ -183,7 +183,9 @@ export function SessionRow({
     avatar ?? <MessageSquare className={`size-icon-sm shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
   ))
   const lastActivity = session.lastActiveAt || session.createdAt
-  const className = `group flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-sm transition-colors select-none [-webkit-touch-callout:none] ${
+  // Agent rows sit tighter to their name: the 24px avatar slot already sets
+  // the rhythm, so the name follows it by 4px instead of the chat rows' 6px.
+  const className = `group flex items-center ${avatar ? 'gap-1' : 'gap-1.5'} rounded-md px-1.5 py-1.5 text-sm transition-colors select-none [-webkit-touch-callout:none] ${
     isActive ? 'bg-primary/15 cursor-default' : 'cursor-pointer hover:bg-muted/40'
   }${branchDepth > 0 ? ' relative' : ''}`
   const content = (
@@ -194,7 +196,7 @@ export function SessionRow({
           <span className="sr-only">Subchat</span>
         </>
       )}
-      <span className={`flex shrink-0 items-center gap-1.5${avatar ? ' w-6 justify-center' : ''}`}>
+      <span className="flex shrink-0 items-center gap-1">
         {dragHandle}
         {onToggleBranch ? (
           <TooltipHint content={branchToggleLabel}>
@@ -213,7 +215,13 @@ export function SessionRow({
             </button>
           </TooltipHint>
         ) : null}
-        {statusIcon}
+        {/* The avatar gets its own fixed 24px slot, separate from the drag
+            grip: centering grip+avatar together in one w-6 box overflowed
+            the slot and shoved the icon into the name. A wait icon takes the
+            avatar's place in the same slot, keeping the name column aligned. */}
+        <span className={avatar ? 'flex w-6 shrink-0 items-center justify-center' : 'flex shrink-0 items-center'}>
+          {statusIcon}
+        </span>
       </span>
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-compact-label ${unread ? 'font-bold text-foreground' : 'font-normal'}`}>

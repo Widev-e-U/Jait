@@ -1,7 +1,8 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentRuntimeState, TeamRoom } from '@jait/shared'
-import { ArrowLeft, Check, MessagesSquare, Plus, Search } from 'lucide-react'
+import { ArrowLeft, Check, MessagesSquare, Plus, Search, Trash2 } from 'lucide-react'
+import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { agentsApi } from '@/lib/agents-api'
 import { teamChatApi } from '@/lib/team-chat-api'
 import { teamMembers } from '@/lib/agent-organization'
@@ -26,6 +27,8 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
   useEffect(() => { if (agentSearch) setCreating(true) }, [agentSearch])
   const [saving, setSaving] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const confirm = useConfirmDialog()
   const drafts = useRef(new Map<string, string>())
   const [runtime, setRuntime] = useState<{ roomId: string; memberStates: ReadonlyMap<string, AgentRuntimeState> } | null>(null)
   useEffect(() => {
@@ -47,6 +50,24 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
     finally { setSaving(false) }
   }
   const openCreate = () => { setName(''); setMemberIds([]); setAgentSearch(''); setCreateError(null); setCreating(true) }
+  const removeRoom = async (room: TeamRoom) => {
+    if (deletingId) return
+    const confirmed = await confirm({
+      title: `Delete “${room.name}”?`,
+      description: 'This permanently deletes the team chat with its messages and delivery history. Work threads the agents started stay in Threads.',
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel',
+      variant: 'destructive',
+    })
+    if (!confirmed) return
+    setDeletingId(room.id); setError(null)
+    try {
+      await teamChatApi.remove(room.id)
+      setRooms(existing => existing.filter(found => found.id !== room.id))
+      if (selectedId === room.id) setSelectedId('')
+    } catch (error) { setError(error instanceof Error ? error.message : 'Could not delete team chat') }
+    finally { setDeletingId(null) }
+  }
   const selected = rooms.find(room => room.id === selectedId)
   const membersFor = (room: TeamRoom) => room.memberIds ? agents.filter(agent => room.memberIds!.includes(agent.id)) : teamMembers(room.rootAgentId, agents)
   const missingRoom = !loading && !error && !!selectedId && !selected
@@ -63,10 +84,13 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
         {missingRoom && <p role="status" className="px-2 text-sm text-muted-foreground">This team room is unavailable.</p>}
         {error && <p role="alert" className="px-2 text-sm text-destructive">{error}</p>}
         {!loading && !error && !rooms.length && <p className="px-2 text-sm text-muted-foreground">Create a team chat and choose its agents.</p>}
-        {rooms.filter(room => room.name.toLowerCase().includes(search.toLowerCase())).map(room => <button key={room.id} type="button" aria-current={selectedId === room.id ? 'page' : undefined} onClick={() => setSelectedId(room.id)} className={`flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent ${selectedId === room.id ? 'bg-accent' : ''}`}>
-          <TeamAvatar members={membersFor(room)} memberStates={runtime?.roomId === room.id ? runtime.memberStates : undefined} size={32} />
-          <span className="min-w-0"><span className="block truncate text-sm font-medium">{room.name}</span><span className="block truncate text-xs text-muted-foreground">{membersFor(room).map(agent => agent.name).join(', ') || 'No members'}</span></span>
-        </button>)}
+        {rooms.filter(room => room.name.toLowerCase().includes(search.toLowerCase())).map(room => <div key={room.id} className="group relative">
+          <button type="button" aria-current={selectedId === room.id ? 'page' : undefined} onClick={() => setSelectedId(room.id)} className={`flex w-full items-center gap-3 rounded-md px-2 py-2 pr-9 text-left hover:bg-accent ${selectedId === room.id ? 'bg-accent' : ''}`}>
+            <TeamAvatar members={membersFor(room)} memberStates={runtime?.roomId === room.id ? runtime.memberStates : undefined} size={32} />
+            <span className="min-w-0"><span className="block truncate text-sm font-medium">{room.name}</span><span className="block truncate text-xs text-muted-foreground">{membersFor(room).map(agent => agent.name).join(', ') || 'No members'}</span></span>
+          </button>
+          <Button variant="ghost" size="icon" className="absolute right-1 top-1/2 size-7 -translate-y-1/2 text-muted-foreground hover:text-destructive" aria-label={`Delete ${room.name}`} disabled={deletingId === room.id} onClick={() => void removeRoom(room)}><Trash2 className="size-4" /></Button>
+        </div>)}
       </nav>
     </aside>
     <div hidden={!!selected} className={selected ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>{children}</div>

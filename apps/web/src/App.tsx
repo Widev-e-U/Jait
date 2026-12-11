@@ -3227,6 +3227,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const renderAgentChats = (query: string) => (
     <AgentChatList
       agents={agentControl.members}
+      agentThreads={automation.threads}
       sessions={agentChatIndex?.token === token ? agentChatIndex.sessions : EMPTY_AGENT_CHAT_INDEX}
       streamingSessionIds={streamingSessionIds}
       approvalSessionIds={approvalSessionIds}

@@ -332,11 +332,52 @@ export function SessionSelector({
     setManualOrder(next)
   }
   const sessionOrderIdsRef = useRef(new Map<string, string[]>())
+  // Keys in sessionOrderIdsRef whose ids cover the container's full list, as
+  // opposed to a search-filtered subset. Personal chats are always complete;
+  // a project is complete only once its full record is loaded in `projects`.
+  const sessionOrderCompleteRef = useRef(new Set<string>())
+  // A chat known to its container but missing from the order ids is a priority
+  // chat (running/unread), which already floats to the top on its own.
+  const isKnownSession = (sessionId: string, projectId: string | null) => {
+    const container = projectId === null
+      ? personalSessions
+      : projects.find((project) => project.id === projectId)?.sessions ?? []
+    return container.some((session) => session.id === sessionId)
+  }
+  const savedSessionOrder = (key: string) => ({ ...manualOrder, ...readSidebarOrder() })[key] ?? []
+  const canMoveSessionToTop = (sessionId: string, projectId: string | null) => {
+    const key = `sessions:${projectId ?? 'personal'}`
+    if (sessionOrderCompleteRef.current.has(key)) {
+      const index = (sessionOrderIdsRef.current.get(key) ?? []).indexOf(sessionId)
+      if (index !== -1) return index > 0
+      if (isKnownSession(sessionId, projectId)) return false
+    }
+    // Search-only chat whose full list is not loaded: it can still be
+    // promoted within the saved order (see moveSessionToTop).
+    return savedSessionOrder(key)[0] !== sessionId
+  }
   const moveSessionToTop = (sessionId: string, projectId: string | null) => {
     const key = `sessions:${projectId ?? 'personal'}`
-    const ids = sessionOrderIdsRef.current.get(key) ?? []
-    const index = ids.indexOf(sessionId)
-    if (index > 0) saveOrder(key, ids, sessionId, ids[0]!, false)
+    if (sessionOrderCompleteRef.current.has(key)) {
+      const ids = sessionOrderIdsRef.current.get(key) ?? []
+      const index = ids.indexOf(sessionId)
+      if (index > 0) {
+        saveOrder(key, ids, sessionId, ids[0]!, false)
+        return
+      }
+      if (index === 0 || isKnownSession(sessionId, projectId)) return
+    }
+    // The chat was found by search but its container's full list is not
+    // loaded (e.g. a project that has not been paged into the sidebar yet),
+    // so the ids above are only the matching subset. Promote the chat within
+    // the saved order alone: reordering by the subset would also lift every
+    // other match above chats that did not match the search.
+    const current = { ...manualOrder, ...readSidebarOrder() }
+    const saved = current[key] ?? []
+    if (saved[0] === sessionId) return
+    const next = { ...current, [key]: [sessionId, ...saved.filter((id) => id !== sessionId)] }
+    writeSidebarOrder(next)
+    setManualOrder(next)
   }
   const sessionOrderProps = (sessionId: string, projectId: string | null, ids: string[]) => ({
     onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
@@ -773,6 +814,8 @@ export function SessionSelector({
     chatPriorityTime,
   )
   sessionOrderIdsRef.current.set('sessions:personal', personalOrderIds)
+  // personalOrderIds always covers the full personal list, search or not.
+  sessionOrderCompleteRef.current.add('sessions:personal')
 
   const projectSessionOrderKey = `sessions:${expandedProject?.id}`
   const projectSessionOrder = normalizedSearchQuery ? undefined : manualOrder[projectSessionOrderKey]
@@ -782,7 +825,22 @@ export function SessionSelector({
   const projectSessionsByCreation = [...expandedProjectSessions].sort(newestChatFirst)
   const orderedProjectSessions = orderSidebarItems(projectSessionsByCreation, projectSessionOrder)
   const orderedProjectSessionIds = orderedProjectSessions.filter((session) => chatPriorityTime(session) === null).map((session) => session.id)
-  if (expandedProject) sessionOrderIdsRef.current.set(projectSessionOrderKey, orderedProjectSessionIds)
+  if (expandedProject) {
+    // Order ids always describe the project's full list (with the saved
+    // manual order applied), even while a search is showing only the
+    // matching chats — "Move chat to top" acts on that full list. When the
+    // full project record is not loaded yet the ids are only the search
+    // subset, which is marked incomplete so the move only touches the
+    // saved order instead of reordering by the subset.
+    const fullProjectSessions = fullExpandedProject?.sessions ?? expandedProject.sessions
+    const fullOrderedProjectSessionIds = orderSidebarItems(
+      [...fullProjectSessions].sort(newestChatFirst),
+      manualOrder[projectSessionOrderKey],
+    ).filter((session) => chatPriorityTime(session) === null).map((session) => session.id)
+    sessionOrderIdsRef.current.set(projectSessionOrderKey, fullOrderedProjectSessionIds)
+    if (fullExpandedProject) sessionOrderCompleteRef.current.add(projectSessionOrderKey)
+    else sessionOrderCompleteRef.current.delete(projectSessionOrderKey)
+  }
   const filteredProjectSessions = orderedProjectSessions.filter((session) => {
     if (activeProjectChatStatus) return getProjectChatStatus(session) === activeProjectChatStatus
     return matchesStatus(session) && (
@@ -920,7 +978,7 @@ export function SessionSelector({
                       key={session.id}
                       asButton
                       session={agent ? { ...session, name: agent.name } : session}
-                      avatar={agent && <AgentAvatar avatar={agent.avatar} className="size-6 shrink-0" />}
+                      avatar={agent && <AgentAvatar avatar={agent.avatar} running={streamingSessionIds?.has(session.id)} className="size-6 shrink-0" />}
                       fallbackLabel={session.projectId ? 'Project chat' : 'Personal chat'}
                       fallbackProvider={agent?.providerId ? { provider: agent.providerId, model: agent.model ?? null, reasoningEffort: null } : undefined}
                       isActive={activeSessionId === session.id}
@@ -1702,8 +1760,8 @@ export function SessionSelector({
               onArchiveSession={onArchiveSession}
               onOpenInPanel={onOpenSessionInPanel}
               onRename={onRenameSession ? startRename : undefined}
-              onMoveToTop={normalizedSearchQuery ? undefined : (id) => moveSessionToTop(id, sessionContextMenu.projectId)}
-              canMoveToTop={(sessionOrderIdsRef.current.get(`sessions:${sessionContextMenu.projectId ?? 'personal'}`)?.indexOf(sessionContextMenu.sessionId) ?? 0) > 0}
+              onMoveToTop={(id) => moveSessionToTop(id, sessionContextMenu.projectId)}
+              canMoveToTop={canMoveSessionToTop(sessionContextMenu.sessionId, sessionContextMenu.projectId)}
               onSearchProjects={onSearchProjects}
               onClose={() => setSessionContextMenu(null)}
             />

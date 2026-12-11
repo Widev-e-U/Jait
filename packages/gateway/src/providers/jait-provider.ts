@@ -335,7 +335,13 @@ export class JaitProvider implements CliProviderAdapter {
         const disabledTools = userSettings?.disabledTools?.length
           ? new Set(userSettings.disabledTools)
           : undefined;
-        if (registry) {
+        // Rank candidate tools once per session (the first turn). With System
+        // One enabled this is an extra LLM round-trip, and re-ranking every
+        // continuation turn re-pays it even though the activated set — plus
+        // tools the model discovers mid-loop via tools.search — already
+        // covers the work. Peer harnesses likewise seed tools once and let
+        // the model discover more on demand.
+        if (registry && state.activatedToolNames.size === 0) {
           const selected = (await registry.rankSearchWithSystemOne(message, { disabledTools, limit: 10, candidates: registry.list().filter(tool => (tool.tier ?? "standard") !== "core") }, userSettings?.apiKeys)).map(match => match.tool);
           rememberActivatedToolNames(state.activatedToolNames, selected.map((tool) => tool.name));
         }

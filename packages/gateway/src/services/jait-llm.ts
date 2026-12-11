@@ -144,6 +144,26 @@ const OPENROUTER_MODEL_ALIASES: Record<string, string> = {
   "xiaomi/mimo-v2-omni": "xiaomi/mimo-v2-omni",
 };
 
+/** OpenCode-style model variants (`model#variant`), cheapest first. */
+export const JAIT_MODEL_VARIANTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type JaitModelVariant = (typeof JAIT_MODEL_VARIANTS)[number];
+
+/**
+ * Split an OpenCode-style `#variant` suffix off a model id. Peer harnesses
+ * (OpenCode, Pi) treat `provider/model#variant` as local syntax: the variant
+ * selects reasoning effort and is never part of the wire model id. Without
+ * this split a selected `muse-ember-1.1-free#max` reaches OpenCode Go
+ * verbatim and 404s as an unknown model. Only known variant names split, so
+ * ids that legitimately contain `#` pass through untouched.
+ */
+export function splitJaitModelVariant(model: string): { model: string; variant?: JaitModelVariant } {
+  const hash = model.lastIndexOf("#");
+  if (hash <= 0 || hash === model.length - 1) return { model };
+  const suffix = model.slice(hash + 1).toLowerCase();
+  if (!(JAIT_MODEL_VARIANTS as readonly string[]).includes(suffix)) return { model };
+  return { model: model.slice(0, hash), variant: suffix as JaitModelVariant };
+}
+
 export function normalizeOpenRouterModelId(model: string): string {
   const trimmed = model.trim();
   if (!trimmed) return trimmed;
@@ -281,11 +301,17 @@ export function resolveJaitLlmConfig(options: ResolveJaitLlmOptions): ResolvedJa
     const apiBaseUrl = routedInstance?.baseUrl
       || apiKeys[route.baseUrlEnv]?.trim()
       || route.defaultUrl;
-    const apiModel = routedModel?.model
+    const rawApiModel = routedModel?.model
       || routedInstance?.model
       || options.requestedModel?.trim()
       || apiKeys["OPENAI_MODEL"]?.trim()
       || (backend === "opencode-go" ? "glm-5.2" : options.config.openaiModel);
+    // OpenCode Go variants (`model#max`) are local selection syntax, like
+    // OpenCode/Pi treat them: strip the suffix from the wire model id and
+    // carry it as the turn's reasoning effort instead.
+    const parsedModel = backend === "opencode-go"
+      ? splitJaitModelVariant(rawApiModel)
+      : { model: rawApiModel };
     const apiKey = routedInstance?.apiKey || apiKeys[route.apiKeyEnv]?.trim() || "";
     if (backend === "opencode-go" && !apiKey) {
       throw new JaitConfigError("OpenCode Go needs an API key. Add it to the Go backend in Settings → API.");
@@ -294,8 +320,9 @@ export function resolveJaitLlmConfig(options: ResolveJaitLlmOptions): ResolvedJa
       backend,
       openaiApiKey: apiKey,
       openaiBaseUrl: apiBaseUrl.replace(/\/+$/, ""),
-      openaiModel: apiModel,
-      contextWindow: options.config.contextWindowOverride ?? inferContextWindow(apiModel),
+      openaiModel: parsedModel.model,
+      ...(parsedModel.variant ? { reasoningEffort: parsedModel.variant } : {}),
+      contextWindow: options.config.contextWindowOverride ?? inferContextWindow(parsedModel.model),
     };
   }
 

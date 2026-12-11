@@ -1,9 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { agentsApi } from '@/lib/agents-api'
+import { isAgentLiveState, type AgentLiveState } from '@/lib/agent-live-state'
+import type { PersonaAgentDraft } from '@/lib/persona-agents'
 import type { TeamActivityMember } from '@/lib/team-activity'
 import { agentControlApi, type AgentControlState, type AgentHaltResult } from '@/lib/agent-control-api'
 
-type AgentControlMember = TeamActivityMember & { chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null }
+type AgentControlMember = TeamActivityMember & { chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null; liveState?: AgentLiveState | null }
+
+/**
+ * Sidebar members from persona profiles. Keeps the gateway-computed
+ * `liveState` (running delivery/chat work): the avatar spinner and room
+ * badges read it, and dropping it here left every agent looking idle while
+ * its threads were running. Unknown values crossing the API become `null`.
+ */
+export function toAgentControlMembers(
+  agents: readonly Pick<PersonaAgentDraft, 'id' | 'name' | 'avatar' | 'chatSessionId' | 'reportsToId' | 'providerId' | 'model' | 'liveState'>[],
+): AgentControlMember[] {
+  return agents.map(({ id, name, avatar, chatSessionId, reportsToId, providerId, model, liveState }) => ({
+    id, name, avatar, chatSessionId, reportsToId, providerId, model,
+    liveState: isAgentLiveState(liveState) ? liveState : null,
+  }))
+}
 
 const NO_MEMBERS: AgentControlMember[] = []
 
@@ -53,7 +70,7 @@ export function useAgentControl({ token, enabled = true, profileRefreshKey }: Us
   useEffect(() => {
     let active = true
     if (enabled) void agentsApi.listPersonaAgents().then(agents => {
-      if (active) setProfiles({ token, members: agents.map(({ id, name, avatar, chatSessionId, reportsToId, providerId, model }) => ({ id, name, avatar, chatSessionId, reportsToId, providerId, model })) })
+      if (active) setProfiles({ token, members: toAgentControlMembers(agents) })
     }).catch(() => {})
     return () => { active = false }
   }, [token, enabled, profileRefreshKey])

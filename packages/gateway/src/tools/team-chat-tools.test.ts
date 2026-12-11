@@ -63,6 +63,48 @@ describe("team.chat", () => {
     expect((await f.tool.execute({ action: "complete", roomId: "room-1", evidence: ["Browser checks passed"] }, context)).ok).toBe(true);
     expect(f.service.completeGoal).toHaveBeenCalledWith("owner-1", "room-1", ["Browser checks passed"], f.sender);
   });
+  it("delivers a relay to a solo agent into its direct chat without creating a room", async () => {
+    const f = fixture();
+    const deliverDirectChat = vi.fn().mockResolvedValue({ sessionId: "chat-1", agent: { id: "solo-1", name: "James" } });
+    Object.assign(f.service, {
+      hierarchyMemberCount: vi.fn().mockReturnValue(1),
+      profileById: vi.fn().mockReturnValue({ id: "solo-1", name: "James" }),
+      profileForSession: vi.fn().mockReturnValue(undefined),
+      isDirectProfileChat: vi.fn().mockReturnValue(false),
+      deliverDirectChat,
+    });
+    const result = await f.tool.execute({ action: "send", agentId: "solo-1", content: "Check the notes" }, context);
+    expect(result).toMatchObject({ ok: true, data: { sessionId: "chat-1", destinationLinks: [{ href: "/chat?sessionId=chat-1" }] } });
+    expect(result.message).toContain("no team chat was created");
+    expect(f.service.ensureRoom).not.toHaveBeenCalled();
+    expect(f.service.postRouted).not.toHaveBeenCalled();
+    expect(deliverDirectChat).toHaveBeenCalledWith("owner-1", "solo-1", "Check the notes", expect.objectContaining({ consentSessionId: "team-tests" }));
+  });
+  it("never creates a team room from a direct agent chat", async () => {
+    const f = fixture();
+    Object.assign(f.service, {
+      hierarchyMemberCount: vi.fn().mockReturnValue(3),
+      findRoom: vi.fn().mockReturnValue(undefined),
+      isDirectProfileChat: vi.fn().mockReturnValue(true),
+    });
+    const result = await f.tool.execute({ action: "send", agentId: "manager-1", content: "Status?" }, context);
+    expect(result).toMatchObject({ ok: false });
+    expect(result.message).toContain("never create team chats");
+    expect(f.service.ensureRoom).not.toHaveBeenCalled();
+    expect(f.service.postRouted).not.toHaveBeenCalled();
+  });
+  it("still creates the hierarchy room for multi-agent team work outside direct chats", async () => {
+    const f = fixture();
+    Object.assign(f.service, {
+      hierarchyMemberCount: vi.fn().mockReturnValue(3),
+      findRoom: vi.fn().mockReturnValue(undefined),
+      isDirectProfileChat: vi.fn().mockReturnValue(false),
+    });
+    const result = await f.tool.execute({ action: "send", agentId: "manager-1", content: "Coordinate the release" }, context);
+    expect(result.ok).toBe(true);
+    expect(f.service.ensureRoom).toHaveBeenCalledWith("owner-1", "manager-1", "team-tests");
+    expect(f.service.postRouted).toHaveBeenCalled();
+  });
   it("reports inaccessible rooms without sending a message", async () => {
     const f = fixture();
     f.service.get.mockImplementation(() => { throw new Error("Room not found"); });

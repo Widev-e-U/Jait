@@ -19,6 +19,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const error = await response.json().catch(() => ({}))
     throw new Error(error.error || 'Could not load team conversation')
   }
+  if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }
 export const teamChatApi = {
@@ -28,4 +29,5 @@ export const teamChatApi = {
     (page ? '?limit=' + page.limit + (page.before ? '&before=' + encodeURIComponent(page.before) : '') : '')),
   post: (roomId: string, input: { content: string; attachments?: TeamRoomMessage["attachments"]; clientKey: string; targetSessionId?: string; recipientIds?: string[]; kind?: TeamMessageKind }) =>
     request<{ message: TeamRoomMessage }>('/api/team-rooms/' + encodeURIComponent(roomId) + '/messages', { method: 'POST', body: JSON.stringify(input) }),
+  remove: (roomId: string) => request<never>('/api/team-rooms/' + encodeURIComponent(roomId), { method: 'DELETE' }),
 }

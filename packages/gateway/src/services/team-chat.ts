@@ -130,10 +130,18 @@ export class TeamChatService {
     return session;
   }
   deliverThreadBriefing(userId: string, threadId: string, notificationId: string, content: string) {
+    const thread = this.threadById(userId, threadId);
+    if (!thread?.personaAgentId) return;
+    return this.deliverProfileMessage(userId, thread.personaAgentId, notificationId, content, thread.id);
+  }
+  /**
+   * Post an agent-authored update into the agent's direct chat with the user —
+   * the chat opened from the Agents & Team Chats list. Idempotent per
+   * notification id, so retries within one run never duplicate the message.
+   */
+  deliverProfileMessage(userId: string, agentId: string, notificationId: string, content: string, sourceThreadId?: string) {
     return this.db.transaction(tx => {
-      const thread = this.threadById(userId, threadId);
-      if (!thread?.personaAgentId) return;
-      const profile = this.profileById(userId, thread.personaAgentId);
+      const profile = this.profileById(userId, agentId);
       if (!profile) return;
       const id = THREAD_BRIEFING_MESSAGE_PREFIX + notificationId;
       const previous = tx.select().from(messages).where(eq(messages.id, id)).get();
@@ -144,7 +152,8 @@ export class TeamChatService {
       const session = this.getOrCreateProfileChat(userId, profile, tx);
       const persona: ChatPersona = {
         id: profile.id, name: profile.name, avatar: profile.avatar, role: profile.role,
-        providerId: profile.providerId, model: profile.model, sourceThreadId: thread.id,
+        providerId: profile.providerId, model: profile.model,
+        ...(sourceThreadId ? { sourceThreadId } : {}),
       };
       const createdAt = new Date().toISOString();
       const reply = { id, content, persona };
@@ -153,6 +162,52 @@ export class TeamChatService {
       this.sessions.touch(session.id);
       return { session: this.sessions.getById(session.id, userId)!, content, reply };
     });
+  }
+  private directChatDispatch?: (userId: string, agent: PersonaAgentProfile, sessionId: string, prompt: string, authority?: TeamHandoffAuthority) => Promise<void>;
+  setDirectChatDispatcher(dispatch: NonNullable<TeamChatService["directChatDispatch"]>) { this.directChatDispatch = dispatch; }
+  /**
+   * Talk to a single saved agent in its direct chat — no team room is created.
+   * The registered dispatcher starts the turn in the agent's profile chat.
+   */
+  async deliverDirectChat(userId: string, agentId: string, content: string, authority?: TeamHandoffAuthority): Promise<{ sessionId: string; agent: PersonaAgentProfile } | undefined> {
+    const profile = this.agent(agentId, userId);
+    if (!profile || profile.paused || !this.directChatDispatch) return undefined;
+    const session = this.db.transaction(tx => this.getOrCreateProfileChat(userId, profile, tx));
+    const prompt = [
+      "A participant in another chat relayed this direct message to you. Answer it here in this direct chat.",
+      JSON.stringify({ source: "chat", request: content.slice(0, 20_000) }),
+    ].join("\n");
+    await this.directChatDispatch(userId, profile, session.id, prompt, authority);
+    return { sessionId: session.id, agent: profile };
+  }
+  /** True when the session is a one-to-one chat with a saved agent (never a work thread). */
+  isDirectProfileChat(userId: string, sessionId: string): boolean {
+    if (!sessionId || this.workForSession(userId, sessionId)) return false;
+    const session = this.sessions.getById(sessionId, userId);
+    if (!session) return false;
+    const profile = this.profileForSession(userId, sessionId);
+    if (!profile) return false;
+    if (profile.chatSessionId === sessionId) return true;
+    let selected: unknown;
+    try { selected = session.metadata ? JSON.parse(session.metadata).chatPersonaAgentId : undefined; } catch { /* legacy malformed metadata */ }
+    return selected === profile.id;
+  }
+  /** Members of the agent's reporting hierarchy (1 for a solo agent without a team). */
+  hierarchyMemberCount(userId: string, agentId: string): number {
+    return this.members(userId, teamRoot(agentId, this.agents(userId))).length;
+  }
+  /** Delete a team room with its messages and deliveries. Refuses while deliveries are pending. */
+  deleteRoom(userId: string, roomId: string): TeamRoom {
+    const room = this.get(userId, roomId);
+    const pending = this.db.select({ id: teamDeliveries.id }).from(teamDeliveries)
+      .where(and(eq(teamDeliveries.roomId, roomId), or(eq(teamDeliveries.status, "queued"), eq(teamDeliveries.status, "running")))).all();
+    if (pending.length) throw new Error("This team chat still has queued or running work. Stop those threads first, then delete it.");
+    this.db.transaction(tx => {
+      tx.delete(teamDeliveries).where(eq(teamDeliveries.roomId, roomId)).run();
+      tx.delete(teamMessages).where(eq(teamMessages.roomId, roomId)).run();
+      tx.delete(teamRooms).where(eq(teamRooms.id, roomId)).run();
+    });
+    return room;
   }
   profileById(userId: string, id: string) { return this.agent(id, userId); }
   private agent(id: string, userId: string) { return this.agents(userId).find(profile => profile.id === id); }
@@ -190,20 +245,28 @@ export class TeamChatService {
       .find(row => !(JSON.parse(row.data) as TeamRoom).memberIds);
     return row ? JSON.parse(row.data) : undefined;
   }
-  ensureRoom(userId: string, agentId: string, sourceSessionId?: string): TeamRoom {
-    const root = teamRoot(agentId, this.agents(userId));
+  private projectSource(userId: string, sourceSessionId?: string) {
     const sourceThread = sourceSessionId ? this.threadById(userId, sourceSessionId) : undefined;
     const source = sourceSessionId ? this.sessions.getById(sourceSessionId, userId) ??
       (sourceThread ? { projectPath: sourceThread.workingDirectory, projectId: null } : null) : null;
     if (sourceSessionId && !source) throw new Error("Source chat not found.");
+    return source;
+  }
+  /** Bind an existing room to the source chat's project once, without creating any room. */
+  bindRoomProject(userId: string, roomId: string, sourceSessionId?: string): TeamRoom {
+    const room = this.get(userId, roomId);
+    if (room.projectPath) return room;
+    const source = this.projectSource(userId, sourceSessionId);
+    if (!source?.projectPath) return room;
+    room.projectPath = source.projectPath; room.projectId = source.projectId;
+    this.db.update(teamRooms).set({ data: JSON.stringify(room) }).where(eq(teamRooms.id, room.id)).run();
+    return room;
+  }
+  ensureRoom(userId: string, agentId: string, sourceSessionId?: string): TeamRoom {
+    const root = teamRoot(agentId, this.agents(userId));
+    const source = this.projectSource(userId, sourceSessionId);
     const existing = this.findRoom(userId, agentId);
-    if (existing) {
-      if (!existing.projectPath && source?.projectPath) {
-        existing.projectPath = source.projectPath; existing.projectId = source.projectId;
-        this.db.update(teamRooms).set({ data: JSON.stringify(existing) }).where(eq(teamRooms.id, existing.id)).run();
-      }
-      return existing;
-    }
+    if (existing) return this.bindRoomProject(userId, existing.id, sourceSessionId);
     const leader = this.agent(root, userId)!;
     const room: TeamRoom = { id: uuidv7(), rootAgentId: root, name: leader.name + " · Team", projectId: source?.projectId ?? null, projectPath: source?.projectPath ?? null, goal: null };
     this.db.insert(teamRooms).values({ id: room.id, userId, rootAgentId: root, data: JSON.stringify(room) }).run();
@@ -475,8 +538,23 @@ export class TeamChatService {
     const rootAgentId = room?.rootAgentId ?? teamRoot(agent.id, this.agents(userId));
     const memberProfiles = room ? this.roomMembers(userId, room.id) : this.members(userId, rootAgentId);
     const identity = ["You are " + agent.name + ". " + agent.persona, "Your persistent identity is independent of your work conversations."];
-    if (!room && !memberProfiles.some(member => member.id !== agent.id)) return identity.join("\n");
     const members = memberProfiles.map(member => ({ id: member.id, name: member.name, role: member.role, reportsToId: member.reportsToId, paused: member.paused }));
+    // A direct chat with the user is one-to-one: it never creates a team room
+    // and carries no team-coordination instructions.
+    if (this.isDirectProfileChat(userId, sessionId)) {
+      return [...identity,
+        "This is your direct chat with the user: a one-to-one conversation, not a team chat. Talking here never creates a team chat.",
+        "Reply directly in this chat. To update the user from a work thread, post one concise result with user.notify there; it appears in this chat. Finishing a thread sends no automatic notification.",
+        memberProfiles.length > 1 ? "Your team: " + JSON.stringify(members) : "",
+        room ? "An existing team chat for this team is available if the user asks for team work: " + room.id + ". Open it from the Team Chats panel; do not create team rooms from this direct chat." : "If the user asks for team work, ask them to open or create a team chat in the Team Chats panel on the Agents page.",
+      ].filter(Boolean).join("\n");
+    }
+    if (!room && !memberProfiles.some(member => member.id !== agent.id)) {
+      return [...identity,
+        "You are a single saved agent without a team; there is no team chat to create.",
+        "Post user-facing updates from your threads with user.notify; they appear in your direct chat with the user. Finishing a thread sends no automatic notification.",
+      ].join("\n");
+    }
     const leadsWork = agent.id === rootAgentId || this.agents(userId).some(member => member.reportsToId === agent.id);
     return [
       leadsWork ? "Leadership completion check: As a coordinator or manager with direct reports, you are accountable for verifying delegated work. After each result, review or failure, and before ending your turn, inspect the actual work and acceptance evidence. Record each applicable criterion as met, not-yet-met or blocked with evidence in the task thread or work record, not as a team-room ledger. A finished worker turn or claimed success is not verified completion. Continue the next executable step in existing persona-linked Threads. If waiting, record the remaining criterion, owner, thread and expected resumption event. If blocked, keep work incomplete and report what is needed without retry loops. Confirm your delegated task outcome to your manager; only claim Done after the required checks and independent verification pass. Only the room coordinator may close the overall team goal, with evidence for every criterion. Preserve scope, consent, pause state and required merge or deployment approval." : "",
@@ -485,9 +563,10 @@ export class TeamChatService {
       "Coordinate through team.chat, not by starting other agents.",
       "Write team-room messages as a human teammate speaking directly to another person, usually in 1–3 short sentences. Address them by @display name in the text and their listed ID in recipientIds when they need to act. Examples: 'Hey @Captain, my fix is ready for review; the checks pass.' 'Hey @Developer, could you fix the upload bug in ticket #123?' 'Hey @Reviewer, I checked your change; one edge case still fails.' Use these only when the facts support them. Answer the actual question and continue the conversation rather than broadcasting a task report.",
       "Keep acceptance ledgers, detailed plans, command output, IDs and evidence in the task thread or issue. Give the room the outcome, needed action or blocker and a useful work link. Avoid headings, board field dumps, prompt-like instructions and repeated goal summaries. A brief reply that resolves a question or confirms a handoff is useful; avoid acknowledgement-only wakeups. Before finishing, explicitly post your short room update with team.chat so your detailed final report is not used as the chat message.",
+      "To update the user directly, use user.notify from your thread with one concise result; it appears in your direct chat with them. Finishing a thread sends no automatic notification, so never rely on one.",
       "Coordinator: " + rootAgentId + ". Your manager: " + (members.some(member => member.id === agent.reportsToId) ? agent.reportsToId : "none in this room (coordinate with the listed members)") + ". Your direct reports: " + members.filter(member => member.reportsToId === agent.id).map(member => member.id).join(", "),
       "Delegate to the member whose role fits the task. Escalate blockers, conflicts and decisions beyond your role to your manager; the coordinator resolves cross-team priorities. Use recipientIds with the listed IDs, and preserve existing authorization boundaries. Paused members cannot take work.",
-      (room ? "Team room: " + room.id : "Team room: not created yet; team.chat action=send with agentId=" + agent.id + " creates it") + ". Members: " + JSON.stringify(members),
+      (room ? "Team room: " + room.id : "Team room: not created yet; team.chat action=send with agentId=" + agent.id + " creates the hierarchy room for team coordination") + ". Members: " + JSON.stringify(members),
       "Use team.chat action=send with recipientIds for assignments, questions and review requests. The harness executes assignments, questions and review requests in persona-linked Threads. Group chat is for coordination; Threads are the primary work surface.",
       "Orchestrate independent work within the assigned scope and available provider/resource capacity. A saved identity may own concurrent persona-linked Threads. Claim each bounded task and use isolated worktrees for concurrent edits; coordinate dependencies and handoffs through team.chat. Distinct tasks may be addressed to yourself with kind=assignment. Follow-ups within one thread are queued in order. Preserve consent, pause state and independent review; avoid duplicate execution and self-review.",
       "Use targetSessionId with the threadId from action=get for follow-ups to existing work. Omit it only for a distinct new task. Legacy work chat IDs remain supported.",
