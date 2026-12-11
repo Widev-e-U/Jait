@@ -1229,8 +1229,7 @@ async fn start_turn(
             // still tell the connected client it was cancelled. The frame is not
             // persisted: a persisted terminal would close the turn and delete its
             // recovery row.
-            let terminal =
-                json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null});
+            let terminal = json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null});
             let _ = terminal_sender.send(format!("data: {terminal}\n\n"));
             return;
         }

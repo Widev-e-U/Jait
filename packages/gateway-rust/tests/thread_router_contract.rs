@@ -1,9 +1,8 @@
 //! Differential contract against the live TypeScript thread router.
 //! Requires Bun and the repository source tree; no network or persistent state.
 use jait_gateway::services::thread_router::{
-    MIN_TURN_SKILL_SCORE, RoutingSkill,
-    match_explicit_skill_invocations, match_skills, route_thread, select_turn_skills,
-    turn_skill_shortlist,
+    MIN_TURN_SKILL_SCORE, RoutingSkill, match_explicit_skill_invocations, match_skills,
+    route_thread, select_turn_skills, turn_skill_shortlist,
 };
 use serde_json::{Value, json};
 use std::{path::Path, process::Command};
