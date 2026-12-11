@@ -556,6 +556,8 @@
       "chat_streaming_action": "user_settings:chat_streaming_action:α🙂",
       "selected_model": "user_settings:selected_model:α🙂",
       "navigation_order": "[\"chat\",\"agents\"]",
+      "model_favorites": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
+      "model_recents": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
       "default_chat_runtime_mode": "user_settings:default_chat_runtime_mode:α🙂"
     },
     "users": {
