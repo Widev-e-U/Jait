@@ -87,6 +87,7 @@ tests/e2e/.artifacts/
 
 # Temp
 temp-*/
+test-results/*.png
 .jait/shots/
 playwright-report/
 
