@@ -1946,8 +1946,12 @@ export function registerThreadRoutes(
         (thread.providerSessionId && supervisedSessions.get(id) !== thread.providerSessionId)))) {
       return reply.status(403).send({ error: "The active thread cannot enforce this team handoff's permissions." });
     }
-    if (!thread.providerSessionId) {
+    const provider = remoteProviders.get(id) ?? providerRegistry.get(thread.providerId as ProviderId);
+    const staleNativeSession = thread.providerId === "jait" && thread.providerSessionId
+      && provider && "hasSession" in provider && provider.hasSession?.(thread.providerSessionId) === false;
+    if (!thread.providerSessionId || staleNativeSession) {
       if (thread.status === "completed") {
+        if (staleNativeSession) threadService.update(id, { providerSessionId: null });
         // An expired process is recreated using /start's saved-history replay.
         const restarted = await app.inject({
           method: "POST",
@@ -1963,7 +1967,6 @@ export function registerThreadRoutes(
       return reply.status(409).send({ error: "A turn is already in progress" });
     }
 
-    const provider = remoteProviders.get(id) ?? providerRegistry.get(thread.providerId as ProviderId);
     if (!provider) return reply.status(400).send({ error: `Provider '${thread.providerId}' not found` });
 
     if (request.headers["x-jait-thread-automatic"] !== recoveryToken) cliSessionIdle.recordUserMessage(id);
@@ -2014,8 +2017,14 @@ export function registerThreadRoutes(
       await provider.sendTurn(thread.providerSessionId, fullMessage, attachments);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      const failed = threadService.markError(id, reason);
-      broadcastThreadStatus(id, failed?.status === "blocked" ? "blocked" : "error", reason);
+      const current = threadService.getById(id);
+      if (current?.providerSessionId === thread.providerSessionId && current.status === "running") {
+        const failed = threadService.markError(id, reason);
+        const activity = threadService.addActivity(id, "error", reason);
+        broadcastThreadEvent(id, "activity", { activity });
+        unregisterThreadResume(id);
+        broadcastThreadStatus(id, failed?.status === "blocked" ? "blocked" : "error", reason);
+      }
       return reply.status(502).send({ error: reason });
     }
     return reply.status(200).send({ ok: true });

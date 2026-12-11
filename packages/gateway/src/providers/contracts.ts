@@ -142,6 +142,9 @@ export interface CliProviderAdapter {
    */
   steerTurn?(sessionId: string, message: string, expectedTurnId?: string, attachments?: ProviderTurnAttachment[]): Promise<boolean>;
 
+  /** Whether an in-process session still exists. Omit for providers that can resume on demand. */
+  hasSession?(sessionId: string): boolean;
+
   /**
    * Interrupt the current turn in a session.
    */
