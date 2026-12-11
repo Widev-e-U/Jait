@@ -4,13 +4,13 @@
     "native-tested": 505,
     "nativeRouteReferencePct": 100,
     "nativeTested": 699,
-    "nativeTestedDenominator": 700,
-    "nativeTestedPct": 99.86,
-    "wsTotal": 159,
+    "nativeTestedDenominator": 699,
+    "nativeTestedPct": 100,
+    "wsTotal": 158,
     "wsUpgrades": 6,
     "wsInbound": 47,
-    "wsOutboundCandidates": 106,
-    "wsWithoutDirectionalRustReference": 1,
+    "wsOutboundCandidates": 105,
+    "wsWithoutDirectionalRustReference": 0,
     "clientPathCandidates": 282,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 24,
@@ -27,7 +27,7 @@
     "wsRustStatus": {
       "native-tested": 158,
       "native-untested": 0,
-      "missing": 1
+      "missing": 0
     },
     "serviceRustStatus": {
       "native-tested": 36,
@@ -10561,19 +10561,6 @@
         }
       ],
       "rustStatus": "native-tested"
-    },
-    {
-      "type": "session.closed",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "clientOnly": true,
-      "clientFiles": [
-        "packages/shared/src/types/message.ts"
-      ],
-      "disposition": "Shared type declaration only. The reference has no sender and the clients have no handler.",
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
     },
     {
       "type": "session.created",

@@ -10,13 +10,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-tested": 505,
   "nativeRouteReferencePct": 100,
   "nativeTested": 699,
-  "nativeTestedDenominator": 700,
-  "nativeTestedPct": 99.86,
-  "wsTotal": 159,
+  "nativeTestedDenominator": 699,
+  "nativeTestedPct": 100,
+  "wsTotal": 158,
   "wsUpgrades": 6,
   "wsInbound": 47,
-  "wsOutboundCandidates": 106,
-  "wsWithoutDirectionalRustReference": 1,
+  "wsOutboundCandidates": 105,
+  "wsWithoutDirectionalRustReference": 0,
   "clientPathCandidates": 282,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 24,
@@ -33,7 +33,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsRustStatus": {
     "native-tested": 158,
     "native-untested": 0,
-    "missing": 1
+    "missing": 0
   },
   "serviceRustStatus": {
     "native-tested": 36,
@@ -1138,7 +1138,6 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `secret.resolved` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary`
 - server-to-client-candidate: `session-wait.snapshot` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
 - server-to-client-candidate: `session-wait.updated` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
-- server-to-client-candidate: `session.closed` — missing — no binary test — clientOnly — Shared type declaration only. The reference has no sender and the clients have no handler.
 - server-to-client-candidate: `session.created` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `session.error` — native-tested — `tests/binary_thread_turns.rs::failed_thread_turn_persists_public_error_before_broadcasting_status`
 - server-to-client-candidate: `session.started` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
@@ -1181,6 +1180,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - `token` — token event of the chat HTTP stream (api-client)
 - `keydown` — DOM KeyboardEvent type (terminal-view)
 - `gateway.connected` — local EventTarget notification from setGatewayConnection after socket authentication (gateway-events.ts and useUICommands.ts)
+- `session.closed` — user-approved drop: WsEventType declaration only (packages/shared/src/types/message.ts); no Node or Rust sender and no client handler; declaration left untouched
 - `terminal` — nested surface kind on a surface update, not its WebSocket frame type (useUICommands.ts)
 - `provider.event-from-child` — desktop IPC relay from a child process (useUICommands)
 - `terminal.output-from-child` — desktop IPC relay from a child process (useUICommands)

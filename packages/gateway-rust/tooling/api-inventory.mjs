@@ -179,6 +179,7 @@ const WS_NON_FRAME_LITERALS = new Map([
   ['token', 'token event of the chat HTTP stream (api-client)'],
   ['keydown', 'DOM KeyboardEvent type (terminal-view)'],
   ['gateway.connected', 'local EventTarget notification from setGatewayConnection after socket authentication (gateway-events.ts and useUICommands.ts)'],
+  ['session.closed', 'user-approved drop: WsEventType declaration only (packages/shared/src/types/message.ts); no Node or Rust sender and no client handler; declaration left untouched'],
   ['terminal', 'nested surface kind on a surface update, not its WebSocket frame type (useUICommands.ts)'],
   ['provider.event-from-child', 'desktop IPC relay from a child process (useUICommands)'],
   ['terminal.output-from-child', 'desktop IPC relay from a child process (useUICommands)'],
@@ -451,17 +452,25 @@ const wsEntries = websocketInventory(
   },
   wsClientFiles,
 );
-// The shared event union includes this literal, but the reference has no sender
-// and the client scan finds no consumer. Keep it visible as an inventory candidate.
-const sessionClosed = wsEntries.find(({ type, direction }) =>
-  type === 'session.closed' && direction === 'server-to-client-candidate');
-if (sessionClosed) {
+// session.closed was dropped from the inventory by explicit user decision: the shared
+// WsEventType union declares it, but no Node or Rust sender emits it and no client handler
+// consumes it. It is excluded via WS_NON_FRAME_LITERALS above. Guard the drop: if a sender,
+// a handler, or any non-declaration client reference appears, review it again.
+{
   const declaration = 'packages/shared/src/types/message.ts';
-  if (!sessionClosed.clientOnly || sessionClosed.rustReference
-    || sessionClosed.clientFiles.length !== 1 || sessionClosed.clientFiles[0] !== declaration) {
-    throw new Error('Review the session.closed WebSocket candidate: its source references changed');
+  const { consumed, sent } = clientWsLiterals(wsClientFiles);
+  const consumedBy = consumed.get('session.closed');
+  const rustHasLiteral = walk(rustSrc, ['.rs'])
+    .filter((file) => !RUST_PRIMARY_LINK_SOURCES.has(relative(rustSrc, file)))
+    .some((file) => readFileSync(file, 'utf8').includes('"session.closed"'));
+  const nodeHasLiteral = nodeSources.some(({ text }) => text.includes('"session.closed"') || text.includes("'session.closed'") || text.includes('`session.closed`'));
+  if (wsEntries.some(({ type }) => type === 'session.closed')
+    || sent.has('session.closed')
+    || rustHasLiteral
+    || nodeHasLiteral
+    || !consumedBy || consumedBy.size !== 1 || !consumedBy.has(declaration)) {
+    throw new Error('Review the session.closed drop: its source references changed');
   }
-  sessionClosed.disposition = 'Shared type declaration only. The reference has no sender and the clients have no handler.';
 }
 // The production binary mounts the hub's default path. The HTTP focus, status and grant
 // routes for the other transports do not upgrade connections.

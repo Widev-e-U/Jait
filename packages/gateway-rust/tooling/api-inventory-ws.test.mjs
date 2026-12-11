@@ -321,12 +321,9 @@ test('the inventory lists the API client event declarations without counting req
     assert.equal(entry?.status, 'native-tested', type);
     assert.deepEqual(entry?.clientFiles, ['packages/shared/src/types/message.ts']);
   }
-  const closed = lookup('session.closed', 'server-to-client-candidate');
-  assert.equal(closed?.clientOnly, true);
-  assert.equal(closed?.rustReference, false);
-  assert.deepEqual(closed?.clientFiles, ['packages/shared/src/types/message.ts']);
-  assert.deepEqual(closed?.binaryTests, []);
-  assert.match(closed?.disposition, /Shared type declaration only/);
+  // session.closed was dropped by explicit user decision: declaration only, no sender or handler.
+  assert.equal(lookup('session.closed', 'server-to-client-candidate'), undefined);
+  assert.equal(lookup('session.closed', 'client-to-server-candidate'), undefined);
   for (const type of ['announce', 'audio', 'audio.truncate', 'commit', 'initial_text', 'interrupt', 'stop', 'wake_idle']) {
     assert.equal(lookup(type, 'client-to-server-candidate')?.rustReference, true, type);
   }
