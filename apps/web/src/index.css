@@ -736,7 +736,8 @@ html.is-dragging-row-resize {
 @container (min-width: 980px) {
   .chat-message-rail,
   .chat-scroll-latest-with-rail {
-    --chat-message-rail-width: clamp(58px, calc(50cqi - 448px), 90px);
+    --chat-message-rail-gutter: calc(50cqi - 448px);
+    --chat-message-rail-width: clamp(58px, var(--chat-message-rail-gutter), 112px);
   }
   .chat-message-rail {
     position: absolute;
@@ -753,8 +754,7 @@ html.is-dragging-row-resize {
 }
 .chat-message-rail-scroll {
   --chat-rail-tick-padding-start: 2px;
-  --chat-rail-tick-padding-end: 6px;
-  container-type: inline-size;
+  --chat-rail-tick-padding-end: 4px;
   width: 100%;
   min-height: 0;
   margin-block: auto;
@@ -767,19 +767,21 @@ html.is-dragging-row-resize {
   justify-content: flex-end;
   align-items: center;
   width: 100%;
-  height: 12px;
+  height: 16px;
   padding-inline: var(--chat-rail-tick-padding-start) var(--chat-rail-tick-padding-end);
   border-radius: 4px;
 }
 .chat-message-rail-tick[data-kind="notice"] { --chat-rail-marker: var(--primary); }
 .chat-message-rail-tick[data-kind="error"] { --chat-rail-marker: var(--destructive); }
 .chat-message-rail-tick > span {
-  --chat-rail-track-width: calc(100cqi - var(--chat-rail-tick-padding-start) - var(--chat-rail-tick-padding-end));
-  --chat-rail-marker-width: 36px;
-  --chat-rail-marker-height-scale: 0.5;
+  --chat-rail-track-width: calc(var(--chat-message-rail-width) - var(--chat-rail-tick-padding-start) - var(--chat-rail-tick-padding-end));
+  --chat-rail-marker-rest-width: min(72px, var(--chat-message-rail-gutter) - var(--chat-rail-tick-padding-end));
+  --chat-rail-marker-expansion: calc(var(--chat-rail-track-width) - var(--chat-rail-marker-rest-width));
+  --chat-rail-marker-width: var(--chat-rail-marker-rest-width);
+  --chat-rail-marker-height-scale: 0.6;
   width: 100%;
-  height: 8px;
-  border-radius: 4px;
+  height: 10px;
+  border-radius: 5px;
   background: hsl(var(--chat-rail-marker));
   opacity: 0.85;
   transform-origin: right center;
@@ -792,15 +794,15 @@ html.is-dragging-row-resize {
 .chat-message-rail-tick:hover + button + button > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button + button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button + button > span {
-  --chat-rail-marker-width: min(46px, 0.82 * var(--chat-rail-track-width));
+  --chat-rail-marker-width: calc(var(--chat-rail-marker-rest-width) + 0.25 * var(--chat-rail-marker-expansion));
   opacity: 0.9;
 }
 .chat-message-rail-tick:has(+ button:hover) > span,
 .chat-message-rail-tick:hover + button > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button > span {
-  --chat-rail-marker-width: min(62px, 0.9 * var(--chat-rail-track-width));
-  --chat-rail-marker-height-scale: 0.625;
+  --chat-rail-marker-width: calc(var(--chat-rail-marker-rest-width) + 0.5 * var(--chat-rail-marker-expansion));
+  --chat-rail-marker-height-scale: 0.8;
   opacity: 0.95;
 }
 .chat-message-rail-tick:hover > span,

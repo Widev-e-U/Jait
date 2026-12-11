@@ -55,8 +55,13 @@ for (const viewport of viewports) {
     await expect(assistantText).toHaveCSS('font-size', fontSize)
 
     const rail = page.getByRole('navigation', { name: 'Chat message navigation' })
-    if (viewport.width >= 980) await expect(rail).toBeVisible()
-    else await expect(rail).toBeHidden()
+    if (viewport.width >= 980) {
+      await expect(rail).toBeVisible()
+      const marker = (await rail.getByRole('button').first().locator('span').boundingBox())!
+      expect(marker.x).toBeGreaterThanOrEqual((viewport.width + 896) / 2)
+    } else {
+      await expect(rail).toBeHidden()
+    }
 
     const assistant = await page.locator(MESSAGE_SELECTOR).first().boundingBox()
     const assistantContent = await page.locator('[data-message-from="assistant"] [data-message-from="assistant"]').boundingBox()
@@ -151,6 +156,8 @@ test('message rail previews user prompts and jumps across virtualized history', 
   const pageCenter = page.viewportSize()!.height / 2
   const firstTick = (await ticks.first().boundingBox())!
   const lastTick = (await ticks.last().boundingBox())!
+  expect(firstTick.height).toBe(16)
+  expect((await ticks.first().locator('span').boundingBox())!.height).toBeCloseTo(6)
   expect(Math.abs((firstTick.y + lastTick.y + lastTick.height) / 2 - pageCenter)).toBeLessThan(1)
   const target = rail.getByRole('button', { name: /^Message 2:/ })
   const userMessage = page.locator('[data-conversation-scroll]').getByText(/^Prompt 2:/)
@@ -159,10 +166,10 @@ test('message rail previews user prompts and jumps across virtualized history', 
     lines.map(line => `${Math.round(line.getBoundingClientRect().width)}px`),
   )
   const messageFontSize = await page.locator('[data-conversation-scroll]').getByText('A right aligned user message').evaluate(element => getComputedStyle(element).fontSize)
-  const restingWidth = '36px'
-  const outerWidth = '46px'
-  const innerWidth = '62px'
-  const activeWidth = '82px'
+  const restingWidth = '72px'
+  const outerWidth = '81px'
+  const innerWidth = '89px'
+  const activeWidth = '106px'
   const restingWidths = Array(8).fill(restingWidth)
   await expect.poll(tickWidths).toEqual(restingWidths)
 
