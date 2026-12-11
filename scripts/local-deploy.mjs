@@ -17,7 +17,9 @@ export const VERIFY_STEPS = Object.freeze([
   ['release-guard', 'bun', ['run', 'release:check']],
   ['artifact-paths', 'bun', ['run', 'check:artifacts']],
   ['typecheck', 'bun', ['run', 'typecheck']],
-  ['unit-tests', 'bun', ['run', 'test', '--maxWorkers=4', '--minWorkers=1']],
+  // Vitest 5 dropped --minWorkers; passing it aborted the run with CACError instead of
+  // executing a single test. Cap the workers rather than pinning a floor.
+  ['unit-tests', 'bun', ['run', 'test', '--maxWorkers=4']],
   ['workflow-tests', 'node', ['--test', ...readdirSync(join(ROOT,'.github/scripts')).filter(name=>name.endsWith('.test.mjs')).sort().map(name=>`.github/scripts/${name}`), 'scripts/local-deploy.test.mjs']],
   ['lint', 'bun', ['run', 'lint']],
   ['browser-tools', 'bun', ['run', 'test:tools:browser']],
