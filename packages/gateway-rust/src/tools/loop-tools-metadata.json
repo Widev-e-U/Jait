@@ -8,7 +8,7 @@
     "source": "builtin",
     "name": "loop.goal",
     "displayName": "Chat loop goal",
-    "description": "Turn this chat into a persistent goal loop, only when the user requests autonomous continuation. Replaces the previous goal. Continues across chat completions until verified complete, paused, waiting for input, or an error. For criteria that can be verified by a terminal command, set executionCriteria to their zero-based indices; completion then requires successful session-tracked execution references. Preserves existing tool consent and security scope. Routine completion notifications are muted.",
+    "description": "Turn this chat into a persistent goal loop, only when the user requests autonomous continuation. Replaces the previous goal. Continues across chat completions until a real user.ask Q&A request, an explicit user stop, a provider error, or repeated unverified completion evidence. Verified completion prompts a Q&A handoff instead of stopping automatically. For criteria that can be verified by a terminal command, set executionCriteria to their zero-based indices; completion then requires successful session-tracked execution references. Preserves existing tool consent and security scope. Routine completion notifications are muted.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -30,7 +30,7 @@
         "executionCriteria": {
           "type": "array",
           "maxItems": 20,
-          "description": "Zero-based indices of criteria requiring a successful tracked terminal execution at completion. Use only for criteria verifiable by a terminal command.",
+          "description": "Zero-based indices of criteria requiring a successful tracked terminal execution at completion. Prefer checks, which the gateway runs itself.",
           "items": {
             "type": "number"
           }
@@ -41,7 +41,9 @@
           "description": "Preferred for any criterion a command can verify (tests, typecheck, lint, a script). The gateway runs these itself, in the project directory, when completion is claimed; completion is accepted only if they all exit 0 and existing test files are unchanged. Use the project's real test commands; don't write checks that cannot fail.",
           "items": {
             "type": "object",
-            "required": ["command"],
+            "required": [
+              "command"
+            ],
             "properties": {
               "command": {
                 "type": "string",
@@ -57,6 +59,17 @@
                 "description": "Seconds, 1 to 3600. Default 600."
               }
             }
+          }
+        },
+        "milestones": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "description": "Ordered checkpoints for tracking progress. Use short, concrete milestones. If omitted, the acceptance criteria become the milestones.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
           }
         }
       },
@@ -75,7 +88,7 @@
     "source": "builtin",
     "name": "loop.status",
     "displayName": "Chat loop status",
-    "description": "Read this chat's loop goal, acceptance criteria, current revision, progress, next message and verification evidence.",
+    "description": "Read this chat's loop goal, acceptance criteria, milestones, current revision, progress, next message and verification evidence.",
     "parameters": {
       "type": "object",
       "properties": {}
@@ -90,7 +103,7 @@
     "source": "builtin",
     "name": "loop.check",
     "displayName": "Check loop goal",
-    "description": "Evaluate the active goal before ending each turn. On continuation, report concrete new progress and supporting evidence, including integrated code, a passing focused regression, or a resolved blocker even if overall completion counts are unchanged. Distinguish provider capacity failures from work blockers. Continue with a concrete next message, wait for user input, or complete with one verified evidence entry per acceptance criterion. Pass the revision from loop.status; stale checks cannot restart a paused or changed goal. The gateway uses configured System One to review reported evidence, may reject completion, and pauses on review failure or repeated stalls. Inspect the returned status and monitor.",
+    "description": "Evaluate the active goal before ending each turn. Also call this during a turn as soon as you verify a new milestone and before moving on, with outcome=continue and the updated completedMilestones count. On continuation, report concrete new progress and supporting evidence, including integrated code, a passing focused regression, or a resolved blocker even if overall completion counts are unchanged. Distinguish provider capacity failures from work blockers. Continue with a concrete next message, wait for user input, or report verified completion with one evidence entry per criterion and then hand off through user.ask. Completion alone does not stop the loop. The waiting outcome requires a pending user.ask request; the gateway can also choose a brief automatic wait between turns. Pass the revision from loop.status; stale checks cannot restart a paused or changed goal. The gateway uses configured System One to review reported evidence, may reject completion, and pauses automatic retries after two unsuccessful attempts on the same local source and evidence. Inspect the returned status and monitor.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -120,7 +133,7 @@
         },
         "completedMilestones": {
           "type": "integer",
-          "description": "Number of consecutive milestones finished from the start of the list. Omitting it keeps the previous count. The last milestone is completed only after an accepted completion check."
+          "description": "Number of consecutive milestones finished from the start of the list, between zero and the total milestone count. Update it on every check as soon as a milestone is reached so the user sees current progress; omitting it keeps the previous count. The last milestone is completed only after an accepted completion check."
         },
         "revision": {
           "type": "number"
@@ -149,6 +162,26 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
+          }
+        },
+        "waitForExecution": {
+          "type": "object",
+          "description": "With outcome=continue, wait for this tracked execution to settle before the next loop turn. Use only once independent work is exhausted.",
+          "required": [
+            "terminalId",
+            "executionId"
+          ],
+          "properties": {
+            "terminalId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "executionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
           }
         }
       },
