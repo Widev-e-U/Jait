@@ -7,7 +7,7 @@
   "source": "builtin",
   "risk": "medium",
   "defaultConsentLevel": "once",
-  "description": "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. Set a goal with criteria, then update each criterion's milestone with action=milestone (owner, evidence, blocked reason) so every manager follows the goal inherited from above; close it only with evidence and independent verification.",
+  "description": "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. To ask a saved agent working in an existing thread for a reply in this normal chat, find the thread and use kind=question with that targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. The user is the root parent: set the goal with criteria before delegating, then update each criterion's milestone with action=milestone (owner, evidence, blocked reason) so every manager follows the goal inherited from above. Close the goal only with evidence and independent verification. Talking to a single agent never creates a team chat: from a direct agent chat, reply there instead of posting to a new room, and a relay addressed only to a solo agent (an agent with no team) is delivered into that agent's direct chat.",
   "discovery": {
     "aliases": [
       "team room",
@@ -40,7 +40,7 @@
       },
       "agentId": {
         "type": "string",
-        "description": "A member of the hierarchy, used to find/create its persistent room."
+        "description": "A member of a multi-agent hierarchy, used to find or create its persistent room. For a solo agent with no team, relays go to the agent's direct chat and no room is created."
       },
       "content": {
         "type": "string",
@@ -176,7 +176,43 @@
           "required": [
             "criterionIndex",
             "status"
-          ]
+          ],
+          "properties": {
+            "criterionIndex": {
+              "type": "integer"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "active",
+                "met",
+                "blocked"
+              ]
+            },
+            "evidence": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S"
+              }
+            },
+            "ownerId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "blockedReason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "revision": {
+              "type": "integer"
+            }
+          }
         }
       },
       {
