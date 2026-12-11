@@ -111,7 +111,9 @@ impl LocalProvider {
                         let notification = chat
                             && body["stream"] != true
                             && body["messages"][0]["content"].as_str().is_some_and(|v| {
-                                v.starts_with("You write the one-line body of a phone notification")
+                                // Match the stable subject phrase: the exact wording of the
+                                // notification prompt changes with the product copy.
+                                v.contains("phone notification")
                             });
                         let reply = if notification {
                             notifications += 1;
