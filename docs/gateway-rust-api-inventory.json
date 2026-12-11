@@ -6589,6 +6589,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs"
       ],
       "inProcessTests": [
