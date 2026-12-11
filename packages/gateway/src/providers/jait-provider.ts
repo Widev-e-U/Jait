@@ -263,7 +263,7 @@ export class JaitProvider implements CliProviderAdapter {
     if (this.disposed) throw new Error("Jait provider has shut down.");
     const thread = this.deps.threadService.getById(options.threadId);
     const userId = thread?.userId ?? undefined;
-    const llm = this.buildLlmConfig(userId, options.model);
+    const llm = this.buildLlmConfig(userId, options.model, options.reasoningEffort);
     const prompt = buildSystemPrompt(
       "agent",
       { model: llm.openaiModel, baseUrl: llm.openaiBaseUrl, backend: llm.backend },
@@ -345,7 +345,7 @@ export class JaitProvider implements CliProviderAdapter {
           const selected = (await registry.rankSearchWithSystemOne(message, { disabledTools, limit: 10, candidates: registry.list().filter(tool => (tool.tier ?? "standard") !== "core") }, userSettings?.apiKeys)).map(match => match.tool);
           rememberActivatedToolNames(state.activatedToolNames, selected.map((tool) => tool.name));
         }
-        const llm = this.buildLlmConfig(state.userId, state.model);
+        const llm = this.buildLlmConfig(state.userId, state.model, state.reasoningEffort);
         const toolSchemas = registry
           ? await buildSystemOneToolSchemas(registry, disabledTools, {
               ollamaEssentials: isLocalModelBackend(llm.backend),
@@ -534,7 +534,7 @@ export class JaitProvider implements CliProviderAdapter {
     this.emitter.emit("event", event);
   }
 
-  private buildLlmConfig(userId?: string, requestedModel?: string): ResolvedJaitLlmConfig {
+  private buildLlmConfig(userId?: string, requestedModel?: string, reasoningEffort?: string | null): ResolvedJaitLlmConfig {
     const userSettings = userId ? this.deps.userService?.getSettings(userId) : undefined;
     // Sessions can reach the provider without a model (continuations, resumed
     // threads, background turns). Derive it from the user's provider selector
@@ -552,6 +552,9 @@ export class JaitProvider implements CliProviderAdapter {
       requestedModel: explicitModel || undefined,
       jaitBackend: userSettings?.jaitBackend,
       strictModel: Boolean(explicitModel),
+      // Session effort (from the thread) wins; the account default applies only
+      // when the session carries none. Either wins over a `#variant` suffix.
+      reasoningEffort: reasoningEffort ?? userSettings?.reasoningEffort ?? undefined,
     });
   }
 
@@ -679,7 +682,7 @@ export class JaitProvider implements CliProviderAdapter {
     const rounds = state.contextRounds;
     if (!rounds || rounds.length === 0) return;
     state.contextRounds = undefined;
-    const llm = this.buildLlmConfig(state.userId, state.model);
+    const llm = this.buildLlmConfig(state.userId, state.model, state.reasoningEffort);
     this.emit({
       type: "activity",
       sessionId,
