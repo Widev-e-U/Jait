@@ -22,7 +22,7 @@ Update to the 2026-12-02 note below: scheduled tool execution and the MCP projec
 
 ## Native coverage ledger reconciliation — 2026-12-11
 
-`native-coverage.json` was reconciled to the 464 unique reference paths in `tests/contract/coverage.json`: the two provider sources `providers/provider-retry.ts` and `providers/provider-login-terminal.ts` now have explicit native mappings, and 62 components whose TypeScript references changed in `a6fc7ac53` were reset from verified to partial and re-hashed. Preflight (`tooling/check-native.mjs --preflight`) matches the denominator (464 ledger / 464 reference / 464 live). The live component status is 200 verified, 158 partial, 27 implemented but unverified and 79 absent; the reset rows are not verified against current sources until their contract targets pass. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.
+`native-coverage.json` was reconciled on 2026-12-11: the two provider sources `providers/provider-retry.ts` and `providers/provider-login-terminal.ts` received explicit native mappings, and 62 components whose TypeScript references changed in `a6fc7ac53` were reset from verified to partial and re-hashed. Preflight (`tooling/check-native.mjs --preflight`) does **not** pass on the committed snapshot; it exits 1. Measured numbers: 462 ledger components against 430 mapped reference paths and 464 live reference paths, 32 live gateway sources with no ledger component, 2 ledger paths flagged as missing a native component mapping, 34 gateway sources missing from the reference inventory, 62 drifted reference hashes and one denominator-mismatch note. Treat it as a review queue, not as evidence of parity. The live component status is 262 verified, 94 partial, 27 implemented but unverified and 79 absent; the reset rows are not verified against current sources until their contract targets pass. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.
 
 ## Provider retry notices and the login terminal ledger correction — 2026-12-11
 
@@ -3110,8 +3110,11 @@ that coverage; they now have inventory rows backed by
 file (12 tests, 12 passed, 0 failed). One WebSocket frame, `provider_retry`, is still absent because the generator scans
 `packages/gateway/src/ws.ts` and the client event-type constants. Treat the ledger as under-reporting that frame
 rather than as proof of complete parity. Earlier denominators such as 370/370 and the 55/361 checkpoint described below
-are historical and do not apply. For the component-level question, `native-coverage.json` scores 200 verified, 158
-partial, 27 implemented but unverified and 79 absent out of 464 source references. The 62 components whose TypeScript
+are historical and do not apply. For the component-level question, `native-coverage.json` scores 262 verified, 94
+partial, 27 implemented but unverified and 79 absent out of 462 source references, and its preflight fails on the same
+snapshot: 430 mapped reference paths against 464 live paths, 32 live gateway sources with no ledger component, 2 ledger
+paths flagged as missing a native component mapping, 34 gateway sources missing from the reference inventory and 62
+drifted reference hashes. The 62 components whose TypeScript
 references changed in the provider feature commit were reset to partial and re-hashed rather than silently kept
 verified, so no current-source verification is claimed for them until their contracts rerun. The
 two measures answer different questions: the route inventory asks whether the web UI, CLI and desktop clients can talk
