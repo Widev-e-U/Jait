@@ -4,6 +4,18 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.999](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.999) — 2026-12-11
+
+- tools: sync loop and messenger declarations with reference metadata — e82e0afc7
+- team_chat: match reference tool declaration exactly — c78ea6bdd
+- test(gateway): make the ACP launcher and web tool fixtures environment independent — d753fad7f
+- style(contracts): apply rustfmt to the contract test crate — 2fd5fdc8b
+- fix(contracts): include the newer user_settings columns in the migration corpus — 9aaa60731
+- fix(contracts): recognise the notification prompt by its subject phrase — 8a8ff0ec1
+- fix(ci): resolve the coverage provider's scoped istanbul instrumenter — 030627327
+
+Rebuilt pipeline release so fresh desktop and Android installers are published; no application code changes since v0.1.998.
+
 ## [v0.1.998](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.998) — 2026-12-11
 
 - fix(ci): sign-check Android APKs with the installed build-tools version — 93a576fa8
