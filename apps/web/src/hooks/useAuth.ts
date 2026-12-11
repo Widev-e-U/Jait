@@ -14,7 +14,7 @@ export type ChatProvider = string
 export type ChatStreamingAction = 'steer' | 'queue' | 'thread'
 /** Single source of truth lives in @jait/shared — re-exported so the UI can never drift from the gateway's validation. */
 export type { JaitBackend }
-export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high'
+export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 interface User {
   id: string

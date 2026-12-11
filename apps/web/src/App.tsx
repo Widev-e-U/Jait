@@ -164,6 +164,7 @@ import {
 } from '@/lib/project-model-cache'
 import { isResponseStyle } from '@/lib/response-style'
 import { getSessionSelectionSyncKey, normalizeSessionReasoningEffort, type SessionReasoningEffort } from '@/lib/session-chat-selection'
+import { isNativeReasoningEffort } from '@/lib/reasoning-effort-options'
 import { getNonEmptyMessage } from '@/lib/values'
 import {
   getDeveloperChatProviderLoading,
@@ -2686,11 +2687,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       || !wsFullStateReceivedRef.current
       || loadingChatReasoningEffort
     ) return
-    const nativeReasoningEffort: ReasoningEffort | null =
-      chatReasoningEffort === 'minimal'
-      || chatReasoningEffort === 'low'
-      || chatReasoningEffort === 'medium'
-      || chatReasoningEffort === 'high'
+    const nativeReasoningEffort: ReasoningEffort | null = chatReasoningEffort !== null && isNativeReasoningEffort(chatReasoningEffort)
         ? chatReasoningEffort
         : null
     if (settings?.reasoning_effort === nativeReasoningEffort) return

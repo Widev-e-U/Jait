@@ -87,6 +87,25 @@ describe("Jait backend instances", () => {
     expect(normalizeJaitBackendBaseUrl("http://host:8000", "ollama")).toBe("http://host:8000");
   });
 
+  it("carries the #max variant through the encoded segment without losing it", () => {
+    // The profile model for a max-effort Jait thread is stored URI-encoded:
+    // `muse-ember-1.1-free#max` travels as `muse-ember-1.1-free%23max` inside
+    // the jait:// id and must decode back to the #-carrying model verbatim,
+    // so the gateway can split the variant back into reasoningEffort=max.
+    const encoded = encodeJaitModelId("opencode-go", "opencode-go", "muse-ember-1.1-free#max");
+    expect(encoded).toContain("muse-ember-1.1-free%23max");
+    expect(decodeJaitModelId(encoded)).toEqual({
+      backend: "opencode-go",
+      instanceId: "opencode-go",
+      model: "muse-ember-1.1-free#max",
+    });
+    expect(decodeJaitModelId("jait://opencode-go/opencode-go/muse-ember-1.1-free%23max")).toEqual({
+      backend: "opencode-go",
+      instanceId: "opencode-go",
+      model: "muse-ember-1.1-free#max",
+    });
+  });
+
   it("round-trips special characters through encode/decodeJaitModelId", () => {
     const encoded = encodeJaitModelId("gemini", "a/b c", "my model 1/x");
     expect(decodeJaitModelId(encoded)).toEqual({

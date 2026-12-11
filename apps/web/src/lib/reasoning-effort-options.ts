@@ -22,6 +22,22 @@ export interface ReasoningEffortOption {
 }
 
 /**
+ * Effort values the jait provider natively understands end-to-end. Mirrors the
+ * gateway's `JAIT_MODEL_VARIANTS` (`packages/gateway/src/services/jait-llm.ts`)
+ * — the `#variant` suffixes stripped off OpenCode-Go model ids and carried as
+ * `reasoningEffort`. The 4-value ladder this replaced silently cleared a
+ * saved `#max`/`#xhigh` selection to `null` in the picker and the settings
+ * sync, losing the effort a `…%23max` profile model was created with.
+ */
+export const NATIVE_REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+
+export type NativeReasoningEffort = (typeof NATIVE_REASONING_EFFORTS)[number]
+
+export function isNativeReasoningEffort(value: string): value is NativeReasoningEffort {
+  return (NATIVE_REASONING_EFFORTS as readonly string[]).includes(value)
+}
+
+/**
  * The generic OpenAI `reasoning_effort` ladder. Only used for models that
  * report support without advertising their own values — which in practice
  * means the OpenAI-compatible models behind the jait provider.
