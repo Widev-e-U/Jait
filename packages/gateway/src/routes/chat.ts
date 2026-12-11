@@ -92,7 +92,6 @@ import {
 import { buildSystemPrompt, isLocalModelBackend, loadGlobalJaitInstructions, type ModelEndpoint, type PromptContext } from "../tools/prompts/index.js";
 import { JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, getModeInstructions, getResponseStyleInstructions, isResponseStyle, type ResponseStyle } from "../tools/prompts/shared-sections.js";
 import { formatSkillsForPrompt, type Skill, type SkillRegistry } from "../skills/index.js";
-import type { ArchitectureDiagramService } from "../services/architecture-diagrams.js";
 
 import type { ChatPersona, SessionPromptIndexEntry } from "@jait/shared";
 type PersonaChatSnapshot = ChatPersona;
@@ -2870,7 +2869,6 @@ export interface ChatRouteDeps {
   projectService?: ProjectService;
   providerRegistry?: ProviderRegistry;
   skillRegistry?: SkillRegistry;
-  architectureDiagrams?: ArchitectureDiagramService;
   toolExecutor?: (
     toolName: string,
     input: unknown,
@@ -2900,7 +2898,6 @@ export function registerChatRoutes(
   let projectService: ProjectService | undefined;
   let providerRegistry: ProviderRegistry | undefined;
   let skillRegistry: SkillRegistry | undefined;
-  let architectureDiagrams: ArchitectureDiagramService | undefined;
   let teamChat: TeamChatService | undefined;
   let agentControl: AgentControlService | undefined;
   let chatLoops: ChatLoopService | undefined;
@@ -2925,7 +2922,6 @@ export function registerChatRoutes(
     projectService = deps.projectService;
     providerRegistry = deps.providerRegistry;
     skillRegistry = deps.skillRegistry;
-    architectureDiagrams = deps.architectureDiagrams;
     teamChat = deps.teamChat;
     agentControl = deps.agentControl;
     chatLoops = deps.chatLoops;
@@ -4412,17 +4408,6 @@ export function registerChatRoutes(
       : personalNodeId
       ? personalNodeId === "gateway" ? process.cwd() : "."
       : (projectRootPath?.trim() || process.cwd());
-    // Graphify: surface the saved project architecture graph so the agent
-    // understands the codebase layout up front (generated via architecture.generate).
-    let architectureGraph: string | undefined;
-    if (architectureDiagrams && wsRoot) {
-      try {
-        architectureGraph = architectureDiagrams.getByProject(wsRoot, authUser.id)?.diagram
-          ?? architectureDiagrams.getByProject(wsRoot)?.diagram;
-      } catch {
-        architectureGraph = undefined;
-      }
-    }
     // Instructions attached to the chat's folder and every folder above it.
     // Resolved per turn (not cached) so an edit in the context dialog takes
     // effect on the next message instead of after a reload.
@@ -4450,7 +4435,6 @@ export function registerChatRoutes(
       systemOne: systemOneEnabled(userApiKeys) && !userSettings?.disabledTools?.includes("decision.evaluate"),
       projectRoot: wsRoot,
       skills: availableSkills,
-      architectureGraph,
       responseStyle,
       ...((projectInstructions || teamInstructions || loopInstructions) ? { projectInstructions: [projectInstructions, teamInstructions, loopInstructions].filter(Boolean).join("\n\n") } : {}),
       backend: llmRuntime.backend,

@@ -219,6 +219,7 @@ export type UICommandType =
   | "screen-share.open"
   | "screen-share.close"
   | "architecture.update"
+  | "floorplan.update"
   | "email.control";
 
 /** Payload sent inside a `ui.command` WsEvent */

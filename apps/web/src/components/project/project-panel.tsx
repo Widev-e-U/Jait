@@ -152,18 +152,10 @@ interface ProjectPanelProps {
   previewProjectRoot?: string | null
   /** Initial preview target to prefill in the preview controls. */
   previewInitialTarget?: string | null
-  /** Mermaid source for the architecture tab. */
-  architectureDiagram?: string | null
-  /** Whether architecture generation is currently running. */
-  architectureGenerating?: boolean
   /** Request to open the architecture tab in the editor. */
   architectureRequest?: { key: number } | null
   /** Notifies the app shell when the architecture tab is opened or closed. */
   onArchitectureOpenChange?: (open: boolean) => void
-  /** Trigger architecture generation. */
-  onGenerateArchitecture?: () => void
-  /** Reports render success/failure for generated Mermaid diagrams. */
-  onArchitectureRenderResult?: (result: { ok: true } | { ok: false; error: string }) => void
   /** Called when the project panel collapses or restores via drag. */
   onCollapsedChange?: (collapsed: boolean) => void
   /** Called when the chat panel (opposite side) collapses or restores via drag. */
@@ -1385,12 +1377,8 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   previewToken,
   previewProjectRoot,
   previewInitialTarget,
-  architectureDiagram,
-  architectureGenerating,
   architectureRequest,
   onArchitectureOpenChange,
-  onGenerateArchitecture,
-  onArchitectureRenderResult,
   onCollapsedChange,
   onMaxCollapsedChange,
   restoreRef,
@@ -4495,8 +4483,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         previewMode: tab.previewMode ?? null,
       },
       projectRoot: previewProjectRoot ?? remoteRoot,
-      architectureDiagram: tab.type === 'architecture' ? (architectureDiagram ?? null) : null,
-      architectureGenerating: tab.type === 'architecture' ? architectureGenerating : false,
       createdAt: Date.now(),
     }
     saveDetachedProjectTab(payload)
@@ -4527,7 +4513,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     if (!opened) return false
     handleCloseTab(tabId, { preserveManagedPreview: true })
     return true
-  }, [architectureDiagram, architectureGenerating, handleCloseTab, openTabs, previewProjectRoot, remoteRoot, resolvedTheme, surfaceId])
+  }, [handleCloseTab, openTabs, previewProjectRoot, remoteRoot, resolvedTheme, surfaceId])
 
   const handleDetachedTabDragEnd = useCallback((event: React.DragEvent<HTMLDivElement>, tabId: string) => {
     setDraggingTabId(null)
@@ -5724,12 +5710,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
               ) : activeTab?.type === 'architecture' ? (
                 <ArchitectureWorkspace
                   projectRoot={previewProjectRoot ?? remoteRoot}
-                  diagram={architectureDiagram ?? null}
-                  isGenerating={architectureGenerating}
-                  onGenerate={onGenerateArchitecture}
-                  onRegenerate={onGenerateArchitecture}
                   theme={resolvedTheme}
-                  onRenderResult={onArchitectureRenderResult}
                 />
               ) : activeTab?.type === 'todos' ? (
                 <div className="h-full overflow-auto bg-background">
@@ -6615,12 +6596,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         ) : activeTab?.type === 'architecture' ? (
           <ArchitectureWorkspace
             projectRoot={previewProjectRoot ?? remoteRoot}
-            diagram={architectureDiagram ?? null}
-            isGenerating={architectureGenerating}
-            onGenerate={onGenerateArchitecture}
-            onRegenerate={onGenerateArchitecture}
             theme={resolvedTheme}
-            onRenderResult={onArchitectureRenderResult}
           />
         ) : activeTab?.type === 'todos' ? (
           <div className="h-full overflow-auto bg-background">

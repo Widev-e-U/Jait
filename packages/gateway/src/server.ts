@@ -64,7 +64,7 @@ import { registerMcpRoutes } from "./routes/mcp-server.js";
 import { registerGitRoutes } from "./routes/git.js";
 import { registerUpdateRoutes } from "./routes/update.js";
 import { registerPreviewRoutes } from "./routes/preview.js";
-import { registerArchitectureRoutes } from "./routes/architecture.js";
+import { registerFloorplanRoutes } from "./routes/floorplan.js";
 import { registerCodeGraphRoutes } from "./routes/code-graph.js";
 import { registerSecretRoutes } from "./routes/secrets.js";
 import { registerEmailRoutes } from "./routes/email.js";
@@ -190,7 +190,7 @@ export interface ServerDeps {
   }) => void;
   gitService?: GitService;
   previewService?: import("./services/preview.js").PreviewService;
-  architectureDiagramService?: import("./services/architecture-diagrams.js").ArchitectureDiagramService;
+  floorplanService?: import("./services/floorplan.js").FloorplanService;
   codeGraphService?: import("./services/code-graph/code-graphs.js").CodeGraphService;
   secretInputService?: SecretInputService;
   userQuestionService?: UserQuestionService;
@@ -519,7 +519,6 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     projectService: deps.projectService,
     providerRegistry: deps.providerRegistry,
     skillRegistry: deps.skillRegistry,
-    architectureDiagrams: deps.architectureDiagramService,
   });
 
   if (deps.sessionService && deps.audit) {
@@ -687,8 +686,11 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       sessionService: deps.sessionService,
     });
   }
-  if (deps.architectureDiagramService) {
-    registerArchitectureRoutes(app, config, deps.architectureDiagramService);
+  if (deps.floorplanService) {
+    registerFloorplanRoutes(app, config, deps.floorplanService, {
+      ws: deps.ws,
+      userService: deps.userService,
+    });
   }
   if (deps.codeGraphService && deps.projectService) {
     registerCodeGraphRoutes(app, config, deps.codeGraphService, deps.projectService);

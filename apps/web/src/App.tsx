@@ -104,7 +104,7 @@ import { normalizeChangedFiles } from '@/lib/changed-files'
 import { emitPreviewSession } from '@/lib/preview-events'
 import type { ViewMode } from '@/lib/view-mode'
 import type { SendTarget } from '@/components/chat/send-target-selector'
-import type { ProjectEditorOpenData, ProjectOpenData, TerminalFocusData, FsChangesPayload, ArchitectureUpdateData, DevPreviewPanelState, ProjectUIState, ResponseStyle } from '@jait/shared'
+import type { ProjectEditorOpenData, ProjectOpenData, TerminalFocusData, FsChangesPayload, DevPreviewPanelState, ProjectUIState, ResponseStyle } from '@jait/shared'
 import { ProjectContextDialog, type ProjectContextDraft } from '@/components/project/project-context-dialog'
 import { getProjectRepositoryId } from '@/lib/project-repositories'
 import { resolveProjectContextView, type ProjectContextTarget } from '@/components/project/project-context-target'
@@ -356,14 +356,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const projectSwitchRequestRef = useRef(0)
   const [showDebugPanel, setShowDebugPanel] = useState(() => localStorage.getItem('showDebugPanel') === 'true')
   const [showArchitecture, setShowArchitecture] = useState(false)
-  const [architectureDiagram, setArchitectureDiagram] = useState<string | null>(null)
-  const [architectureFilePath, setArchitectureFilePath] = useState<string | null>(null)
-  const [architectureGenerating, setArchitectureGenerating] = useState(false)
   const [architectureRequest, setArchitectureRequest] = useState<{ key: number } | null>(null)
   const architectureRequestKeyRef = useRef(0)
   const architectureTogglePendingRef = useRef(false)
-  const architectureRenderRequestIdRef = useRef<string | null>(null)
-  const loadedArchitectureProjectRef = useRef<string | null>(null)
   const [terminalFullscreen, setTerminalFullscreen] = useState(false)
   const { chatMeasuredWidth, setChatPanelElement } = useChatPanelMeasure()
   const [chatMode, setChatMode] = useState<ChatMode>('agent')
@@ -2293,23 +2288,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
   }, [activeFullStateKey, activeSessionId, token, activeProjectId, setTodoList, setChangedFiles, setMessageQueueState, isLoading, restoreChatSelection, suppressNextUiSync, applySavedProviderRuntimeMode, applySavedChatProvider, applySavedChatReasoningEffort, applySavedCliModels],)
 
-  const loadArchitectureDiagramForProject = useCallback((projectRoot: string, signal?: AbortSignal) => {
-    return fetch(`${API_URL}/api/architecture?projectRoot=${encodeURIComponent(projectRoot)}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) return null
-        const data = ( await response.json()) as {
-          diagram: { projectRoot: string; diagram: string; updatedAt: string; filePath?: string | null } | null
-        }
-        return data.diagram
-      })
-  }, [token],)
-
   const teamActivityEntries = useTeamActivity(currentView === 'chat' && Boolean(token), automation.threads, agentControl.members)
 
-  const { sendUIState, sendArchitectureRenderResult, deviceNameSetup, submitDeviceName } = useUICommands({
+  const { sendUIState, deviceNameSetup, submitDeviceName } = useUICommands({
     screenShareDeviceId: screenShare.signalingDeviceId,
     sessionId: activeSessionId,
     token,
@@ -2351,26 +2332,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       if (payload.surfaceId && activeSurfaceId && payload.surfaceId !== activeSurfaceId) return
       setFsWatcherPayload(payload)
       setFsWatcherVersion((v) => v + 1)
-      const projectRoot = activeProjectRef.current?.projectRoot?.trim() || null
-      if (!projectRoot || loadedArchitectureProjectRef.current !== projectRoot) return
-      const architectureRelativePath = architectureFilePath?.startsWith(projectRoot)
-        ? architectureFilePath.slice(projectRoot.length).replace(/^[/\\]+/, '').replace(/\\/g, '/')
-        : '.jait/architecture.mmd'
-      const architectureChanged = payload.changes.some((change) => {
-        const changedPath = change.path.replace(/\\/g, '/')
-        return changedPath === architectureRelativePath || changedPath === 'architecture.mmd'
-      })
-      if (!architectureChanged) return
-      void loadArchitectureDiagramForProject(projectRoot)
-        .then((saved) => {
-          setArchitectureDiagram(saved?.diagram ?? null)
-          setArchitectureFilePath(saved?.filePath ?? null)
-        })
-        .catch(() => {
-          setArchitectureDiagram(null)
-          setArchitectureFilePath(null)
-        })
-    }, [architectureFilePath, loadArchitectureDiagramForProject],),
+    }, [],),
     listeners: {
       'project.open': useCallback((data: ProjectOpenData) => {
         setActiveProjectIfChanged({ surfaceId: data.surfaceId, projectRoot: data.projectRoot, nodeId: data.nodeId, })
@@ -2426,69 +2388,18 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         setShowScreenShare(false)
         setSavedScreenShare(null)
       }, [setSavedScreenShare]),
-      'architecture.update': useCallback((data: ArchitectureUpdateData) => {
-        if (data.diagram) {
-          architectureRenderRequestIdRef.current = data.requestId ?? null
-          setArchitectureDiagram(data.diagram)
-          setArchitectureFilePath(data.filePath ?? null)
-          setArchitectureGenerating(false)
-          setShowArchitecture(true)
-          if (data.projectRoot?.trim()) {
-            loadedArchitectureProjectRef.current = data.projectRoot.trim()
-          }
-          openArchitectureInProject(data.projectRoot)
-        }
+      'floorplan.update': useCallback((data: { projectRoot?: string; phase?: string }) => {
+        setShowArchitecture(true)
+        openArchitectureInProject(data.projectRoot)
       }, [openArchitectureInProject],),
     },
     onPreviewSessionEvent: emitPreviewSession,
   })
 
-  const handleArchitectureRenderResult = useCallback((result: { ok: true } | { ok: false; error: string }) => {
-    const requestId = architectureRenderRequestIdRef.current
-    if (!requestId) return
-    architectureRenderRequestIdRef.current = null
-    sendArchitectureRenderResult(requestId, result)
-  }, [sendArchitectureRenderResult],)
-
   const handleProjectTabsStateChange = useCallback((state: ProjectTabsState | null) => {
     setProjectTabsState((prev) => ( areProjectUiValuesEqual(prev, state) ? prev : state))
     setSavedProjectTabs(state)
   }, [setSavedProjectTabs],)
-
-  useEffect(() => {
-    const projectRoot = activeProject?.projectRoot?.trim() || null
-    if (!projectRoot || !token) {
-      loadedArchitectureProjectRef.current = null
-      setArchitectureDiagram(null)
-      setArchitectureFilePath(null)
-      setArchitectureGenerating(false)
-      return
-    }
-    if (loadedArchitectureProjectRef.current === projectRoot) return
-    loadedArchitectureProjectRef.current = projectRoot
-    setArchitectureDiagram(null)
-    setArchitectureFilePath(null)
-    let cancelled = false
-    const controller = new AbortController()
-
-    void loadArchitectureDiagramForProject(projectRoot, controller.signal)
-      .then((saved) => {
-        if (cancelled) return
-        setArchitectureDiagram(saved?.diagram ?? null)
-        setArchitectureFilePath(saved?.filePath ?? null)
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setArchitectureDiagram(null)
-          setArchitectureFilePath(null)
-        }
-      })
-
-    return () => {
-      cancelled = true
-      controller.abort()
-    }
-  }, [activeProject?.projectRoot, loadArchitectureDiagramForProject, token])
 
   useEffect(() => {
     if (!activeProjectId || !projectStateReady || loadingProjectUI) return
@@ -5148,9 +5059,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (!sid) return
     const outboundMode: ChatMode = sendTarget === 'swarm' ? 'swarm' : chatMode
     if (fromSuggestion && message === 'Generate architecture diagram') {
-      setArchitectureGenerating(true)
       setShowArchitecture(true)
-      sendMessage('Analyze the project architecture and generate a mermaid diagram using the architecture.generate tool. Include all major modules, their relationships, data flow, and external dependencies.', {
+      sendMessage('Scan this project with the floorplan.scan tool, then write floorplan/architecture.json describing its modules, subsystems and main flows, and call floorplan.build so the floor plan is ready to explore.', {
         token,
         sessionId: sid,
         mode: outboundMode,
@@ -6272,8 +6182,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     activeProjectRoot={activeProjectRoot}
                     activeSessionId={activeSessionId}
                     activeTerminalId={activeProjectTerminalId}
-                    architectureDiagram={architectureDiagram}
-                    architectureGenerating={architectureGenerating}
                     architectureRequest={architectureRequest}
                     changedPaths={changedPaths}
                     chatCollapsed={chatCollapsed}
@@ -6309,7 +6217,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     onActiveProjectFileChange={handleActiveProjectFileChange}
                     onApplyDiff={handleApplyProjectDiff}
                     onArchitectureOpenChange={setShowArchitecture}
-                    onArchitectureRenderResult={handleArchitectureRenderResult}
                     onAvailableFilesChange={handleAvailableFilesForMentionChange}
                     onCloseTerminal={closeTerminalPanel}
                     onCreateTerminal={(shell) => {
@@ -6326,10 +6233,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     onDetachTerminal={handleDetachTerminal}
                     onFileDrop={(files) => {
                       void handleFileDrop(files)
-                    }}
-                    onGenerateArchitecture={() => {
-                      setArchitectureGenerating(true)
-                      handleSuggestion('Analyze the project architecture and generate a mermaid diagram using the architecture.generate tool. Include all major modules, their relationships, data flow, and external dependencies.')
                     }}
                     onKillTerminal={handleKillTerminal}
                     onPreviewOpenChange={handleProjectPreviewOpenChange}

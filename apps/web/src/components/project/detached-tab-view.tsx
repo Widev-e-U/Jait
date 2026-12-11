@@ -143,8 +143,6 @@ export function DetachedTabView({ detachedTabId }: { detachedTabId: string }) {
         ) : payload.tab.type === 'architecture' ? (
           <ArchitectureWorkspace
             projectRoot={payload.projectRoot}
-            diagram={payload.architectureDiagram ?? null}
-            isGenerating={payload.architectureGenerating}
             theme={payload.theme}
           />
         ) : payload.tab.originalContent != null ? (

@@ -15,8 +15,6 @@ interface DeveloperWorkspacePanesProps {
   activeProjectRoot: string | null
   activeSessionId: string | null
   activeTerminalId: string | null
-  architectureDiagram: string | null
-  architectureGenerating: boolean
   architectureRequest: unknown
   changedPaths: string[]
   chatCollapsed: boolean
@@ -52,13 +50,11 @@ interface DeveloperWorkspacePanesProps {
   onActiveProjectFileChange: (fileId: string | null) => void
   onApplyDiff: (filePath: string, resultContent: string) => void | Promise<void>
   onArchitectureOpenChange: (open: boolean) => void
-  onArchitectureRenderResult: (result: any) => void
   onAvailableFilesChange: (files: any) => void
   onCloseTerminal: () => void
   onCreateTerminal: (shell?: string) => void
   onDetachTerminal: (terminalId: string) => void
   onFileDrop: (files: FileList | File[]) => void
-  onGenerateArchitecture: () => void
   onKillTerminal: (terminalId: string) => void
   onPreviewOpenChange: (state: { open: boolean; target: string | null }) => void
   onReferenceFile: (file: any) => void
@@ -89,8 +85,6 @@ export function DeveloperWorkspacePanes({
   activeProjectRoot,
   activeSessionId,
   activeTerminalId,
-  architectureDiagram,
-  architectureGenerating,
   architectureRequest,
   changedPaths,
   chatCollapsed,
@@ -126,13 +120,11 @@ export function DeveloperWorkspacePanes({
   onActiveProjectFileChange,
   onApplyDiff,
   onArchitectureOpenChange,
-  onArchitectureRenderResult,
   onAvailableFilesChange,
   onCloseTerminal,
   onCreateTerminal,
   onDetachTerminal,
   onFileDrop,
-  onGenerateArchitecture,
   onKillTerminal,
   onPreviewOpenChange,
   onReferenceFile,
@@ -210,12 +202,8 @@ export function DeveloperWorkspacePanes({
           previewToken={token}
           previewProjectRoot={previewProjectRoot}
           previewInitialTarget={devPreviewTarget}
-          architectureDiagram={architectureDiagram}
-          architectureGenerating={architectureGenerating}
           architectureRequest={architectureRequest as any}
           onArchitectureOpenChange={onArchitectureOpenChange}
-          onArchitectureRenderResult={onArchitectureRenderResult as any}
-          onGenerateArchitecture={onGenerateArchitecture}
           onApplyDiff={onApplyDiff as any}
           provider={chatProvider}
           cliModel={cliModel}

@@ -20,8 +20,6 @@ export interface DetachedProjectTabPayload {
     previewSrc?: string | null
     previewMode?: 'raw' | 'managed' | null
   }
-  architectureDiagram?: string | null
-  architectureGenerating?: boolean
   createdAt: number
 }
 

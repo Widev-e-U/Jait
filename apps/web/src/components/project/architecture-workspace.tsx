@@ -1,21 +1,22 @@
 import { lazy, Suspense, useState } from 'react'
-import { Braces, GitBranch, Workflow } from 'lucide-react'
-import { ArchitecturePanel, type ArchitecturePanelProps } from './architecture-panel'
+import { Braces, GitBranch, Map as MapIcon } from 'lucide-react'
+import { FloorplanMap } from './floorplan-map'
 const CodeGraphPanel = lazy(() => import('./code-graph-panel').then((module) => ({ default: module.CodeGraphPanel })))
 
-export interface ArchitectureWorkspaceProps extends ArchitecturePanelProps {
+export interface ArchitectureWorkspaceProps {
   projectRoot?: string | null
+  theme?: 'dark' | 'light'
 }
 
 type WorkspaceTab = 'overview' | 'graph' | 'query'
 
-const TABS: Array<{ id: WorkspaceTab; label: string; icon: typeof Workflow }> = [
-  { id: 'overview', label: 'Overview', icon: Workflow },
+const TABS: Array<{ id: WorkspaceTab; label: string; icon: typeof MapIcon }> = [
+  { id: 'overview', label: 'Floor plan', icon: MapIcon },
   { id: 'graph', label: 'Code Graph', icon: GitBranch },
   { id: 'query', label: 'Query', icon: Braces },
 ]
 
-export function ArchitectureWorkspace({ projectRoot, ...architectureProps }: ArchitectureWorkspaceProps) {
+export function ArchitectureWorkspace({ projectRoot, theme }: ArchitectureWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview')
 
   return (
@@ -35,13 +36,13 @@ export function ArchitectureWorkspace({ projectRoot, ...architectureProps }: Arc
       </div>
       <div className="min-h-0 flex-1">
         {activeTab === 'overview' ? (
-          <ArchitecturePanel {...architectureProps} />
+          <FloorplanMap projectRoot={projectRoot} theme={theme} />
         ) : (
           <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-muted-foreground">Loading code graph…</div>}>
             <CodeGraphPanel
               projectRoot={projectRoot}
               mode={activeTab === 'graph' ? 'graph' : 'query'}
-              theme={architectureProps.theme}
+              theme={theme}
             />
           </Suspense>
         )}

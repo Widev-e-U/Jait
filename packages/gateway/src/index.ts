@@ -90,7 +90,7 @@ import { sessionWaits, terminalWaitKey } from "./services/session-waits.js";
 import { setSecurityWorkbenchDb } from "./security/workbench.js";
 import { setAssessmentDb } from "./security/assessment.js";
 import { setNetworkScanDb } from "./tools/network-tools.js";
-import { ArchitectureDiagramService } from "./services/architecture-diagrams.js";
+import { FloorplanService } from "./services/floorplan.js";
 import { CodeGraphService } from "./services/code-graph/code-graphs.js";
 import { ensureGraphifyRuntime } from "./services/code-graph/graphify-runtime.js";
 import { ProjectService } from "./services/projects.js";
@@ -240,7 +240,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   emailService.startInboxRefresh();
   const calendarService = new CalendarService(db, userSecretService);
   const maintenanceService = new MaintenanceService(db, planService, repoService);
-  const architectureDiagramService = new ArchitectureDiagramService(db);
+  const floorplanService = new FloorplanService();
   const codeGraphService = new CodeGraphService(db);
   const providerRegistry = new ProviderRegistry();
   const resolveAcpMcpToolName: AcpMcpToolNameResolver = (reference) => findRegisteredMcpToolName(toolRegistry, reference);
@@ -382,6 +382,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       const terminal = surface as import("./surfaces/terminal.js").TerminalSurface;
       terminal.onOutput = (data) =>
         ws.broadcastTerminalOutput(id, data, terminal.getOutputOffset());
+      terminal.addExitListener((exitCode) => ws.broadcastTerminalExit(id, exitCode));
     }
     if (surface.type === "filesystem" || surface.type === "remote-filesystem") {
       const snap = surface.snapshot();
@@ -575,7 +576,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     maintenanceService,
     notifications,
     previewService,
-    architectureDiagramService,
+    floorplanService,
     codeGraphService,
     getApp: () => httpAppRef,
   };
@@ -1419,7 +1420,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     providerAccountService,
     providerUsageService,
     previewService,
-    architectureDiagramService,
+    floorplanService,
     codeGraphService,
     gitService,
     secretInputService,
@@ -1459,6 +1460,10 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     } catch (err) {
       console.error(`Terminal resize error (${terminalId}):`, err);
     }
+  };
+  ws.isTerminalClosed = (terminalId) => {
+    const surface = surfaceRegistry.getSurface(terminalId);
+    return surface?.type === "terminal" && surface.snapshot().state === "stopped";
   };
   ws.onTerminalReplay = (terminalId, outputOffset, outputEndOffset) => {
     try {

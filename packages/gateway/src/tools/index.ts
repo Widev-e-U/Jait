@@ -104,7 +104,6 @@ export {
 } from "./ssh-tools.js";
 export { createRedeployTool } from "./redeploy-tools.js";
 export { createMaintenanceRunTool } from "./maintenance-tools.js";
-export { createArchitectureTool } from "./architecture-tools.js";
 export { createCodeGraphTools } from "./code-graph-tools.js";
 export {
   createPreviewOpenTool,
@@ -279,7 +278,7 @@ import { createRedeployTool } from "./redeploy-tools.js";
 import { createMaintenanceRunTool } from "./maintenance-tools.js";
 import { createMobileAlarmScheduleTool } from "./mobile-tools.js";
 import { createDiagramTool } from "./diagram-tools.js";
-import { createArchitectureTool } from "./architecture-tools.js";
+import { createFloorplanTools } from "./floorplan-tools.js";
 import { createCodeGraphTools } from "./code-graph-tools.js";
 import {
   createPreviewOpenTool,
@@ -297,7 +296,6 @@ import type { UserService } from "../services/users.js";
 import type { SessionStateService } from "../services/session-state.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { PreviewService } from "../services/preview.js";
-import type { ArchitectureDiagramService } from "../services/architecture-diagrams.js";
 import type { CodeGraphService } from "../services/code-graph/code-graphs.js";
 import type { SecretInputService } from "../services/secret-input.js";
 import type { UserQuestionService } from "../services/user-questions.js";
@@ -371,7 +369,7 @@ export interface ToolRegistryDeps {
   notifyGatewayRestart?: (info: { oldVersion: string; newVersion: string }) => void;
   previewService?: PreviewService;
   effectConsent?: Pick<import("../security/consent-manager.js").ConsentManager, "requestConsent">;
-  architectureDiagramService?: ArchitectureDiagramService;
+  floorplanService?: import("../services/floorplan.js").FloorplanService;
   codeGraphService?: CodeGraphService;
   /**
    * The consent-aware executor. When set, ordinary sub-agents (agent, agent.spawn)
@@ -797,7 +795,11 @@ export function createToolRegistry(
 
   // Architecture and code graph tools
   tools.register(createDiagramTool());
-  tools.register(createArchitectureTool(deps.ws, deps.architectureDiagramService));
+  if (deps.floorplanService) {
+    for (const tool of createFloorplanTools(deps.floorplanService, deps.ws)) {
+      tools.register(tool);
+    }
+  }
   if (deps.codeGraphService) {
     for (const tool of createCodeGraphTools(deps.codeGraphService)) {
       tools.register(tool);
