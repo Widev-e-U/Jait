@@ -93,8 +93,10 @@ export const ROUTE_SITES = [
 export const PLUGIN_SITES = [
   { key: 'routes/agent-github-apps.ts|registerAgentGithubAppRoutes|<inline>', count: 1, reason: 'scoped plugin for the GitHub App webhook, registered without a prefix' },
   { key: 'routes/auth.ts|registerAuthRoutes|registerAuthMethodRoutes', count: 1, reason: 'sign-in capabilities and configured passkey and OIDC routes without a prefix' },
+  { key: 'routes/chat.ts|registerChatRoutes|executionSessionsFor', count: 1, reason: 'restart-recovery lifecycle singleton for the Fastify instance (onReady/preClose hooks, chat recovery adapter); adds no route' },
   { key: 'routes/meeting-recordings.ts|registerMeetingRecordingRoutes|<inline>', count: 1, reason: 'owner-only meeting recording router under its configured API prefix' },
   { key: 'routes/plans.ts|registerPlanRoutes|registerPlanRunRoutes', count: 1, reason: 'plan-run router mounted inside the plan router' },
+  { key: 'routes/threads.ts|registerThreadRoutes|executionSessionsFor', count: 1, reason: 'restart-recovery lifecycle singleton for the Fastify instance (onReady/preClose hooks, thread recovery adapter); adds no route' },
   { key: 'server.ts|createServer|cors', count: 1, reason: 'CORS headers; the plugin adds no route' },
   { key: 'server.ts|createServer|fastifyCookie', count: 1, reason: 'cookie parsing; the plugin adds no route' },
   { key: 'server.ts|createServer|fastifyStatic', count: 1, serves: ['GET /'], reason: 'the built web UI under prefix /; the SPA fallback set on the same instance is not a route row' },
