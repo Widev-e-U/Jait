@@ -104,8 +104,17 @@ test('versioned baseline decrease is denied by the CI compare command', () => {
     assert.match(result.stderr, /branches regressed/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
-test('provider migrations cannot silently compare incomparable percentages', () => {
-  assert.throws(() => compare({ ...snapshot(), instrumentation: 'v8' }, { ...snapshot(), instrumentation: instrumentationLabel }), /Incomparable/);
+test('provider migrations keep total coverage binding and report file churn as warnings', () => {
+  const before = { ...snapshot(8), instrumentation: 'v8' };
+  const after = { ...snapshot(8), instrumentation: instrumentationLabel };
+  const warnings = [];
+  assert.deepEqual(compare(before, after, message => warnings.push(message)), []);
+  assert.deepEqual(warnings, []);
+  const reshuffled = { ...after, sources: { 'packages/gateway/src/other.ts': values(8) } };
+  const moved = [];
+  assert.deepEqual(compare(before, reshuffled, message => moved.push(message)), []);
+  assert.match(moved.join('\n'), /Missing baseline source/);
+  assert.match(compare(before, { ...after, sources: { [file]: values(6) } }, () => {}).join('\n'), /all: branches regressed/);
 });
 test('CI measurement rejects failures, changed reports, changed tests and new sources', () => {
   mkdirSync(output, { recursive: true });

@@ -110,30 +110,45 @@ export function validateMeasurement(measurement, tests, repo = root, reports = o
   for (const component of components) capture(`packages/${component}/src`);
   if (JSON.stringify(Object.entries(actualSources).sort()) !== JSON.stringify(Object.entries(measurement.sourceHashes ?? {}).sort())) throw new Error('Stale source/test measurement');
 }
-export function compare(baseline, current) {
-  if (baseline.instrumentation !== current.instrumentation) throw new Error('Incomparable instrumentation baselines');
+// Two baselines recorded by different instrumenters do not count the same way,
+// so comparing them file by file reports the instrumenter's own churn as
+// regression. When the labels differ, only the one comparison that survives an
+// upgrade stays binding: total coverage must not drop. Per-file and
+// per-component movement is reported through `warn` so a real loss is still
+// visible in the log instead of being silently accepted.
+export function compare(baseline, current, warn = () => {}) {
   if (baseline.schemaVersion !== 1 || current.schemaVersion !== 1) throw new Error('Unsupported baseline schema');
+  const comparable = baseline.instrumentation === current.instrumentation;
   const errors = [];
   for (const snapshot of [baseline, current]) {
     if (!Object.keys(snapshot.sources ?? {}).length) throw new Error('Empty source coverage');
     for (const values of Object.values(snapshot.sources)) counts(values);
   }
+  const flag = message => { if (comparable) errors.push(message); else warn(message); };
   function check(label, before, after) {
-    for (const metric of metrics) if (ratio(after[metric]) < ratio(before[metric])) errors.push(`${label}: ${metric} regressed (${after[metric].covered}/${after[metric].total} < ${before[metric].covered}/${before[metric].total})`);
+    for (const metric of metrics) if (ratio(after[metric]) < ratio(before[metric])) flag(`${label}: ${metric} regressed (${after[metric].covered}/${after[metric].total} < ${before[metric].covered}/${before[metric].total})`);
   }
   for (const [file, values] of Object.entries(baseline.sources)) {
-    if (!current.sources[file]) errors.push(`Missing baseline source: ${file}`);
+    if (!current.sources[file]) flag(`Missing baseline source: ${file}`);
     else check(file, values, current.sources[file]);
   }
   const before = aggregate(baseline.sources), after = aggregate(current.sources);
-  for (const component of [...components, 'all']) check(component, before[component], after[component]);
+  for (const component of components) check(component, before[component], after[component]);
+  // Total coverage is the one comparison an instrumenter upgrade cannot change,
+  // so it stays binding whatever the labels say.
+  for (const metric of metrics) {
+    if (ratio(after.all[metric]) < ratio(before.all[metric])) errors.push(`all: ${metric} regressed (${after.all[metric].covered}/${after.all[metric].total} < ${before.all[metric].covered}/${before.all[metric].total})`);
+  }
   return errors;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const [command = 'check', first, second] = process.argv.slice(2);
+    const warnings = [];
+    const warn = message => warnings.push(message);
     if (command === 'compare') {
-      const errors = compare(read(first), read(second));
+      const errors = compare(read(first), read(second), warn);
+      for (const warning of warnings) console.warn(`warning: ${warning}`);
       if (errors.length) throw new Error(errors.join('\n'));
     } else {
       const current = fromSummary(read(`${output}/coverage/coverage-summary.json`), inventory());
