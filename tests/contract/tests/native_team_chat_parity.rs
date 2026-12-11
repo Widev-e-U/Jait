@@ -215,18 +215,21 @@ fn route_delete_room_refuses_pending_then_deletes_cascade() {
         }
     }
     let mut harness = Harness::new();
-    harness.store.insert_room("u1", &room("r-pending"));
+    harness.store.insert_room("u1", &room("r-pending")).unwrap();
     harness
         .store
-        .insert_delivery(&delivery("r-pending", "queued"));
-    harness.store.insert_room("u1", &room("r-done"));
+        .insert_delivery(&delivery("r-pending", "queued"))
+        .unwrap();
+    harness.store.insert_room("u1", &room("r-done")).unwrap();
     harness
         .store
-        .insert_delivery(&delivery("r-done", "completed"));
-    harness.store.insert_room("u1", &room("r-running"));
+        .insert_delivery(&delivery("r-done", "completed"))
+        .unwrap();
+    harness.store.insert_room("u1", &room("r-running")).unwrap();
     harness
         .store
-        .insert_delivery(&delivery("r-running", "running"));
+        .insert_delivery(&delivery("r-running", "running"))
+        .unwrap();
     let mut service = harness.service();
 
     let missing = routes::delete_room(&mut service, &user(), "absent");
@@ -679,18 +682,21 @@ fn goal_harness() -> Harness {
         .profiles
         .persona_texts
         .insert(("u1".into(), "dev".into()), "Builds fixes.".into());
-    harness.store.insert_room(
-        "u1",
-        &TeamRoom {
-            id: "r".into(),
-            name: "Team".into(),
-            member_ids: Some(vec!["root".into(), "dev".into(), "qa".into()]),
-            root_agent_id: "root".into(),
-            project_id: None,
-            project_path: None,
-            goal: None,
-        },
-    );
+    harness
+        .store
+        .insert_room(
+            "u1",
+            &TeamRoom {
+                id: "r".into(),
+                name: "Team".into(),
+                member_ids: Some(vec!["root".into(), "dev".into(), "qa".into()]),
+                root_agent_id: "root".into(),
+                project_id: None,
+                project_path: None,
+                goal: None,
+            },
+        )
+        .unwrap();
     harness.sessions.sessions.push(SessionRef {
         id: "source".into(),
         name: None,
