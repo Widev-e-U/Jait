@@ -289,6 +289,47 @@ impl ChatRoutes {
         .await
     }
 
+    /// Owner stream snapshot. Unlike the shared view, the owner sees the full
+    /// persisted UI message shape, including tool calls and system notices.
+    /// Streaming metadata is read under the same revision guard as the history
+    /// projection so a turn that starts mid-snapshot cannot be missed.
+    pub(super) async fn owner_snapshot(
+        &self,
+        owner: &str,
+        session: &str,
+        limit: usize,
+    ) -> Result<Option<Value>, String> {
+        let guard = self.active.snapshot(session);
+        for _ in 0..3 {
+            let revision = guard.revision.as_ref().unwrap().load(Ordering::Relaxed);
+            let mut snapshot = crate::runtime::chat_projection::project_messages_for_reader(
+                self.auth.clone(),
+                owner.to_owned(),
+                session.to_owned(),
+                Some(limit),
+                None,
+                false,
+                self.consent.clone(),
+            )
+            .await?
+            .unwrap_or(Value::Null);
+            let turns = self.active.turns.lock().unwrap();
+            if guard.revision.as_ref().unwrap().load(Ordering::Relaxed) != revision {
+                continue;
+            }
+            let current = turns.get(session).filter(|turn| turn.owner == owner);
+            let streaming = current.is_some_and(|turn| turn.stream_turn_id.is_some());
+            if !snapshot.is_null() {
+                snapshot["streaming"] = json!(streaming);
+                if let Some(turn_id) = current.and_then(|turn| turn.stream_turn_id.as_deref()) {
+                    snapshot["turnId"] = json!(turn_id);
+                }
+            }
+            return Ok(Some(snapshot));
+        }
+        Ok(None)
+    }
+
     pub fn new(
         auth: AuthState,
         factory: Arc<dyn ChatFactory>,
@@ -419,7 +460,10 @@ impl ChatRoutes {
             .route("/api/threads/{id}/send", post(thread_send))
             .route("/api/threads/{id}/resume", post(thread_resume))
             .route("/api/threads/{id}/steer", post(thread_steer))
-            .route("/api/sessions/{id}/stream", get(super::chat_events::stream))
+            .route(
+                "/api/sessions/{id}/stream",
+                get(super::chat_events::owner_stream),
+            )
             .route(
                 "/api/sessions/{id}/shared-stream",
                 get(super::chat_events::shared_stream),
@@ -1893,6 +1937,7 @@ struct ThreadSelectionUpdate {
     runtime_mode: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn write_thread_status(
     auth: &AuthState,
     owner: &str,

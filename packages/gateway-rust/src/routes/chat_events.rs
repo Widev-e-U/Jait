@@ -15,7 +15,7 @@ use crate::runtime::chat_events::{Frame, Message, client_tool_frame};
 use axum::{
     body::Body,
     extract::{Path, Request, State},
-    http::{HeaderMap, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Uri, header},
     response::{IntoResponse, Response},
 };
 use futures_util::{Stream, StreamExt};
@@ -147,20 +147,38 @@ fn authorized_stream<S>(
 where
     S: Stream<Item = Result<String, Infallible>> + Send + Unpin + 'static,
 {
+    let mut access = tokio::time::interval(Duration::from_secs(1));
+    access.set_missed_tick_behavior(MissedTickBehavior::Delay);
     futures_util::stream::unfold(
-        (stream, auth, session, owner),
-        |(mut stream, auth, session, owner)| async move {
-            let item = stream.next().await?;
-            let query_session = session.clone();
-            let query_owner = owner.clone();
-            let authorized = auth
-                .with_database(move |db| Ok(is_owner(db, &query_session, &query_owner)?))
-                .await
-                .unwrap_or(false);
-            if authorized {
-                Some((item, (stream, auth, session, owner)))
-            } else {
-                None
+        (stream, auth, session, owner, access),
+        |(mut stream, auth, session, owner, mut access)| async move {
+            loop {
+                tokio::select! {
+                    item = stream.next() => {
+                        let item = item?;
+                        let query_session = session.clone();
+                        let query_owner = owner.clone();
+                        let authorized = auth
+                            .with_database(move |db| Ok(is_owner(db, &query_session, &query_owner)?))
+                            .await
+                            .unwrap_or(false);
+                        if !authorized {
+                            return None;
+                        }
+                        return Some((item, (stream, auth, session, owner, access)));
+                    }
+                    _ = access.tick() => {
+                        let query_session = session.clone();
+                        let query_owner = owner.clone();
+                        let authorized = auth
+                            .with_database(move |db| Ok(is_owner(db, &query_session, &query_owner)?))
+                            .await
+                            .unwrap_or(false);
+                        if !authorized {
+                            return None;
+                        }
+                    }
+                }
             }
         },
     )
@@ -466,6 +484,233 @@ pub async fn shared_stream(
         Body::from_stream(body),
     )
         .into_response()
+}
+
+/// Browser owner stream: snapshot first, then conversational live events.
+/// The subscribe precedes the snapshot and the durable cursor suppresses
+/// events already represented by the snapshot.
+fn parse_ui_limit(raw: Option<&str>) -> usize {
+    const DEFAULT: usize = 5;
+    const MAX: usize = 100;
+    let Some(value) = raw else {
+        return DEFAULT;
+    };
+    let value = value.trim().trim_start_matches('+');
+    let digits: String = value.chars().take_while(|c| c.is_ascii_digit()).collect();
+    match digits.parse::<usize>() {
+        Ok(0) | Err(_) => DEFAULT,
+        Ok(parsed) => parsed.min(MAX),
+    }
+}
+
+fn owner_event_frame(data: &str) -> Option<(String, bool)> {
+    let event: Value = serde_json::from_str(data).ok()?;
+    if !event.is_object() {
+        return None;
+    }
+    let terminal = matches!(
+        event.get("type").and_then(Value::as_str),
+        Some("done") | Some("error")
+    );
+    Some((format!("data: {data}\n\n"), terminal))
+}
+
+pub async fn owner_stream(
+    State(state): State<ChatRoutes>,
+    Path(session): Path<String>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    let query = Query::parse(uri.query().unwrap_or_default());
+    let limit = parse_ui_limit(query.get("limit"));
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(error) => return *error,
+    };
+    match owned_session(&state, &user.id, &session).await {
+        Ok(_) => {}
+        Err(error) => return *error,
+    }
+    let (receiver, _) = match state.events.subscribe(&session, &user.id) {
+        Ok(result) => result,
+        Err(_) => {
+            return auth::response(503, json!({"error":"STREAM_CAPACITY_UNAVAILABLE"}));
+        }
+    };
+    let session_key = session.clone();
+    let after = match state
+        .auth
+        .with_database(move |db| current_log_id(db, &session_key).map_err(Into::into))
+        .await
+    {
+        Ok(cursor) => cursor,
+        Err(_) => {
+            drop(receiver);
+            state.events.unsubscribe(&session);
+            return auth::internal_error();
+        }
+    };
+    let snapshot = match state.owner_snapshot(&user.id, &session, limit).await {
+        Ok(Some(value)) if value.is_null() => {
+            drop(receiver);
+            state.events.unsubscribe(&session);
+            return auth::response(404, json!({"error":"SESSION_NOT_FOUND"}));
+        }
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            drop(receiver);
+            state.events.unsubscribe(&session);
+            return auth::response(503, json!({"error":"CHAT_SNAPSHOT_BUSY"}));
+        }
+        Err(_) => {
+            drop(receiver);
+            state.events.unsubscribe(&session);
+            return auth::internal_error();
+        }
+    };
+    let mut queued = VecDeque::new();
+    let mut snapshot_frame = json!({
+        "type":"snapshot",
+        "messages":snapshot.get("messages").cloned().unwrap_or(Value::Null),
+        "streaming":snapshot.get("streaming").cloned().unwrap_or(Value::Bool(false)),
+        "turnId":snapshot.get("turnId").cloned().unwrap_or(Value::Null),
+        "seq":after,
+        "total":snapshot.get("total").cloned().unwrap_or(Value::Null),
+        "hasMore":snapshot.get("hasMore").cloned().unwrap_or(Value::Bool(false)),
+        "limit":snapshot.get("limit").cloned().unwrap_or(json!(limit)),
+    });
+    if snapshot_frame["turnId"].is_null()
+        && let Some(object) = snapshot_frame.as_object_mut()
+    {
+        object.remove("turnId");
+    }
+    queued.push_back(format!("data: {snapshot_frame}\n\n"));
+    if !snapshot
+        .get("streaming")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        queued.push_back(format!(
+            "data: {}\n\n",
+            json!({
+                "type":"done",
+                "session_id":session,
+                "prompt_count":0,
+                "remaining_prompts":Value::Null,
+            })
+        ));
+    }
+    let mut heartbeat =
+        tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+    heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let stream = OwnerStream {
+        receiver: Box::pin(frames_stream(receiver)),
+        heartbeat,
+        queued,
+        last: after,
+        bytes: 0,
+        max_bytes: state.limits.stream_bytes,
+        done: false,
+    };
+    let origin = headers
+        .get(header::ORIGIN)
+        .cloned()
+        .unwrap_or_else(|| HeaderValue::from_static("*"));
+    let mut response = (
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-cache, no-transform"),
+            (header::CONTENT_ENCODING, "identity"),
+            (header::CONNECTION, "keep-alive"),
+            (header::HeaderName::from_static("x-accel-buffering"), "no"),
+        ],
+        Body::from_stream(authorized_stream(
+            stream,
+            state.auth.clone(),
+            session,
+            user.id,
+        )),
+    )
+        .into_response();
+    response.headers_mut().insert(
+        HeaderName::from_static("access-control-allow-origin"),
+        origin,
+    );
+    response.headers_mut().insert(
+        HeaderName::from_static("access-control-allow-credentials"),
+        HeaderValue::from_static("true"),
+    );
+    response
+}
+
+struct OwnerStream {
+    receiver: Pin<Box<dyn Stream<Item = Result<Message, broadcast::error::RecvError>> + Send>>,
+    heartbeat: Interval,
+    queued: VecDeque<String>,
+    last: i64,
+    bytes: usize,
+    max_bytes: usize,
+    done: bool,
+}
+
+impl Stream for OwnerStream {
+    type Item = Result<String, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        loop {
+            if let Some(frame) = self.queued.pop_front() {
+                self.bytes = self.bytes.saturating_add(frame.len());
+                if self.bytes > self.max_bytes {
+                    return Poll::Ready(None);
+                }
+                return Poll::Ready(Some(Ok(frame)));
+            }
+            if self.done {
+                return Poll::Ready(None);
+            }
+            match self.receiver.poll_next_unpin(cx) {
+                Poll::Ready(Some(Ok(message))) => {
+                    let (log_id, data) = match message {
+                        Message::Durable(frame) => (frame.log_id, frame.data),
+                        Message::Failure { .. } => continue,
+                    };
+                    if log_id <= self.last {
+                        continue;
+                    }
+                    let Some((frame, terminal)) = owner_event_frame(&data) else {
+                        continue;
+                    };
+                    if terminal {
+                        self.done = true;
+                    }
+                    self.bytes = self.bytes.saturating_add(frame.len());
+                    if self.bytes > self.max_bytes {
+                        return Poll::Ready(None);
+                    }
+                    return Poll::Ready(Some(Ok(frame)));
+                }
+                Poll::Ready(Some(Err(broadcast::error::RecvError::Lagged(_)))) => {
+                    self.queued
+                        .push_back("data: {\"type\":\"replay_required\"}\n\n".to_owned());
+                    self.done = true;
+                }
+                Poll::Ready(Some(Err(broadcast::error::RecvError::Closed))) | Poll::Ready(None) => {
+                    return Poll::Ready(None);
+                }
+                Poll::Pending => match self.heartbeat.poll_tick(cx) {
+                    Poll::Ready(_) => {
+                        let frame = ": keepalive\n\n".to_owned();
+                        self.bytes = self.bytes.saturating_add(frame.len());
+                        if self.bytes > self.max_bytes {
+                            return Poll::Ready(None);
+                        }
+                        return Poll::Ready(Some(Ok(frame)));
+                    }
+                    Poll::Pending => return Poll::Pending,
+                },
+            }
+        }
+    }
 }
 
 /// Persisted events after the browser's cursor, followed by live events in trajectory envelopes.
@@ -825,5 +1070,30 @@ mod tests {
         assert!(result.complete);
         assert_eq!(result.frames.len(), 1);
         assert_eq!(result.frames[0].log_id, MAX_REPLAY_ROWS as i64 + 1);
+    }
+
+    #[test]
+    fn parse_ui_limit_matches_typescript_parseint() {
+        assert_eq!(parse_ui_limit(Some("5abc")), 5);
+        assert_eq!(parse_ui_limit(Some(" +7.9 ")), 7);
+        assert_eq!(parse_ui_limit(Some("-5")), 5);
+        assert_eq!(parse_ui_limit(Some("0")), 5);
+        assert_eq!(parse_ui_limit(Some("999")), 100);
+        assert_eq!(parse_ui_limit(None), 5);
+    }
+
+    #[test]
+    fn owner_event_frame_forwards_all_events_and_closes_on_terminal_types() {
+        let (frame, terminal) =
+            owner_event_frame(r#"{"type":"tool_start","tool":"browser","secret":"owner-visible"}"#)
+                .unwrap();
+        assert_eq!(
+            frame,
+            "data: {\"type\":\"tool_start\",\"tool\":\"browser\",\"secret\":\"owner-visible\"}\n\n"
+        );
+        assert!(!terminal);
+        assert!(owner_event_frame(r#"{"type":"done"}"#).unwrap().1);
+        assert!(owner_event_frame(r#"{"type":"error"}"#).unwrap().1);
+        assert!(owner_event_frame("not json").is_none());
     }
 }

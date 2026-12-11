@@ -665,6 +665,135 @@ async fn user_question_frames_are_owner_scoped_through_the_binary() {
     model_task.abort();
 }
 
+/// The browser owner stream returns a persisted snapshot followed by a done
+/// frame for an idle session, and refuses anonymous or foreign owners.
+#[tokio::test]
+async fn owner_stream_returns_snapshot_then_done_for_idle_session() {
+    let model = Model::default();
+    let (model_base, _model_task) = serve_model(model).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = gateway.base.clone();
+    let token = register(&client, &base).await;
+    configure_model(&client, &base, &token, &model_base).await;
+    let (_thread, session) = new_thread(&client, &base, &token, &gateway.directory).await;
+    let url = format!("{base}/api/sessions/{session}/stream?limit=5");
+
+    let anonymous = client.get(&url).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    let foreign = register_stranger(&client, &base, &token).await;
+    let foreign_response = client.get(&url).bearer_auth(&foreign).send().await.unwrap();
+    assert_eq!(foreign_response.status(), 404);
+
+    let response = client
+        .get(&url)
+        .bearer_auth(&token)
+        .header("origin", "https://app.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+    assert_eq!(
+        response.headers()["cache-control"],
+        "no-cache, no-transform"
+    );
+    assert_eq!(response.headers()["content-encoding"], "identity");
+    assert_eq!(response.headers()["connection"], "keep-alive");
+    assert_eq!(response.headers()["x-accel-buffering"], "no");
+    assert_eq!(
+        response.headers()["access-control-allow-origin"],
+        "https://app.example"
+    );
+    assert_eq!(
+        response.headers()["access-control-allow-credentials"],
+        "true"
+    );
+    let frames = read_chat_sse_turn(response).await;
+    assert_eq!(frames.len(), 2, "{frames:?}");
+    assert_eq!(frames[0]["type"], "snapshot", "{frames:?}");
+    assert_eq!(frames[0]["streaming"], false, "{frames:?}");
+    assert_eq!(frames[0]["limit"], 5, "{frames:?}");
+    assert!(frames[0]["messages"].is_array(), "{frames:?}");
+    assert!(frames[0].get("turnId").is_none(), "{frames:?}");
+    assert_eq!(frames[1]["type"], "done", "{frames:?}");
+    assert_eq!(frames[1]["session_id"], session, "{frames:?}");
+    assert_eq!(frames[1]["prompt_count"], 0, "{frames:?}");
+    assert!(frames[1]["remaining_prompts"].is_null(), "{frames:?}");
+}
+
+/// A live turn starts with the persisted partial history and then forwards the
+/// remaining model tokens to the same owner before closing with `done`.
+#[tokio::test]
+async fn owner_stream_resumes_a_live_turn_after_the_snapshot() {
+    let gate = Arc::new(ModelTurnGate::default());
+    let (model_base, model_task) = serve_model(Model {
+        turn_gate: Some(gate.clone()),
+        ..Model::default()
+    })
+    .await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = gateway.base.clone();
+    let token = register(&client, &base).await;
+    configure_model(&client, &base, &token, &model_base).await;
+    let (_thread, session) = new_thread(&client, &base, &token, &gateway.directory).await;
+
+    let turn = tokio::spawn({
+        let client = client.clone();
+        let base = base.clone();
+        let token = token.clone();
+        let session = session.clone();
+        async move { chat_send(&client, &base, &token, &session, "stream a fork snapshot").await }
+    });
+    wait_for_message(&client, &base, &token, &session, "Partial answer").await;
+
+    let response = client
+        .get(format!("{base}/api/sessions/{session}/stream?limit=5"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    gate.release.notify_one();
+    let frames = read_chat_sse_turn(response).await;
+
+    let (status, turn_events) = turn.await.unwrap();
+    assert_eq!(status, 200, "{turn_events:?}");
+    assert_eq!(
+        turn_events.last().unwrap()["type"],
+        "done",
+        "{turn_events:?}"
+    );
+
+    assert_eq!(frames[0]["type"], "snapshot", "{frames:?}");
+    assert_eq!(frames[0]["streaming"], true, "{frames:?}");
+    assert_eq!(frames[0]["limit"], 5, "{frames:?}");
+    assert!(frames[0]["turnId"].is_string(), "{frames:?}");
+    let messages = frames[0]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert_eq!(messages[0]["role"], "user", "{messages:?}");
+    assert_eq!(
+        messages[0]["content"], "stream a fork snapshot",
+        "{messages:?}"
+    );
+    assert_eq!(messages[1]["role"], "assistant", "{messages:?}");
+    assert_eq!(messages[1]["content"], "Partial answer", "{messages:?}");
+
+    let live_tokens = frames
+        .iter()
+        .filter(|frame| frame["type"] == "token")
+        .filter_map(|frame| frame["content"].as_str())
+        .collect::<String>();
+    assert!(!live_tokens.is_empty(), "{frames:?}");
+    assert_eq!(frames.last().unwrap()["type"], "done", "{frames:?}");
+    assert_eq!(
+        format!("{}{live_tokens}", messages[1]["content"].as_str().unwrap()),
+        "Partial answer and final answer."
+    );
+    model_task.abort();
+}
+
 /// The snapshot also acts as a barrier for unexpected live frames already queued on this socket.
 async fn pending_question_snapshot(socket: &mut WsClient) -> Value {
     socket
@@ -3248,7 +3377,7 @@ async fn chat_tool_timeout_offers_continue_in_live_stream_and_replay() {
         assert_eq!(terminal["has_timed_out_tools"], expected_timeout);
         if expected_timeout {
             let replay = client
-                .get(format!("{base}/api/sessions/{session}/stream"))
+                .get(format!("{base}/api/sessions/{session}/events"))
                 .header("Last-Event-ID", "0")
                 .bearer_auth(&owner)
                 .send()
@@ -3285,7 +3414,7 @@ async fn chat_round_limit_offers_continue_without_a_completion_notification() {
     assert_eq!(model.requests.lock().unwrap().len(), 4);
 
     let replay = client
-        .get(format!("{base}/api/sessions/{session}/stream"))
+        .get(format!("{base}/api/sessions/{session}/events"))
         .header("Last-Event-ID", "0")
         .bearer_auth(&owner)
         .send()
@@ -4603,7 +4732,7 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
     let owner = register(&client, &base).await;
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
 
-    let stream_url = format!("{base}/api/sessions/{session}/stream");
+    let stream_url = format!("{base}/api/sessions/{session}/events");
     let live_stream = client
         .get(&stream_url)
         .bearer_auth(&owner)
