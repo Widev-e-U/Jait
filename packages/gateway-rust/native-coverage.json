@@ -1,8 +1,8 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 430,
-  "inventory_total_note": "All unique reference paths in tests/contract/coverage.json, including pending paths without ledger rows. Implementation and review are tracked per component.",
+  "inventory_total": 462,
+  "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. After the 2026-12-11 reconciliation every inventoried path has a ledger row; absent and partial rows award no verified credit. Implementation and review are tracked per component.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
     {
@@ -78,6 +78,18 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Wiring and focused contract evidence still required. The module is public, but the Node CLI executes Docker and filesystem operations for initialization, lifecycle, status, registration and bridge registration; Rust has no production InitializationHost or StatusHost implementation or command entry point, so module visibility alone cannot provide end-to-end behavior."
+    },
+    {
+      "reference": "packages/gateway/bin/node-connect.mjs",
+      "reference_sha256": "15d36c97dce0d23d9be15a5b6bc46e9eb6031cbba529b1eb5dd7fb3f3e835ee0",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (connectNode) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/bin/safe-update.mjs",
@@ -215,6 +227,18 @@
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
       "remaining": "The Rust process helpers are public, but their reference is consumed by the Node desktop smoke script; native desktop smoke orchestration is missing, so there is no native production caller to wire. The cited contract target passes only two checks, below the three-check bar for verification credit."
+    },
+    {
+      "reference": "packages/gateway/skills/dependency-review/scripts/dep-scan.mjs",
+      "reference_sha256": "9302fabc0c1887c1c0a8603d99a4421cab7b1e8d20da816d48b37e36ed7fba59",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (no named exports (script/module)) and the underscore stem; no analogue found. Component remains unported; no native credit claimed. Standalone dependency-review skill script; no gateway runtime analogue.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/api-contracts.ts",
@@ -856,6 +880,20 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/meetings/configuration.ts",
+      "reference_sha256": "0bcb5f866cd874c5a25c175aded8dabe4dcb4c35b2bef0b422b9f6e25145e9fa",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/meeting_recordings.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: related Rust behaviour exists in the listed module(s) but the TS surface (voiceLabel, obsidianTokenSchema, meetingSettingsSchema, readMeetingConfiguration, saveMeetingConfiguration, meetingSetup) is not fully mapped; searched Rust sources by export symbols and underscore stem. No verified credit claimed on this revision.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Complete the unmapped TS surface and add focused contract evidence before verified credit."
+    },
+    {
       "reference": "packages/gateway/src/meetings/endpoints.ts",
       "reference_sha256": "ebccac49b3a0bd5ed151e24a1257ac377cc76fcc38fdc76bc2dace7594634981",
       "status": "partial",
@@ -895,6 +933,49 @@
         "Tracked execution 01a259bc-f754-794f-8e4a-ac9735a0fb26 passed all three composed meeting tests and strict Clippy for the Rust scope committed in 600c7d9e."
       ],
       "remaining": "Compare queue and recovery transitions, limits, and error behavior against the reference in a source-matched contract run."
+    },
+    {
+      "reference": "packages/gateway/src/meetings/notes.ts",
+      "reference_sha256": "36964aee8a1bb9c2cc63c2db6150c819ba95ae55dacb7d7a774957d2dfae448b",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/meeting_recordings/notes.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: related Rust behaviour exists in the listed module(s) but the TS surface (meetingNoteId, meetingNoteEdit, MeetingNotes) is not fully mapped; searched Rust sources by export symbols and underscore stem. No verified credit claimed on this revision.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Complete the unmapped TS surface and add focused contract evidence before verified credit."
+    },
+    {
+      "reference": "packages/gateway/src/meetings/participant-voices.ts",
+      "reference_sha256": "e143c2bd54f537c1921359a204732438f80deadf91db65db932be6f986abe4ec",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/services/meeting_recordings/participant_voices.rs",
+        "packages/gateway-rust/src/routes/meeting_recordings/participant_voices.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (ParticipantVoices) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
+    },
+    {
+      "reference": "packages/gateway/src/meetings/voice-profile.ts",
+      "reference_sha256": "ea367e19806c91d7d9577a5e485b6eb5a427bde803d014a7742c89e2e8816097",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/services/meeting_recordings/voice_profile.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (VoiceEmbedding, VoiceProfile, newVoiceProfile, parseVoiceEmbedding, cosine, learnFromDictation) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
     },
     {
       "reference": "packages/gateway/src/memory/contracts.ts",
@@ -977,6 +1058,18 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/node-runner.ts",
+      "reference_sha256": "dbdee8b438e0f27b61fb98ff79ae1faebb4434f64d2f29c884ccc9f09308cccb",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (prepareNode) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/os-control/index.ts",
@@ -1252,6 +1345,18 @@
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. Live TypeScript preserves string or array tool-result data after object parsing; the Rust mapper currently drops these values. Remote CLI production composition is also not established."
     },
     {
+      "reference": "packages/gateway/src/providers/collect-turn-text.ts",
+      "reference_sha256": "88435ac289b5c20797cd94dafec126b90f6492cdd180053ddb58bab5e666776b",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (collectProviderTurnText) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
       "reference": "packages/gateway/src/providers/context-control.ts",
       "reference_sha256": "6063001b64e092a97a46ed0af66d9d93f613017bf17fba56cdee63748bde4b0e",
       "status": "partial",
@@ -1442,6 +1547,20 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/providers/provider-isolation.ts",
+      "reference_sha256": "c2c3a525089d2eb15294a0fd9d0060eeb2e7cc49ebbb9b85fe1667ee81e0a838",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/providers/provider_isolation.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (AgentSpawnSpec, AgentIsolationKind, ResolveAgentSpawnOptions, SYSTEMD_RUN_PATH, SYSTEMCTL_PATH, DEFAULT_AGENT_SLICE) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
+    },
+    {
       "reference": "packages/gateway/src/providers/provider-snapshot.ts",
       "reference_sha256": "d75d1e29c5c80b8d687e0131dd1a78c7e9b436d583d3b40b718cbf1741a877a7",
       "status": "verified",
@@ -1564,6 +1683,18 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/providers/tool-surface.ts",
+      "reference_sha256": "186212776f09a50a3bad7df7ef3cbd3df07727f08387994c7760c23edcfb60ae",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (ProviderToolSurfaceKind, providerToolSurfaceKind, coreCodeModeToolPaths, formatProviderToolCallingInstructions, OPENCODE_DENIED_NATIVE_ACTIONS, buildOpenCodeConfigContent) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/providers/usage.ts",
@@ -1711,6 +1842,25 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/routes/auth-methods.ts",
+      "reference_sha256": "92bcc960e4de7c489ac14246e1287c21e158e50f6b85dd46066288da4ed5dd61",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/routes/auth.rs",
+        "packages/gateway-rust/src/routes/auth/oidc.rs",
+        "packages/gateway-rust/src/routes/auth/oidc/provider.rs",
+        "packages/gateway-rust/src/routes/auth/oidc/tests.rs",
+        "packages/gateway-rust/src/routes/auth/passkeys.rs",
+        "packages/gateway-rust/src/routes/auth/sign_in.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (authOrigin, registerAuthMethodRoutes) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
     },
     {
       "reference": "packages/gateway/src/routes/auth.ts",
@@ -2824,6 +2974,18 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/security/chat-attachment-access.ts",
+      "reference_sha256": "f1f94087017e81716433481bee44bf2b0f4f70354ac27f4f6997a78e04e388db",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (CHAT_ATTACHMENT_ACCESS_HEADER, grantChatAttachmentAccess, verifyChatAttachmentAccess) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover. Security-sensitive access grant/verify has no Rust analogue found; treat as a parity blocker and do not assume equivalent protection."
+    },
+    {
       "reference": "packages/gateway/src/security/consent-executor.ts",
       "reference_sha256": "c4b28b93c73c42cd13bc313023abc5a4943d882e1004e30219c3e030ebb49837",
       "status": "partial",
@@ -2945,6 +3107,18 @@
         "Native library test filter (run by test --lib): security::index::tests"
       ],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/security/mcp-settings-access.ts",
+      "reference_sha256": "95086a8dd64b084915076bf6bdac3897f54aeba2422de6d35d352594361d49cd",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (MCP_SETTINGS_ACCESS_HEADER, signMcpSettingsAccess, verifyMcpSettingsAccess) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover. Security-sensitive access grant/verify has no Rust analogue found; treat as a parity blocker and do not assume equivalent protection."
     },
     {
       "reference": "packages/gateway/src/security/ownership.ts",
@@ -3619,6 +3793,18 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/services/chat-session-turns.ts",
+      "reference_sha256": "24dd40a55086446f808df5683dd1fa5aa2e85bb8e62d0ed846eae7032c7ed4f1",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (DurableActiveTurn, ChatSessionTurns) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
       "reference": "packages/gateway/src/services/chat-traces.ts",
       "reference_sha256": "432eb25e08f25cac3268099182fbcd8e24d40b2c14bcc5be2ece6774ac6eb6f5",
       "status": "verified",
@@ -3636,6 +3822,21 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/services/chat-usage-history.ts",
+      "reference_sha256": "be3d831bf9bbdc6045f081a496312d3abdf34afb26fb53e9a2aa0fea10e2d896",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/services/chat_usage_history.rs",
+        "packages/gateway-rust/src/routes/chat_usage.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (getChatUsageHistory) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
     },
     {
       "reference": "packages/gateway/src/services/code-graph/code-graphs.ts",
@@ -3876,6 +4077,18 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/services/email/draft-mime.ts",
+      "reference_sha256": "766cf3f0e20c8f7c6d86f5a65673985fc362f5988998166974d94982e42ac83b",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (serializeDraft) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
       "reference": "packages/gateway/src/services/email/gmail.ts",
       "reference_sha256": "b02cfaf3da1ecbdddb4220a4a222dd7f545601c80263875afc60700106fd0523",
       "status": "verified",
@@ -4073,6 +4286,20 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/services/execution-sessions.ts",
+      "reference_sha256": "8c87455516c9e4752d504e14b1f75d839025736cd17b1778daa89de74d706832",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/runtime/execution_sessions.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (InterruptedSession, ExecutionSessions, executionSessionsFor) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
+    },
+    {
       "reference": "packages/gateway/src/services/git-forge.ts",
       "reference_sha256": "a0d71cc9bdd820ed1a2ab123978c4a4244080b721ee06bf3005ece2b48a473da",
       "status": "implemented",
@@ -4130,6 +4357,18 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Reconciled but unverified: no focused contract target, differential comparison or TS-vs-Rust schema diff has been recorded for this path, so it stays implemented-but-unverified. The module docstring above is the current evidence; a focused gate is required before verification credit."
+    },
+    {
+      "reference": "packages/gateway/src/services/internal-chat-request.ts",
+      "reference_sha256": "3780e7845b6ed29341d5b84277104ccd9be6a46b2aa8b6d36cb25466fb3c5ad2",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (getInternalChatRequestHeaders) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/services/intervention-run-resume.ts",
@@ -4227,6 +4466,22 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/services/loop-checks.ts",
+      "reference_sha256": "1c121774ab194ff9a12709dfc8d60fe60b697daae7d70823e67630568239139e",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/chat_loops.rs",
+        "packages/gateway-rust/src/tools/loop_tools.rs",
+        "packages/gateway-rust/src/runtime/chat_loop_gate.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: related Rust behaviour exists in the listed module(s) but the TS surface (LoopCheckRunResult, LoopCheckRunner, GuardStore, MAX_PROTECTED_FILES, isProtectedPath, fileGuardStore) is not fully mapped; searched Rust sources by export symbols and underscore stem. No verified credit claimed on this revision.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Complete the unmapped TS surface and add focused contract evidence before verified credit."
+    },
+    {
       "reference": "packages/gateway/src/services/maintenance.ts",
       "reference_sha256": "71be6457dbb04897e9651eeb6fd68ec635c0b2d053e10239beabd990de4c6ee3",
       "status": "implemented",
@@ -4322,6 +4577,18 @@
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification."
+    },
+    {
+      "reference": "packages/gateway/src/services/model-context-limit.ts",
+      "reference_sha256": "d2b7ca36ee622fc2d1c6ac327e4ab6e508b18707636c922e0a1cbc6685eb0ecd",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (modelContextKey, observedModelContext, contextRejection, rememberModelContext, effectiveContextWindow) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/services/network-resources.ts",
@@ -4491,6 +4758,287 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/acp-worker.ts",
+      "reference_sha256": "00c4c91eeee6d3870d2be40f9bfcf796b3fd6f2fb47ef62e769f06d60991b501",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (AcpWorkerOptions, createAcpWorkflowWorker) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/agent-report.ts",
+      "reference_sha256": "b759c5469dcfd6c3fcb9d0a96699b7d1025a2fa61109bb0af0c29035a7777cdb",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (redactSecrets, boundText, AgentReportParseResult, parseAgentTaskReport) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/agent-resolver.ts",
+      "reference_sha256": "c83e851beb9f28139d422ccc39b0008555386a68202813aee649720d16ea6d5c",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (AgentProfileSource, AgentResolverOptions, createAgentResolver) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/artifact-verifier.ts",
+      "reference_sha256": "9ecbde58be4ed9db1ada4eef9879d140e1d435f883cc6671e313498be96bd020",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createArtifactVerifier) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/command-verifier.ts",
+      "reference_sha256": "3775b9e047978c17b3a9c4366e3643a8b49121d22887d05c27a93d6c3b961bb5",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (ToolExecutorFn, WorkflowVerifierOptions, createCommandVerifier, createWorkflowVerifier) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/dag.ts",
+      "reference_sha256": "780c2f250ba7b12399a6c2e31b58cbda68cda1e02c34aa8b0a7d0a6eb107a63a",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (PlanGraphIssueCode, StoredTaskWorker, PlanGraphIssue, NormalizedPlanTask, PlanGraphResult, defaultWorkflowTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/executor.ts",
+      "reference_sha256": "002d77358b6133da9215886ab625b51ee13cca166b41043ae3b3581f1799a732",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (SubAgentRunRequest, SubAgentRunResult, SubAgentRunner, buildTaskPrompt, extractReport, SubAgentTaskExecutor) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/in-process-agent.ts",
+      "reference_sha256": "13cd2c40ec089a32e7cb38b7f2c111b1cb0e993363eb12f7c352d747c3376863",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (DEFAULT_ABANDON_AFTER_MS, InProcessAgentDeps, InProcessAgentRequest, AbandonedTurnError, runInProcessAgent) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/in-process-worker.ts",
+      "reference_sha256": "9c0d224f92513ba80119cbb0e58db2afc080a5bd73ccdb1607ab0c9096dbcf4a",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createInProcessWorkflowWorker) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/inert-workspaces.ts",
+      "reference_sha256": "906daa70780fa5a0c645a04e7ebcd2d0fb6cf913f73b0491e6cd3abdb7109f42",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (inertWorkspaces) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/json-schema-lite.ts",
+      "reference_sha256": "e9a3f17bb837e7151bcba9b59e886616a0871c29709a4e9a17d1bf2ee89d6eba",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (readJsonSchema, checkJsonAgainstSchema) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/orchestrator.ts",
+      "reference_sha256": "0444b2416bd41dbe310290812cbbabcc2056c18931fe216e128446d2a3f1c11f",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (TaskWorkspace, TaskExecutionInput, TaskExecutor, VerificationRunInput, VerificationRunner, refusingVerificationRunner) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/process-lease.ts",
+      "reference_sha256": "501e63f384f2cb71a1a823931b4be9e3fb19beed2f679ab41d000353e484f6d7",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (LEASE_FILE_NAME, DEFAULT_LEASE_STALE_MS, DEFAULT_LEASE_HEARTBEAT_MS, OrchestrationLease, FileLeaseOptions, FileOrchestrationLease) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/provider-quota.ts",
+      "reference_sha256": "48e7aec396d9f0f6363ce0979b85daba26ebe91d3ddc6c8b75bdf2f74060e244",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (QuotaSources, providerTypeOfKey, isSnapshotExhausted, createProviderQuotaCheck) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/resources.ts",
+      "reference_sha256": "3b4c05df185fafc8149b8f34e2509884c454262ea9b66d987d73d978cfd54b60",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_runs.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: related Rust behaviour exists in the listed module(s) but the TS surface (ResourceClaims, PROJECT_ROOT_KEY, TEST_PROTECT_GLOBS, looksLikeTestPath, isNamedResourceKey, normalizeResourceKey) is not fully mapped; searched Rust sources by export symbols and underscore stem. No verified credit claimed on this revision.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Complete the unmapped TS surface and add focused contract evidence before verified credit."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/review-verifier.ts",
+      "reference_sha256": "3a9b90d68af115a089490ab512c74c5e2f1d57f8bb9e45ea18c2fe588c176773",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (buildReviewPrompt, parseReviewVerdict, createReviewVerifier) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/scheduler.ts",
+      "reference_sha256": "f407040245c9e7fb65a4d99502b430a9219571ca31a4e43fbcf324010b766bdf",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (SchedulableTask, DeferReason, DispatchInput, DispatchDecision, selectDispatch, DependencyNode) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/state-machine.ts",
+      "reference_sha256": "4c453a5b39008b772b2af49ae53aaec41f8ddcf23c79fbf2ef31e2f23dcdd7aa",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (TASK_TRANSITIONS, InvalidTaskTransitionError, canTransitionTask, assertTaskTransition, isActiveTaskState, deriveRunStatus) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/store.ts",
+      "reference_sha256": "8a03d933677e4cff7ffe21a8640566482424bf3acacdf33efc5001b019ec39cd",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (RunRow, TaskRow, AttemptRow, AttemptOutcome, NewRun, NewTask) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/templates.ts",
+      "reference_sha256": "9fb441b8322fda71c2e508315540086b3ac6817650195da706cd68b794723ccf",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_runs.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: related Rust behaviour exists in the listed module(s) but the TS surface (PLAN_TEMPLATES, PlanTemplateError, getPlanTemplate, instantiatePlanTemplate) is not fully mapped; searched Rust sources by export symbols and underscore stem. No verified credit claimed on this revision.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Complete the unmapped TS surface and add focused contract evidence before verified credit."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/worker-router.ts",
+      "reference_sha256": "29b399ae84a6b7eebe2a8fdea40ccb235746fee4e159b8b761a45356ecd5644f",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (WorkerRunners, routeWorkers) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/workflow-tool-guard.ts",
+      "reference_sha256": "7f9633498edc55739ea4fb331e6db1c5e54a6ca9be1329a2cdac866e0c932c24",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (WorkspaceMode, WORKFLOW_READ_TOOLS, WORKFLOW_WRITE_TOOLS, ToolAuthorization, allowedWorkflowTools, WorkflowToolCall) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/services/orchestration/workspace.ts",
+      "reference_sha256": "54ae483a836d8f2e24e9d38f1a762b88568f9d9e8bf0ed45d1ee0e22d9432442",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (WorkspaceError, WorkspaceConflictError, WorkspaceStaleError, integrationBranchName, taskBranchName, pathCoveredByWrites) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/services/plans.ts",
@@ -4865,6 +5413,18 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/services/session-provider-availability.ts",
+      "reference_sha256": "3269a4c9d30d899d426d6565eb211eeeced4965458ea2fec7aedec388c7d7862",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (ProjectProviderAvailabilityOptions, projectSupportsProvider) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
       "reference": "packages/gateway/src/services/session-search.ts",
       "reference_sha256": "4174099709917f068e27811192e95d5779faea5ee1d3b22218644665bedfef0e",
       "status": "verified",
@@ -5050,6 +5610,20 @@
       "remaining": "No native implementation; component remains unported."
     },
     {
+      "reference": "packages/gateway/src/services/team-handoff-authority.ts",
+      "reference_sha256": "3c418d59ef1300cc9f5df99e56d0dea4bdaa7640250d14dd7f56c0e3637b455e",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/services/team_handoff_authority.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (TeamHandoffAuthority, publicTeamMessage, intersectTeamTools, teamProfileToolScope, readTeamHandoffAuthority, sessionTeamHandoffAuthority) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
+    },
+    {
       "reference": "packages/gateway/src/services/thread-defaults.ts",
       "reference_sha256": "5841b6096aa13fc04679d5026463b9e16834cd05ceeedf7eba4252ba5a28f80b",
       "status": "partial",
@@ -5207,6 +5781,18 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/services/user-notifications.ts",
+      "reference_sha256": "031099c711e9dafdc00eb23bd9875c72d163f05e344a01becb63f1bd8472828a",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (UserNotifications) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/services/user-questions.ts",
@@ -5869,6 +6455,18 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/tools/chat-attachment-tools.ts",
+      "reference_sha256": "f4b045691e6fec224ff94f9024a7938c3ef8925b9c51469a813f809eba69dd20",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (decodeChatAttachment, chatAttachmentPreview, createChatAttachmentTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
       "reference": "packages/gateway/src/tools/chat-control-tool.ts",
       "reference_sha256": "f52fab99ab764a9ab4966238a17dda7958054551d712474e3a92fa70394c5bc6",
       "status": "absent",
@@ -6316,6 +6914,18 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/tools/email-body-format.ts",
+      "reference_sha256": "3f10367ef29322b9aa4f9e97640925d24ff28ea3337fe65d4c05fedec788c2ad",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (plainEmailBodyGuidance, emailBodyGuidance, assertEmailBodyFormatting) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
       "reference": "packages/gateway/src/tools/email-tools.ts",
       "reference_sha256": "a0bfc120c39c5ab1d79e933f8aa3ab0606d81cda426e840007a9f54b35a7d1ae",
       "status": "partial",
@@ -6527,6 +7137,44 @@
       "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
     },
     {
+      "reference": "packages/gateway/src/tools/mcp-server-tools.ts",
+      "reference_sha256": "9931e466e1fd8512ed9cb5a7e9215f482f366a0bf24735e07ed8991464ec9eb5",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (mcpConfigPath, loadMcpServerConfigs, saveMcpServerConfigs, slugifyMcpServerId, McpAddServerInput, McpAddServerDeps) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/tools/mcp-tool-names.ts",
+      "reference_sha256": "e3c849b78c5ae39934fe61474e4331cb882405f9e5367556ed14f0099ee19811",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (McpToolSet, encodeMcpToolName, listToolsForMcp, resolveMcpTool, findRegisteredMcpToolName) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/tools/meeting-note-tools.ts",
+      "reference_sha256": "4d58b140686ce4427d9b2c5088116094fdfc3d499896c264db80b2b112e3684c",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/meeting_recordings/notes.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: related Rust behaviour exists in the listed module(s) but the TS surface (createMeetingNoteTools) is not fully mapped; searched Rust sources by export symbols and underscore stem. No verified credit claimed on this revision.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Complete the unmapped TS surface and add focused contract evidence before verified credit."
+    },
+    {
       "reference": "packages/gateway/src/tools/memory-tools.ts",
       "reference_sha256": "cb1f26981307f5e903b54f69898a5bf0ff1d53748fc5a873fd645741cc241342",
       "status": "verified",
@@ -6693,6 +7341,30 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/tools/outlook-rules-schema.ts",
+      "reference_sha256": "b83381830dcc33af10214c2ba51ab7a0613f596d0273b386611dc515fc1c483c",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (outlookRulePredicates, outlookRuleActions, outlookRuleFields) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/tools/outlook-tools.ts",
+      "reference_sha256": "b5cb7f53f04c77281988c5a0c946087950cd0ee9a0c2ceb42bfeec48d6b7547d",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createOutlookTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
       "reference": "packages/gateway/src/tools/persona-agent-tools.ts",
       "reference_sha256": "8ec53e6327590fd90d245005669d31c7ee8d18c178905255e95adc3cfebe091f",
       "status": "verified",
@@ -6711,6 +7383,30 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/tools/plan-run-tools.ts",
+      "reference_sha256": "342e819565aa95a882ba0aa8a00f23d938e5bac62321fca2c1ad91c7e3e4ead3",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createPlanRunTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/tools/plan-tools.ts",
+      "reference_sha256": "af8a5f25490f52f35411d369d76b16d92eda724b6419a342f2a26e748f645b16",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (PlanToolDeps, createPlanTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/tools/preview-tools.ts",
@@ -7239,6 +7935,18 @@
       "remaining": null
     },
     {
+      "reference": "packages/gateway/src/tools/request-context.ts",
+      "reference_sha256": "047a93ab8aaed8f60112c9f90414546d63ee34216172e195df9f07a6d7def179",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (isContextCheckpoint, fitRequestContext) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
       "reference": "packages/gateway/src/tools/sandbox-background-terminal.ts",
       "reference_sha256": "9109cc8da02b77291ece4a59e141c2dec9a2b58706eb2a016f25bf7394fc9928",
       "status": "verified",
@@ -7311,6 +8019,18 @@
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/tools/secret-file-tool.ts",
+      "reference_sha256": "d64f5b45c469cb779579b2c74b26277a985d6d478e22485a882294349a0160e2",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createSecretFileTool) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/tools/security-tools.ts",
@@ -7400,6 +8120,30 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/tools/settings-integrations.ts",
+      "reference_sha256": "4e4fb358a57bbba1b9f1ca1186f8ce57c88999087812236adc77dfc3f80dc1ce",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (SettingsIntegrations, EMAIL_SETTINGS, CHANNEL_SETTINGS, channelSnapshots, updateEmailSettings, updateChannelSettings) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/tools/settings-tools.ts",
+      "reference_sha256": "defe986b822c2b972a0bb141cd3c8bc9f5330a72f1aeff87044f6477d396a464",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (SETTINGS_GET, SETTINGS_UPDATE, createSettingsTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/tools/shell-prompt.ts",
@@ -7637,6 +8381,30 @@
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
     },
     {
+      "reference": "packages/gateway/src/tools/tool-schema-depth.ts",
+      "reference_sha256": "61d5ee45efd54adbdeeb3f90273c23e9cb863401aebd05d5fd7c06f40b40cc9b",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (MAX_TOOL_SCHEMA_DEPTH, pruneToolSchemaDepth) and the underscore stem; no analogue found. Component remains unported; no native credit claimed. Note: the reference file is dirty in the working tree at reconciliation; refresh the sha pin when that TS change lands.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
+      "reference": "packages/gateway/src/tools/user-notify-tool.ts",
+      "reference_sha256": "501619489bce73ed3e2fa5bc07010b417e69e19dae5f871dfb20a88175c54b8b",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (threadCompletionNotificationId, UserNotifyDeps, createUserNotifyTool) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+    },
+    {
       "reference": "packages/gateway/src/tools/user-question-tools.ts",
       "reference_sha256": "9a6f3d13b918f3ff3457ed9fc327cd86e7dcc239ddfc128d5329dca44b330151",
       "status": "verified",
@@ -7721,6 +8489,18 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Audit the current source and native behavior and run differential contracts before claiming verification."
+    },
+    {
+      "reference": "packages/gateway/src/tools/work-ledger.ts",
+      "reference_sha256": "4962a9683dac055ac67db9645fa50d59a3568a338270c21dd61382300ec4cc81",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (PendingExecutionView, TrackedExecutionStatus, TrackedExecution, STALLED_AFTER_ROUNDS, UNCHANGED_POLL_LIMIT, isWorkspaceMutatingTool) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
       "reference": "packages/gateway/src/voice-assistant/router.ts",
@@ -7833,5 +8613,5 @@
       "remaining": "No native implementation; component remains unported."
     }
   ],
-  "updated_at": "2026-11-16T14:58:24Z"
+  "updated_at": "2026-12-11T15:12:58Z"
 }
