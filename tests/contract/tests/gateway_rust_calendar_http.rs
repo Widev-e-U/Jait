@@ -30,10 +30,7 @@ fn root() -> PathBuf {
 }
 fn rows(db: &Connection, sql: &str) -> rusqlite::Result<Vec<Value>> {
     let mut s = db.prepare(sql)?;
-    let names = s
-        .column_names()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>();
+    let names = s.column_names().map(|s| s.to_string()).collect::<Vec<_>>();
     s.query_map([], |r| {
         let mut o = serde_json::Map::new();
         for (i, k) in names.iter().enumerate() {

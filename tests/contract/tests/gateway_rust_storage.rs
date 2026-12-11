@@ -33,10 +33,7 @@ fn observe(input: Value) -> Value {
 }
 fn query(db: &rusqlite::Connection, sql: &str) -> Value {
     let mut statement = db.prepare(sql).unwrap();
-    let names: Vec<String> = statement
-        .column_names()
-        .map(|n| n.to_string())
-        .collect();
+    let names: Vec<String> = statement.column_names().map(|n| n.to_string()).collect();
     let rows = statement
         .query_map([], |r| {
             let mut object = serde_json::Map::new();

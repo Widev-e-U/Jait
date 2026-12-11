@@ -15,10 +15,7 @@ use std::{
 
 fn query(db: &Connection, sql: &str) -> Result<Value> {
     let mut statement = db.prepare(sql)?;
-    let names: Vec<String> = statement
-        .column_names()
-        .map(|s| s.to_string())
-        .collect();
+    let names: Vec<String> = statement.column_names().map(|s| s.to_string()).collect();
     let rows = statement
         .query_map([], |row| {
             let mut out = serde_json::Map::new();

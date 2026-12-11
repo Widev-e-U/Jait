@@ -155,10 +155,7 @@ fn normalize(snapshot: &mut Value) {
 fn snapshot(db: &rusqlite::Connection, table: &str) -> rusqlite::Result<Value> {
     use rusqlite::types::ValueRef;
     let mut query = db.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))?;
-    let names = query
-        .column_names()
-        .map(String::from)
-        .collect::<Vec<_>>();
+    let names = query.column_names().map(String::from).collect::<Vec<_>>();
     let rows = query
         .query_map([], |r| {
             let mut m = Map::new();

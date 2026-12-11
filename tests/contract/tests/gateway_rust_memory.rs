@@ -28,10 +28,7 @@ fn observe(call: Value) -> Value {
 }
 fn rows(db: &rusqlite::Connection) -> rusqlite::Result<Value> {
     let mut query = db.prepare("SELECT * FROM memories ORDER BY id")?;
-    let names = query
-        .column_names()
-        .map(String::from)
-        .collect::<Vec<_>>();
+    let names = query.column_names().map(String::from).collect::<Vec<_>>();
     Ok(json!(
         query
             .query_map([], |r| {

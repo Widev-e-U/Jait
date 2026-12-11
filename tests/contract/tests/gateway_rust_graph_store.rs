@@ -179,10 +179,7 @@ async fn native(call: &Value, work: &Path) -> Value {
     let mut query = db
         .prepare("SELECT * FROM code_graph_indexes ORDER BY rowid")
         .unwrap();
-    let names: Vec<_> = query
-        .column_names()
-        .map(str::to_owned)
-        .collect();
+    let names: Vec<_> = query.column_names().map(str::to_owned).collect();
     let rows: Vec<Value> = query
         .query_map([], |row| {
             let mut out = serde_json::Map::new();

@@ -7,8 +7,7 @@ use serde_json::{Value, json};
 mod thread_router {
 
     use jait_gateway::services::thread_router::{
-        RoutingPlan, RoutingSkill, classify_intent, match_skills,
-        route_thread,
+        RoutingPlan, RoutingSkill, classify_intent, match_skills, route_thread,
     };
 
     fn skill(id: &str, name: &str, description: &str) -> RoutingSkill {
@@ -173,7 +172,6 @@ mod thread_router {
         assert_eq!(forced.subtasks, None);
         assert_eq!(forced.reason, "Classified as code implementation.");
     }
-
 }
 
 mod preview_runner {

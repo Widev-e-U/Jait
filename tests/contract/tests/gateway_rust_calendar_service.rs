@@ -84,10 +84,7 @@ fn base64url(bytes: &[u8]) -> String {
 }
 fn rows(db: &Connection, sql: &str) -> rusqlite::Result<Vec<Value>> {
     let mut statement = db.prepare(sql)?;
-    let names: Vec<_> = statement
-        .column_names()
-        .map(|s| s.to_string())
-        .collect();
+    let names: Vec<_> = statement.column_names().map(|s| s.to_string()).collect();
     statement
         .query_map([], |r| {
             let mut o = serde_json::Map::new();

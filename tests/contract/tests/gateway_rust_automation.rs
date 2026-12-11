@@ -31,10 +31,7 @@ fn rows(db: &rusqlite::Connection, table: &str) -> Value {
     let mut query = db
         .prepare(&format!("SELECT * FROM {table} ORDER BY id"))
         .unwrap();
-    let names = query
-        .column_names()
-        .map(String::from)
-        .collect::<Vec<_>>();
+    let names = query.column_names().map(String::from).collect::<Vec<_>>();
     json!(
         query
             .query_map([], |r| {
