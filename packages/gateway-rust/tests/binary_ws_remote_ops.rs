@@ -222,48 +222,26 @@ async fn ws_browser_snapshot_ui_command_and_architecture_render_result_through_t
     let browser_updated = ws_wait_type(&mut owner_ws, "browser.updated").await;
     assert!(browser_updated["payload"]["sessions"].is_array());
 
-    // 2. PUT /api/architecture emits owner-scoped `ui.command`.
-    let arch_project = gw.directory.join("arch-project");
-    std::fs::create_dir_all(&arch_project).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&arch_project, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    // 2. The retired architecture route is no longer mounted, so no `ui.command`
+    //    is emitted. Parity: the reference replaced the architecture page with
+    //    floor plans and deleted routes/architecture.ts.
     let res = http
         .put(format!("{}/api/architecture", gw.base))
         .bearer_auth(&owner_token)
-        .json(&json!({
-            "projectRoot": arch_project.to_string_lossy(),
-            "diagram": "graph TD\n  A --> B"
-        }))
+        .json(&json!({"projectRoot": "/tmp", "diagram": "graph TD\n  A --> B"}))
         .send()
         .await
         .unwrap();
-    let status = res.status().as_u16();
-    let body_text = res.text().await.unwrap();
-    assert_eq!(status, 200, "PUT /api/architecture failed: {body_text}");
-    let ui_cmd = ws_wait_type(&mut owner_ws, "ui.command").await;
-    assert_eq!(ui_cmd["payload"]["command"], "open-architecture");
-    let req_id = ui_cmd["payload"]["args"]["requestId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    assert_eq!(res.status().as_u16(), 404);
 
-    // Foreign user must not receive owner's ui.command.
-    assert!(
-        tokio::time::timeout(Duration::from_millis(250), foreign_ws.next())
-            .await
-            .is_err(),
-        "foreign client should not receive owner's ui.command"
-    );
-
-    // 3. Client sends `architecture.render-result` without error.
+    // 3. Client sends `architecture.render-result` without error. The reference
+    //    keeps this handler and its pending-render waiter even though nothing
+    //    issues `open-architecture` any more.
     ws_send(
         &mut owner_ws,
         json!({
             "type": "architecture.render-result",
-            "payload": { "requestId": req_id, "ok": true }
+            "payload": { "requestId": "retired-render", "ok": true }
         }),
     )
     .await;

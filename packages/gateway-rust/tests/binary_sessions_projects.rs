@@ -200,64 +200,6 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
     let (status, _) = call(M::GET, path, owner.clone(), None).await;
     assert_eq!(status, 404);
 
-    // Architecture reads and writes the actual isolated project file.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let project_root = gateway.directory.join("architecture-project");
-        std::fs::create_dir(&project_root).unwrap();
-        std::fs::set_permissions(&project_root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let root = project_root.to_str().unwrap();
-        // A group-writable project must not permit the architecture file write.
-        std::fs::set_permissions(&project_root, std::fs::Permissions::from_mode(0o770)).unwrap();
-        let (status, _) = call(
-            M::PUT,
-            "/api/architecture".into(),
-            owner.clone(),
-            Some(json!({"projectRoot":root, "diagram":"graph TD; A-->B"})),
-        )
-        .await;
-        assert_eq!(status, 500);
-        assert!(!project_root.join(".jait/architecture.mmd").exists());
-        std::fs::set_permissions(&project_root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let (status, invalid) = call(
-            M::PUT,
-            "/api/architecture".into(),
-            owner.clone(),
-            Some(json!({"projectRoot":root, "diagram":"  "})),
-        )
-        .await;
-        assert_eq!(status, 400, "{invalid}");
-        let (status, saved) = call(
-            M::PUT,
-            "/api/architecture".into(),
-            owner.clone(),
-            Some(json!({"projectRoot":root, "diagram":" graph TD; A-->B "})),
-        )
-        .await;
-        assert_eq!(status, 200, "{saved}");
-        assert_eq!(saved["diagram"]["diagram"], "graph TD; A-->B");
-        assert_eq!(
-            std::fs::read_to_string(project_root.join(".jait/architecture.mmd")).unwrap(),
-            "graph TD; A-->B\n"
-        );
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("projectRoot", root)
-            .finish();
-        let architecture_url = format!("{}?{query}", url("/api/architecture"));
-        let fetched = client
-            .get(&architecture_url)
-            .bearer_auth(&owner)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(fetched.status(), 200);
-        let fetched: Value = fetched.json().await.unwrap();
-        assert_eq!(fetched["diagram"]["diagram"], "graph TD; A-->B");
-        let unauthenticated = client.get(&architecture_url).send().await.unwrap();
-        assert_eq!(unauthenticated.status(), 401);
-    }
-
     // Sessions: create, list, get, patch, archive, delete, all owner-scoped.
     let (status, session) = call(
         M::POST,

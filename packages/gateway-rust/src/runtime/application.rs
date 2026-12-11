@@ -5,7 +5,6 @@ use crate::{
     db,
     health::{HealthConfig, HealthSnapshot, HealthState},
     routes::{
-        architecture::ArchitectureRoutes,
         assistant_profiles::AssistantProfileRoutes,
         auth::{AuthState, OidcSettings},
         calendar::CalendarRoutes,
@@ -1591,13 +1590,6 @@ impl Application {
             .merge(ReminderRoutes::new(auth.clone()).with_native_projects().with_native_threads().with_native_memory().router())
             .merge(composed_filesystem_routes(auth.clone(), &config.project_root, filesystem_nodes.clone()).router())
             .merge(AssistantProfileRoutes { auth: auth.clone() }.router())
-            .merge(
-                ArchitectureRoutes {
-                    auth: auth.clone(),
-                    ws_hub: Some(ws_hub.clone()),
-                }
-                .router(),
-            )
             .merge(
                 UserQuestionRoutes {
                     auth: auth.clone(),
@@ -3255,7 +3247,6 @@ mod ownership_tests {
         // `mount_store`, so both are conditional and covered by their own tests.
         const ROUTES: &[&str] = &[
             "/api/agent-control",
-            "/api/architecture",
             "/api/assistants/profiles",
             "/api/auth/me",
             "/api/browser/screenshot",

@@ -167,10 +167,6 @@ impl Gateway {
         self.router = self.router.merge(routes.router());
         self
     }
-    pub fn with_architecture(mut self, routes: routes::architecture::ArchitectureRoutes) -> Self {
-        self.router = self.router.merge(routes.router());
-        self
-    }
     /// Explicit jobs API; starting the scheduler timer and authorizing its executor are separate.
     pub fn with_jobs(mut self, routes: routes::jobs::JobRoutes) -> Self {
         self.router = self.router.merge(routes.router());

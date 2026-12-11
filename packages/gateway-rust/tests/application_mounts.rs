@@ -500,7 +500,7 @@ async fn git_plans_proposals_and_repositories_are_served_and_authenticated() {
 }
 
 #[tokio::test]
-async fn profiles_architecture_and_questions_are_served_and_authenticated() {
+async fn profiles_and_questions_are_served_and_authenticated() {
     let (base, shutdown, task, _dir) = start().await;
     let client = reqwest::Client::new();
     let token = token(&client, &base).await;
@@ -515,12 +515,6 @@ async fn profiles_architecture_and_questions_are_served_and_authenticated() {
             .unwrap();
         assert_eq!(ok.status(), 200, "{path}");
     }
-    let anon = client
-        .get(format!("{base}/api/architecture"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(anon.status(), 401);
     let _ = shutdown.send(());
     let _ = task.await;
 }
@@ -2663,36 +2657,6 @@ async fn trust_levels_are_authenticated_and_listed() {
     assert_eq!(ok.status(), 200);
     let body: serde_json::Value = ok.json().await.unwrap();
     assert!(body["levels"].is_array(), "{body}");
-    drop(stop);
-    let _ = task.await;
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[tokio::test]
-async fn architecture_router_requires_auth_and_validates_project_root() {
-    let (base, stop, task, dir) = start().await;
-    let client = reqwest::Client::new();
-    let url = format!("{base}/api/architecture");
-    let anonymous = client.get(&url).send().await.unwrap();
-    assert_eq!(anonymous.status(), 401);
-
-    let token = token(&client, &base).await;
-    let missing = client.get(&url).bearer_auth(&token).send().await.unwrap();
-    assert_eq!(missing.status(), 400);
-    let body: serde_json::Value = missing.json().await.unwrap();
-    assert_eq!(body["error"], "projectRoot is required");
-
-    let missing_diagram = client
-        .put(&url)
-        .bearer_auth(&token)
-        .json(&serde_json::json!({"projectRoot": dir.to_string_lossy()}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(missing_diagram.status(), 400);
-    let body: serde_json::Value = missing_diagram.json().await.unwrap();
-    assert_eq!(body["error"], "diagram is required");
-    assert!(!dir.join(".jait/architecture.mmd").exists());
     drop(stop);
     let _ = task.await;
     let _ = std::fs::remove_dir_all(dir);

@@ -62,8 +62,6 @@ pub mod computer_control;
 pub mod email;
 pub mod intervention_run_resume;
 
-pub mod architecture_diagrams;
-
 pub mod provider_reset_windows;
 
 pub mod calendar;

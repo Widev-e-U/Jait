@@ -768,11 +768,6 @@ pub mod barrel {
             native: Some("maintenance"),
         },
         Reexport {
-            symbol: "createArchitectureTool",
-            ts_module: "architecture-tools.ts",
-            native: Some("diagrams"),
-        },
-        Reexport {
             symbol: "createCodeGraphTools",
             ts_module: "code-graph-tools.ts",
             native: Some("code_graph"),
@@ -1656,12 +1651,6 @@ pub mod barrel {
             factory: "createDiagramTool",
             gate: "",
             ts_module: "diagram-tools.ts",
-            native: Some("diagrams"),
-        },
-        Registration {
-            factory: "createArchitectureTool",
-            gate: "",
-            ts_module: "architecture-tools.ts",
             native: Some("diagrams"),
         },
         Registration {
