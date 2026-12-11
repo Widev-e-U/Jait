@@ -3,7 +3,7 @@ import { createWebFetchTool, createWebSearchTool } from "./browser-tools.js";
 import { createWebTool } from "./core/web.js";
 const context = { sessionId: "web-tests", actionId: "web-action", projectRoot: "/project", requestedBy: "test" };
 const fetch = vi.fn();
-beforeEach(() => { fetch.mockReset(); vi.stubGlobal("fetch", fetch); vi.stubEnv("WEB_FETCH_IGNORE_TLS_ERRORS", "false"); });
+beforeEach(() => { fetch.mockReset(); vi.stubGlobal("fetch", fetch); vi.stubEnv("WEB_FETCH_IGNORE_TLS_ERRORS", "false"); vi.stubEnv("OPENAI_BASE_URL", ""); });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 describe("web.fetch", () => {
   it("returns HTTP status and bounded page content", async () => {
