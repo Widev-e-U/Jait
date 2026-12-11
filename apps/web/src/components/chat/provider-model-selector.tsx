@@ -19,11 +19,11 @@ import { copyTextToClipboard } from '@/lib/clipboard'
 import type { RepositoryRuntimeInfo } from '@/lib/automation-repositories'
 import { decodeJaitModelId, formatProviderLabel, providerTypeFromId } from '@jait/shared'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { useAuth, type JaitBackend, type ReasoningEffort } from '@/hooks/useAuth'
+import { useAuth, type JaitBackend } from '@/hooks/useAuth'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { useProviders } from '@/hooks/useProviders'
 import { formatModelDisplayLabel } from '@/components/icons/model-icons'
-import { resolveActiveModel, resolveReasoningEffortOptions, effortSupportedByModel } from '@/lib/reasoning-effort-options'
+import { resolveActiveModel, resolveReasoningEffortOptions, effortSupportedByModel, isNativeReasoningEffort } from '@/lib/reasoning-effort-options'
 import { GATEWAY_NODE_ID, resolveScopedProviderSelection, scopeProviders } from '@/lib/provider-scope'
 import {
   readProjectReasoningEffortSelection,
@@ -61,10 +61,6 @@ function effortIcon(value: string | null | undefined) {
     case 'ultra': case 'xhigh': return Rocket
     default: return Brain
   }
-}
-
-function isNativeReasoningEffort(value: string): value is ReasoningEffort {
-  return value === 'minimal' || value === 'low' || value === 'medium' || value === 'high'
 }
 
 interface ProviderDef {

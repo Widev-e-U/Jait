@@ -11,6 +11,7 @@ import { agentRuntimeState, earliestAgentStart, formatAgentElapsed } from '@/lib
 import { agentLiveStatePresentation } from '@/lib/agent-live-state'
 import { AgentProviderEditor } from './agent-provider-editor'
 import { AgentAvatar } from './agent-avatar'
+import { formatModelDisplayLabel } from '@/components/icons/model-labels'
 
 interface RuntimeSource { kind: 'sessions' | 'threads'; id: string }
 interface ActiveSource extends RuntimeSource { runtime: AgentRuntime }
@@ -94,7 +95,7 @@ export function AgentRow({ agent, depth, threads, onOpen, onChooseTask, onRefres
     : agent.paused ? 'Paused'
     : agentLiveStatePresentation(agent.liveState).label
   const activeCount = available ? Math.max(agent.activeTasks ?? 0, active.length) : null
-  const statusDescription = `${agent.model || 'Default model'} · ${activeCount === null ? 'Active tasks unavailable' : `${activeCount} active ${activeCount === 1 ? 'task' : 'tasks'}`} · ${displayState}`
+  const statusDescription = `${agent.model ? formatModelDisplayLabel(agent.model) : 'Default model'} · ${activeCount === null ? 'Active tasks unavailable' : `${activeCount} active ${activeCount === 1 ? 'task' : 'tasks'}`} · ${displayState}`
   if (compact) return <div data-testid="agent-graph-node" className="flex w-32 flex-col items-center gap-1">
     <TooltipHint content={statusDescription}>
       <button type="button" onClick={onOpen} aria-label={`Open ${agent.name}`} aria-pressed={selected} className={`rounded-full p-1 focus-visible:ring-2 focus-visible:ring-primary ${selected ? 'ring-2 ring-primary bg-background' : 'hover:bg-muted/50'}`}>
