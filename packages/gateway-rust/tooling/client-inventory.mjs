@@ -128,6 +128,8 @@ export function reviewClientRequests(sites, table = CLIENT_REQUEST_SITES) {
 // Reviewed non-literal request calls: file|enclosing function, the number of such calls there, and where the path comes from.
 // Health probes (/health) are gateway routes outside /api. A Matrix homeserver URL is not a gateway route at all.
 export const CLIENT_REQUEST_SITES = [
+  { key: "apps/web/src/lib/agents-api.ts|AgentsApi.closeProviderLoginTerminal", count: 1, reason: "loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; sent with DELETE" },
+  { key: "apps/web/src/lib/agents-api.ts|AgentsApi.updateProviderLoginTerminal", count: 1, reason: "loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; POSTs keystrokes or cols/rows" },
   { key: "apps/web/src/components/debug/use-session-trajectory.ts|useSessionTrajectory", count: 1, reason: "loads history from /api/sessions/:id/trajectory with history=1" },
   { key: "apps/web/src/components/debug/use-session-trajectory.ts|useSessionTrajectory.connect", count: 1, reason: "reconnects to /api/sessions/:id/trajectory with the last log ID as the after query" },
   { key: "apps/web/src/components/app-shell/catalogue-graph.tsx|fetchCatalogue", count: 1, reason: "helper; callers in this file pass /api/tools and /api/skills" },
@@ -161,6 +163,7 @@ export const CLIENT_REQUEST_SITES = [
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.disconnectAgentGithubApp", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.getAgentGithubApp", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.getGithubIntake", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /intake" },
+  { key: "apps/web/src/lib/agents-api.ts|AgentsApi.readProviderLoginTerminal", count: 1, reason: "loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; a ?cursor= query is appended here" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.saveAgentGithubAppManual", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /manual" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.saveGithubIntake", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /intake" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.startAgentGithubAppInstallation", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /installation-url" },

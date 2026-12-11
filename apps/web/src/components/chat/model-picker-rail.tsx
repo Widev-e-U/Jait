@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { Star } from 'lucide-react'
+import { Clock, Star } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { TooltipHint } from '@/components/ui/tooltip'
 
@@ -13,7 +13,7 @@ export type ModelPickerRailSection = {
   /** Absolute row index of the section header in the flattened row list. */
   startIndex: number
   label: string
-  kind: 'favorites' | 'instance'
+  kind: 'favorites' | 'recent' | 'instance'
 }
 
 type ModelPickerRailProps = {
@@ -60,6 +60,8 @@ export function ModelPickerRail({ sections, activeRowIndex, onJump, className }:
             >
               {section.kind === 'favorites'
                 ? <Star className="h-4 w-4" aria-hidden="true" />
+                : section.kind === 'recent'
+                ? <Clock className="h-4 w-4" aria-hidden="true" />
                 : (
                   <span className="flex h-5 w-5 items-center justify-center text-[10px] font-semibold uppercase leading-none">
                     {section.label.slice(0, 2)}

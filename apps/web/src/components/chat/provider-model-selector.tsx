@@ -1,6 +1,6 @@
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
-import { Check, AlertTriangle, Server, Loader2, Monitor, Search, LogIn, Copy, ExternalLink, X, Network, Brain, Star, ChevronDown, Download, Zap, Gauge, Sparkles, Rocket } from 'lucide-react'
+import { Check, AlertTriangle, Server, Loader2, Monitor, Search, LogIn, Copy, ExternalLink, X, Network, Brain, Star, ChevronDown, Download, Zap, Gauge, Sparkles, Rocket, Clock } from 'lucide-react'
 import { toast } from 'sonner'
 import { ProviderActionsMenu } from './provider-actions-menu'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -30,12 +30,16 @@ import {
   saveProjectReasoningEffortSelection,
 } from '@/lib/project-model-cache'
 import { TooltipHint } from '@/components/ui/tooltip'
-import { Kbd } from '@/components/ui/kbd'
 import {
   loadModelFavorites,
+  normalizeModelFavorites,
+  normalizeModelRecents,
+  pushModelRecent,
   saveModelFavorites,
+  selectRecentModels,
   toggleModelFavorite,
   type ModelFavorite,
+  type ModelRecent,
 } from './model-favorites'
 import { ProviderLoginDialog, type ProviderLoginDialogState } from '@/components/terminal/provider-login-dialog'
 import { ModelPickerRail, type ModelPickerRailSection } from './model-picker-rail'
@@ -198,9 +202,9 @@ export function providerLabelFor(providerType: string | undefined, id: string): 
 }
 
 // Row shapes for the flat, virtualized model list: an optional favorites
-// header + rows, then a labeled section per provider instance. Keeping the
-// list flat lets @tanstack/react-virtual render thousands of models cheaply
-// and gives keyboard quick-jump a single index space (1-9) across sections.
+// header + rows, an optional recents header + rows, then a labeled section per
+// provider instance. Keeping the list flat lets @tanstack/react-virtual render
+// thousands of models cheaply.
 type ModelListRow =
   | {
       type: 'header'
@@ -218,24 +222,7 @@ type ModelListRow =
       instance: { label: string; icon: ComponentType<{ className?: string }>; iconUrl?: string }
       providerId: ProviderId
       sectionIndex: number
-      quickJumpIndex: number | null
     }
-
-const QUICK_JUMP_LIMIT = 9
-
-// Digits 1-9 map onto the first QUICK_JUMP_LIMIT model rows (after favorites),
-// matching the on-row Kbd hints rendered by ModelRow.
-function modelQuickJumpIndex(rows: ModelListRow[]): Map<string, number> {
-  const out = new Map<string, number>()
-  let index = 1
-  for (const row of rows) {
-    if (row.type !== 'model') continue
-    if (index > QUICK_JUMP_LIMIT) break
-    out.set(row.key, index)
-    index += 1
-  }
-  return out
-}
 
 // Array.prototype.findLastIndex is ES2023 and the tsconfig lib is ES2020,
 // so section navigation uses this small backscan helper instead.
@@ -386,7 +373,8 @@ export function ProviderModelSelector({
   const [models, setModels] = useState<ModelDef[]>([])
   const [loadedModelScopeKey, setLoadedModelScopeKey] = useState<string | null>(null)
   const [favorites, setFavorites] = useState<ModelFavorite[]>([])
-  // Collapsed group sections, by row key (`favorites` / `section:<key>`).
+  const [recents, setRecents] = useState<ModelRecent[]>([])
+  // Collapsed group sections, by row key (`favorites` / `recent` / `section:<key>`).
   // Session-scoped: reopening the picker keeps every group visible, so models
   // can never be "lost" behind a forgotten collapsed state. Searching always
   // expands all groups (see modelRows).
@@ -741,6 +729,14 @@ export function ProviderModelSelector({
     return out
   }, [favorites, provider, models, searchLower])
 
+  // Recents mirror favorites: newest picks for the active provider, minus
+  // anything already pinned under Favorites so the sections never overlap.
+  const recentModels = useMemo(() => {
+    if (searchLower) return []
+    const modelMap = new Map(models.map((entry) => [entry.id, entry]))
+    return selectRecentModels(recents, favorites, provider, modelMap)
+  }, [recents, favorites, provider, models, searchLower])
+
   // Sections: for jait, one section per backend group (so the whole model
   // catalog is reachable without the old backend filter chips); for CLI/API
   // providers, a single section labelled with the active provider instance.
@@ -766,40 +762,46 @@ export function ProviderModelSelector({
       .map(([, section]) => section)
   }, [filteredModels, provider, currentProvider])
 
-  // Flat row list for the virtualizer: optional favorites block, then one
-  // labelled section per provider instance. Digits 1-9 map onto the first nine
-  // model rows (after favorites) as on-row Kbd hints.
+  // Flat row list for the virtualizer: optional favorites block, optional
+  // recent block, then one labelled section per provider instance.
   const modelRows = useMemo<ModelListRow[]>(() => {
     const rows: ModelListRow[] = []
     // Searching always shows every match: a collapsed group must never hide
     // the model the user is actively looking for.
     const isCollapsed = (key: string) => !searchLower && collapsedSections.has(key)
+    let sectionIndex = 0
     if (favoriteModels.length > 0) {
       const collapsed = isCollapsed('favorites')
-      rows.push({ type: 'header', key: 'favorites', label: 'Favorites', sectionIndex: 0, icon: Star, modelCount: favoriteModels.length, collapsed })
+      rows.push({ type: 'header', key: 'favorites', label: 'Favorites', sectionIndex, icon: Star, modelCount: favoriteModels.length, collapsed })
       if (!collapsed) {
         for (const entry of favoriteModels) {
-          rows.push({ type: 'model', key: `fav:${provider}:${entry.id}`, model: entry, instance: currentProvider, providerId: provider, sectionIndex: 0, quickJumpIndex: null })
+          rows.push({ type: 'model', key: `fav:${provider}:${entry.id}`, model: entry, instance: currentProvider, providerId: provider, sectionIndex })
         }
       }
+      sectionIndex += 1
     }
-    let sectionIndex = favoriteModels.length > 0 ? 1 : 0
+    if (recentModels.length > 0) {
+      const collapsed = isCollapsed('recent')
+      rows.push({ type: 'header', key: 'recent', label: 'Recent', sectionIndex, icon: Clock, modelCount: recentModels.length, collapsed })
+      if (!collapsed) {
+        for (const entry of recentModels) {
+          rows.push({ type: 'model', key: `recent:${provider}:${entry.id}`, model: entry, instance: currentProvider, providerId: provider, sectionIndex })
+        }
+      }
+      sectionIndex += 1
+    }
     for (const section of instanceSections) {
       const collapsed = isCollapsed(`section:${section.key}`)
       rows.push({ type: 'header', key: `section:${section.key}`, label: section.label, sectionIndex, icon: modelGroupIcon(section.label), modelCount: section.models.length, collapsed })
       if (!collapsed) {
         for (const entry of section.models) {
-          rows.push({ type: 'model', key: `${provider}:${section.key}:${entry.id}`, model: entry, instance: section.instance, providerId: provider, sectionIndex, quickJumpIndex: null })
+          rows.push({ type: 'model', key: `${provider}:${section.key}:${entry.id}`, model: entry, instance: section.instance, providerId: provider, sectionIndex })
         }
       }
       sectionIndex += 1
     }
-    const quickJump = modelQuickJumpIndex(rows)
-    for (const row of rows) {
-      if (row.type === 'model') row.quickJumpIndex = quickJump.get(row.key) ?? null
-    }
     return rows
-  }, [favoriteModels, instanceSections, provider, currentProvider, collapsedSections, searchLower])
+  }, [favoriteModels, recentModels, instanceSections, provider, currentProvider, collapsedSections, searchLower])
 
   // Rail sections (desktop only): one entry per top-level section so you can
   // click straight to a provider group without scrolling a long catalog.
@@ -814,11 +816,14 @@ export function ProviderModelSelector({
     if (favoriteModels.length > 0) {
       sections.push({ key: 'favorites', startIndex: startIndexFor('favorites'), label: 'Favorites', kind: 'favorites' })
     }
+    if (recentModels.length > 0) {
+      sections.push({ key: 'recent', startIndex: startIndexFor('recent'), label: 'Recent', kind: 'recent' })
+    }
     for (const section of instanceSections) {
       sections.push({ key: section.key, startIndex: startIndexFor(`section:${section.key}`), label: section.label, kind: 'instance' })
     }
     return sections
-  }, [favoriteModels, instanceSections, modelRows])
+  }, [favoriteModels, recentModels, instanceSections, modelRows])
 
   const modelListRef = useRef<HTMLDivElement | null>(null)
   // The popover mounts its portal after opening; notify the virtualizer when
@@ -994,11 +999,62 @@ export function ProviderModelSelector({
     }
   }
 
+  // Favorites and recents live in user settings (`model_favorites` /
+  // `model_recents`), so a star or a pick made here shows up on every device.
+  // localStorage is only a mirror for signed-out sessions and a one-time seed.
+  const favoritesRef = useRef<ModelFavorite[]>([])
+  const recentsRef = useRef<ModelRecent[]>([])
+
+  const applyFavorites = useCallback((next: ModelFavorite[]) => {
+    favoritesRef.current = next
+    setFavorites(next)
+    saveModelFavorites(next)
+    updateSettings({ model_favorites: next }).catch(() => toast.error('Could not save favorites'))
+  }, [updateSettings])
+
+  const toggleFavoriteModel = useCallback((entry: ModelDef) => {
+    applyFavorites(toggleModelFavorite(favoritesRef.current, provider, entry.id))
+  }, [applyFavorites, provider])
+
+  const recordRecentModel = useCallback((selectedProvider: ProviderId, modelId: string) => {
+    const next = pushModelRecent(recentsRef.current, selectedProvider, modelId, Date.now())
+    recentsRef.current = next
+    setRecents(next)
+    updateSettings({ model_recents: next }).catch(() => {})
+  }, [updateSettings])
+
+  // Hydrate from settings; a device that only has the old localStorage
+  // favorites pushes them upstream once, then drops the local copy.
+  const seededFavoritesRef = useRef(false)
+  const pinsKey = `${JSON.stringify(settings?.model_favorites ?? [])}|${JSON.stringify(settings?.model_recents ?? [])}`
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
+  useEffect(() => {
+    const currentSettings = settingsRef.current
+    if (!currentSettings) return
+    const remoteFavorites = normalizeModelFavorites(currentSettings.model_favorites)
+    const remoteRecents = normalizeModelRecents(currentSettings.model_recents)
+    recentsRef.current = remoteRecents
+    setRecents(remoteRecents)
+    if (!seededFavoritesRef.current) {
+      seededFavoritesRef.current = true
+      const localFavorites = loadModelFavorites()
+      if (remoteFavorites.length === 0 && localFavorites.length > 0) {
+        favoritesRef.current = localFavorites
+        setFavorites(localFavorites)
+        saveModelFavorites([])
+        updateSettings({ model_favorites: localFavorites }).catch(() => {})
+        return
+      }
+    }
+    favoritesRef.current = remoteFavorites
+    setFavorites(remoteFavorites)
+  }, [pinsKey, updateSettings])
+
   // Keyboard: arrows move the highlight across model rows, Home/End jump to the
-  // list ends, Enter/Space select the highlighted row, Escape closes. Digits
-  // 1-9 quick-jump to the first row of the numbered section and 'f' toggles the
-  // favorite on the highlighted row — both ignored while typing in the search
-  // box (digits fall through to the filter there).
+  // list ends, Enter/Space select the highlighted row, Escape closes, and 'f'
+  // toggles the favorite on the highlighted row (ignored while typing in the
+  // search box).
   const handleModelListKeyDown = (event: KeyboardEvent) => {
     const rowCount = modelRows.length
     if (rowCount === 0) return
@@ -1006,28 +1062,11 @@ export function ProviderModelSelector({
     const activeElement = document.activeElement
     const typingInSearch = activeElement instanceof HTMLInputElement && activeElement === inputRef.current
 
-    const digitMatch = /^([1-9])$/.exec(event.key)
-    if (digitMatch) {
-      if (typingInSearch && searchLower) return
-      event.preventDefault()
-      const digit = Number(digitMatch[1])
-      const target = modelRows.find((row) => row.type === 'model' && row.sectionIndex === digit)
-      if (!target) return
-      const index = modelRows.indexOf(target)
-      setHighlightedIndex(index)
-      modelVirtualizer.scrollToIndex(index, { align: 'start' })
-      return
-    }
-
     if (event.key === 'f' && !typingInSearch) {
       const current = modelRows[highlightedIndex]
       if (current?.type !== 'model') return
       event.preventDefault()
-      setFavorites((currentFavorites) => {
-        const next = toggleModelFavorite(currentFavorites, current.providerId, current.model.id)
-        saveModelFavorites(next)
-        return next
-      })
+      toggleFavoriteModel(current.model)
       return
     }
 
@@ -1119,6 +1158,7 @@ export function ProviderModelSelector({
   }
 
   const handleModelSelect = (modelId: string) => {
+    recordRecentModel(provider, modelId)
     // Auto-switch jaitBackend when picking a model from a different backend group
     const selectedModel = models.find((m) => m.id === modelId)
     if (provider === 'jait' && selectedModel) {
@@ -1155,20 +1195,6 @@ export function ProviderModelSelector({
     if (nextOpen && isMobile) blurActiveElement()
     setOpen(nextOpen)
   }, [disabled, isMobile, isProviderLoading])
-
-  // Favorites are a purely local affordance ([providerId, modelId] pairs in
-  // localStorage) and never affect the persisted model/backend settings.
-  useEffect(() => {
-    setFavorites(loadModelFavorites())
-  }, [])
-
-  const toggleFavoriteModel = useCallback((entry: ModelDef) => {
-    setFavorites((current) => {
-      const next = toggleModelFavorite(current, provider, entry.id)
-      saveModelFavorites(next)
-      return next
-    })
-  }, [provider])
 
   const triggerButton = (
     <TooltipHint side={tooltipSide} contentClassName="provider-model-tooltip" content={<div className="space-y-1 py-0.5"><p className="font-medium">{currentProvider.label}</p><p className="break-words text-muted-foreground">{displayModelLabel}</p>{reasoningLabel && <p className="text-muted-foreground">Reasoning: {reasoningLabel}</p>}<p className="border-t pt-1 text-[10px] text-muted-foreground">Choose provider and model</p></div>}>
@@ -1420,8 +1446,6 @@ export function ProviderModelSelector({
                 event.stopPropagation()
                 handleModelListKeyDown(event.nativeEvent)
               }
-              // Digits 1-9 fall through to the input; quick-jump handling is
-              // guarded on document.activeElement in handleModelListKeyDown.
             }}
             placeholder="Search models..."
             className="h-7 w-full border-0 bg-transparent p-0 text-xs text-foreground outline-none placeholder:text-muted-foreground"
@@ -1436,7 +1460,7 @@ export function ProviderModelSelector({
           className="min-h-0 min-w-0 flex-1 overflow-y-auto p-1"
           onKeyDown={(event) => {
             if (event.defaultPrevented) return
-            if (/^[1-9]$/.test(event.key) || ['f', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape'].includes(event.key)) {
+            if (['f', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape'].includes(event.key)) {
               handleModelListKeyDown(event.nativeEvent)
             }
           }}
@@ -1508,7 +1532,6 @@ export function ProviderModelSelector({
                       onToggleFavorite={toggleFavoriteModel}
                       isFavorite={favorite}
                       stopPropagation
-                      quickJumpIndex={row.quickJumpIndex}
                       highlighted={highlightedIndex === virtualRow.index}
                       mobile={isMobile}
                     />
@@ -1753,7 +1776,6 @@ interface ModelRowProps {
   onToggleFavorite: ((model: ModelDef) => void) | null
   isFavorite: boolean
   stopPropagation: boolean
-  quickJumpIndex: number | null
   highlighted: boolean
   mobile: boolean
 }
@@ -1765,7 +1787,6 @@ function ModelRow({
   onToggleFavorite,
   isFavorite,
   stopPropagation,
-  quickJumpIndex,
   highlighted,
   mobile,
 }: ModelRowProps) {
@@ -1774,7 +1795,6 @@ function ModelRow({
       role="option"
       aria-selected={selected}
       data-highlighted={highlighted || undefined}
-      data-row-key={quickJumpIndex === null ? undefined : quickJumpIndex}
       tabIndex={-1}
       onClick={() => onSelect(model.id)}
       onKeyDown={onToggleFavorite ? (event) => {
@@ -1808,7 +1828,6 @@ function ModelRow({
       </div>
       <span className="flex shrink-0 items-center gap-0.5">
         {selected && <Check className="h-3.5 w-3.5 text-primary" />}
-        {!mobile && <Kbd keys={quickJumpIndex !== null ? [String(quickJumpIndex)] : []} emptyLabel="" />}
         {onToggleFavorite && (
           <TooltipHint content={isFavorite ? 'Remove from favorites' : 'Add to favorites'}>
             <button

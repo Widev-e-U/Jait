@@ -1,26 +1,26 @@
 {
   "summary": {
-    "httpTotal": 505,
-    "native-tested": 505,
+    "httpTotal": 508,
+    "native-tested": 508,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 699,
-    "nativeTestedDenominator": 699,
+    "nativeTested": 702,
+    "nativeTestedDenominator": 702,
     "nativeTestedPct": 100,
     "wsTotal": 158,
     "wsUpgrades": 6,
     "wsInbound": 47,
     "wsOutboundCandidates": 105,
     "wsWithoutDirectionalRustReference": 0,
-    "clientPathCandidates": 282,
+    "clientPathCandidates": 283,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 24,
-    "clientRequestCalls": 441,
-    "clientNonLiteralRequestCalls": 111,
-    "clientReviewedRequestSites": 82,
+    "clientRequestCalls": 444,
+    "clientNonLiteralRequestCalls": 114,
+    "clientReviewedRequestSites": 85,
     "backgroundServices": 36,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 505,
+      "native-tested": 508,
       "native-untested": 0,
       "missing": 0
     },
@@ -558,6 +558,23 @@
         {
           "file": "tests/binary_coverage_100_batch1.rs",
           "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
+      "nodeFiles": [
+        "routes/providers.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/providers.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "login_terminal_routes_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -2801,6 +2818,23 @@
         {
           "file": "tests/binary_providers_routes.rs",
           "name": "provider_routes_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
+      "nodeFiles": [
+        "routes/providers.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/providers.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "login_terminal_routes_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -7135,6 +7169,23 @@
     },
     {
       "method": "POST",
+      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
+      "nodeFiles": [
+        "routes/providers.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/providers.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "login_terminal_routes_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
       "path": "/api/providers/:id/auth/logout",
       "nodeFiles": [
         "routes/providers.ts"
@@ -11216,7 +11267,7 @@
       "name": "teamChatRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/team-chat.ts:264 service.recover"
+        "routes/team-chat.ts:268 service.recover"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11233,7 +11284,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3094 wakeLoop"
+        "routes/chat.ts:3114 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11720,7 +11771,7 @@
       "name": "threadRestartRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "routes/threads.ts:283 threadService.queueRestartRecovery"
+        "routes/threads.ts:289 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11752,7 +11803,7 @@
     {
       "key": "routes/providers.ts|watchProviderLogin.check",
       "sites": [
-        "routes/providers.ts:722 setTimeout"
+        "routes/providers.ts:724 setTimeout"
       ],
       "reason": "polls a single provider login until authenticated or the ten-minute deadline"
     },
@@ -11780,14 +11831,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4736 setInterval",
-        "routes/chat.ts:6878 setInterval",
-        "routes/chat.ts:6992 setInterval",
-        "routes/chat.ts:7000 setInterval",
-        "routes/chat.ts:7088 setInterval",
-        "routes/chat.ts:7122 setInterval",
-        "routes/chat.ts:7200 setInterval",
-        "routes/chat.ts:7216 setInterval"
+        "routes/chat.ts:4769 setInterval",
+        "routes/chat.ts:6960 setInterval",
+        "routes/chat.ts:7074 setInterval",
+        "routes/chat.ts:7082 setInterval",
+        "routes/chat.ts:7170 setInterval",
+        "routes/chat.ts:7204 setInterval",
+        "routes/chat.ts:7282 setInterval",
+        "routes/chat.ts:7298 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -11823,22 +11874,22 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5573 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5643 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
     {
       "key": "routes/team-chat.ts|registerTeamChatRoutes",
       "sites": [
-        "routes/team-chat.ts:85 while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20)",
-        "routes/team-chat.ts:107 while (!service.isClosed())"
+        "routes/team-chat.ts:89 while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20)",
+        "routes/team-chat.ts:111 while (!service.isClosed())"
       ],
       "reason": "team delivery dispatch retries (bounded) and completion wait, scoped to one delivery and closed with the service"
     },
     {
       "key": "tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion",
       "sites": [
-        "tools/thread-tools.ts:416 while (!context.signal?.aborted)"
+        "tools/thread-tools.ts:481 while (!context.signal?.aborted)"
       ],
       "reason": "waits for one thread tool call, bounded by deadline and cancellation"
     },
@@ -11852,7 +11903,7 @@
     {
       "key": "routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages",
       "sites": [
-        "routes/threads.ts:554 while (true)"
+        "routes/threads.ts:560 while (true)"
       ],
       "reason": "drains one session queue until it is empty"
     },
@@ -11908,49 +11959,63 @@
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia",
       "sites": [
-        "providers/acp-provider.ts:2391 for (;;)"
+        "providers/acp-provider.ts:2498 for (;;)"
       ],
       "reason": "skips whitespace and comments in one literal input, advancing the index"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString",
       "sites": [
-        "providers/acp-provider.ts:2465 for (;;)"
+        "providers/acp-provider.ts:2572 for (;;)"
       ],
       "reason": "parses one string literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate",
       "sites": [
-        "providers/acp-provider.ts:2482 for (;;)"
+        "providers/acp-provider.ts:2589 for (;;)"
       ],
       "reason": "parses one template literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject",
       "sites": [
-        "providers/acp-provider.ts:2513 for (;;)"
+        "providers/acp-provider.ts:2620 for (;;)"
       ],
       "reason": "parses one object literal in one input, failing on unexpected input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray",
       "sites": [
-        "providers/acp-provider.ts:2554 for (;;)"
+        "providers/acp-provider.ts:2661 for (;;)"
       ],
       "reason": "parses one array literal in one input, failing on unexpected input"
     },
     {
+      "key": "providers/acp-provider.ts|AcpProvider.sendTurn",
+      "sites": [
+        "providers/acp-provider.ts:1524 while (true)"
+      ],
+      "reason": "bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes"
+    },
+    {
+      "key": "providers/provider-retry.ts|waitForProviderRetry",
+      "sites": [
+        "providers/provider-retry.ts:185 while (true)"
+      ],
+      "reason": "abort-aware backoff sleep inside one agent turn, returns early when the turn stops"
+    },
+    {
       "key": "tools/agent-loop.ts|parseOllamaStream",
       "sites": [
-        "tools/agent-loop.ts:1437 while (true)"
+        "tools/agent-loop.ts:1477 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "tools/agent-loop.ts|parseOpenAIStream",
       "sites": [
-        "tools/agent-loop.ts:1875 while (true)"
+        "tools/agent-loop.ts:1915 while (true)"
       ],
       "reason": "parses one provider stream"
     },
@@ -13962,6 +14027,18 @@
       ]
     },
     {
+      "path": "/api/providers/{}/auth/login/terminal/{}",
+      "files": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "DELETE /api/providers/:id/auth/login/terminal/:terminalId",
+        "GET /api/providers/:id/auth/login/terminal/:terminalId",
+        "POST /api/providers/:id/auth/login/terminal/:terminalId"
+      ]
+    },
+    {
       "path": "/api/providers/{}/auth/logout",
       "files": [
         "apps/web/src/lib/agents-api.ts"
@@ -15089,6 +15166,16 @@
   ],
   "clientRequestReviews": [
     {
+      "key": "apps/web/src/lib/agents-api.ts|AgentsApi.closeProviderLoginTerminal",
+      "count": 1,
+      "reason": "loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; sent with DELETE"
+    },
+    {
+      "key": "apps/web/src/lib/agents-api.ts|AgentsApi.updateProviderLoginTerminal",
+      "count": 1,
+      "reason": "loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; POSTs keystrokes or cols/rows"
+    },
+    {
       "key": "apps/web/src/components/debug/use-session-trajectory.ts|useSessionTrajectory",
       "count": 1,
       "reason": "loads history from /api/sessions/:id/trajectory with history=1"
@@ -15252,6 +15339,11 @@
       "key": "apps/web/src/lib/agents-api.ts|AgentsApi.getGithubIntake",
       "count": 1,
       "reason": "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /intake"
+    },
+    {
+      "key": "apps/web/src/lib/agents-api.ts|AgentsApi.readProviderLoginTerminal",
+      "count": 1,
+      "reason": "loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; a ?cursor= query is appended here"
     },
     {
       "key": "apps/web/src/lib/agents-api.ts|AgentsApi.saveAgentGithubAppManual",

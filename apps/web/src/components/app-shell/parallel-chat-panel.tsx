@@ -21,6 +21,7 @@ import type { DefaultStreamingAction } from '@/lib/prompt-submit-routing'
 import { TooltipHint } from '@/components/ui/tooltip'
 import {
   getChatColumnClassName,
+  getChatComposerActiveFrameClassName,
   getChatComposerBoundaryClassName,
   shouldShowNormalChatComposer,
 } from '@/components/chat/message-edit-layout'
@@ -508,7 +509,7 @@ function ParallelChatPanelImpl({
           />
         )}
         <div hidden={!shouldShowNormalChatComposer(isMobile, null, editingQueue)} className="space-y-1.5">
-        <div className="rounded-2xl border bg-background dark:bg-card focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/20 overflow-hidden">
+        <div className={`rounded-2xl border bg-background dark:bg-card overflow-hidden ${getChatComposerActiveFrameClassName()}`}>
         <PromptInput
           {...composerContext}
           merged

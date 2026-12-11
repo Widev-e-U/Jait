@@ -4429,7 +4429,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
             const error = typeof err.error === 'string' ? err.error : null
             throw new Error(details || error || `Failed to steer: ${response.statusText}`)
           }
-          toast.success('Queued — steers when the current step finishes')
+          toast.success('Steering — applies at the next step')
         } catch (err) {
           // Nothing will ever resolve the parked entry: pull it back out and
           // keep the text as a normal queued message so nothing is lost.
@@ -4771,10 +4771,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         // The pending copy now owns the message; drop the plain queued entry so
         // it cannot also be drained as a separate turn.
         dequeueMessage(id)
-        toast.success('Queued — steers when the current step finishes')
+        toast.success('Steering — applies at the next step')
       })().catch((err) => {
         discardPendingSteer(steerId)
-        toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer with queued message'))
+        toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer — message stayed queued'))
       })
     },
     [activeSessionId, dequeueMessage, discardPendingSteer, enqueuePendingSteer, isLoading, messageQueue, token],
@@ -5977,6 +5977,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 voiceControls={sidebarVoiceControls}
                 threadSidebarItems={threadSidebarItems}
                 repositoriesPanel={repositoriesPanel}
+                onCollapseRepositories={() => setShowManagerRepos(false)}
               >
                 {showDesktopHeader && chatToolbar}
                 {currentView === 'threads' ? (

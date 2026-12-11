@@ -164,7 +164,11 @@ fn model_favorites(value: Option<String>) -> Vec<ModelPin> {
 fn model_recents(value: Option<String>) -> Vec<ModelRecent> {
     parse_pins(value)
         .into_iter()
-        .map(|(provider, model_id, at)| ModelRecent { provider, model_id, at })
+        .map(|(provider, model_id, at)| ModelRecent {
+            provider,
+            model_id,
+            at,
+        })
         .collect()
 }
 fn api_keys(value: Option<String>) -> BTreeMap<String, String> {

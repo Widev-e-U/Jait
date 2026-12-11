@@ -22,7 +22,31 @@ Update to the 2026-12-02 note below: scheduled tool execution and the MCP projec
 
 ## Native coverage ledger reconciliation — 2026-12-11
 
-`native-coverage.json` was reconciled to the 462 unique reference paths in `tests/contract/coverage.json`: 62 added component rows (49 absent, 6 partial, 7 implemented), no status or evidence changes to the existing 400 rows, and no new verified credit (262 verified, unchanged). Preflight (`tooling/check-native.mjs --preflight`) now matches the denominator (462 ledger / 462 reference / 462 live) but still flags 62 verified rows whose reference hashes differ from live TS sources; those rows are not verified against current sources until their contracts are re-run. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.
+`native-coverage.json` was reconciled to the 464 unique reference paths in `tests/contract/coverage.json`: the two provider sources `providers/provider-retry.ts` and `providers/provider-login-terminal.ts` now have explicit native mappings, and 62 components whose TypeScript references changed in `a6fc7ac53` were reset from verified to partial and re-hashed. Preflight (`tooling/check-native.mjs --preflight`) matches the denominator (464 ledger / 464 reference / 464 live). The live component status is 200 verified, 158 partial, 27 implemented but unverified and 79 absent; the reset rows are not verified against current sources until their contract targets pass. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.
+
+## Provider retry notices and the login terminal ledger correction — 2026-12-11
+
+ACP provider turns now send the same retry notice as the OpenAI-compatible agent loop. When a
+`session/prompt` attempt fails before any event has reached the caller, `providers/acp_provider.rs` classifies it
+through `providers/provider_retry.rs` (the same rule set and 2 s base / 30 s cap backoff as the agent-loop helpers),
+then sends `provider_retry` with the web client's field names: `type`, `sessionId`, `attempt`, `maxAttempts`,
+`delayMs`, `retryAt`, `reason`, `message` and, when the failure carries one, `detail`. A cancellation or owner stop
+aborts the wait instead of sleeping, and the original failure is returned if the notice cannot be sent. The notice
+reaches the chat stream because `runtime/chat_acp.rs` forwards every `AcpEvent` update through `to_value()`, so no
+extra wiring was needed. `tests/provider_contract.rs` covers the ACP-to-contract conversion and
+`providers/provider_retry.rs` has a unit test for the exact wire shape.
+
+Ledger correction: the committed `docs/api-inventory.json` had no rows for the provider login terminal routes that
+Node registers at `packages/gateway/src/routes/providers.ts:766` — `GET`, `POST` and `DELETE`
+`/api/providers/:id/auth/login/terminal/:terminalId`. The regenerated inventory reports 508 HTTP rows, all native-tested, and the three new entries in
+`tooling/binary-test-evidence.json` point at
+`tests/binary_providers_routes.rs::login_terminal_routes_through_the_binary`. That test passed in the recorded run of
+2026-12-11 — the file ran 12 tests, 12 passed, 0 failed — so those three rows are verified coverage rather than claimed,
+and `docs/api-inventory.json` in this tree is the regenerated 508-row scan. The test covers authentication, the shared
+404 for unknown and foreign terminals, `cache-control: no-store`, and 405 for other methods; it does not drive a real
+OpenCode login. The
+WebSocket `provider_retry` frame has no inventory row at all because the scan reads `packages/gateway/src/ws.ts` and
+the client event-type constants, so the ledger under-reports that frame rather than overstating it.
 
 ## Chat commands in a live terminal — 2026-12-02
 
@@ -3075,9 +3099,23 @@ installed gateway have not been switched over.
 
 ## Completion target
 
-The requested target is **all inventoried native components (currently 370/370, 100%)**.
-The source-bound report and its live-source match flag are authoritative.
-The earlier 55/361 checkpoint described below is historical; the completion target remains open.
+The requested target is **every inventoried API entry served natively and tested**. The measure is
+`docs/api-inventory.json`, which in this tree derives 508 HTTP routes, 158 WebSocket message types and 36 background
+services, and reports all 702 entries as native and tested. That 100% is only as good as the inventory's coverage of
+the Node gateway. The three provider login terminal routes
+`GET`/`POST`/`DELETE /api/providers/:id/auth/login/terminal/:terminalId`, registered at
+`packages/gateway/src/routes/providers.ts:766` and served natively from `src/routes/providers.rs`, were the last gap in
+that coverage; they now have inventory rows backed by
+`tests/binary_providers_routes.rs::login_terminal_routes_through_the_binary`, which passed in the 2026-12-11 run of that
+file (12 tests, 12 passed, 0 failed). One WebSocket frame, `provider_retry`, is still absent because the generator scans
+`packages/gateway/src/ws.ts` and the client event-type constants. Treat the ledger as under-reporting that frame
+rather than as proof of complete parity. Earlier denominators such as 370/370 and the 55/361 checkpoint described below
+are historical and do not apply. For the component-level question, `native-coverage.json` scores 200 verified, 158
+partial, 27 implemented but unverified and 79 absent out of 464 source references. The 62 components whose TypeScript
+references changed in the provider feature commit were reset to partial and re-hashed rather than silently kept
+verified, so no current-source verification is claimed for them until their contracts rerun. The
+two measures answer different questions: the route inventory asks whether the web UI, CLI and desktop clients can talk
+to the Rust binary, and the component ledger asks how much reviewed Rust work exists per Node source file.
 The source-bound report covers formatting, strict Clippy, seven native tests and
 345 contract-test executions across thirty targets (including repeated driver checks). Focused cases expand into multiple
 requests and value matrices; they do not establish full application parity.

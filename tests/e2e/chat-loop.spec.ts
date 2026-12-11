@@ -347,7 +347,7 @@ for (const width of [390, 900, 1440]) {
   })
 }
 
-for (const width of [390, 1440]) {
+for (const width of [320, 390, 1440]) {
   test(`long expanded goal scrolls to its controls at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 660 })
     let pauseRequests = 0
@@ -368,7 +368,17 @@ for (const width of [390, 1440]) {
       expect(compactSize.scrollWidth).toBeGreaterThan(compactSize.width)
       expect(compactSize.scrollHeight).toBe(compactSize.height)
     } else {
-      expect(compactSize.scrollHeight).toBeGreaterThan(compactSize.height)
+      expect(compactSize.scrollHeight).toBe(compactSize.height)
+      await expect(milestones).toHaveCSS('overflow-y', 'visible')
+      await expect(card).toHaveCSS('overflow-y', 'auto')
+      const workspace = (await page.locator('[data-browser-chat-scope]').boundingBox())!
+      const bounds = (await card.boundingBox())!
+      expect(workspace.y + workspace.height - (bounds.y + bounds.height)).toBeCloseTo(8, 0)
+      expect(bounds.height).toBeGreaterThan(500)
+      await expect(page.locator('[data-conversation-viewport]')).toBeVisible()
+      await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-goal-full-height.png'), animations: 'disabled' })
+      await card.press('PageDown')
+      await expect.poll(() => card.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
     }
     if (width < 768) await page.getByRole('button', { name: 'Expand goal card' }).click()
     expect(await listSize()).toEqual(compactSize)
@@ -396,7 +406,7 @@ for (const width of [390, 1440]) {
     const fullMilestone = card.locator('[aria-live="polite"] p').filter({ hasText: /^Criterion 2:/ })
     await expect(fullMilestone).toBeInViewport()
     await expect(fullMilestone).toHaveText('Criterion 2: Verify the migration preserves authorization boundaries and records deterministic evidence.')
-    if (width < 768) await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-mobile-milestone-detail.png'), animations: 'disabled' })
+    if (width === 390) await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-mobile-milestone-detail.png'), animations: 'disabled' })
     await card.getByRole('button', { name: 'Collapse goal card' }).click()
     const composer = page.getByRole('textbox', { name: 'Message' })
     await composer.click()

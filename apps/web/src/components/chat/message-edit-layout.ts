@@ -32,6 +32,19 @@ export function getChatComposerBoundaryClassName(isMobile: boolean): string {
   )
 }
 
+/**
+ * Blue border for the composer box. Focus and a drag hovering the composer
+ * share one look, so the composer reads as a drop target the same way it reads
+ * as focused. `PromptInput` sets `data-drag-over` while a drag is inside it,
+ * and the frame around a merged composer picks that up.
+ */
+export function getChatComposerActiveFrameClassName(): string {
+  return cn(
+    'focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/20',
+    'has-[[data-drag-over]]:border-primary/50 has-[[data-drag-over]]:ring-2 has-[[data-drag-over]]:ring-inset has-[[data-drag-over]]:ring-primary/20',
+  )
+}
+
 export function getMessageEditPromptClassName(): string {
   return "rounded-lg border-primary/20 bg-primary/[0.08] dark:!bg-primary/[0.08] shadow-none [&_.text-muted-foreground]:text-muted-foreground [&>div]:!bg-transparent [&_[contenteditable='true']]:!bg-transparent"
 }

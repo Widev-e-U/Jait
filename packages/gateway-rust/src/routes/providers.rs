@@ -43,7 +43,9 @@
 //! through [`redact_text`]. Tokens, API keys, cookies and OAuth codes never
 //! appear in a response or a log record.
 use crate::execution::process_runner::ProcessCancellation;
-use crate::providers::{contracts::ProviderAuthStatus, provider_auth::AuthResult};
+use crate::providers::{
+    contracts::ProviderAuthStatus, login_terminal::LoginTerminals, provider_auth::AuthResult,
+};
 use crate::routes::auth::{self, AuthState};
 use crate::services::jait_models::{JaitBackend, normalize_jait_backend_base_url};
 use crate::services::provider_updates::{ProviderUpdateService, supports_provider_update};
@@ -53,8 +55,11 @@ use axum::{
     Router,
     body::Body,
     extract::{Path, State},
-    http::HeaderMap,
-    response::Response,
+    http::{
+        HeaderMap, HeaderValue, StatusCode,
+        header::{self},
+    },
+    response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
 use futures_util::future::BoxFuture;
@@ -829,6 +834,12 @@ pub fn router(state: ProviderRoutes) -> Router {
             "/api/providers/{id}/auth/login/input",
             post(auth_login_input),
         )
+        .route(
+            "/api/providers/{id}/auth/login/terminal/{terminalId}",
+            get(auth_login_terminal_read)
+                .post(auth_login_terminal_input)
+                .delete(auth_login_terminal_close),
+        )
         .route("/api/providers/{id}/auth/logout", post(auth_logout))
         .route("/api/providers/omniroute/test", post(omniroute_test))
         .route("/api/providers/backend/test", post(backend_test))
@@ -839,7 +850,7 @@ pub fn router(state: ProviderRoutes) -> Router {
 
 /// Every `(method, path)` pair registered above; kept as data so the route
 /// table can be asserted in tests without spinning up HTTP.
-pub const ROUTE_TABLE: [(&str, &str); 20] = [
+pub const ROUTE_TABLE: [(&str, &str); 23] = [
     ("GET", "/api/provider-accounts"),
     ("POST", "/api/provider-accounts"),
     ("PATCH", "/api/provider-accounts/{id}"),
@@ -858,6 +869,18 @@ pub const ROUTE_TABLE: [(&str, &str); 20] = [
     ("GET", "/api/providers/{id}/auth/status"),
     ("POST", "/api/providers/{id}/auth/login"),
     ("POST", "/api/providers/{id}/auth/login/input"),
+    (
+        "GET",
+        "/api/providers/{id}/auth/login/terminal/{terminalId}",
+    ),
+    (
+        "POST",
+        "/api/providers/{id}/auth/login/terminal/{terminalId}",
+    ),
+    (
+        "DELETE",
+        "/api/providers/{id}/auth/login/terminal/{terminalId}",
+    ),
     ("POST", "/api/providers/{id}/auth/logout"),
     ("POST", "/api/providers/omniroute/test"),
     ("POST", "/api/providers/backend/test"),
@@ -1372,6 +1395,147 @@ async fn auth_login(
         }
     }
     auth_command_response(result, &id, "login")
+}
+
+/// Message the web UI shows for an expired or foreign login terminal. Another user's
+/// terminal id is reported exactly like a missing one, so ids cannot be probed.
+const LOGIN_TERMINAL_MISSING: &str =
+    "OpenCode login is no longer available. Start a new login to try again.";
+
+/// Largest browser-safe integer, matching `Number.isSafeInteger` in the Node route.
+const MAX_SAFE_CURSOR: u64 = 9_007_199_254_740_991;
+
+fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn login_terminal_missing() -> Response {
+    no_store(fail(404, LOGIN_TERMINAL_MISSING))
+}
+
+/// Resolve `:id`/`:terminalId` for the authenticated user. Returns `Err` with the response
+/// to send when the provider or terminal is not visible to this user.
+fn resolve_login_terminal(
+    state: &ProviderRoutes,
+    user: &str,
+    provider_id: &str,
+    terminal_id: &str,
+) -> Result<Arc<crate::providers::login_terminal::LoginTerminal>, Response> {
+    let runtime = state.runtime()?;
+    if runtime.info(provider_id, user).is_none() {
+        return Err(login_terminal_missing());
+    }
+    LoginTerminals::global()
+        .get(provider_id, user, terminal_id)
+        .ok_or_else(login_terminal_missing)
+}
+
+/// `GET /api/providers/:id/auth/login/terminal/:terminalId` — poll the login screen.
+///
+/// `?cursor=` is the cursor from the previous poll (defaults to 0), and the reply is
+/// `{ output, cursor, status, message? }`. Completing a login invalidates the provider
+/// snapshot and emits `provider.auth.changed` once.
+async fn auth_login_terminal_read(
+    State(state): State<ProviderRoutes>,
+    Path((id, terminal_id)): Path<(String, String)>,
+    uri: axum::http::Uri,
+    headers: HeaderMap,
+) -> Response {
+    let query = query_params(&uri);
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return no_store(*response),
+    };
+    let terminal = match resolve_login_terminal(&state, &user.id, &id, &terminal_id) {
+        Ok(terminal) => terminal,
+        Err(response) => return response,
+    };
+    let cursor = match query.get("cursor").map(|raw| raw.trim()) {
+        None | Some("") => 0usize,
+        Some(raw) => match raw.parse::<u64>() {
+            Ok(value) if value <= MAX_SAFE_CURSOR => value as usize,
+            _ => return no_store(fail(400, "Invalid login terminal cursor.")),
+        },
+    };
+    let update = terminal.read(Some(cursor));
+    if update.status == "completed"
+        && terminal.mark_reported()
+        && let Ok(runtime) = state.runtime()
+    {
+        runtime.reset_models(&user.id);
+        let hub = state.ws_hub.lock().unwrap().clone();
+        if let Some(hub) = hub {
+            hub.broadcast_user_event(
+                &user.id,
+                json!({
+                    "type": "provider.auth.changed",
+                    "sessionId": "",
+                    "timestamp": crate::security::protocols::now_iso8601(),
+                    "payload": {"providerId": id},
+                }),
+            );
+        }
+    }
+    no_store(ok_json(update.to_json()))
+}
+
+/// `POST /api/providers/:id/auth/login/terminal/:terminalId` — keystrokes or a resize.
+///
+/// The body is either `{"data": "..."}` (up to 8192 characters) or
+/// `{"cols": 16..=240, "rows": 5..=80}`. Success is `204`.
+async fn auth_login_terminal_input(
+    State(state): State<ProviderRoutes>,
+    Path((id, terminal_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return no_store(*response),
+    };
+    let terminal = match resolve_login_terminal(&state, &user.id, &id, &terminal_id) {
+        Ok(terminal) => terminal,
+        Err(response) => return response,
+    };
+    let payload = match auth::parse_body(body, &headers).await {
+        Ok(payload) => payload,
+        Err(response) => return no_store(*response),
+    };
+    let data = payload.get("data").and_then(|value| value.as_str());
+    let cols = payload.get("cols").and_then(|value| value.as_i64());
+    let rows = payload.get("rows").and_then(|value| value.as_i64());
+    match (data, cols, rows) {
+        (Some(data), _, _) if !data.is_empty() && data.len() <= 8192 => {
+            terminal.write(data);
+        }
+        (_, Some(cols), Some(rows)) if (16..=240).contains(&cols) && (5..=80).contains(&rows) => {
+            terminal.resize(cols as u16, rows as u16);
+        }
+        _ => return no_store(fail(400, "Invalid login terminal input.")),
+    }
+    no_store(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `DELETE /api/providers/:id/auth/login/terminal/:terminalId` — abandon the login.
+async fn auth_login_terminal_close(
+    State(state): State<ProviderRoutes>,
+    Path((id, terminal_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return no_store(*response),
+    };
+    let terminal = match resolve_login_terminal(&state, &user.id, &id, &terminal_id) {
+        Ok(terminal) => terminal,
+        Err(response) => return response,
+    };
+    terminal.close();
+    LoginTerminals::global().remove(&terminal_id);
+    no_store(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn auth_login_input(

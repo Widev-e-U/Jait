@@ -15,6 +15,7 @@ import { getChatTranscriptColumnLeft, shouldShowFloatingLeftIndicator } from '@/
 import { ContextIndicator } from '@/components/chat/context-indicator'
 import {
   getChatColumnClassName,
+  getChatComposerActiveFrameClassName,
   getChatComposerBoundaryClassName,
   getChatTranscriptBoundaryClassName,
   shouldShowChatContextIndicator,
@@ -378,18 +379,6 @@ export function DeveloperChatWorkspace({
   // The floating git-diff pill hides as soon as its right edge would come
   // within a small gap of the transcript text column (instead of sitting on
   // top of the text), measured against the actual rendered pill width.
-  // The goal overlay must stop above the composer dock, so track its height.
-  const [composerDockElement, setComposerDockElement] = useState<HTMLDivElement | null>(null)
-  const [composerDockHeight, setComposerDockHeight] = useState(0)
-  useEffect(() => {
-    const el = composerDockElement
-    if (!el || typeof ResizeObserver === 'undefined') { setComposerDockHeight(0); return }
-    const update = () => setComposerDockHeight((prev) => (prev === el.offsetHeight ? prev : el.offsetHeight))
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [composerDockElement])
   const [gitDiffIndicatorElement, setGitDiffIndicatorElement] = useState<HTMLDivElement | null>(null)
   const [gitDiffIndicatorWidth, setGitDiffIndicatorWidth] = useState(0)
   const attachGitDiffIndicator = useCallback((node: HTMLDivElement | null) => {
@@ -888,7 +877,7 @@ export function DeveloperChatWorkspace({
             // Goal card and agent threads share the left gutter between the
             // panel edge and the transcript column, stacked when both exist.
             <ChatLoopGoalPlacement mobile={isMobile} panelWidth={chatPanelWidth} top={goalTop}
-              headerHeight={activityHeaderHeight} composerHeight={composerDockHeight}>
+              headerHeight={activityHeaderHeight}>
               <div className="flex min-h-0 max-h-full flex-col gap-2">
                 {!readOnly && loop && activeSessionId && (
                   <ChatLoopGoal loop={loop} sessionId={activeSessionId} token={token} mobile={isMobile} />
@@ -975,7 +964,7 @@ export function DeveloperChatWorkspace({
 
           {readOnly && <p className="border-t px-4 py-3 text-center text-sm text-muted-foreground" role="status">Shared chat · Read-only. Only the owner can send messages or run tools.</p>}
           {showNormalComposer && !readOnly && !draftSettingsStatus && (
-            <div ref={setComposerDockElement} data-chat-composer-dock className={getChatComposerBoundaryClassName(isMobile)}>
+            <div data-chat-composer-dock className={getChatComposerBoundaryClassName(isMobile)}>
             <div className={getChatColumnClassName('space-y-1.5')}>
               {error && error !== 'login_required' && error !== 'limit_reached' && !isLoading && (
                 <div className="flex items-center gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-400 dark:text-red-400 dark:border-red-400/40 dark:bg-red-400/10">
@@ -1021,7 +1010,9 @@ export function DeveloperChatWorkspace({
                 <p className="text-center text-sm text-destructive">Daily limit reached. Come back tomorrow.</p>
               )}
               <AgentComposerLurk agent={chatAgent} running={isLoading}>
-              <div className="rounded-2xl border bg-background dark:bg-card focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/20 overflow-hidden">
+              <div
+                className={`rounded-2xl border bg-background dark:bg-card overflow-hidden ${getChatComposerActiveFrameClassName()}`}
+              >
               <div className="max-h-[40vh] overflow-y-auto divide-y divide-border [&:not(:empty)]:border-b [&:not(:empty)]:border-border">
                 {developerChatUiState.showTodoList && (
                   <TodoList items={todoList} onClear={onClearTodoList} merged />

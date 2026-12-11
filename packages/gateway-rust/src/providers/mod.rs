@@ -10,8 +10,10 @@ pub mod todo_result;
 pub mod opencode_credentials;
 pub mod snapshot;
 
+pub mod login_terminal;
 pub mod provider_auth;
 pub mod provider_isolation;
+pub mod provider_retry;
 
 pub mod pi_mcp_provision;
 

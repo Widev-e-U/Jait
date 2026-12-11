@@ -113,18 +113,18 @@ export function pushModelRecent(
  * Recents of the *currently selected provider*, newest first. Models that are
  * already listed under Favorites are skipped so the two sections stay distinct.
  */
-export function selectRecentModels(
+export function selectRecentModels<T extends FavoriteModelDef>(
   recents: ModelRecent[],
   favorites: ModelFavorite[],
   provider: ProviderId,
-  available: Map<string, FavoriteModelDef>,
-): FavoriteModelDef[] {
+  available: Map<string, T>,
+): T[] {
   const favoriteKeys = new Set(
     favorites
       .filter((entry) => entry.provider === provider)
       .map((entry) => modelFavoritesKey(entry.provider, entry.modelId)),
   )
-  const out: FavoriteModelDef[] = []
+  const out: T[] = []
   for (const entry of recents) {
     if (entry.provider !== provider) continue
     if (favoriteKeys.has(modelFavoritesKey(entry.provider, entry.modelId))) continue

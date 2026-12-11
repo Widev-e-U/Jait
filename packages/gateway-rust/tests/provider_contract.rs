@@ -152,6 +152,19 @@ fn existing_codex_and_acp_events_bridge_without_wire_changes() {
         acp_provider::AcpEvent::SessionStarted {
             session_id: "s".into(),
         },
+        acp_provider::AcpEvent::ProviderRetry(
+            jait_gateway::providers::provider_retry::ProviderRetryNotice::new(
+                "s",
+                2,
+                jait_gateway::providers::provider_retry::MAX_PROVIDER_RETRY_ATTEMPTS,
+                4_000,
+                &jait_gateway::providers::provider_retry::classify(
+                    Some(429),
+                    Some("Rate limit reached for requests, try again in 4s"),
+                )
+                .unwrap(),
+            ),
+        ),
     ] {
         let expected = acp.to_value();
         assert_eq!(

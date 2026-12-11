@@ -10,7 +10,13 @@ function Harness() {
   return <TooltipProvider>
     <main className="mx-auto max-w-xl p-3">
       <MessageQueue
-        items={[{ id: 'q-selected', content: 'Investigate the selected issue', queuedAt: 1 }]}
+        items={[
+          // Accepted by the gateway, waiting to join the running turn, so it must
+          // read as steering and never as "Queued #N".
+          { id: 'q-pending-steer', content: 'Actually use the second approach', queuedAt: 1, pendingSteer: true },
+          // A real queued message, sent as its own turn once this one finishes.
+          { id: 'q-selected', content: 'Investigate the selected issue', queuedAt: 2 },
+        ]}
         iconOnly={iconOnly}
         onSteer={id => setAction(`steer:${id}`)}
         onStopAndSteer={id => setAction(`stop-and-steer:${id}`)}

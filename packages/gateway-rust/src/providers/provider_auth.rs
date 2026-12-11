@@ -50,6 +50,9 @@ pub struct DeviceAuthDetails {
     pub requires_code_input: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_prompt: Option<String>,
+    /// Set when the login runs in a PTY-backed terminal the web UI polls and drives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_id: Option<String>,
 }
 impl DeviceAuthDetails {
     pub fn complete(&self) -> bool {

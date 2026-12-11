@@ -6,6 +6,7 @@ import { Conversation, Message, PromptInput, TodoList, MessageQueue } from '@/co
 import type { PromptInputHandle, ReferencedFile, ToolCallInfo } from '@/components/chat'
 import {
   getChatColumnClassName,
+  getChatComposerActiveFrameClassName,
   getChatComposerBoundaryClassName,
   getChatTranscriptBoundaryClassName,
 } from '@/components/chat/message-edit-layout'
@@ -349,7 +350,7 @@ export function ThreadsPage({
                     iconOnly={isMobile}
                   />
                 )}
-                <div className="rounded-2xl border bg-background dark:bg-card focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20 overflow-hidden">
+                <div className={`rounded-2xl border bg-background dark:bg-card overflow-hidden ${getChatComposerActiveFrameClassName()}`}>
                 <div className="max-h-[40vh] overflow-y-auto divide-y divide-border [&:not(:empty)]:border-b [&:not(:empty)]:border-border">
                   {automation.selectedThreadTodos.length > 0 && (
                     <TodoList items={automation.selectedThreadTodos} merged />

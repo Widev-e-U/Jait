@@ -86,17 +86,20 @@ describe('MessageQueue pending steer', () => {
     return markup.slice(start, next === -1 ? undefined : next)
   }
 
-  it('renders an accepted-but-not-yet-injected steer as a queued message', () => {
+  it('labels an accepted-but-not-yet-injected steer as steering, not queued', () => {
     const markup = renderQueue(pendingItems())
     const pendingRow = rowMarkup(markup, 'steer-1')
 
-    // Still visibly queued — never presented as the next message to send.
-    expect(pendingRow).toContain('Queued #1')
+    // A steer is not a queued message, so the row must not borrow queue wording.
+    expect(pendingRow).not.toContain('Queued')
     expect(pendingRow).not.toContain('Next')
-    // …and it says when it actually lands.
-    expect(pendingRow).toContain('Sends after this step')
+    // …and it says plainly when it actually lands.
+    expect(pendingRow).toContain('Steers at next step')
     // The content is unchanged, so the user still recognises their message.
     expect(pendingRow).toContain('Actually use the second approach')
+    // The header counts the two kinds separately instead of calling the steer queued.
+    expect(markup).toContain('1 queued message')
+    expect(markup).toContain('1 steering message')
   })
 
   it('hides reorder/edit/steer/hold actions on a pending steer', () => {
@@ -131,7 +134,7 @@ describe('MessageQueue pending steer', () => {
     const firstRow = rowMarkup(markup, 'queued-1')
 
     expect(firstRow).toContain('Next')
-    expect(markup).not.toContain('Sends after this step')
+    expect(markup).not.toContain('Steers at next step')
     expect(firstRow).toContain('aria-label="Steer with message"')
     expect(firstRow).toContain('aria-label="Drag to reorder"')
   })

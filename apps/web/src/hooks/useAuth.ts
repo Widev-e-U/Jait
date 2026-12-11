@@ -4,6 +4,7 @@ import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from 
 import { signInRequest } from '@/lib/sign-in-methods'
 import { getApiUrl } from '@/lib/gateway-url'
 import type { JaitBackend, RuntimeMode } from '@jait/shared'
+import type { ModelFavorite, ModelRecent } from '@/components/chat/model-favorites'
 
 const API_URL = getApiUrl()
 

@@ -2154,3 +2154,104 @@ async fn ollama_credentials_require_a_successful_cloud_check_through_the_binary(
         assert!(!response.text().await.unwrap().contains(fixture));
     }
 }
+
+/// The OpenCode login terminal is served by the composed binary on one path that
+/// accepts GET (poll), POST (keystrokes or resize) and DELETE (close).
+///
+/// A live terminal can only exist after a successful provider login start, which
+/// needs the provider CLI on the host, so this test drives the reachable states:
+/// unauthenticated refusal, a missing or foreign terminal, and a wrong method.
+/// The PTY itself is unit-tested in `providers::login_terminal`.
+#[tokio::test]
+async fn login_terminal_routes_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let register = |username: &'static str, invitation: Option<Value>| {
+        let client = client.clone();
+        let target = format!("{}/api/auth/register", gateway.base);
+        async move {
+            let mut body = json!({"username": username, "password": "owner-pass-123"});
+            if let Some(invitation) = invitation {
+                body["invitation"] = invitation;
+            }
+            let response = client.post(target).json(&body).send().await.unwrap();
+            assert_eq!(response.status(), 200);
+            response.json::<Value>().await.unwrap()["access_token"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let owner = register("login-owner", None).await;
+    let invite = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other = register("login-other", Some(invite["invitation"].clone())).await;
+
+    let target = format!(
+        "{}/api/providers/opencode/auth/login/terminal/login-opencode-1",
+        gateway.base
+    );
+    use reqwest::Method as M;
+    let missing =
+        json!({"error": "OpenCode login is no longer available. Start a new login to try again."});
+
+    // No token: refused before the terminal is resolved, for every method.
+    for method in [M::GET, M::POST, M::DELETE] {
+        let response = client
+            .request(method.clone(), &target)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401, "{method} without a token");
+    }
+
+    // Unknown terminal, and a terminal that belongs to somebody else, are one
+    // answer: the request never reveals whether the id exists.
+    for token in [&owner, &other] {
+        for (method, body) in [
+            (M::GET, None),
+            (M::POST, Some(json!({"data": "x"}))),
+            (M::DELETE, None),
+        ] {
+            let mut request = client.request(method.clone(), &target).bearer_auth(token);
+            if let Some(body) = body {
+                request = request.json(&body);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), 404, "{method} on a missing terminal");
+            assert_eq!(
+                response
+                    .headers()
+                    .get(reqwest::header::CACHE_CONTROL)
+                    .and_then(|value| value.to_str().ok()),
+                Some("no-store"),
+                "{method} must not be cached"
+            );
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                missing,
+                "{method} on a missing terminal"
+            );
+        }
+    }
+
+    // Only GET, POST and DELETE are mounted on this path.
+    let response = client
+        .request(M::PUT, &target)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 405);
+}

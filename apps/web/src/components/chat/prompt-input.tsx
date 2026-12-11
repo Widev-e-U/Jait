@@ -59,6 +59,7 @@ import {
 import { getPromptDraftSignature, shouldSyncComposerDraft } from '@/lib/prompt-input-draft'
 import { COMPOSER_BULLET, bulletsToMarkdown, resolveListLineBreak, shouldAutoBullet } from '@/lib/prompt-list-format'
 import { getRootCaretOffsetAfterChipRemoval, shouldRemovePreviousChipOnBackspace } from './prompt-input-selection'
+import { getChatComposerActiveFrameClassName } from './message-edit-layout'
 import type { ResponseStyle } from '@jait/shared'
 
 
@@ -2496,6 +2497,21 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     e.dataTransfer.dropEffect = 'copy'
   }, [])
 
+  // A drag cancelled with Escape or ended outside the composer can finish without
+  // a matching dragleave, which would leave the composer stuck in its drop highlight.
+  useEffect(() => {
+    const resetDragState = () => {
+      dragCounter.current = 0
+      setDragging(false)
+    }
+    window.addEventListener('dragend', resetDragState)
+    window.addEventListener('drop', resetDragState)
+    return () => {
+      window.removeEventListener('dragend', resetDragState)
+      window.removeEventListener('drop', resetDragState)
+    }
+  }, [])
+
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()
     e.stopPropagation()
@@ -2844,15 +2860,20 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       ref={rootRef}
       data-testid="chat-composer"
       data-chat-variant={variant}
+      // Lets the surrounding composer frame (see `merged`) mirror the focus
+      // border while a drag hovers the composer.
+      data-drag-over={dragging ? 'true' : undefined}
       className={cn(
         'group relative z-10 flex flex-col',
         merged
           ? 'bg-transparent'
           : cn(
               compactLayout ? 'rounded-[26px]' : 'rounded-2xl',
-              'border bg-background dark:bg-card focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/20',
+              'border bg-background dark:bg-card',
+              getChatComposerActiveFrameClassName(),
             ),
-        !merged && dragging && 'ring-2 ring-primary/30 border-primary/40',
+        // Drag-over borrows the focus treatment so the composer visibly accepts the drop.
+        !merged && dragging && 'border-primary/50 ring-2 ring-inset ring-primary/20',
         className,
       )}
       onDragEnter={onDragEnter}

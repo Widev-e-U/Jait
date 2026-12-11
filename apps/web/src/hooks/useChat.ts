@@ -770,9 +770,10 @@ interface QueuedChatMessage extends QueuedMessage {
   attachments?: ChatAttachment[]
   /**
    * The entry is a steer that the gateway has accepted but not injected yet.
-   * It renders like a queued message (VS Code style) and must never be drained
-   * as a new turn: it is removed only when the gateway emits the `steering`
-   * event that consumes it at the current agent-loop round boundary.
+   * It renders as a steering row (never as "Queued #N", because a steer is not
+   * waiting its turn — it joins the running turn) and must never be drained as
+   * a new turn: it is removed only when the gateway emits the `steering` event
+   * that consumes it at the current agent-loop round boundary.
    */
   pendingSteer?: boolean
   /** The id the gateway echoes back on the `steering` event for this steer. */

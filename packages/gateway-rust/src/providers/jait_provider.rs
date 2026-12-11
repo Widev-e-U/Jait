@@ -727,7 +727,7 @@ impl ProviderAdapter for JaitProvider {
         }))
     }
 
-    fn auth_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+    fn auth_login(&self, _user: &str) -> Option<ProviderFuture<'_, AuthResult>> {
         Some(Box::pin(async {
             Ok(unsupported_login(self.id(), AUTH_DETAIL))
         }))

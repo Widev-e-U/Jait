@@ -144,6 +144,7 @@ fn stored_selection(thread: &Value) -> StoredTurnSelection<'_> {
 // engine's start path), preserving its persona agent link, working
 // directory, branch and activities -- exactly like picking a new provider
 // for the next message in a chat after the old one ran out of quota.
+#[allow(clippy::field_reassign_with_default)]
 fn turn_selection_from_input(input: &Value) -> SessionTurnSelection {
     let mut selection = SessionTurnSelection::default();
     selection.provider_id = normalize_thread_provider_id(&input["providerId"]);
@@ -2020,6 +2021,7 @@ mod batch_validation_tests {
         );
     }
 
+    #[allow(clippy::type_complexity)]
     fn switch_fixture(
         thread: Value,
         provider_found: bool,

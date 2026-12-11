@@ -460,7 +460,7 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] min-h-[26rem] flex-col overflow-hidden sm:max-w-2xl">
         <DialogHeader>
-          <div className="flex items-start justify-between gap-4 pr-7">
+          <div className="flex items-start justify-between gap-4">
             <div>
               <DialogTitle>Provider usage</DialogTitle>
               <DialogDescription>

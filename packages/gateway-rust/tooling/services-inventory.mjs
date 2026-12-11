@@ -201,6 +201,8 @@ const LOOP_SITES = [
   { key: 'providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate', reason: 'parses one template literal in one input, failing at end of input' },
   { key: 'providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject', reason: 'parses one object literal in one input, failing on unexpected input' },
   { key: 'providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray', reason: 'parses one array literal in one input, failing on unexpected input' },
+  { key: 'providers/acp-provider.ts|AcpProvider.sendTurn', reason: 'bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes' },
+  { key: 'providers/provider-retry.ts|waitForProviderRetry', reason: 'abort-aware backoff sleep inside one agent turn, returns early when the turn stops' },
   { key: 'tools/agent-loop.ts|parseOllamaStream', reason: 'parses one provider stream' },
   { key: 'tools/agent-loop.ts|parseOpenAIStream', reason: 'parses one provider stream' },
 ];

@@ -52,6 +52,20 @@ interface MessageQueueProps {
   className?: string
 }
 
+/**
+ * Header wording for the queue. A pending steer is not queued — it is injected
+ * into the running turn at its next step — so it is counted separately instead
+ * of being folded into "N queued messages".
+ */
+function queueSummaryLabel(items: QueuedMessage[]): string {
+  const steering = items.filter(item => item.pendingSteer).length
+  const queued = items.length - steering
+  return [
+    queued > 0 ? `${queued} queued message${queued === 1 ? '' : 's'}` : null,
+    steering > 0 ? `${steering} steering message${steering === 1 ? '' : 's'}` : null,
+  ].filter(Boolean).join(' · ')
+}
+
 interface QueueDropTarget {
   targetId: string
   placement: 'before' | 'after'
@@ -178,7 +192,7 @@ function QueueItem({
     <div
       ref={cardRef}
       className={cn(
-        'group flex items-start gap-2 rounded-lg border border-border/40 bg-muted/50 px-3 py-2 text-sm transition-colors duration-150 ease-out hover:bg-muted/70',
+        'group flex items-center gap-2 rounded-lg border border-border/40 bg-muted/50 px-3 py-2 text-sm transition-colors duration-150 ease-out hover:bg-muted/70',
         iconOnly && 'relative gap-1 pl-2 pr-1 py-2',
         editing && 'border-primary/30 bg-background p-3',
         dragging && 'relative z-10 border-primary/35 bg-background shadow-lg hover:bg-background',
@@ -186,17 +200,23 @@ function QueueItem({
       style={dragging ? { transform: `translateY(${dragOffset}px)` } : undefined}
     >
       {/* Position indicator */}
-      {!editing && <TooltipHint content={collapsed ? 'Expand queued message' : 'Collapse queued message'}>
+      {!editing && <TooltipHint content={collapsed
+        ? `Expand ${item.pendingSteer ? 'steering' : 'queued'} message`
+        : `Collapse ${item.pendingSteer ? 'steering' : 'queued'} message`}>
       <button
         type="button"
         data-no-drag="true"
-        className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground transition-colors"
+        className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground transition-colors"
         onClick={toggleCollapsed}
         aria-expanded={!collapsed}
-        aria-label={collapsed ? 'Expand queued message' : 'Collapse queued message'}
+        aria-label={collapsed
+          ? `Expand ${item.pendingSteer ? 'steering' : 'queued'} message`
+          : `Collapse ${item.pendingSteer ? 'steering' : 'queued'} message`}
       >
         {collapsed ? (
           <ChevronRight className="h-3.5 w-3.5" />
+        ) : item.pendingSteer ? (
+          <ArrowRight className="h-3.5 w-3.5 text-primary" />
         ) : index === 0 ? (
           <ListPlus className="h-3.5 w-3.5 text-primary" />
         ) : (
@@ -211,7 +231,7 @@ function QueueItem({
           type="button"
           data-queue-drag-handle
           onPointerDown={event => onDragStart?.(item.id, event)}
-          className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground cursor-grab active:cursor-grabbing touch-none"
+          className="shrink-0 rounded p-0.5 text-muted-foreground cursor-grab active:cursor-grabbing touch-none"
           aria-label="Drag to reorder"
         >
           <GripVertical className="h-3.5 w-3.5" />
@@ -224,22 +244,18 @@ function QueueItem({
         {!editing && (
           <span className={cn('mb-0.5 flex items-center gap-1.5', iconOnly && 'mb-3')}>
             {item.pendingSteer ? (
-              <span className="text-2xs font-medium uppercase tracking-wider text-primary/70">
-                Queued #{index + 1}
+              <span className="inline-flex items-center gap-1 rounded bg-primary/15 px-1.5 py-px text-2xs font-medium uppercase leading-none tracking-wider text-primary">
+                <ArrowRight className="h-2.5 w-2.5 shrink-0" />
+                {/* caps carry no descender ink, so the glyphs sit high in the line box; nudge them level with the icon */}
+                <span className="relative top-px">Steers at next step</span>
               </span>
             ) : index === 0 ? (
-              <span className="text-2xs font-medium uppercase tracking-wider text-primary/70">
+              <span className="relative top-px text-2xs font-medium uppercase leading-none tracking-wider text-primary/70">
                 Next
               </span>
             ) : (
-              <span className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+              <span className="relative top-px text-2xs font-medium uppercase leading-none tracking-wider text-muted-foreground">
                 Queued #{index + 1}
-              </span>
-            )}
-            {item.pendingSteer && !editing && (
-              <span className="inline-flex items-center gap-0.5 rounded bg-primary/15 px-1 py-px text-2xs font-medium uppercase tracking-wider text-primary">
-                <ArrowRight className="h-2.5 w-2.5" />
-                Sends after this step
               </span>
             )}
             {item.held && !editing && (
@@ -279,8 +295,8 @@ function QueueItem({
 
       {/* Action buttons */}
       <div className={cn(
-        'mt-0.5 flex shrink-0 items-center gap-0.5 transition-opacity',
-        iconOnly && 'absolute right-1 top-1.5 mt-0 gap-0',
+        'flex shrink-0 items-center gap-0.5 transition-opacity',
+        iconOnly && 'absolute right-1 top-1/2 -translate-y-1/2 gap-0',
         iconOnly || onSteer ? 'opacity-100' : showActions ? 'opacity-0 group-hover:opacity-100' : 'opacity-0',
       )}>
         {editing ? null : (
@@ -312,8 +328,8 @@ function QueueItem({
                 )}
                 onClick={() => onSteer(item.id)}
               >
-                {!iconOnly && <span>Steer</span>}
-                <ArrowRight className="h-3 w-3" />
+                {!iconOnly && <span className="relative top-px leading-none">Steer</span>}
+                <ArrowRight className="h-3 w-3 shrink-0" />
               </button>
               </TooltipHint>
               {onStopAndSteer && (
@@ -361,7 +377,7 @@ function QueueItem({
                 )}
                 onClick={() => onSendToParallelThread(item.id)}
               >
-                {!iconOnly && parallelActionLabel && <span>{parallelActionLabel}</span>}
+                {!iconOnly && parallelActionLabel && <span className="relative top-px leading-none">{parallelActionLabel}</span>}
                 <GitBranch className="h-3 w-3" />
               </button>
               </TooltipHint>
@@ -475,7 +491,7 @@ export function MessageQueue({ items, composerContext, onEditingChange, onRemove
     <div className={cn('space-y-1.5', className)}>
       <div className="flex items-center gap-1.5 px-0.5">
         <span className="text-xs font-medium text-muted-foreground">
-          {items.length} queued message{items.length !== 1 ? 's' : ''}
+          {queueSummaryLabel(items)}
         </span>
       </div>
       <div
@@ -488,12 +504,16 @@ export function MessageQueue({ items, composerContext, onEditingChange, onRemove
       >
         {items.map((item, i) => {
           const dropPlacement = drag?.target?.targetId === item.id ? drag.target.placement : undefined
+          // A pending steer is not part of the drain order, so it must not take
+          // a queue slot: the numbering below counts only messages that will be
+          // sent as their own turn.
+          const queueIndex = items.slice(0, i).filter(prev => !prev.pendingSteer).length
           return (
             <div key={item.id} className="relative" data-queue-id={item.id} data-queue-drop={dropPlacement}>
               <QueueItem
                 item={item}
                 composerContext={composerContext}
-                index={i}
+                index={queueIndex}
                 editing={editingId === item.id}
                 onEditingChange={handleEditingChange}
                 onRemove={onRemove}

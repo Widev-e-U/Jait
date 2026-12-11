@@ -2542,6 +2542,36 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "login_terminal_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "login_terminal_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "login_terminal_routes_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/providers/:id/auth/logout",
       "tests": [

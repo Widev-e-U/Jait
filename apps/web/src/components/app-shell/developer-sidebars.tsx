@@ -1,10 +1,11 @@
 import { Boxes, FolderOpen, GitBranch, Globe, MessagesSquare, PanelsTopLeft, Terminal as TerminalIcon } from 'lucide-react'
-import { useRef, type FocusEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type ReactNode } from 'react'
+import type { FocusEvent, ReactNode, RefObject } from 'react'
 
 import { SessionSelector, type RecentChat } from '@/components/chat/session-selector'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
+import { PanelSash } from '@/components/ui/resizable-side-panel'
 import type { VoiceSidebarControlProps } from '@/components/voice/voice-header-controls'
 import type { AppView } from '@/lib/app-view'
 import type { SessionInfo } from '@/hooks/useChat'
@@ -155,25 +156,9 @@ export function DeveloperSidebars({
   onToggleTerminal,
   onOpenSettings,
 }: DeveloperSidebarsProps) {
-  const resizeStartRef = useRef<{ pointerX: number; width: number } | null>(null)
-
   const setAndStoreSidebarWidth = (width: number) => {
     const nextWidth = clampDeveloperSidebarWidth(width, window.innerWidth)
     onSidebarWidthChange(nextWidth)
-  }
-
-  const finishSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    resizeStartRef.current = null
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId)
-    }
-    document.documentElement.classList.remove('is-dragging-col-resize')
-  }
-
-  const handleSidebarResizeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-    event.preventDefault()
-    setAndStoreSidebarWidth(sidebarWidth + (event.key === 'ArrowRight' ? 12 : -12))
   }
 
   return (
@@ -257,41 +242,14 @@ export function DeveloperSidebars({
               sessionWaits={sessionWaits}
             />
           </ErrorBoundary>
-          <div
-            role="separator"
-            aria-label="Resize projects and chats panel"
-            aria-orientation="vertical"
-            aria-valuemin={DEVELOPER_SIDEBAR_MIN_WIDTH}
-            aria-valuemax={clampDeveloperSidebarWidth(Number.POSITIVE_INFINITY, window.innerWidth)}
-            aria-valuenow={sidebarWidth}
-            tabIndex={0}
-            className="absolute inset-y-0 right-0 z-20 w-3 translate-x-1/2 cursor-col-resize touch-none outline-none sash-handle"
-            onKeyDown={handleSidebarResizeKeyDown}
-            onPointerDown={(event) => {
-              event.preventDefault()
-              resizeStartRef.current = { pointerX: event.clientX, width: sidebarWidth }
-              event.currentTarget.setPointerCapture(event.pointerId)
-              document.documentElement.classList.add('is-dragging-col-resize')
-            }}
-            onPointerMove={(event) => {
-              const start = resizeStartRef.current
-              if (!start) return
-              const rawWidth = start.width + event.clientX - start.pointerX
-              if (rawWidth < DEVELOPER_SIDEBAR_MIN_WIDTH - 40) {
-                // Dragged past the minimum: hide the panel (selecting the open view toggles it closed).
-                resizeStartRef.current = null
-                document.documentElement.classList.remove('is-dragging-col-resize')
-                onSelectSidebarView('projects')
-                return
-              }
-              setAndStoreSidebarWidth(rawWidth)
-            }}
-            onPointerUp={finishSidebarResize}
-            onPointerCancel={finishSidebarResize}
-            onLostPointerCapture={() => {
-              resizeStartRef.current = null
-              document.documentElement.classList.remove('is-dragging-col-resize')
-            }}
+          <PanelSash
+            label="projects and chats"
+            width={sidebarWidth}
+            min={DEVELOPER_SIDEBAR_MIN_WIDTH}
+            max={clampDeveloperSidebarWidth(Number.POSITIVE_INFINITY, window.innerWidth)}
+            collapseBelow={DEVELOPER_SIDEBAR_MIN_WIDTH - 40}
+            onResize={setAndStoreSidebarWidth}
+            onCollapse={() => onSelectSidebarView('projects')}
           />
         </aside>
       )}

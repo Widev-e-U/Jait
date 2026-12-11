@@ -561,7 +561,11 @@ fn model_pin_pairs(body: &Value, key: &str) -> Option<Vec<(String, String, Value
         if out.iter().any(|(p, m, _)| *p == provider && *m == model_id) {
             continue;
         }
-        out.push((provider, model_id, item.get("at").cloned().unwrap_or(Value::Null)));
+        out.push((
+            provider,
+            model_id,
+            item.get("at").cloned().unwrap_or(Value::Null),
+        ));
         if out.len() >= 50 {
             break;
         }

@@ -15,6 +15,7 @@ venv/
 dist/
 build/
 web-dist/
+/target/
 *.egg-info/
 *.tsbuildinfo
 

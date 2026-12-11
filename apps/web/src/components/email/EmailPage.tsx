@@ -19,6 +19,7 @@ import {
 } from '@/lib/email-api'
 import { cn } from '@/lib/utils'
 import { MessageLink } from '@/components/ui/message-link'
+import { ResizableSidePanel } from '@/components/ui/resizable-side-panel'
 import { SidePanelRow } from '@/components/ui/side-panel'
 import { EmailContent } from './email-content'
 
@@ -290,7 +291,14 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
     <div className="flex h-full min-h-0 min-w-0 w-full">
       {/* Sidebar: account + folders */}
       {(!isMobile && (
-        <aside data-desktop-side-panel aria-label="Folders" className="flex w-52 shrink-0 flex-col border-r border-border/60 bg-background">
+        <ResizableSidePanel
+          label="Folders"
+          storageKey="jait.email.folders-width"
+          defaultWidth={208}
+          minWidth={176}
+          maxWidth={360}
+          className="flex flex-col"
+        >
           <div className="px-2 py-2">
             <Button className="w-full justify-start gap-2" onClick={() => setCompose({ accountId: activeAccount?.id, to: '', subject: '', body: '' })}>
               <Pencil className="size-icon-md" /> Compose
@@ -321,7 +329,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
             })}
           </nav>
           <div className="border-t p-2"><Button variant="ghost" size="sm" className="w-full justify-start gap-2" asChild><MessageLink className="no-underline" href={EMAIL_SETTINGS_HREF}><Settings2 className="size-icon-md" />Email settings</MessageLink></Button></div>
-        </aside>
+        </ResizableSidePanel>
       ))}
 
       {/* Message list */}

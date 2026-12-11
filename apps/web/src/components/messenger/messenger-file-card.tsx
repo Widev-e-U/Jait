@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, Eye, FileAudio, FileText, FileArchive, File } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ProjectPdfViewer } from '@/components/project/project-file-preview'
 import { MAX_ATTACHMENT_BYTES, type MessengerMessage } from '@/lib/messenger/model'
 import { useMessenger } from './messenger-provider'
@@ -100,7 +100,9 @@ export function MessengerFileCard({ attachment }: { attachment: Attachment }) {
     {downloadError && <p role="alert" className="mt-2 text-xs text-destructive">Could not download. Try again.</p>}
     {preview && <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="w-[calc(100%-1rem)] max-w-3xl gap-3" aria-describedby={undefined}>
-        <DialogTitle className="pr-6 [overflow-wrap:anywhere]">{attachment.name}</DialogTitle>
+        <DialogHeader>
+          <DialogTitle className="[overflow-wrap:anywhere]">{attachment.name}</DialogTitle>
+        </DialogHeader>
         <div className={preview === 'pdf' || preview === 'text' ? 'h-[min(68dvh,42rem)] min-w-0 overflow-auto rounded-md border' : 'min-w-0'}>
           {previewError ? <div className="p-3 text-sm"><p role="alert">Could not load preview.</p><Button type="button" className="mt-2" size="sm" variant="outline" onClick={() => setAttempt(n => n + 1)}>Retry preview</Button></div>
             : !content ? <p role="status" className="p-3 text-sm text-muted-foreground">Loading preview…</p>

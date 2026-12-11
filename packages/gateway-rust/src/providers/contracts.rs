@@ -277,6 +277,25 @@ pub enum ProviderEvent {
         content_length: u64,
         segments: u64,
     },
+    /// A retryable provider failure (rate limit, overload) is being waited out
+    /// and the same turn re-issued. `attempt` is 1-based; `retry_at` is the
+    /// epoch-ms deadline the UI counts down to.
+    #[serde(rename = "provider_retry")]
+    ProviderRetry {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        attempt: u32,
+        #[serde(rename = "maxAttempts")]
+        max_attempts: u32,
+        #[serde(rename = "delayMs")]
+        delay_ms: u64,
+        #[serde(rename = "retryAt")]
+        retry_at: i64,
+        reason: String,
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
 }
 
 impl ProviderEvent {
@@ -298,7 +317,8 @@ impl ProviderEvent {
             | Self::ToolApprovalRequired { session_id, .. }
             | Self::Message { session_id, .. }
             | Self::Activity { session_id, .. }
-            | Self::ContentRollback { session_id, .. } => session_id,
+            | Self::ContentRollback { session_id, .. }
+            | Self::ProviderRetry { session_id, .. } => session_id,
         }
     }
 }
@@ -404,6 +424,16 @@ impl TryFrom<super::acp_provider::AcpEvent> for ProviderEvent {
                 content,
             }),
             AcpEvent::SessionStarted { session_id } => Ok(Self::SessionStarted { session_id }),
+            AcpEvent::ProviderRetry(notice) => Ok(Self::ProviderRetry {
+                session_id: notice.session_id.clone(),
+                attempt: notice.attempt,
+                max_attempts: notice.max_attempts,
+                delay_ms: notice.delay_ms,
+                retry_at: notice.retry_at_ms,
+                reason: notice.reason.as_str().to_string(),
+                message: notice.message.clone(),
+                detail: notice.detail.clone(),
+            }),
         }
     }
 }

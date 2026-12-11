@@ -73,7 +73,7 @@ describe('team goals', () => {
     const html = renderToStaticMarkup(createElement(TeamGoalCard, { roomId: 'room', goal: teamGoal, mobile: true }))
     expect(html).not.toContain('line-clamp-3')
     expect(html).not.toContain('overflow-x-auto')
-    expect(html).toContain('overflow-y-auto')
+    expect(html.match(/overflow-y-auto/g)).toHaveLength(1)
     expect(html).toContain('flex-col')
     expect(html).toContain('flex justify-center py-0.5')
     expect(html.match(/lucide-arrow-down/g)).toHaveLength(teamGoal.criteria.length - 1)
@@ -83,8 +83,6 @@ describe('team goals', () => {
     expect(firstStep).toBeGreaterThan(-1)
     expect(arrowBelowFirst).toBeGreaterThan(firstStep)
     expect(secondStep).toBeGreaterThan(arrowBelowFirst)
-    // Mobile keeps the compact collapsed peek; desktop gets more height.
-    expect(html).toContain('max-h-44')
   })
   it('pins milestone numbers to the top-left so text wraps around them', () => {
     const html = renderTeam(teamGoal)
@@ -100,8 +98,10 @@ describe('team goals', () => {
     expect(html).toContain('items-center justify-center')
     expect(html).not.toContain('float-left')
   })
-  it('gives desktop milestones a taller capped viewport', () => {
-    expect(renderTeam(teamGoal)).toContain('max-h-[min(22rem,45vh)]')
+  it('uses a single keyboard-scrollable card for vertical milestones', () => {
+    const html = renderTeam(teamGoal)
+    expect(html).toContain('data-testid="loop-goal-card" tabindex="0"')
+    expect(html.match(/overflow-y-auto/g)).toHaveLength(1)
   })
   it('shows the team status and evidence without loop controls', () => {
     const html = renderTeam({ ...teamGoal, status: 'blocked' })
@@ -119,25 +119,23 @@ describe('goal placement in the desktop gutter', () => {
     renderToStaticMarkup(createElement(ChatLoopGoalPlacement, placement, createElement('div', null, 'Milestones')))
 
   it('uses the goal panel width while limiting only the milestones', () => {
-    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40, composerHeight: 120 })
+    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40 })
     expect(html).toContain('width:240px')
     expect(html).toContain('[--chat-milestones-max-width:8rem]')
   })
 
-  it('centers the whole stack vertically between header offset and composer', () => {
-    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40, composerHeight: 120 })
-    // Stretched from the top offset to just above the composer, with the
-    // flex column centering its content on the vertical (main) axis.
+  it('centers the whole stack vertically in the desktop gutter', () => {
+    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40 })
     expect(html).toContain('top:48px')
-    expect(html).toContain('bottom:128px')
+    expect(html).toContain('bottom:8px')
     expect(html).toContain('justify-center')
     expect(html).not.toContain('left-2')
   })
 
   it('centers the goal panel horizontally in the space left of the transcript', () => {
-    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40, composerHeight: 120 })
+    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40 })
     expect(html).toContain('left:156px')
-    const narrow = renderPlacement({ mobile: false, panelWidth: 1440, top: 48, headerHeight: 40, composerHeight: 120 })
+    const narrow = renderPlacement({ mobile: false, panelWidth: 1440, top: 48, headerHeight: 40 })
     expect(narrow).toContain('width:240px')
     expect(narrow).toContain('left:16px')
   })
@@ -145,10 +143,10 @@ describe('goal placement in the desktop gutter', () => {
   it('shrinks to the gutter when the gutter is narrower than the cap', () => {
     // 1200px panel: transcript column starts at 152px, so the gutter is 136px
     // and the card fills it exactly, starting at the 8px panel inset.
-    const html = renderPlacement({ mobile: false, panelWidth: 1200, top: 8, headerHeight: 0, composerHeight: 100 })
+    const html = renderPlacement({ mobile: false, panelWidth: 1200, top: 8, headerHeight: 0 })
     expect(html).toContain('width:136px')
     expect(html).toContain('left:8px')
-    expect(html).toContain('bottom:108px')
+    expect(html).toContain('bottom:8px')
   })
 
   it('keeps each vertical milestone text row at the full card width', () => {
@@ -160,7 +158,7 @@ describe('goal placement in the desktop gutter', () => {
   })
 
   it('keeps the in-flow placement on mobile', () => {
-    const html = renderPlacement({ mobile: true, panelWidth: 390, top: 56, headerHeight: 40, composerHeight: 120 })
+    const html = renderPlacement({ mobile: true, panelWidth: 390, top: 56, headerHeight: 40 })
     expect(html).toContain('relative mx-2 mb-2 shrink-0')
     expect(html).not.toContain('justify-center')
     expect(html).not.toContain('bottom:')

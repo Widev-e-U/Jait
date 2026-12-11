@@ -157,7 +157,7 @@ test('message rail previews user prompts and jumps across virtualized history', 
   const firstTick = (await ticks.first().boundingBox())!
   const lastTick = (await ticks.last().boundingBox())!
   expect(firstTick.height).toBe(16)
-  expect((await ticks.first().locator('span').boundingBox())!.height).toBeCloseTo(6)
+  expect((await ticks.first().locator('span').boundingBox())!.height).toBeCloseTo(4.8)
   expect(Math.abs((firstTick.y + lastTick.y + lastTick.height) / 2 - pageCenter)).toBeLessThan(1)
   const target = rail.getByRole('button', { name: /^Message 2:/ })
   const userMessage = page.locator('[data-conversation-scroll]').getByText(/^Prompt 2:/)
@@ -167,22 +167,23 @@ test('message rail previews user prompts and jumps across virtualized history', 
   )
   const messageFontSize = await page.locator('[data-conversation-scroll]').getByText('A right aligned user message').evaluate(element => getComputedStyle(element).fontSize)
   const restingWidth = '72px'
-  const outerWidth = '81px'
-  const innerWidth = '89px'
-  const activeWidth = '106px'
+  const tailWidth = '77px'
+  const outerWidth = '83px'
+  const innerWidth = '96px'
+  const activeWidth = '126px'
   const restingWidths = Array(8).fill(restingWidth)
   await expect.poll(tickWidths).toEqual(restingWidths)
 
   await rail.getByRole('button', { name: /^Message 4:/ }).hover()
   await expect.poll(tickWidths).toEqual([
-    restingWidth, restingWidth, outerWidth, innerWidth, activeWidth, innerWidth, outerWidth, restingWidth,
+    restingWidth, tailWidth, outerWidth, innerWidth, activeWidth, innerWidth, outerWidth, tailWidth,
   ])
   await expect(page.locator('[data-slot="tooltip-content"] > span').first()).toHaveText(/^Prompt 4:/)
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-message-rail-wave.png') })
 
   await target.hover()
   await expect.poll(tickWidths).toEqual([
-    outerWidth, innerWidth, activeWidth, innerWidth, outerWidth, restingWidth, restingWidth, restingWidth,
+    outerWidth, innerWidth, activeWidth, innerWidth, outerWidth, tailWidth, restingWidth, restingWidth,
   ])
   const preview = page.locator('[data-slot="tooltip-content"] > span').first()
   await expect(preview).toHaveText(/^Prompt 2:/)
@@ -198,7 +199,7 @@ test('message rail previews user prompts and jumps across virtualized history', 
   await ticks.last().press('Tab')
   await ticks.last().focus()
   await expect.poll(tickWidths).toEqual([
-    restingWidth, restingWidth, restingWidth, restingWidth, restingWidth, outerWidth, innerWidth, activeWidth,
+    restingWidth, restingWidth, restingWidth, restingWidth, tailWidth, outerWidth, innerWidth, activeWidth,
   ])
   await ticks.last().press('Enter')
   await expect(page.locator('[data-conversation-scroll]').getByText('A right aligned user message')).toBeInViewport()

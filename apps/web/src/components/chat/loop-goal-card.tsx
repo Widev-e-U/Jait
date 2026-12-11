@@ -166,16 +166,18 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
       else if (selectedBounds.right > viewportBounds.right) viewport.scrollLeft += selectedBounds.right - viewportBounds.right
       return
     }
-    const top = selected.offsetTop
-    const bottom = top + selected.offsetHeight
-    if (top < viewport.scrollTop) viewport.scrollTop = top
-    else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = bottom - viewport.clientHeight
+    const card = cardRef.current
+    if (!card) return
+    const cardBounds = card.getBoundingClientRect()
+    const selectedBounds = selected.getBoundingClientRect()
+    if (selectedBounds.top < cardBounds.top) card.scrollTop += selectedBounds.top - cardBounds.top
+    else if (selectedBounds.bottom > cardBounds.bottom) card.scrollTop += selectedBounds.bottom - cardBounds.bottom
   }, [loop.id, completedMilestones, selectedIndex, horizontalMilestones])
 
 
   return (
-    <div ref={cardRef} role="region" aria-label={ariaLabel} data-testid="loop-goal-card"
-      className={`pointer-events-auto relative min-h-0 w-full overflow-x-hidden overflow-y-auto overscroll-contain text-xs ${GOAL_TRANSITION} transition-[height]`}
+    <div ref={cardRef} role="region" aria-label={ariaLabel} data-testid="loop-goal-card" tabIndex={horizontalMilestones ? undefined : 0}
+      className={`pointer-events-auto relative min-h-0 w-full overflow-x-hidden overflow-y-auto overscroll-contain text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${GOAL_TRANSITION} transition-[height]`}
       style={{ height }}>
       <div ref={contentRef}>
         <div className="p-2">
@@ -193,8 +195,8 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
               </button>
             </div>
           </div>
-          <div ref={milestoneViewportRef} role="region" aria-label="Goal milestones" tabIndex={0}
-            className={`relative mx-auto mt-1 max-w-[var(--chat-milestones-max-width,100%)] overscroll-contain rounded-md focus-visible:outline-2 focus-visible:outline-ring ${horizontalMilestones ? 'overflow-x-auto overflow-y-hidden' : `${mobile ? 'max-h-44' : 'max-h-[min(22rem,45vh)]'} overflow-x-hidden overflow-y-auto`}`}>
+          <div ref={milestoneViewportRef} role="region" aria-label="Goal milestones" tabIndex={horizontalMilestones ? 0 : undefined}
+            className={`relative mx-auto mt-1 max-w-[var(--chat-milestones-max-width,100%)] rounded-md ${horizontalMilestones ? 'overflow-x-auto overflow-y-hidden overscroll-contain focus-visible:outline-2 focus-visible:outline-ring' : ''}`}>
             <ol role="list" className={`flex ${horizontalMilestones ? 'w-max min-w-full' : 'flex-col'}`}>
               {milestones.map((milestone, index) => {
                 const state = milestoneStates?.[index]
@@ -262,13 +264,12 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
   )
 }
 
-export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, headerHeight, composerHeight }: {
+export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, headerHeight }: {
   children: ReactNode
   mobile: boolean
   panelWidth: number
   top: number
   headerHeight: number
-  composerHeight: number
 }) {
   const columnLeft = getChatTranscriptColumnLeft(panelWidth, mobile)
   const gutterWidth = columnLeft - 16
@@ -278,10 +279,9 @@ export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, heade
   return <div data-testid="chat-goal-overlay"
     className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? 'absolute justify-center [--chat-milestones-max-width:8rem]' : 'relative mx-2 mb-2 shrink-0'}`}
     style={inGutter
-      // justify-center on a top-to-bottom stretched flex column centers the
-      // stack; the caller caps its child at max-h-full so a tall stack still
-      // scrolls inside the card instead of overflowing symmetrically.
-      ? { width: panelContentWidth, left: gutterLeft, top, bottom: composerHeight + 8 }
+      // The gutter sits beside both the transcript and composer. Short cards
+      // center in it, and tall cards can scroll within its full height.
+      ? { width: panelContentWidth, left: gutterLeft, top, bottom: 8 }
       : { marginTop: top - headerHeight, maxHeight: '40%' }}>
     {children}
   </div>

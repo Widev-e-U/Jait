@@ -2629,17 +2629,16 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             Some("completed".into()),
         )
     );
-    let selections = fixture.factory.selections.lock().unwrap();
+    let last_selection = fixture.factory.selections.lock().unwrap().last().cloned();
     assert_eq!(
-        selections.last().unwrap(),
-        &TurnSelection {
+        last_selection.as_ref(),
+        Some(&TurnSelection {
             provider: Some("other-configured-provider".into()),
             model: Some("other-configured-model".into()),
             reasoning_effort: None,
             response_style: None,
-        }
+        })
     );
-    drop(selections);
     fixture.finish().await;
 }
 

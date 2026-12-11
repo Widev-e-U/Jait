@@ -9,7 +9,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronLeft, ChevronRight, Forward, Play, Reply, Search, Smile } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ZoomableImage } from '@/components/chat/image-viewer'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { MessageReadStatus } from '@/components/chat/message-read-status'
@@ -115,7 +115,9 @@ export function AlbumViewer({ attachments, index, onIndexChange, onClose }: {
         if (event.key === 'ArrowRight' && hasNext) { event.preventDefault(); onIndexChange(index + 1) }
       }}
     >
-      <DialogTitle className="truncate">{attachment.name} <span className="text-sm font-normal text-muted-foreground">({index + 1} / {attachments.length})</span></DialogTitle>
+      <DialogHeader>
+        <DialogTitle className="truncate">{attachment.name} <span className="text-sm font-normal text-muted-foreground">({index + 1} / {attachments.length})</span></DialogTitle>
+      </DialogHeader>
       <DialogDescription className="sr-only">Use the arrow keys to browse. Scroll over a photo to zoom and drag to pan.</DialogDescription>
       <div className="relative h-[calc(min(65dvh,42rem)+2rem)]">
         <div className="h-full overflow-hidden">
@@ -183,7 +185,9 @@ function MessengerImageOrVideo({ attachment, large, moreAttachments, onOpen }: {
       </button>
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogContent className="flex h-[min(83dvh,52rem)] max-w-4xl flex-col gap-2 p-4">
-          <DialogTitle className="truncate pr-9">{attachment.name}</DialogTitle>
+          <DialogHeader>
+            <DialogTitle className="truncate">{attachment.name}</DialogTitle>
+          </DialogHeader>
           <DialogDescription className="sr-only">Scroll to zoom. Drag to pan. Pinch to zoom on touchscreens.</DialogDescription>
           <ZoomableImage src={url} alt={attachment.name} />
           <a href={url} download={attachment.name} className="self-start text-sm underline">Download image</a>

@@ -25,6 +25,7 @@ use super::{
         probe_timeout_message, with_timeout,
     },
     contracts::{ProviderAuthStatus, ProviderFuture},
+    login_terminal::{LoginSpec, LoginTerminals},
     provider_auth::{
         AuthChild, AuthCommandOptions, AuthCommandPool, AuthResult, DeviceAuthDetails,
         NO_PROVIDER_AUTH, ProviderAuthCapabilities, unsupported_login, unsupported_logout,
@@ -404,7 +405,7 @@ impl AcpAdapter {
     }
 
     /// Node `AcpProvider.startLogin`.
-    async fn start_login(&self, probe: Arc<AuthProbe>) -> Result<AuthResult, String> {
+    async fn start_login(&self, probe: Arc<AuthProbe>, user: String) -> Result<AuthResult, String> {
         probe.kill_login();
         probe.invalidate().await;
         if self.provider_type() == "codex" {
@@ -451,6 +452,39 @@ impl AcpAdapter {
             };
             let mut options = AuthCommandOptions::new(self.id(), command);
             options.args = args;
+            // `opencode auth login` is a full-screen TUI: a piped capture would hang
+            // waiting for a device code that never comes. Run it in a pty the web UI
+            // polls and drives, exactly like the Node provider does.
+            if self.provider_type() == "opencode" {
+                let mut env: Vec<(String, Option<String>)> = spec
+                    .env
+                    .iter()
+                    .map(|(key, value)| (key.clone(), Some(value.clone())))
+                    .collect();
+                env.extend(stripped_env().into_iter().map(|key| (key, None)));
+                let login_spec = LoginSpec {
+                    label: spec.label.clone(),
+                    command: options.command_line.clone(),
+                    args: options.args.clone(),
+                    env,
+                    cwd: None,
+                    cols: 100,
+                    rows: 30,
+                };
+                return match LoginTerminals::global().start(self.id(), &user, login_spec) {
+                    Ok(terminal_id) => {
+                        let mut result = auth_result(
+                            self.id(),
+                            true,
+                            "started",
+                            format!("{} login started.", spec.label),
+                        );
+                        result.details.terminal_id = Some(terminal_id);
+                        Ok(result)
+                    }
+                    Err(error) => Ok(auth_result(self.id(), false, "error", error)),
+                };
+            }
             options.env = spec.env.into_iter().map(|(k, v)| (k, Some(v))).collect();
             options.unset_env = stripped_env();
             let login = probe
@@ -765,10 +799,11 @@ impl ProviderAdapter for AcpAdapter {
         }))
     }
 
-    fn auth_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+    fn auth_login(&self, user: &str) -> Option<ProviderFuture<'_, AuthResult>> {
         if self.auth_enabled {
             let probe = self.auth_probe.clone()?;
-            return Some(Box::pin(self.start_login(probe)));
+            let owner = user.to_string();
+            return Some(Box::pin(self.start_login(probe, owner)));
         }
         Some(Box::pin(async {
             Ok(unsupported_login(self.id(), AUTH_DETAIL))

@@ -87,8 +87,12 @@ impl ProviderRuntime for RegistryRuntime {
         user: &str,
     ) -> BoxFuture<'static, Result<Option<AuthResult>, String>> {
         let provider = self.registry.get_for_user(id, user);
+        let owner = user.to_string();
         Box::pin(async move {
-            match provider.as_ref().and_then(|provider| provider.auth_login()) {
+            match provider
+                .as_ref()
+                .and_then(|provider| provider.auth_login(&owner))
+            {
                 Some(result) => result.await.map(Some),
                 None => Ok(None),
             }

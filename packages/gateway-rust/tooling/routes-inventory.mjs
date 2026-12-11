@@ -62,7 +62,7 @@ export const ROUTE_SITES = [
   { key: 'routes/preview.ts|registerPreviewRoutes', count: 12 },
   { key: 'routes/project.ts|registerProjectRoutes', count: 18 },
   { key: 'routes/projects.ts|registerProjectEntityRoutes', count: 21 },
-  { key: 'routes/providers.ts|registerProviderRoutes', count: 20 },
+  { key: 'routes/providers.ts|registerProviderRoutes', count: 21 },
   { key: 'routes/pull-requests.ts|registerPullRequestRoutes', count: 8 },
   { key: 'routes/reminders.ts|registerReminderRoutes', count: 5 },
   { key: 'routes/repo-proposals.ts|registerRepoProposalRoutes', count: 9 },

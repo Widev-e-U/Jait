@@ -21,7 +21,9 @@ pub trait ProviderAdapter: Send + Sync {
     fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
         None
     }
-    fn auth_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+    /// `user` is the authenticated user that started the login; PTY-backed login
+    /// terminals are scoped to it.
+    fn auth_login(&self, _user: &str) -> Option<ProviderFuture<'_, AuthResult>> {
         None
     }
     fn auth_logout(&self) -> Option<ProviderFuture<'_, AuthResult>> {

@@ -322,7 +322,7 @@ export function PlanModal({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent aria-describedby={undefined} className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-1rem)] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-h-[85dvh]">
-        <DialogHeader className="shrink-0 border-b py-3 pl-4 pr-11">
+        <DialogHeader className="shrink-0 border-b px-4 py-3">
           <DialogTitle className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-left text-sm">
             <span>Plans</span>
             <span className="text-muted-foreground">—</span>

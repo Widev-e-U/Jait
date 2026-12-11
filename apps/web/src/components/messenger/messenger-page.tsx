@@ -3,10 +3,11 @@ import { mentionChoices } from '@/lib/messenger/mentions'
 import { toast } from 'sonner'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { automaticReadAllowed } from '@/lib/messenger/notification-actions'
-import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { forwardRef, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { ChevronDown, Loader2, LockKeyhole, MessageCircle, MoreHorizontal, Reply, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ResizableSidePanel } from '@/components/ui/resizable-side-panel'
 import { Conversation } from '@/components/chat/conversation'
 import { AlbumViewer, MessengerBubble } from './messenger-message'
 import { MessengerStatusView } from './messenger-status-view'
@@ -137,60 +138,22 @@ const LIST_DELIVERY_LABELS = {
 const LIST_MIN = 240
 const LIST_MAX = 520
 
-function saveListWidth(width: number) {
-  localStorage.setItem('jait.messenger.list-width', String(width))
-}
-
 // Keep resize updates on the sidebar wrapper so its rows and the timeline can reuse their render.
 function MessengerConversationList({ children, className, onHide }: { children: ReactNode; className: string; onHide: () => void }) {
-  const [width, setWidth] = useState(() => {
-    const stored = Number.parseInt(localStorage.getItem('jait.messenger.list-width') ?? '', 10)
-    return Number.isFinite(stored) ? Math.min(LIST_MAX, Math.max(LIST_MIN, stored)) : 320
-  })
-  const drag = useRef<{ x: number; width: number; latestWidth: number } | null>(null)
-  const finishDrag = useCallback(() => {
-    const current = drag.current
-    if (!current) return
-    drag.current = null
-    document.documentElement.classList.remove('is-dragging-col-resize')
-    if (current.latestWidth !== current.width) saveListWidth(current.latestWidth)
-  }, [])
-  useEffect(() => finishDrag, [finishDrag])
-
-  return <aside data-desktop-side-panel aria-label="Conversations" style={{ '--list-w': width + 'px' } as CSSProperties} className={className + 'relative w-full shrink-0 flex-col border-r border-border/60 md:w-[var(--list-w)]'}>
-    <div role="separator" aria-label="Resize conversations list" aria-orientation="vertical" aria-valuemin={LIST_MIN} aria-valuemax={LIST_MAX} aria-valuenow={width} tabIndex={0}
-      className="sash-handle absolute inset-y-0 right-0 z-20 hidden w-3 translate-x-1/2 cursor-col-resize touch-none outline-none md:block"
-      onKeyDown={event => {
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-        event.preventDefault()
-        const next = Math.min(LIST_MAX, Math.max(LIST_MIN, width + (event.key === 'ArrowRight' ? 12 : -12)))
-        if (next === width) return
-        setWidth(next)
-        saveListWidth(next)
-      }}
-      onPointerDown={event => {
-        event.preventDefault()
-        drag.current = { x: event.clientX, width, latestWidth: width }
-        event.currentTarget.setPointerCapture(event.pointerId)
-        document.documentElement.classList.add('is-dragging-col-resize')
-      }}
-      onPointerMove={event => {
-        const start = drag.current
-        if (!start) return
-        const raw = start.width + event.clientX - start.x
-        if (raw < LIST_MIN - 40) {
-          finishDrag()
-          onHide()
-          return
-        }
-        const next = Math.min(LIST_MAX, Math.max(LIST_MIN, Math.round(raw)))
-        if (next === start.latestWidth) return
-        start.latestWidth = next
-        setWidth(next)
-      }}
-      onLostPointerCapture={finishDrag} />
-    {children}
-  </aside>
+  return (
+    <ResizableSidePanel
+      label="Conversations"
+      storageKey="jait.messenger.list-width"
+      defaultWidth={320}
+      minWidth={LIST_MIN}
+      maxWidth={LIST_MAX}
+      widthClassName="w-full md:w-[var(--panel-w)]"
+      className={className + 'flex-col'}
+      onCollapse={onHide}
+    >
+      {children}
+    </ResizableSidePanel>
+  )
 }
 
 function ConnectionForm() {

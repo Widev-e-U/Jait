@@ -45,7 +45,13 @@ use tokio::{
 };
 
 use crate::{
-    execution::process_runner::ProcessCancellation, providers::codex_event_mapper::ProviderEvent,
+    execution::process_runner::ProcessCancellation,
+    providers::{
+        codex_event_mapper::ProviderEvent,
+        provider_retry::{
+            MAX_PROVIDER_RETRY_ATTEMPTS, ProviderRetryNotice, classify, provider_retry_delay_ms,
+        },
+    },
     text::js_trim,
 };
 
@@ -95,6 +101,8 @@ pub enum AcpEvent {
     Thinking { session_id: String, content: String },
     /// Emitted once the handshake completes.
     SessionStarted { session_id: String },
+    /// A retry notice between prompt attempts (`provider_retry`).
+    ProviderRetry(ProviderRetryNotice),
 }
 
 impl From<ProviderEvent> for AcpEvent {
@@ -124,6 +132,7 @@ impl AcpEvent {
                 "type": "session.started",
                 "sessionId": session_id,
             }),
+            AcpEvent::ProviderRetry(notice) => notice.to_value(),
         }
     }
 }
@@ -2370,7 +2379,9 @@ impl AcpSessionOwner {
         let task_stop = stop.clone();
         let task = tokio::spawn(async move {
             let mut mapper = SessionUpdateMapper::for_provider(&transport.provider_type);
-            let result = {
+            let mut retry_attempt: u32 = 0;
+            let result = 'attempts: loop {
+                let mut forwarded_events: usize = 0;
                 let prompt_request = transport.request(
                     "session/prompt",
                     json!({
@@ -2378,7 +2389,7 @@ impl AcpSessionOwner {
                     }),
                 );
                 tokio::pin!(prompt_request);
-                loop {
+                let attempt: Result<Value, String> = loop {
                     tokio::select! {
                         _ = cancellation.wait_cancelled() => break Err("ACP turn cancelled".to_string()),
                         _ = task_stop.cancelled() => break Err("ACP owner stopped".to_string()),
@@ -2388,6 +2399,7 @@ impl AcpSessionOwner {
                                 Ok(events) => {
                                     let mut overflow = false;
                                     for event in events {
+                                        forwarded_events += 1;
                                         if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
                                             overflow = true;
                                             break;
@@ -2452,6 +2464,7 @@ impl AcpSessionOwner {
                                 }
                                 match mapper.route_transport_event(&gateway_session_id, &acp_session_id, event) {
                                     Ok(events) => for event in events {
+                                        forwarded_events += 1;
                                         if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
                                             failure = Some("ACP owner event capacity exceeded or receiver closed".to_string());
                                             break;
@@ -2464,6 +2477,51 @@ impl AcpSessionOwner {
                             break match failure { Some(error) => Err(error), None => result.map_err(|error| error.to_string()) };
                         }
                     }
+                };
+                // A prompt can fail before producing anything: provider
+                // overload, a dropped socket, or a 429. Retry exactly like the
+                // reference: only when nothing was forwarded yet, the failure
+                // classifies as retryable, and the turn is still live.
+                let error = match attempt {
+                    Ok(value) => break 'attempts Ok(value),
+                    Err(error) => error,
+                };
+                let retryable = forwarded_events == 0
+                    && retry_attempt < MAX_PROVIDER_RETRY_ATTEMPTS
+                    && !cancellation.is_cancelled()
+                    && !task_stop.is_cancelled();
+                let classification = if retryable {
+                    classify(None, Some(&error))
+                } else {
+                    None
+                };
+                let Some(classification) = classification else {
+                    break 'attempts Err(error);
+                };
+                retry_attempt += 1;
+                let delay_ms =
+                    provider_retry_delay_ms(retry_attempt, classification.retry_after_ms);
+                let notice = ProviderRetryNotice::new(
+                    &gateway_session_id,
+                    retry_attempt,
+                    MAX_PROVIDER_RETRY_ATTEMPTS,
+                    delay_ms,
+                    &classification,
+                );
+                if event_tx
+                    .try_send(AcpOwnedEvent {
+                        turn_id: turn_id.clone(),
+                        event: AcpOwnerEvent::Update(AcpEvent::ProviderRetry(notice)),
+                    })
+                    .is_err()
+                {
+                    break 'attempts Err(error);
+                }
+                tokio::select! {
+                    biased;
+                    _ = cancellation.wait_cancelled() => break 'attempts Err("ACP turn cancelled".to_string()),
+                    _ = task_stop.cancelled() => break 'attempts Err("ACP owner stopped".to_string()),
+                    _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
                 }
             };
             // A timeout or dropped reply closes the writer through callback guards.
