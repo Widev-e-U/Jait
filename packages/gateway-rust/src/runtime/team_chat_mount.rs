@@ -10,13 +10,15 @@ use crate::routes::team_chat::{self as handlers, AuthUser as TeamUser};
 use crate::services::json_state::SessionStateService;
 use crate::services::sessions::{CreateSession, SessionRecord, SessionService};
 use crate::services::team_chat::{
-    AgentDirectory, NewThread, PersonaAgentProfile, SessionLookup, SessionRef, TeamChatService,
-    TeamChatStore, TeamDelivery, TeamRoom, TeamRoomMessage, ThreadRef, ThreadWriter,
+    AgentDirectory, NewThread, PersonaAgentProfile, SessionLookup, SessionRef, TeamChatError,
+    TeamChatResult, TeamChatService, TeamChatStore, TeamDelivery, TeamRoom, TeamRoomMessage,
+    ThreadRef, ThreadWriter,
 };
 use axum::{
     Router,
     extract::{Path, Request, State},
-    response::Response,
+    http::StatusCode,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -45,26 +47,68 @@ fn decode<T: serde::de::DeserializeOwned>(data: String) -> Option<T> {
 }
 
 impl TeamChatStore for SqlStore<'_> {
-    fn insert_room(&mut self, user_id: &str, room: &TeamRoom) {
-        let _ = self.0.execute(
-            "INSERT INTO team_rooms (id, user_id, root_agent_id, data) VALUES (?1,?2,?3,?4)",
-            params![
-                room.id,
-                user_id,
-                room.root_agent_id,
-                serde_json::to_string(room).unwrap_or_default()
-            ],
-        );
+    fn insert_room(&mut self, user_id: &str, room: &TeamRoom) -> TeamChatResult<()> {
+        // Fail closed like DELETE: a swallowed error here reported a room
+        // as created (200/201) while nothing was persisted. Node propagates.
+        self.0
+            .execute(
+                "INSERT INTO team_rooms (id, user_id, root_agent_id, data) VALUES (?1,?2,?3,?4)",
+                params![
+                    room.id,
+                    user_id,
+                    room.root_agent_id,
+                    serde_json::to_string(room).unwrap_or_default()
+                ],
+            )
+            .map_err(|_| TeamChatError::StorageFailed)?;
+        Ok(())
     }
-    fn update_room(&mut self, room: &TeamRoom) {
-        let _ = self.0.execute(
-            "UPDATE team_rooms SET root_agent_id=?2, data=?3 WHERE id=?1",
-            params![
-                room.id,
-                room.root_agent_id,
-                serde_json::to_string(room).unwrap_or_default()
-            ],
-        );
+    fn update_room(&mut self, room: &TeamRoom) -> TeamChatResult<()> {
+        self.0
+            .execute(
+                "UPDATE team_rooms SET root_agent_id=?2, data=?3 WHERE id=?1",
+                params![
+                    room.id,
+                    room.root_agent_id,
+                    serde_json::to_string(room).unwrap_or_default()
+                ],
+            )
+            .map_err(|_| TeamChatError::StorageFailed)?;
+        Ok(())
+    }
+    fn delete_room(&mut self, room_id: &str) -> TeamChatResult<()> {
+        // One transaction, mirroring Node's `db.transaction(...)`: if any
+        // step fails the whole cascade rolls back and StorageFailed is
+        // returned, so the caller can never report a half-delete as 204.
+        let tx = self
+            .0
+            .unchecked_transaction()
+            .map_err(|_| TeamChatError::StorageFailed)?;
+        tx.execute(
+            "DELETE FROM team_room_deliveries WHERE room_id=?1",
+            params![room_id],
+        )
+        .map_err(|_| TeamChatError::StorageFailed)?;
+        tx.execute(
+            "DELETE FROM team_room_messages WHERE room_id=?1",
+            params![room_id],
+        )
+        .map_err(|_| TeamChatError::StorageFailed)?;
+        tx.execute("DELETE FROM team_rooms WHERE id=?1", params![room_id])
+            .map_err(|_| TeamChatError::StorageFailed)?;
+        tx.commit().map_err(|_| TeamChatError::StorageFailed)
+    }
+    fn pending_delivery_count(&self, room_id: &str) -> TeamChatResult<usize> {
+        // Fail closed: an unknown count is StorageFailed, never 0.
+        let count = self
+            .0
+            .query_row(
+                "SELECT COUNT(*) FROM team_room_deliveries WHERE room_id=?1 AND status IN ('queued','running')",
+                params![room_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|_| TeamChatError::StorageFailed)?;
+        Ok(count.max(0) as usize)
     }
     fn delete_room(&mut self, room_id: &str) {
         if let Ok(tx) = self.0.unchecked_transaction() {
@@ -127,16 +171,24 @@ impl TeamChatStore for SqlStore<'_> {
             .flatten()
             .and_then(decode)
     }
-    fn insert_message(&mut self, room_id: &str, client_key: &str, message: &TeamRoomMessage) {
-        let _ = self.0.execute(
-            "INSERT INTO team_room_messages (id, room_id, client_key, data) VALUES (?1,?2,?3,?4)",
-            params![
-                message.id,
-                room_id,
-                client_key,
-                serde_json::to_string(message).unwrap_or_default()
-            ],
-        );
+    fn insert_message(
+        &mut self,
+        room_id: &str,
+        client_key: &str,
+        message: &TeamRoomMessage,
+    ) -> TeamChatResult<()> {
+        self.0
+            .execute(
+                "INSERT INTO team_room_messages (id, room_id, client_key, data) VALUES (?1,?2,?3,?4)",
+                params![
+                    message.id,
+                    room_id,
+                    client_key,
+                    serde_json::to_string(message).unwrap_or_default()
+                ],
+            )
+            .map_err(|_| TeamChatError::StorageFailed)?;
+        Ok(())
     }
     fn message_by_client_key(&self, room_id: &str, client_key: &str) -> Option<TeamRoomMessage> {
         self.0
@@ -162,20 +214,23 @@ impl TeamChatStore for SqlStore<'_> {
             .map(|rows| rows.flatten().filter_map(decode).collect())
             .unwrap_or_default()
     }
-    fn insert_delivery(&mut self, delivery: &TeamDelivery) {
-        let _ = self.0.execute(
-            "INSERT OR REPLACE INTO team_room_deliveries (id, room_id, message_id, agent_id, session_id, status, error) \
+    fn insert_delivery(&mut self, delivery: &TeamDelivery) -> TeamChatResult<()> {
+        self.0
+            .execute(
+                "INSERT OR REPLACE INTO team_room_deliveries (id, room_id, message_id, agent_id, session_id, status, error) \
              VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![
-                delivery.id,
-                delivery.room_id,
-                delivery.message_id,
-                delivery.agent_id,
-                delivery.session_id,
-                delivery.status,
-                delivery.error
-            ],
-        );
+                params![
+                    delivery.id,
+                    delivery.room_id,
+                    delivery.message_id,
+                    delivery.agent_id,
+                    delivery.session_id,
+                    delivery.status,
+                    delivery.error
+                ],
+            )
+            .map_err(|_| TeamChatError::StorageFailed)?;
+        Ok(())
     }
     fn deliveries(&self, room_id: &str) -> Vec<TeamDelivery> {
         let Ok(mut statement) = self.0.prepare(
@@ -505,6 +560,7 @@ async fn serve(
         })
         .await;
     match out {
+        Ok(out) if out.status == 204 => StatusCode::NO_CONTENT.into_response(),
         Ok(out) => response(out.status, out.body),
         Err(_) => response(
             500,
@@ -558,4 +614,214 @@ async fn post_message(
         handlers::post_message(service, user, &id, &body)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::security::http_auth::{AuthUser, sign_auth_token};
+    use crate::services::users::UserService;
+
+    const SECRET: &str = "a-secret-with-32-characters-minimum";
+
+    fn room(id: &str) -> TeamRoom {
+        TeamRoom {
+            id: id.into(),
+            name: "Team".into(),
+            member_ids: Some(vec!["root".into()]),
+            root_agent_id: "root".into(),
+            project_id: None,
+            project_path: None,
+            goal: None,
+        }
+    }
+
+    /// SqlStore cascade is one transaction: when the messages delete fails
+    /// (trigger RAISE(ABORT)), the earlier deliveries delete rolls back and
+    /// StorageFailed is returned — no half-delete masquerading as success.
+    #[test]
+    fn sql_delete_room_rolls_back_half_failed_cascade() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        let mut store = SqlStore(&db);
+        store.insert_room("owner", &room("r1")).unwrap();
+        db.execute(
+            "INSERT INTO team_room_messages (id, room_id, client_key, data) \
+             VALUES ('m1', 'r1', 'k1', '{}')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO team_room_deliveries \
+             (id, room_id, message_id, agent_id, session_id, status, error) \
+             VALUES ('d1', 'r1', 'm1', 'root', 's1', 'done', NULL)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "CREATE TRIGGER fail_msg_delete BEFORE DELETE ON team_room_messages \
+             BEGIN SELECT RAISE(ABORT, 'forced'); END",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(
+            store.delete_room("r1").unwrap_err(),
+            TeamChatError::StorageFailed
+        );
+        // Nothing was deleted: deliveries, messages and room all survive.
+        let count = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(
+            count("SELECT COUNT(*) FROM team_room_deliveries WHERE room_id='r1'"),
+            1
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM team_room_messages WHERE room_id='r1'"),
+            1
+        );
+        assert_eq!(count("SELECT COUNT(*) FROM team_rooms WHERE id='r1'"), 1);
+
+        // Without the fault the same cascade completes in one transaction.
+        db.execute("DROP TRIGGER fail_msg_delete", []).unwrap();
+        store.delete_room("r1").unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM team_rooms WHERE id='r1'"), 0);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM team_room_messages WHERE room_id='r1'"),
+            0
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM team_room_deliveries WHERE room_id='r1'"),
+            0
+        );
+    }
+
+    /// Every SqlStore write fails closed: a dropped table is
+    /// StorageFailed, never a swallowed `Ok` that would report a room,
+    /// message or delivery as persisted when nothing was written
+    /// (the pre-existing `let _ = execute(...)` behaviour).
+    #[test]
+    fn sql_writes_fail_closed_on_storage_error() {
+        use crate::services::team_chat::TeamSender;
+
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        for table in ["team_rooms", "team_room_messages", "team_room_deliveries"] {
+            db.execute(&format!("DROP TABLE {table}"), []).unwrap();
+        }
+        let mut store = SqlStore(&db);
+        assert_eq!(
+            store.insert_room("owner", &room("r1")).unwrap_err(),
+            TeamChatError::StorageFailed
+        );
+        assert_eq!(
+            store.update_room(&room("r1")).unwrap_err(),
+            TeamChatError::StorageFailed
+        );
+        let message = TeamRoomMessage {
+            id: "m1".into(),
+            room_id: "r1".into(),
+            sender: TeamSender {
+                kind: "user".into(),
+                id: "owner".into(),
+                name: "Owner".into(),
+                avatar: None,
+                source_session_id: None,
+                source_thread_id: None,
+            },
+            kind: "discussion".into(),
+            content: "hello".into(),
+            attachments: None,
+            recipient_ids: vec!["root".into()],
+            created_at: "2026-12-11T00:00:00Z".into(),
+            depth: 0,
+            coordination_event: None,
+            routing_decision: None,
+            target_session_id: None,
+            parent_message_id: None,
+            work_session_id: None,
+            work_thread_id: None,
+        };
+        assert_eq!(
+            store.insert_message("r1", "k1", &message).unwrap_err(),
+            TeamChatError::StorageFailed
+        );
+        let delivery = TeamDelivery {
+            id: "d1".into(),
+            room_id: "r1".into(),
+            message_id: "m1".into(),
+            agent_id: "root".into(),
+            session_id: "s1".into(),
+            status: "queued".into(),
+            error: None,
+            thread_id: None,
+            thread_status: None,
+        };
+        assert_eq!(
+            store.insert_delivery(&delivery).unwrap_err(),
+            TeamChatError::StorageFailed
+        );
+    }
+
+    /// pending_delivery_count fails closed: a missing table is
+    /// StorageFailed, never a silent 0 that would let a delete proceed.
+    #[test]
+    fn sql_pending_delivery_count_fails_closed() {
+        let db = Connection::open_in_memory().unwrap();
+        // migrate_database creates the table; drop it to force the failure.
+        crate::db::migrate_database(&db).unwrap();
+        db.execute("DROP TABLE team_room_deliveries", []).unwrap();
+        let store = SqlStore(&db);
+        assert_eq!(
+            store.pending_delivery_count("r1").unwrap_err(),
+            TeamChatError::StorageFailed
+        );
+    }
+
+    /// Wire level: the mount turns the route-layer 204 into an empty
+    /// NO_CONTENT body (not serialized `null`), through the real router.
+    #[tokio::test]
+    async fn delete_room_wire_returns_empty_204() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        let owner = UserService::new(&db)
+            .create_user_with_hash("mount-owner", "hash")
+            .unwrap();
+        db.execute(
+            "INSERT INTO team_rooms (id, user_id, root_agent_id, data) \
+             VALUES ('r1', ?1, 'root', ?2)",
+            params![owner.id, serde_json::to_string(&room("r1")).unwrap()],
+        )
+        .unwrap();
+        let token = sign_auth_token(
+            &AuthUser {
+                id: owner.id.clone(),
+                username: owner.username.clone(),
+            },
+            SECRET,
+        )
+        .unwrap();
+        let auth = AuthState::new(db, SECRET.into()).unwrap();
+        let router = TeamChatRoutes { auth: auth.clone() }.router();
+
+        let response = router
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("DELETE")
+                    .uri("/api/team-rooms/r1")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert!(bytes.is_empty(), "204 body must be empty, got {bytes:?}");
+        auth.shutdown().await.unwrap();
+    }
 }

@@ -236,28 +236,6 @@ pub fn get_room(service: &TeamChatService<'_>, user: &AuthUser, room_id: &str) -
     }))
 }
 
-/// `DELETE /api/team-rooms/:id`
-pub fn delete_room(
-    service: &mut TeamChatService<'_>,
-    user: &AuthUser,
-    room_id: &str,
-) -> RouteResponse {
-    match service.delete_room(&user.id, room_id) {
-        Ok(_) => RouteResponse {
-            status: 204,
-            body: Value::Null,
-        },
-        Err(error) => RouteResponse::error(
-            if error.message().contains("not found") {
-                404
-            } else {
-                400
-            },
-            error.message(),
-        ),
-    }
-}
-
 /// `POST /api/team-rooms/:id/messages`
 pub fn post_message(
     service: &mut TeamChatService<'_>,
@@ -280,6 +258,28 @@ pub fn post_message(
     };
     match service.post_routed(&user.id, room_id, input) {
         Ok(message) => RouteResponse::created(json!({ "message": message })),
+        Err(error) => RouteResponse::error(400, error.message()),
+    }
+}
+
+/// `DELETE /api/team-rooms/:id` — 204 empty on success (Node sends no body);
+/// hosts must not serialize a body for 204. Missing/foreign room is 404.
+/// A durable-store failure is 500 (generic message, matching the mount's
+/// other DB failures) — it must never be reported as success or as a
+/// client error, since nothing was deleted.
+pub fn delete_room(
+    service: &mut TeamChatService<'_>,
+    user: &AuthUser,
+    room_id: &str,
+) -> RouteResponse {
+    use crate::services::team_chat::TeamChatError;
+    match service.delete(&user.id, room_id) {
+        Ok(()) => RouteResponse {
+            status: 204,
+            body: Value::Null,
+        },
+        Err(TeamChatError::RoomNotFound) => RouteResponse::error(404, "Team room not found."),
+        Err(TeamChatError::StorageFailed) => RouteResponse::error(500, "Database operation failed"),
         Err(error) => RouteResponse::error(400, error.message()),
     }
 }

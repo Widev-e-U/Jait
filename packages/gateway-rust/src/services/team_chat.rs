@@ -51,6 +51,11 @@ pub enum TeamChatError {
     InvalidGoal,
     InvalidCompletionEvidence,
     IndependentVerificationRequired,
+    PendingDeliveries,
+    /// A durable-store failure during a delete: the cascade did not
+    /// complete, so callers must not report success. Mapped to 500
+    /// (not a client error) by the routes layer.
+    StorageFailed,
 }
 
 impl TeamChatError {
@@ -88,6 +93,10 @@ impl TeamChatError {
             TeamChatError::IndependentVerificationRequired => {
                 "An independent team member must post verification before completion."
             }
+            TeamChatError::PendingDeliveries => {
+                "This team chat still has queued or running work. Stop those threads first, then delete it."
+            }
+            TeamChatError::StorageFailed => "Database operation failed",
         }
     }
 }
@@ -293,18 +302,30 @@ pub trait SessionLookup {
 /// `teamDeliveries`). Implementations must preserve insertion order for
 /// messages and deliveries and expose rooms in insertion order.
 pub trait TeamChatStore {
-    fn insert_room(&mut self, user_id: &str, room: &TeamRoom);
-    fn update_room(&mut self, room: &TeamRoom);
-    fn delete_room(&mut self, room_id: &str);
+    /// `Err(StorageFailed)` means nothing was persisted; callers must not
+    /// report success for a write that did not happen (Node propagates).
+    fn insert_room(&mut self, user_id: &str, room: &TeamRoom) -> TeamChatResult<()>;
+    fn update_room(&mut self, room: &TeamRoom) -> TeamChatResult<()>;
+    /// Deletes the room cascading to its messages and deliveries,
+    /// atomically. `Err(StorageFailed)` means nothing was deleted.
+    fn delete_room(&mut self, room_id: &str) -> TeamChatResult<()>;
+    /// Count of queued/running deliveries. `Err(StorageFailed)` means the
+    /// count is unknown and callers must fail closed, never assume zero.
+    fn pending_delivery_count(&self, room_id: &str) -> TeamChatResult<usize>;
     fn rooms_for_user(&self, user_id: &str) -> Vec<TeamRoom>;
     fn room_by_id(&self, room_id: &str) -> Option<TeamRoom>;
     /// Persisted user owner; an agent identity never grants user authority.
     fn room_owner(&self, room_id: &str) -> Option<String>;
     fn find_room(&self, user_id: &str, room_id: &str) -> Option<TeamRoom>;
-    fn insert_message(&mut self, room_id: &str, client_key: &str, message: &TeamRoomMessage);
+    fn insert_message(
+        &mut self,
+        room_id: &str,
+        client_key: &str,
+        message: &TeamRoomMessage,
+    ) -> TeamChatResult<()>;
     fn message_by_client_key(&self, room_id: &str, client_key: &str) -> Option<TeamRoomMessage>;
     fn messages(&self, room_id: &str) -> Vec<TeamRoomMessage>;
-    fn insert_delivery(&mut self, delivery: &TeamDelivery);
+    fn insert_delivery(&mut self, delivery: &TeamDelivery) -> TeamChatResult<()>;
     fn deliveries(&self, room_id: &str) -> Vec<TeamDelivery>;
     /// Adapters without durable delivery lookup deny work-context resolution.
     fn latest_delivery_for_session(&self, _session_id: &str) -> Option<TeamDelivery> {
@@ -619,7 +640,7 @@ impl<'a> TeamChatService<'a> {
             project_path: source.as_ref().and_then(|s| s.project_path.clone()),
             goal: None,
         };
-        self.store.insert_room(user_id, &room);
+        self.store.insert_room(user_id, &room)?;
         Ok(room)
     }
 
@@ -667,7 +688,7 @@ impl<'a> TeamChatService<'a> {
             if room.project_path.is_none() && source_path.is_some() {
                 room.project_path = source_path;
                 room.project_id = source.as_ref().and_then(|s| s.project_id.clone());
-                self.store.update_room(&room);
+                self.store.update_room(&room)?;
             }
             return Ok(room);
         }
@@ -683,7 +704,7 @@ impl<'a> TeamChatService<'a> {
             project_path: source.as_ref().and_then(|s| s.project_path.clone()),
             goal: None,
         };
-        self.store.insert_room(user_id, &room);
+        self.store.insert_room(user_id, &room)?;
         Ok(room)
     }
 
@@ -700,20 +721,17 @@ impl<'a> TeamChatService<'a> {
             .ok_or(TeamChatError::RoomNotFound)
     }
 
-    /// Delete a team room with its messages and deliveries. Refuses while
-    /// deliveries are pending (`queued` or `running`), matching the TS service.
-    pub fn delete_room(&mut self, user_id: &str, room_id: &str) -> TeamChatResult<TeamRoom> {
-        let room = self.get(user_id, room_id)?;
-        let pending = self
-            .store
-            .deliveries(room_id)
-            .iter()
-            .any(|delivery| delivery.status == "queued" || delivery.status == "running");
-        if pending {
+    /// Mirrors Node `deleteRoom`: owner-scoped lookup (missing or foreign room
+    /// is `RoomNotFound`), refuses while deliveries are queued/running, then
+    /// removes the room cascading to its messages and deliveries.
+    pub fn delete(&mut self, user_id: &str, room_id: &str) -> TeamChatResult<()> {
+        self.get(user_id, room_id)?;
+        // Fail closed: an unknown pending count is a storage failure,
+        // never treated as "no pending work" (which would delete anyway).
+        if self.store.pending_delivery_count(room_id)? > 0 {
             return Err(TeamChatError::PendingDeliveries);
         }
-        self.store.delete_room(room_id);
-        Ok(room)
+        self.store.delete_room(room_id)
     }
 
     pub fn history(&self, user_id: &str, room_id: &str) -> TeamChatResult<Vec<TeamRoomMessage>> {
@@ -857,7 +875,7 @@ impl<'a> TeamChatService<'a> {
             "description": description.trim(), "criteria": criteria, "status": "active",
             "verificationAfterId": history.last().map(|message| message.id.as_str()).unwrap_or("")
         }));
-        self.store.update_room(&room);
+        self.store.update_room(&room)?;
         Ok(room)
     }
 
@@ -902,7 +920,7 @@ impl<'a> TeamChatService<'a> {
         goal["status"] = Value::String("completed".into());
         goal["evidence"] = serde_json::json!(evidence);
         room.goal = Some(goal);
-        self.store.update_room(&room);
+        self.store.update_room(&room)?;
         Ok(room)
     }
 
@@ -1244,7 +1262,7 @@ impl<'a> TeamChatService<'a> {
             work_thread_id: input.work_thread_id.clone(),
         };
         self.store
-            .insert_message(room_id, &input.client_key, &message);
+            .insert_message(room_id, &input.client_key, &message)?;
         // Addressing a status update is a mention, not a new execution.
         let executable = input.sender.kind != "agent"
             || input.target_session_id.is_some()
@@ -1318,7 +1336,7 @@ impl<'a> TeamChatService<'a> {
                 thread_id: None,
                 thread_status: None,
             };
-            self.store.insert_delivery(&delivery);
+            self.store.insert_delivery(&delivery)?;
         }
         Ok(message)
     }
@@ -1336,14 +1354,35 @@ pub struct InMemoryTeamChatStore {
 }
 
 impl TeamChatStore for InMemoryTeamChatStore {
-    fn insert_room(&mut self, user_id: &str, room: &TeamRoom) {
+    fn insert_room(&mut self, user_id: &str, room: &TeamRoom) -> TeamChatResult<()> {
         self.rooms.push((user_id.to_string(), room.clone()));
+        Ok(())
     }
 
-    fn update_room(&mut self, room: &TeamRoom) {
+    fn update_room(&mut self, room: &TeamRoom) -> TeamChatResult<()> {
         if let Some(slot) = self.rooms.iter_mut().find(|(_, r)| r.id == room.id) {
             slot.1 = room.clone();
         }
+        Ok(())
+    }
+
+    fn delete_room(&mut self, room_id: &str) -> TeamChatResult<()> {
+        self.rooms.retain(|(_, room)| room.id != room_id);
+        self.messages.retain(|(room, _, _)| room != room_id);
+        self.deliveries
+            .retain(|delivery| delivery.room_id != room_id);
+        Ok(())
+    }
+
+    fn pending_delivery_count(&self, room_id: &str) -> TeamChatResult<usize> {
+        Ok(self
+            .deliveries
+            .iter()
+            .filter(|delivery| {
+                delivery.room_id == room_id
+                    && matches!(delivery.status.as_str(), "queued" | "running")
+            })
+            .count())
     }
 
     fn delete_room(&mut self, room_id: &str) {
@@ -1382,9 +1421,15 @@ impl TeamChatStore for InMemoryTeamChatStore {
             .map(|(_, room)| room.clone())
     }
 
-    fn insert_message(&mut self, room_id: &str, client_key: &str, message: &TeamRoomMessage) {
+    fn insert_message(
+        &mut self,
+        room_id: &str,
+        client_key: &str,
+        message: &TeamRoomMessage,
+    ) -> TeamChatResult<()> {
         self.messages
             .push((room_id.to_string(), client_key.to_string(), message.clone()));
+        Ok(())
     }
 
     fn message_by_client_key(&self, room_id: &str, client_key: &str) -> Option<TeamRoomMessage> {
@@ -1402,8 +1447,9 @@ impl TeamChatStore for InMemoryTeamChatStore {
             .collect()
     }
 
-    fn insert_delivery(&mut self, delivery: &TeamDelivery) {
+    fn insert_delivery(&mut self, delivery: &TeamDelivery) -> TeamChatResult<()> {
         self.deliveries.push(delivery.clone());
+        Ok(())
     }
 
     fn latest_delivery_for_session(&self, session_id: &str) -> Option<TeamDelivery> {
