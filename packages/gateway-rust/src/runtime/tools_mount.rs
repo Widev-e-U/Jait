@@ -76,12 +76,14 @@ pub fn scheduled_tool_executor(
     cancellation: ProcessCancellation,
     messenger: Arc<MessengerBridge>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
+    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 ) -> crate::scheduler::service::ExecuteTool {
     std::sync::Arc::new(move |execution: Value| {
         let (auth, consent, gateway_root) = (auth.clone(), consent.clone(), project_root.clone());
         let cancellation = cancellation.clone();
         let messenger = messenger.clone();
         let calendar = calendar.clone();
+        let chat_terminals = chat_terminals.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Ok(json!({"ok":false,"message":"Cancelled"}));
@@ -195,6 +197,7 @@ pub fn scheduled_tool_executor(
                     disabled_tools: disabled.into_iter().collect(),
                     messenger: Some(messenger),
                     calendar,
+                    terminals: chat_terminals,
                     ..Default::default()
                 },
             )?;
@@ -460,6 +463,7 @@ mod scheduler_owner_tests {
             root.clone(),
             ProcessCancellation::default(),
             Arc::new(MessengerBridge::default()),
+            None,
             None,
         );
         let result = execute(json!({

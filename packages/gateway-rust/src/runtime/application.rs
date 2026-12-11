@@ -1059,48 +1059,10 @@ impl Application {
                 }
             })
         };
-        let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
-        // Reconcile scheduler state before starting services that retain database ownership.
-        let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
-            auth.worker(),
-            config.project_root.to_string_lossy().into_owned(),
-            super::tools_mount::scheduled_tool_executor(
-                auth.clone(),
-                consent.clone(),
-                config.project_root.clone(),
-                scheduler_stop.clone(),
-                messenger_bridge.clone(),
-                Some(calendar_tools.clone()),
-            ),
-        );
-        scheduler_options.on_executed = Some({
-            let events = owner_events.clone();
-            Arc::new(move |owner, result| {
-                if let Some(owner) = owner {
-                    let mut payload = result.clone();
-                    payload["type"] = serde_json::json!("scheduler.executed");
-                    events(owner, "session.created", payload);
-                }
-                Ok(())
-            })
-        });
-        let scheduler = crate::scheduler::service::SchedulerService::new(scheduler_options);
-        if let Err(error) = scheduler.reconcile_interrupted_runs().await {
-            auth.shutdown().await?;
-            return Err(error.into());
-        }
-        let screen_shares: crate::ws::ScreenShares = Arc::new(Mutex::new(Default::default()));
-        let screen_routes = super::channels_mount::screen_share_routes(
-            &auth,
-            screen_shares.clone(),
-            Arc::downgrade(&ws_hub),
-        );
-        let screen_control = screen_routes.control.clone();
-        let filesystem_nodes = Arc::new(GatewayFilesystemNodes {
-            gateway: std::sync::Mutex::new(None),
-            registry: nodes.clone(),
-            hub: ws_hub.clone(),
-        });
+        // Built before the scheduler wiring so scheduled runs, chat,
+        // `/api/tools/execute` and MCP all share one session-terminal runtime:
+        // `terminal.run` returns its real id and reuses the session terminal
+        // everywhere (Node parity).
         let mobile_push = super::mobile_mount::mobile_push_service(&auth);
         let runtime = tokio::runtime::Handle::current();
         // Every raise or clear sends the chat's full wait list to its owners (`index.ts`
@@ -1139,32 +1101,6 @@ impl Application {
                 return Err(error.into());
             }
         };
-        let question_observer = |kind: &'static str| {
-            let hub = ws_hub.clone();
-            let waits = session_waits.clone();
-            Arc::new(
-                move |request: crate::services::input_requests::InputRequest| {
-                    if let Some(owner) =
-                        request.user_id.as_deref().filter(|owner| !owner.is_empty())
-                        && let Ok(slot) = hub.lock()
-                        && let Some(hub) = slot.as_ref()
-                    {
-                        let payload = if kind == "user-question.resolved" {
-                            serde_json::json!({"id": request.id, "sessionId": request.session_id, "status": request.status})
-                        } else {
-                            serde_json::json!(request)
-                        };
-                        hub.broadcast_to_user_session(owner, &request.session_id, kind, payload);
-                    }
-                    // As in `index.ts`, the wait follows the question event.
-                    if kind == "user-question.resolved" {
-                        waits.question_resolved(&request.id, request.status == "submitted");
-                    } else {
-                        waits.question_requested(&request);
-                    }
-                },
-            ) as crate::services::input_requests::Observer
-        };
         // Secret prompts reach only the owner's sockets (Node broadcasts them to every socket),
         // and each raises a `secret` wait that the resolution clears (`index.ts` `SecretInputService`).
         // The payloads carry the request metadata, never the secret value.
@@ -1202,11 +1138,6 @@ impl Application {
             Some(secret_observer(false)),
             Some(secret_observer(true)),
         );
-        let questions = crate::services::input_requests::UserQuestionService::new(
-            crate::time::default_clock(),
-            Some(question_observer("user-question.requested")),
-            Some(question_observer("user-question.resolved")),
-        );
         // Chat commands run in the same terminal registry the terminal routes and sockets serve.
         let terminals = TerminalRoutes::new(auth.clone())
             .with_project_root(config.project_root.to_string_lossy().into_owned())
@@ -1215,13 +1146,84 @@ impl Application {
         let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
         #[cfg(unix)]
         let terminals = terminals.with_control(local_terminals.clone());
-        // One shared session-terminal runtime for chat, the settings factory and
-        // `POST /api/tools/execute`, so `terminal.run` reuses the session terminal
-        // and returns its real id everywhere (Node parity).
         let chat_terminals = cfg!(unix).then(|| {
             super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
                 .with_secrets(secret_input.clone())
         });
+        let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
+        // Reconcile scheduler state before starting services that retain database ownership.
+        let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
+            auth.worker(),
+            config.project_root.to_string_lossy().into_owned(),
+            super::tools_mount::scheduled_tool_executor(
+                auth.clone(),
+                consent.clone(),
+                config.project_root.clone(),
+                scheduler_stop.clone(),
+                messenger_bridge.clone(),
+                Some(calendar_tools.clone()),
+                chat_terminals.clone(),
+            ),
+        );
+        scheduler_options.on_executed = Some({
+            let events = owner_events.clone();
+            Arc::new(move |owner, result| {
+                if let Some(owner) = owner {
+                    let mut payload = result.clone();
+                    payload["type"] = serde_json::json!("scheduler.executed");
+                    events(owner, "session.created", payload);
+                }
+                Ok(())
+            })
+        });
+        let scheduler = crate::scheduler::service::SchedulerService::new(scheduler_options);
+        if let Err(error) = scheduler.reconcile_interrupted_runs().await {
+            auth.shutdown().await?;
+            return Err(error.into());
+        }
+        let screen_shares: crate::ws::ScreenShares = Arc::new(Mutex::new(Default::default()));
+        let screen_routes = super::channels_mount::screen_share_routes(
+            &auth,
+            screen_shares.clone(),
+            Arc::downgrade(&ws_hub),
+        );
+        let screen_control = screen_routes.control.clone();
+        let filesystem_nodes = Arc::new(GatewayFilesystemNodes {
+            gateway: std::sync::Mutex::new(None),
+            registry: nodes.clone(),
+            hub: ws_hub.clone(),
+        });
+        let question_observer = |kind: &'static str| {
+            let hub = ws_hub.clone();
+            let waits = session_waits.clone();
+            Arc::new(
+                move |request: crate::services::input_requests::InputRequest| {
+                    if let Some(owner) =
+                        request.user_id.as_deref().filter(|owner| !owner.is_empty())
+                        && let Ok(slot) = hub.lock()
+                        && let Some(hub) = slot.as_ref()
+                    {
+                        let payload = if kind == "user-question.resolved" {
+                            serde_json::json!({"id": request.id, "sessionId": request.session_id, "status": request.status})
+                        } else {
+                            serde_json::json!(request)
+                        };
+                        hub.broadcast_to_user_session(owner, &request.session_id, kind, payload);
+                    }
+                    // As in `index.ts`, the wait follows the question event.
+                    if kind == "user-question.resolved" {
+                        waits.question_resolved(&request.id, request.status == "submitted");
+                    } else {
+                        waits.question_requested(&request);
+                    }
+                },
+            ) as crate::services::input_requests::Observer
+        };
+        let questions = crate::services::input_requests::UserQuestionService::new(
+            crate::time::default_clock(),
+            Some(question_observer("user-question.requested")),
+            Some(question_observer("user-question.resolved")),
+        );
         let repository_events: crate::routes::repositories::RepositoryEventSink = {
             let hub = ws_hub.clone();
             Arc::new(move |owner, kind, payload| {
@@ -1872,6 +1874,7 @@ impl Application {
                     config.project_root.clone(),
                     messenger_bridge.clone(),
                     calendar_tools.clone(),
+                    chat_terminals.clone(),
                 )
                 .map_err(std::io::Error::other)?,
             );

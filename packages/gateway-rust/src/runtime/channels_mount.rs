@@ -1420,6 +1420,7 @@ struct ProjectMcpTools {
     consent: crate::security::consent_manager::ConsentManager,
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
+    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
 }
 
@@ -1447,6 +1448,7 @@ impl ProjectMcpTools {
         project_root: std::path::PathBuf,
         messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
         calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
+        chat_terminals: Option<super::chat_terminal::ChatTerminals>,
     ) -> Result<Self, String> {
         let descriptors = super::chat_tools::project_tool_definitions()?
             .iter()
@@ -1476,6 +1478,7 @@ impl ProjectMcpTools {
             consent,
             messenger,
             calendar,
+            chat_terminals,
             descriptors,
         })
     }
@@ -1555,6 +1558,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     proposal_db: Some(self.auth.worker()),
                     messenger: Some(self.messenger.clone()),
                     calendar: Some(self.calendar.clone()),
+                    terminals: self.chat_terminals.clone(),
                     ..Default::default()
                 },
             )?;
@@ -1597,6 +1601,7 @@ pub fn mcp_routes(
     project_root: std::path::PathBuf,
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
+    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
         crate::routes::mcp_server::McpRoutes::new()
@@ -1606,6 +1611,7 @@ pub fn mcp_routes(
                 project_root.clone(),
                 messenger,
                 calendar,
+                chat_terminals,
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),
