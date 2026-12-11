@@ -14,6 +14,7 @@ import type { JaitDB } from "../db/connection.js";
 import { agentThreads, agentThreadActivities, personaAgents, threadRecovery, teamDeliveries } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import { limitUtf8, serializeBoundedJson } from "../lib/bounded-json.js";
+import { splitJaitModelVariant } from "./jait-llm.js";
 import type { ProviderEvent } from "../providers/contracts.js";
 import type {
   AgentRuntime,
@@ -162,7 +163,11 @@ export class ThreadService {
         title: params.title,
         providerId: params.providerId,
         model: params.model ?? null,
-        reasoningEffort: params.reasoningEffort ?? null,
+        // Materialize an OpenCode-style `#variant` suffix (`model#max`) into the persisted
+        // effort so the record carries it even when no explicit effort was given. The stored
+        // model keeps its suffix verbatim: the resolver's legacy bare-model fallback splits it
+        // again, and an explicit reasoningEffort (when present) takes precedence there.
+        reasoningEffort: params.reasoningEffort ?? (params.model ? splitJaitModelVariant(params.model).variant ?? null : null),
         runtimeMode: params.runtimeMode ?? "full-access",
         kind: params.kind ?? "delivery",
         skillIds: serializeSkillIds(params.skillIds) ?? null,
@@ -323,6 +328,10 @@ export class ThreadService {
     if (params.providerId !== undefined) updates.providerId = params.providerId;
     if (params.model !== undefined) updates.model = params.model;
     if (params.reasoningEffort !== undefined) updates.reasoningEffort = params.reasoningEffort;
+    else if (params.model !== undefined) {
+      // Changing the model re-derives effort from its `#variant` suffix (or clears it).
+      updates.reasoningEffort = params.model ? splitJaitModelVariant(params.model).variant ?? null : null;
+    }
     if (params.runtimeMode !== undefined) updates.runtimeMode = params.runtimeMode;
     if (params.kind !== undefined) updates.kind = params.kind;
     if (params.skillIds !== undefined) updates.skillIds = serializeSkillIds(params.skillIds) ?? null;

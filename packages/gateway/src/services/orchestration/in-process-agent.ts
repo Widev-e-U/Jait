@@ -119,9 +119,10 @@ export async function runInProcessAgent(deps: InProcessAgentDeps, request: InPro
     restrictedTools: tools,
     onInProcessStart: request.recordAgentRef,
     executeTool,
-    getLLMConfig: ({ apiKeys, model: requested, jaitBackend: backend }) => resolveJaitLlmConfig({
+    getLLMConfig: ({ apiKeys, model: requested, jaitBackend: backend, reasoningEffort }) => resolveJaitLlmConfig({
       config: deps.config, apiKeys, requestedModel: requested, jaitBackend: backend as JaitBackend | undefined,
       strictModel: true,
+      reasoningEffort: reasoningEffort ?? settings.reasoningEffort ?? undefined,
     }),
   });
   const turn = worker.execute({ prompt: request.prompt, description: request.description }, {
@@ -133,6 +134,7 @@ export async function runInProcessAgent(deps: InProcessAgentDeps, request: InPro
     providerId: "jait",
     apiKeys: settings.apiKeys,
     model,
+    reasoningEffort: settings.reasoningEffort ?? undefined,
     jaitBackend,
     signal,
   });

@@ -11,9 +11,9 @@ export type ChatProvider = string;
 /** Re-exported from @jait/shared so gateway and web validate the same set. */
 export type { JaitBackend };
 /** Reasoning effort levels for reasoning-capable models (OpenAI o-series / GPT-5, etc). */
-export type ReasoningEffort = "minimal" | "low" | "medium" | "high";
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-export const REASONING_EFFORT_VALUES = new Set<ReasoningEffort>(["minimal", "low", "medium", "high"]);
+export const REASONING_EFFORT_VALUES = new Set<ReasoningEffort>(["minimal", "low", "medium", "high", "xhigh", "max"]);
 
 /** Composer action while the agent is streaming: steer the run, queue the message, or start a thread. */
 export type ChatStreamingAction = "steer" | "queue" | "thread";
