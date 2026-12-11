@@ -34,6 +34,7 @@ struct ToolsState {
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     messenger: Arc<MessengerBridge>,
     calendar: Arc<crate::tools::calendar::CalendarTools>,
+    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 }
 
 pub fn tools_routes(
@@ -43,6 +44,7 @@ pub fn tools_routes(
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     messenger: Arc<MessengerBridge>,
     calendar: Arc<crate::tools::calendar::CalendarTools>,
+    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 ) -> Router {
     Router::new()
         .route("/api/tools", get(list_tools))
@@ -54,6 +56,7 @@ pub fn tools_routes(
             ws_hub,
             messenger,
             calendar,
+            chat_terminals,
         })
 }
 
@@ -395,6 +398,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             proposal_db: session.project_id.as_ref().map(|_| state.auth.worker()),
             messenger: Some(state.messenger.clone()),
             calendar: Some(state.calendar.clone()),
+            terminals: state.chat_terminals.clone(),
             ..Default::default()
         },
     ) {

@@ -1215,6 +1215,13 @@ impl Application {
         let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
         #[cfg(unix)]
         let terminals = terminals.with_control(local_terminals.clone());
+        // One shared session-terminal runtime for chat, the settings factory and
+        // `POST /api/tools/execute`, so `terminal.run` reuses the session terminal
+        // and returns its real id everywhere (Node parity).
+        let chat_terminals = cfg!(unix).then(|| {
+            super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
+                .with_secrets(secret_input.clone())
+        });
         let repository_events: crate::routes::repositories::RepositoryEventSink = {
             let hub = ws_hub.clone();
             Arc::new(move |owner, kind, payload| {
@@ -1241,10 +1248,7 @@ impl Application {
                 .with_calendar(calendar_tools.clone())
                 .with_saved_loops(repository_events.clone(), state_dir.clone())
                 // Only Unix builds attach a local terminal runtime to the routes.
-                .with_terminals(cfg!(unix).then(|| {
-                    super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
-                        .with_secrets(secret_input.clone())
-                })),
+                .with_terminals(chat_terminals.clone()),
             ) as Arc<dyn ChatFactory>),
             (None, false) => None,
         };
@@ -1532,6 +1536,7 @@ impl Application {
                 ws_hub.clone(),
                 messenger_bridge.clone(),
                 calendar_tools.clone(),
+                chat_terminals.clone(),
             ))
             .merge(projects.router())
             .merge(project_collection.router())

@@ -140,6 +140,61 @@ async fn explicit_gateway_terminal_is_local_and_remote_ids_are_denied() {
     assert_eq!(other.status(), 200);
     let other = other.json::<Value>().await.unwrap();
     let other_token = other["access_token"].as_str().unwrap();
+    // A terminal scoped to a real owned chat session is created for its owner...
+    let session = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({"name":"Terminal owner session"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(session.status(), 201);
+    let session_id = session.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let owned = client
+        .post(&terminals)
+        .bearer_auth(token)
+        .json(&json!({"sessionId": session_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(owned.status(), 201);
+    let owned = owned.json::<Value>().await.unwrap();
+    assert_eq!(owned["sessionId"], session_id);
+    assert_eq!(
+        client
+            .delete(url(&format!(
+                "/api/terminals/{}",
+                owned["id"].as_str().unwrap()
+            )))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    // ...but another user cannot create a terminal in that session, and an
+    // unknown session id is a bare 404 for everyone (Node preHandler parity).
+    for (auth, body) in [
+        (other_token, json!({"sessionId": session_id})),
+        (token, json!({"sessionId": "no-such-session"})),
+    ] {
+        let denied = client
+            .post(&terminals)
+            .bearer_auth(auth)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 404);
+        assert_eq!(
+            denied.json::<Value>().await.unwrap(),
+            json!({"error": "Session not found"})
+        );
+    }
     for method in [reqwest::Method::GET, reqwest::Method::DELETE] {
         let response = client
             .request(method, &item)
@@ -159,6 +214,39 @@ async fn explicit_gateway_terminal_is_local_and_remote_ids_are_denied() {
             .status(),
         200
     );
+    // Executing through the real PTY returns Node's `{ ok, message, output,
+    // exitCode, timedOut }` shape with the framing echo stripped: a passing
+    // command reports the exact output, a failing one reports ok=false.
+    let execute_url = url(&format!("/api/terminals/{id}/execute"));
+    let ran = client
+        .post(&execute_url)
+        .bearer_auth(token)
+        .json(&json!({"command": "echo hello-from-binary-test", "timeout": 15000}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(ran["ok"], true, "{ran}");
+    assert_eq!(ran["message"], "Command completed (exit code 0)");
+    assert_eq!(ran["output"], "hello-from-binary-test", "{ran}");
+    assert_eq!(ran["exitCode"], 0);
+    assert_eq!(ran["timedOut"], false);
+    let failed = client
+        .post(&execute_url)
+        .bearer_auth(token)
+        .json(&json!({"command": "false", "timeout": 15000}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(failed["ok"], false, "{failed}");
+    assert_eq!(failed["message"], "Command failed (exit code 1)");
+    assert_eq!(failed["exitCode"], 1);
+    assert_eq!(failed["timedOut"], false);
     assert_eq!(
         client
             .delete(&item)

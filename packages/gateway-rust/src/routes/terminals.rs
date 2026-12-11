@@ -27,6 +27,7 @@ use axum::{
     extract::{Path, Request, State},
     routing::{get, post},
 };
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -177,21 +178,6 @@ impl TerminalControl for NoTerminalControl {
     }
 }
 
-/// Session authorization hook (the TS `access.session` check).
-pub trait SessionAccess: Send + Sync {
-    fn can_access_session(&self, user_id: &str, session_id: &str) -> bool;
-}
-
-/// Only the shared `default` session is reachable until a session ACL is wired in.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct DenyNonDefaultSessions;
-
-impl SessionAccess for DenyNonDefaultSessions {
-    fn can_access_session(&self, _user_id: &str, session_id: &str) -> bool {
-        session_id == DEFAULT_SESSION_ID
-    }
-}
-
 enum Lookup {
     Found(SurfaceRef),
     /// Surface exists but belongs to somebody else: TS preHandler sends a bare 404.
@@ -207,7 +193,6 @@ pub struct TerminalRoutes {
     auth: AuthState,
     registry: SurfaceRegistry,
     control: Arc<dyn TerminalControl>,
-    sessions: Arc<dyn SessionAccess>,
     project_root: Arc<str>,
     ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
 }
@@ -218,7 +203,6 @@ impl TerminalRoutes {
             auth,
             registry: SurfaceRegistry::default(),
             control: Arc::new(NoTerminalControl),
-            sessions: Arc::new(DenyNonDefaultSessions),
             project_root: Arc::from(default_project_root()),
             ws_hub: None,
         }
@@ -239,11 +223,6 @@ impl TerminalRoutes {
 
     pub fn with_control(mut self, control: Arc<dyn TerminalControl>) -> Self {
         self.control = control;
-        self
-    }
-
-    pub fn with_session_access(mut self, sessions: Arc<dyn SessionAccess>) -> Self {
-        self.sessions = sessions;
         self
     }
 
@@ -622,8 +601,34 @@ async fn create_terminal(
     let cols = dimension(body.get("cols"), DEFAULT_COLS);
     let rows = dimension(body.get("rows"), DEFAULT_ROWS);
 
-    if !state.sessions.can_access_session(&user.id, &session_id) {
-        return auth::response(404, json!({ "error": "Session not found" }));
+    // Mirrors the TS preHandler: an explicit non-default session must be owned by the
+    // caller (a chat session they own, or a thread they own); anything else is a bare 404.
+    if session_id != DEFAULT_SESSION_ID {
+        let owner_id = user.id.clone();
+        let wanted = session_id.clone();
+        let allowed = state
+            .auth
+            .with_database(move |db| {
+                if crate::services::sessions::SessionService::new(db)
+                    .get(&wanted, Some(&owner_id))?
+                    .is_some()
+                {
+                    return Ok(true);
+                }
+                let thread_owner = db
+                    .query_row(
+                        "SELECT user_id FROM agent_threads WHERE id = ?1",
+                        [&wanted],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?;
+                Ok(thread_owner.as_deref() == Some(owner_id.as_str()))
+            })
+            .await
+            .unwrap_or(false);
+        if !allowed {
+            return auth::response(404, json!({ "error": "Session not found" }));
+        }
     }
     if !node_id.is_empty()
         && let Some(hub) = state
@@ -892,9 +897,21 @@ async fn execute_in_terminal(
     } else {
         output
     };
+    let ok = !outcome.timed_out && outcome.exit_code == Some(0);
+    let message = if ok {
+        "Command completed (exit code 0)".to_string()
+    } else if outcome.timed_out {
+        format!("Command timed out after {}ms", timeout_ms)
+    } else if let Some(exit_code) = outcome.exit_code {
+        format!("Command failed (exit code {exit_code})")
+    } else {
+        "Command failed (exit status unavailable)".to_string()
+    };
     auth::response(
         200,
         json!({
+            "ok": ok,
+            "message": message,
             "output": output,
             "exitCode": outcome.exit_code,
             "timedOut": outcome.timed_out,
@@ -1057,6 +1074,27 @@ pub(crate) fn finish_output(raw: &str, command: &str, marker: &str) -> String {
         .filter(|line| !line.is_empty())
         .collect();
     let mut lines: Vec<&str> = normalized.split('\n').collect();
+    // The local PTY handle frames the command as `{ ... }` with a marker
+    // assignment before it and an exit-status trailer after it, so the echo
+    // contains those wrapper lines (plus the shell's `>` continuation
+    // prompts) around the echoed command. Drop the whole wrapper echo when
+    // present; other handles that echo the bare command fall through to the
+    // TS loop below.
+    if lines
+        .first()
+        .is_some_and(|line| line.contains("__jait_m='"))
+        && let Some(close_idx) = lines.iter().position(|line| line.contains("}; __jait_s="))
+    {
+        lines.drain(..=close_idx);
+        while lines.first().is_some_and(|line| {
+            let trimmed = line.trim();
+            trimmed.is_empty()
+                || (!trimmed.is_empty()
+                    && trimmed.chars().all(|ch| ch == '>' || ch.is_whitespace()))
+        }) {
+            lines.remove(0);
+        }
+    }
     // Mirrors the TS loop: consume the echoed command head line by head line.
     while let (Some(head), Some(cmd_head)) = (lines.first(), echoed.first()) {
         let head = head.trim();
@@ -1409,6 +1447,21 @@ mod tests {
         );
         let output = finish_output(&raw, "echo hi", marker);
         assert_eq!(output, "hello\ndone");
+    }
+
+    #[test]
+    fn finish_output_strips_local_pty_framing_echo() {
+        // The shape the local PTY handle produces for `echo rust-smoke-ok`:
+        // marker assignment, echoed command and status trailer wrapped in a
+        // `{ ... }` group, then the shell's continuation prompts, the real
+        // output and the printed exit marker.
+        let marker = "__JAIT_EXIT__1234567890_abc123__";
+        let split = marker.replacen("__JAIT_EXIT__", "__JAIT_EXIT__''", 1);
+        let raw = format!(
+            "__jait_m='{split}'; {{ printf '\\n';\necho rust-smoke-ok\n}}; __jait_s=$?; printf '\\n%s%d\\n' \"$__jait_m\" \"$__jait_s\"\n> > \nrust-smoke-ok\n\n{marker}0\n$ "
+        );
+        let output = finish_output(&raw, "echo rust-smoke-ok", marker);
+        assert_eq!(output, "rust-smoke-ok");
     }
 
     #[tokio::test]
@@ -1940,6 +1993,8 @@ mod tests {
         )
         .await;
         assert_eq!(status, 200);
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["message"], "Command failed (exit code 7)");
         assert_eq!(body["output"], "greened");
         assert_eq!(body["exitCode"], 7);
         assert_eq!(body["timedOut"], false);
@@ -1990,6 +2045,13 @@ mod tests {
                 .starts_with(TRUNCATION_NOTICE)
         );
         assert_eq!(body["timedOut"], true);
+        assert_eq!(body["ok"], false);
+        assert!(
+            body["message"]
+                .as_str()
+                .expect("message")
+                .starts_with("Command timed out after ")
+        );
         assert!(body["exitCode"].is_null());
     }
 
