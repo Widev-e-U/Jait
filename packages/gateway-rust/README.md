@@ -16,6 +16,14 @@ grant. Generic filesystem operations, tools, terminals, and updates still need
 outbound adapters. The binary regressions cover both startup modes, filesystem
 grant checks, shutdown, and reconnect using the saved credential.
 
+## Session terminals shared with scheduler and MCP — 2026-12-11
+
+Update to the 2026-12-02 note below: scheduled tool execution and the MCP project tools now receive the same `ChatTerminals` registry as chat turns and `/api/tools/execute` (`runtime/application.rs` passes it to `scheduled_tool_executor` and the channels mount; on Unix it is `Some(ChatTerminals::new(terminals, ws_hub))`). `terminal.run` in those paths therefore runs in a session PTY terminal instead of the one-shot runner the earlier note described for scheduled jobs. Browser smoke against the Rust binary alone covers login, projects, chat, threads, terminals, files and settings (`tests/e2e/rust-gateway-smoke.spec.ts`, 17/17).
+
+## Native coverage ledger reconciliation — 2026-12-11
+
+`native-coverage.json` was reconciled to the 462 unique reference paths in `tests/contract/coverage.json`: 62 added component rows (49 absent, 6 partial, 7 implemented), no status or evidence changes to the existing 400 rows, and no new verified credit (262 verified, unchanged). Preflight (`tooling/check-native.mjs --preflight`) now matches the denominator (462 ledger / 462 reference / 462 live) but still flags 62 verified rows whose reference hashes differ from live TS sources; those rows are not verified against current sources until their contracts are re-run. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.
+
 ## Chat commands in a live terminal — 2026-12-02
 
 In web chat and thread turns, `terminal.run` now runs in a real PTY terminal from the same registry that
