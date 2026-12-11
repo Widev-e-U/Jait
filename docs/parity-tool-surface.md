@@ -96,6 +96,46 @@ every key except the two parameters above. `loop.check` gained
 `services/chat_loops.rs` already parses, so the declarations became accurate
 without behaviour changes.
 
+## `project.*`: a policy-vocabulary mismatch, not stale wording
+
+These five declarations were listed as "pre-redesign shape". Reading both sides
+shows the mismatch is larger than a schema refresh: the reference carries a
+four-field policy vocabulary that the Rust declarations do not use at all.
+
+Reference (`packages/gateway/src/tools/project-tools.ts`):
+
+| Tool | tier | category | risk | defaultConsentLevel |
+| --- | --- | --- | --- | --- |
+| `project.create` | standard | gateway | low | none |
+| `project.assign_repository` | standard | gateway | low | none |
+| `project.move` | standard | gateway | medium | once |
+| `project.transfer` | standard | gateway | high | always |
+
+Rust (`src/tools/project-tools-metadata.json`) declares
+`risk: "read" | "write"` and nothing else — no `tier`, no `category`, no
+`defaultConsentLevel`, for all five tools (including `project.list`).
+
+Consequences worth stating plainly:
+
+- The reference gives `project.transfer` the strongest consent level it has
+  (`always`), because moving a project to another node is destructive. A client
+  that reads the Rust declaration learns no such requirement.
+- `risk` values are a different vocabulary (`read`/`write` versus
+  `low`/`medium`/`high`), so any client logic that branches on risk levels
+  cannot interpret the Rust declarations consistently.
+- `tools/registry.rs` derives a missing `risk`/`defaultConsentLevel` from name
+  and category (`fn risk`, `fn consent`). With no category and a non-standard
+  risk value, the derived consent falls through to the generic branch, which
+  does not produce `always` for transfer.
+
+Open question this raise, not answered here: the enforced consent levels live
+per tool in `src/runtime/chat_tools.rs`, and a search of that permission table
+did not turn up entries for these five tools. Either they are permitted through
+another mechanism or the declarations are the only policy in force. This needs
+an answer before `project.*` is aligned, because matching the declarations
+without knowing the enforcement point could advertise a stricter policy than
+the gateway applies.
+
 ## Known gap in this register
 
 The comparison covers declaration metadata only. It cannot show whether a
