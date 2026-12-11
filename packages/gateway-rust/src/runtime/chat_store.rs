@@ -877,16 +877,18 @@ pub(crate) fn record_interrupted_tools(db: &Connection, session: &str) -> Result
         }
     };
     drop(rows);
-    let mut next: i64 = db.query_row(
+    let start: i64 = db.query_row(
         "SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?",
         [session],
         |row| row.get(0),
     )?;
     let now = chrono::Utc::now().timestamp_millis();
-    for call in calls
+    for (offset, call) in calls
         .into_iter()
         .filter(|call| !recorded.contains(&call.id))
+        .enumerate()
     {
+        let next = start + offset as i64;
         let result = ToolResult::message(
             false,
             "Gateway restarted before the tool result was recorded. The outcome is unknown. Verify any side effects before retrying.",
@@ -898,7 +900,6 @@ pub(crate) fn record_interrupted_tools(db: &Connection, session: &str) -> Result
         })?;
         db.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
             params![session, next, EVENT_TYPE, payload, now])?;
-        next += 1;
     }
     Ok(())
 }
