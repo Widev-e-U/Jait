@@ -7,10 +7,12 @@ import '@/index.css'
 const members: TeamActivityMember[] = [
   { id: 'nova', name: 'Nova', avatar: 'Nova' },
   { id: 'pixel', name: 'Pixel', avatar: 'Pixel' },
+  { id: 'atlas', name: 'Atlas', avatar: 'Atlas' },
 ]
 const threads: TeamActivityThread[] = [
   { id: 'review', title: 'Review the patch', status: 'running', personaAgentId: 'nova', updatedAt: '2026-01-01', prUrl: null },
   { id: 'tests', title: 'Run the tests', status: 'running', personaAgentId: 'pixel', updatedAt: '2026-01-01', prUrl: null },
+  { id: 'docs', title: 'Update the guide', status: 'idle', personaAgentId: 'atlas', updatedAt: '2026-01-01', prUrl: null },
 ]
 
 function Fixture() {

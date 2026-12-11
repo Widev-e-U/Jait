@@ -439,7 +439,9 @@ export class ThreadService {
     }
     const queued = this.getRecovery(thread.id)?.pending || this.db.select({ id: teamDeliveries.id })
       .from(teamDeliveries).where(and(eq(teamDeliveries.sessionId, thread.id), eq(teamDeliveries.status, "queued"))).get();
-    if (queued) return { running: false, startedAt: null, state: "queued" };
+    if (queued) {
+      return { running: false, startedAt: null, state: this.agentControl.isHalted(thread.userId ?? "") ? "halted" : "queued" };
+    }
     const status = thread.status;
     const state = status === "error" ? "failed"
       : status === "completed" || status === "blocked" || status === "interrupted" ? status

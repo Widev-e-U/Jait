@@ -27,7 +27,7 @@ export interface SessionCreateParams {
 }
 
 export const AGENT_RUNTIME_STATES = [
-  "idle", "queued", "running", "waiting", "blocked", "completed", "failed", "interrupted",
+  "idle", "queued", "halted", "running", "waiting", "blocked", "completed", "failed", "interrupted",
 ] as const;
 
 export type AgentRuntimeState = (typeof AGENT_RUNTIME_STATES)[number];

@@ -963,8 +963,9 @@ export function registerThreadRoutes(
       const chat = deps.personaChatRuntime?.(authUser.id, String(agent.id), typeof agent.chatSessionId === "string" ? agent.chatSessionId : undefined);
       const activeTasks = runs.filter(runtime => runtime.running).length + (chat?.count ?? 0);
       const waiting = chat?.state === "waiting" || runs.some(runtime => runtime.state === "waiting");
+      const halted = runs.some(runtime => runtime.state === "halted");
       const queued = runs.some(runtime => runtime.state === "queued");
-      const liveState = waiting ? "waiting" : activeTasks > 0 ? "running" : queued ? "queued" : runs[0]?.state ?? "idle";
+      const liveState = waiting ? "waiting" : activeTasks > 0 ? "running" : halted ? "halted" : queued ? "queued" : runs[0]?.state ?? "idle";
       return { ...agent, activeTasks, liveState };
     }) };
 

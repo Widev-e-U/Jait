@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 const STATE_COLORS: Record<TeamActivityState, string> = {
   idle: 'text-muted-foreground',
   queued: 'text-muted-foreground',
+  halted: 'text-amber-700 dark:text-amber-300',
   running: 'text-emerald-700 dark:text-emerald-400',
   waiting: 'text-amber-700 dark:text-amber-300',
   blocked: 'text-destructive',
@@ -34,16 +35,17 @@ export function TeamActivity({ entries, members }: {
   const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const restoringFocus = useRef(false)
   const memberStates = new Map<string, AgentRuntimeState>()
-  for (const state of ['waiting', 'running', 'queued', 'blocked', 'failed', 'completed', 'interrupted'] as const) {
+  for (const state of ['waiting', 'running', 'halted', 'queued', 'blocked', 'failed', 'completed', 'interrupted'] as const) {
     for (const entry of entries) {
       if (entry.state === state && !memberStates.has(entry.member.id)) memberStates.set(entry.member.id, state)
     }
   }
-  const activeIds = new Set(entries.filter(entry => entry.state === 'waiting' || entry.state === 'running' || entry.state === 'queued').map(entry => entry.member.id))
+  const activeIds = new Set(entries.filter(entry => entry.state === 'waiting' || entry.state === 'running' || entry.state === 'halted' || entry.state === 'queued').map(entry => entry.member.id))
   const runningCount = [...memberStates.values()].filter(state => state === 'running').length
   const waitingCount = [...memberStates.values()].filter(state => state === 'waiting').length
   const queuedCount = [...memberStates.values()].filter(state => state === 'queued').length
-  const summary = [runningCount && `${runningCount} working`, waitingCount && `${waitingCount} waiting`, queuedCount && `${queuedCount} queued`]
+  const haltedCount = [...memberStates.values()].filter(state => state === 'halted').length
+  const summary = [runningCount && `${runningCount} working`, waitingCount && `${waitingCount} waiting`, haltedCount && `${haltedCount} paused`, queuedCount && `${queuedCount} queued`]
     .filter(Boolean).join(', ') || 'Team activity'
   const orderedMembers = [
     ...members.filter(member => activeIds.has(member.id)),
@@ -71,7 +73,7 @@ export function TeamActivity({ entries, members }: {
       <PopoverTrigger
         ref={trigger}
         type="button"
-        aria-label={runningCount || waitingCount || queuedCount ? `Team activity, ${summary}` : summary}
+        aria-label={runningCount || waitingCount || haltedCount || queuedCount ? `Team activity, ${summary}` : summary}
         className="relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-background/70 px-2 text-xs font-medium tabular-nums hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-['']"
         onPointerEnter={event => {
           if (event.pointerType !== 'mouse') return

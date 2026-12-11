@@ -154,7 +154,7 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
           if (result.status !== 'fulfilled') continue
           const { agentId, runtime } = result.value
           const state = agentRuntimeState(runtime)
-          if (state === 'waiting' || state === 'running' || state === 'queued') addLive(agentId, state)
+          if (state === 'waiting' || state === 'running' || state === 'halted' || state === 'queued') addLive(agentId, state)
         }
         for (const [agentId, runs] of live) states.set(agentId, aggregateAgentLiveState(runs))
         setMemberStates(states)
