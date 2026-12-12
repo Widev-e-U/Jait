@@ -166,57 +166,20 @@ impl Default for SystemCommandRunner {
     }
 }
 
-enum RunOutcome {
-    Exited,
-    TimedOut,
-    Cancelled,
-    TooLarge,
-}
-
-fn terminate(pid: Option<u32>) {
-    if let Some(pid) = pid {
-        // SIGKILL via libc keeps `child` free of a second mutable borrow, which
-        // `tokio::select!` would otherwise require.
-        unsafe {
-            libc::kill(pid as libc::pid_t, libc::SIGKILL);
-        }
-    }
-}
-
-async fn wait_for_cancel(cancel: &Cancellation) {
-    while !cancel.is_cancelled() {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
-async fn read_capped<R>(
-    mut reader: R,
+async fn read_capped(
+    reader: impl tokio::io::AsyncRead + Unpin,
     limit: usize,
-    overflow: Option<tokio::sync::watch::Sender<bool>>,
-) -> (Vec<u8>, bool)
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
+) -> std::io::Result<(Vec<u8>, bool)> {
     use tokio::io::AsyncReadExt;
 
-    let mut out = Vec::new();
-    let mut chunk = vec![0u8; 16 * 1024];
-    loop {
-        match reader.read(&mut chunk).await {
-            Ok(0) | Err(_) => return (out, false),
-            Ok(read) => {
-                if out.len() + read > limit {
-                    let room = limit.saturating_sub(out.len());
-                    out.extend_from_slice(&chunk[..room]);
-                    if let Some(sender) = overflow {
-                        let _ = sender.send(true);
-                    }
-                    return (out, true);
-                }
-                out.extend_from_slice(&chunk[..read]);
-            }
-        }
-    }
+    let mut bytes = Vec::new();
+    reader
+        .take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)
+        .await?;
+    let truncated = bytes.len() > limit;
+    bytes.truncate(limit);
+    Ok((bytes, truncated))
 }
 
 impl CommandRunner for SystemCommandRunner {
@@ -227,6 +190,9 @@ impl CommandRunner for SystemCommandRunner {
         cancel: &'a Cancellation,
     ) -> CommandFuture<'a> {
         Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Err(EngineError::Cancelled);
+            }
             let mut command = tokio::process::Command::new(program);
             command
                 .args(args)
@@ -246,73 +212,55 @@ impl CommandRunner for SystemCommandRunner {
                 Err(error) => return Err(EngineError::Io(error)),
             };
 
-            let pid = child.id();
             let stdout = child
                 .stdout
                 .take()
                 .ok_or_else(|| EngineError::Failed("no stdout pipe".to_owned()))?;
-            let stderr = child.stderr.take();
-
-            let (overflow_tx, mut overflow_rx) = tokio::sync::watch::channel(false);
-            let stdout_reader =
-                tokio::spawn(read_capped(stdout, self.max_capture, Some(overflow_tx)));
-            let stderr_reader = tokio::spawn(async move {
-                match stderr {
-                    Some(stderr) => read_capped(stderr, MAX_STDERR_CAPTURE, None).await.0,
-                    None => Vec::new(),
-                }
-            });
-
-            let mut outcome = RunOutcome::Exited;
-            tokio::select! {
-                waited = child.wait() => {
-                    if let Err(error) = waited {
-                        terminate(pid);
-                        return Err(EngineError::Io(error));
-                    }
-                }
-                _ = overflow_rx.changed() => {
-                    outcome = RunOutcome::TooLarge;
-                    terminate(pid);
-                }
-                _ = tokio::time::sleep(self.timeout) => {
-                    outcome = RunOutcome::TimedOut;
-                    terminate(pid);
-                }
-                _ = wait_for_cancel(cancel) => {
-                    outcome = RunOutcome::Cancelled;
-                    terminate(pid);
-                }
-            }
-
-            if !matches!(outcome, RunOutcome::Exited) {
-                let _ = child.wait().await;
-            }
-
-            let (stdout, truncated) = stdout_reader.await.unwrap_or_else(|_| (Vec::new(), false));
-            let stderr = stderr_reader.await.unwrap_or_default();
-
-            match outcome {
-                RunOutcome::TimedOut => {
-                    return Err(EngineError::Failed(format!(
-                        "{program} exceeded its {:?} budget",
-                        self.timeout
-                    )));
-                }
-                RunOutcome::Cancelled => return Err(EngineError::Cancelled),
-                RunOutcome::TooLarge => {
+            let stderr = child
+                .stderr
+                .take()
+                .ok_or_else(|| EngineError::Failed("no stderr pipe".to_owned()))?;
+            let capture_stdout = async {
+                let (bytes, truncated) = read_capped(stdout, self.max_capture).await?;
+                if truncated {
                     return Err(EngineError::TooLarge {
                         limit: self.max_capture,
                     });
                 }
-                RunOutcome::Exited => {}
-            }
+                Ok(bytes)
+            };
+            let capture_stderr = async { Ok(read_capped(stderr, MAX_STDERR_CAPTURE).await?.0) };
 
+            // Keep the deadline and cancellation active while draining both pipes. A
+            // descendant may still hold a pipe open after the scanner itself exits.
+            let result = tokio::select! {
+                output = async {
+                    tokio::try_join!(
+                        async { child.wait().await.map_err(EngineError::Io) },
+                        capture_stdout,
+                        capture_stderr,
+                    )
+                } => output,
+                _ = tokio::time::sleep(self.timeout) => Err(EngineError::Failed(format!(
+                    "{program} exceeded its {:?} budget",
+                    self.timeout
+                ))),
+                _ = cancel.cancelled() => Err(EngineError::Cancelled),
+            };
+            let (exit, stdout, stderr) = match result {
+                Ok(output) => output,
+                Err(error) => {
+                    if child.id().is_some() {
+                        let _ = child.kill().await;
+                    }
+                    return Err(error);
+                }
+            };
             Ok(CommandOutput {
                 stdout: String::from_utf8_lossy(&stdout).into_owned(),
                 stderr: String::from_utf8_lossy(&stderr).into_owned(),
-                exit_code: None,
-                truncated,
+                exit_code: exit.code(),
+                truncated: false,
             })
         })
     }
@@ -1649,6 +1597,47 @@ mod tests {
                 })
             })
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn system_runner_captures_output_and_exit_status() {
+        let runner = SystemCommandRunner::new();
+        let cancel = Cancellation::new();
+        let args = ["-c".into(), "printf banner; printf notice >&2".into()];
+        let output = runner.run("/bin/sh", &args, &cancel).await.unwrap();
+        assert_eq!(output.stdout, "banner");
+        assert_eq!(output.stderr, "notice");
+        assert!(output.succeeded());
+
+        let args = ["-c".into(), "exit 7".into()];
+        let output = runner.run("/bin/sh", &args, &cancel).await.unwrap();
+        assert_eq!(output.exit_code, Some(7));
+        assert!(!output.succeeded());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn system_runner_stops_on_output_limit_deadline_and_cancellation() {
+        let cancel = Cancellation::new();
+        let runner = SystemCommandRunner::new()
+            .with_max_capture(4)
+            .with_timeout(Duration::from_secs(2));
+        let args = ["-c".into(), "printf 12345; exec sleep 15".into()];
+        let result = runner.run("/bin/sh", &args, &cancel).await;
+        assert!(matches!(result, Err(EngineError::TooLarge { limit: 4 })));
+
+        let runner = runner.with_timeout(Duration::from_millis(100));
+        let args = ["-c".into(), "exec sleep 15".into()];
+        let result = runner.run("/bin/sh", &args, &cancel).await;
+        assert!(matches!(result, Err(EngineError::Failed(text)) if text.contains("budget")));
+
+        let runner = runner.with_timeout(Duration::from_secs(2));
+        let (result, ()) = tokio::join!(runner.run("/bin/sh", &args, &cancel), async {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            cancel.cancel();
+        });
+        assert!(matches!(result, Err(EngineError::Cancelled)));
     }
 
     #[tokio::test]
