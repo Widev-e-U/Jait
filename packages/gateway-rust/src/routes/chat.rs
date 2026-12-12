@@ -1114,6 +1114,9 @@ async fn start_turn(
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
+    // Reference chat.ts:4497: a goal loop turn is timed from here so the loop can
+    // record how long the turn took once it finishes.
+    let loop_turn_started = std::time::Instant::now();
     let cancellation = lease.cancellation.clone();
     let prepared = tokio::select! {biased;
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
@@ -1302,6 +1305,48 @@ async fn start_turn(
             }
         };
         let persisted = store.append_stream_terminal(event.clone()).await.is_ok();
+        // Reference chat.ts:6446 (guarded by isGoalLoopTurn): the loop records the
+        // finished turn — iteration, duration, summary, budget pause, error or pause —
+        // before the completion notification reads the updated loop.
+        if loop_at_start.is_some() {
+            let loop_error = match &result {
+                Ok(_) | Err(SessionTurnError::Turn(TurnError::Cancelled)) => None,
+                Err(error) => Some(public_error(error)),
+            };
+            let loop_cancelled = matches!(&result, Err(SessionTurnError::Turn(TurnError::Cancelled)));
+            let loop_summary = match &result {
+                Ok(outcome) => Some(outcome.content.clone()),
+                _ => None,
+            };
+            let loop_duration_ms = loop_turn_started.elapsed().as_secs_f64() * 1000.0;
+            if let Some(loop_id) = loop_at_start
+                .as_ref()
+                .map(|state| String::from_utf16_lossy(&state.id.0))
+            {
+                // A loop write must never fail the turn, so the outcome is only logged.
+                let written = drain
+                    .auth
+                    .with_database(move |db| {
+                        Ok(
+                            crate::services::chat_loops::ChatLoopService::new(
+                                db,
+                                crate::services::chat_loops::LoopRuntime::default(),
+                            )
+                            .finish_turn(
+                                &loop_id,
+                                loop_error.as_deref(),
+                                loop_cancelled,
+                                Some(loop_duration_ms),
+                                loop_summary.as_deref(),
+                            ),
+                        )
+                    })
+                    .await;
+                if let Err(error) = written {
+                    eprintln!("chat loop finish failed: {error}");
+                }
+            }
+        }
         // Only a turn that finished normally notifies; a cancelled turn also ends in `done`.
         let completed = match result {
             Ok(outcome) if persisted && event["type"] == "done" => Some(outcome.content),

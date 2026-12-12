@@ -90,6 +90,10 @@ pub struct ChatLoop {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unchecked_turns: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_turn_duration_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_turn_summary: Option<Utf16Text>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor: Option<LoopMonitor>,
     pub updated_at: Utf16Text,
 }
@@ -360,6 +364,14 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
         },
         unchecked_turns: match get("uncheckedTurns") {
             Some(id) => Some(integer(doc, id, 0.0)?),
+            None => None,
+        },
+        last_turn_duration_ms: match get("lastTurnDurationMs") {
+            Some(id) => Some(integer(doc, id, 0.0)?),
+            None => None,
+        },
+        last_turn_summary: match get("lastTurnSummary") {
+            Some(id) => Some(text(doc, id, 0, 4000, false)?),
             None => None,
         },
         monitor: match get("monitor") {
@@ -1298,6 +1310,8 @@ impl<'a> ChatLoopService<'a> {
                 continuation: None,
                 stalled_checks: None,
                 unchecked_turns: None,
+                last_turn_duration_ms: None,
+                last_turn_summary: None,
                 monitor: None,
                 updated_at: Utf16Text::from(iso((self.runtime.clock)())?),
             },
@@ -1915,17 +1929,20 @@ impl<'a> ChatLoopService<'a> {
         id: &str,
         error: Option<&str>,
         cancelled: bool,
+        duration_ms: Option<f64>,
+        turn_summary: Option<&str>,
     ) -> Result<Option<ChatLoop>, String> {
         let Some(mut state) = self.get(id, None)? else {
             return Ok(None);
         };
         let checked = state.checked_iteration == state.iteration;
-        let unchecked = if checked {
+        // The reference keeps counting turns since the last checkpoint, but only
+        // the turn budget pauses a loop; nothing else here stops it.
+        state.unchecked_turns = Some(if checked {
             0.0
         } else {
             state.unchecked_turns.unwrap_or(0.0) + 1.0
-        };
-        state.unchecked_turns = Some(unchecked);
+        });
         // The per-goal budget is measured from the last explicit resume and is
         // evaluated before the error and cancellation overrides, so a failed
         // turn still ends as an error rather than a budget pause.
@@ -1935,23 +1952,14 @@ impl<'a> ChatLoopService<'a> {
                 .max_turns
                 .is_some_and(|max_turns| turns_used >= max_turns);
         state.iteration += 1.0;
-        if state.status == "running"
-            && (state.iteration - state.budget_start_iteration.unwrap_or(0.0) >= 50.0
-                || unchecked >= 3.0)
-        {
-            state.status = "paused".into();
-            let reason = if unchecked >= 3.0 {
-                "Loop paused after three turns without a checkpoint. Review progress and explicitly resume. Last checkpoint: "
-            } else {
-                "Loop paused after 50 turns since the last resume. Review progress and explicitly resume to renew the budget. Last checkpoint: "
-            };
-            state.summary = Utf16Text(
-                reason
-                    .encode_utf16()
-                    .chain(state.summary.0.iter().copied())
-                    .take(8000)
-                    .collect(),
-            );
+        if let Some(duration_ms) = duration_ms {
+            state.last_turn_duration_ms = Some(duration_ms.max(0.0).round());
+        }
+        if let Some(turn_summary) = turn_summary {
+            // `slice(-4000)` counts UTF-16 units, so a slice can split a pair.
+            let units: Vec<u16> = turn_summary.encode_utf16().collect();
+            let start = units.len().saturating_sub(4000);
+            state.last_turn_summary = Some(Utf16Text(units[start..].to_vec()));
         }
         if budget_spent
             && let Some(max_turns) = state.max_turns
@@ -3250,6 +3258,8 @@ mod loop_budget_tests {
             continuation: None,
             stalled_checks: None,
             unchecked_turns: None,
+            last_turn_duration_ms: None,
+            last_turn_summary: None,
             monitor: None,
             updated_at: "now".into(),
         }
@@ -3376,13 +3386,40 @@ mod loop_budget_tests {
     }
 
     #[test]
+    fn finish_turn_records_duration_and_summary_without_extra_pauses() {
+        let db = budget_db(40.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        let long = "x".repeat(4200);
+        let first = service
+            .finish_turn("chat", None, false, Some(1250.4), Some(&long))
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.last_turn_duration_ms, Some(1250.0));
+        let summary = String::from_utf16_lossy(&first.last_turn_summary.clone().unwrap().0);
+        assert_eq!(summary.len(), 4000);
+        assert!(summary.chars().all(|c| c == 'x'), "{summary}");
+        // The reference counts turns since the last checkpoint but never pauses
+        // a loop for that alone; only the budget and explicit resume do.
+        for _ in 0..3 {
+            service
+                .finish_turn("chat", None, false, Some(-5.0), None)
+                .unwrap();
+        }
+        let after = service.get("chat", None).unwrap().unwrap();
+        assert_eq!(after.status, "running");
+        assert_eq!(after.last_turn_duration_ms, Some(0.0));
+        assert_eq!(after.unchecked_turns, Some(4.0));
+        assert_eq!(after.iteration, 4.0);
+    }
+
+    #[test]
     fn budget_pauses_the_loop_once_max_turns_are_used() {
         let db = budget_db(2.0);
         let service = ChatLoopService::new(&db, Default::default());
-        let first = service.finish_turn("chat", None, false).unwrap().unwrap();
+        let first = service.finish_turn("chat", None, false, None, None).unwrap().unwrap();
         assert_eq!(first.status, "running");
         assert_eq!(first.iteration, 1.0);
-        let paused = service.finish_turn("chat", None, false).unwrap().unwrap();
+        let paused = service.finish_turn("chat", None, false, None, None).unwrap().unwrap();
         assert_eq!(paused.status, "paused");
         assert_eq!(paused.iteration, 2.0);
         assert_eq!(
@@ -3396,10 +3433,10 @@ mod loop_budget_tests {
         let db = budget_db(2.0);
         let service = ChatLoopService::new(&db, Default::default());
         assert_eq!(
-            service.finish_turn("chat", None, false).unwrap().unwrap().status,
+            service.finish_turn("chat", None, false, None, None).unwrap().unwrap().status,
             "running"
         );
-        let paused = service.finish_turn("chat", None, false).unwrap().unwrap();
+        let paused = service.finish_turn("chat", None, false, None, None).unwrap().unwrap();
         assert_eq!(paused.status, "paused");
         assert_eq!(paused.iteration, 2.0);
         let resumed = service.control("chat", "resume", Some("owner")).unwrap();
@@ -3407,7 +3444,7 @@ mod loop_budget_tests {
         assert_eq!(resumed.budget_start_iteration, Some(2.0));
         // Reference arithmetic: turns_used = iteration + 1 - budget_start, so the resumed
         // loop gets a fresh count of 1 and stays running with a two-turn budget.
-        let next = service.finish_turn("chat", None, false).unwrap().unwrap();
+        let next = service.finish_turn("chat", None, false, None, None).unwrap().unwrap();
         assert_eq!(next.status, "running");
         assert_eq!(next.iteration, 3.0);
     }
@@ -3417,7 +3454,7 @@ mod loop_budget_tests {
         let db = budget_db(1.0);
         let service = ChatLoopService::new(&db, Default::default());
         let failed = service
-            .finish_turn("chat", Some("provider exploded"), false)
+            .finish_turn("chat", Some("provider exploded"), false, None, None)
             .unwrap()
             .unwrap();
         assert_eq!(failed.status, "error");
