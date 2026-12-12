@@ -511,12 +511,19 @@ pub(crate) fn recent_terminal_receipts(
         .collect()
 }
 
+struct ProjectedTurnStart {
+    log_id: i64,
+    assistant_index: usize,
+    created_at: i64,
+}
+
 /// Caller holds a transaction and has checked owner/active status. No independent commit.
 pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     require_native_history(db, session)?;
     let client_ids = has_client_ids(db)?;
     let user_segments = has_user_segments(db)?;
     let mut projected: Vec<Projected> = vec![];
+    let mut turns = Vec::new();
     let mut assistant: Option<usize> = None;
     let mut user_log: Option<i64> = None;
     let mut bytes = 0;
@@ -594,6 +601,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     row.content = notice;
                     projected.push(row);
                 }
+                turns.push(ProjectedTurnStart {
+                    log_id: log,
+                    assistant_index: projected.len(),
+                    created_at: now,
+                });
             }
             TurnEvent::User { content } => {
                 user_log = Some(log);
@@ -626,6 +638,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                         .optional()?;
                 }
                 projected.push(row);
+                turns.push(ProjectedTurnStart {
+                    log_id: log,
+                    assistant_index: projected.len(),
+                    created_at: now,
+                });
             }
             TurnEvent::Assistant {
                 content,
@@ -701,23 +718,12 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     // A provider-owned tool call remains a stream record even after its model
     // response commits. Project those summaries and preserve the display tail
     // of earlier turns, which stream_tail can no longer reach.
-    let session_prefix = prefix(session);
-    let users: Vec<i64> = projected
-        .iter()
-        .filter(|row| row.role == "user")
-        .filter_map(|row| {
-            row.id
-                .strip_prefix(session_prefix.as_str())?
-                .strip_suffix(":user")?
-                .parse()
-                .ok()
-        })
-        .collect();
     let mut historical = Vec::new();
     let mut stream_count = 0usize;
     let mut stream_bytes = 0usize;
-    for (index, &turn) in users.iter().enumerate() {
-        let next_user = users.get(index + 1).copied();
+    for (index, start) in turns.iter().enumerate() {
+        let turn = start.log_id;
+        let next_user = turns.get(index + 1).map(|start| start.log_id);
         let assistant_id = format!("{}{turn}:assistant", prefix(session));
         let assistant_index = projected.iter().position(|row| row.id == assistant_id);
         let last_model: i64 = db.query_row("SELECT MAX(log_id) FROM session_events WHERE session_id=? AND type=? AND log_id>=? AND log_id<?", params![session, EVENT_TYPE, turn, next_user.unwrap_or(i64::MAX)], |r| r.get(0))?;
@@ -862,21 +868,22 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             calls_changed = true;
         }
         if !segments.is_empty() || calls_changed {
-            historical.push((turn, content, thinking, segments, calls));
+            historical.push((start, content, thinking, segments, calls));
         }
     }
-    for (turn, content, thinking, segments, calls) in historical {
-        let id = format!("{}{turn}:assistant", prefix(session));
+    // Insert from the end so earlier insertion positions stay valid. A hidden
+    // turn can have a display-only assistant without a preceding user bubble.
+    for (start, content, thinking, segments, calls) in historical.into_iter().rev() {
+        let id = format!("{}{}:assistant", prefix(session), start.log_id);
         let index = if let Some(index) = projected.iter().position(|row| row.id == id) {
             index
         } else {
-            let user = projected
-                .iter()
-                .position(|row| row.id == format!("{}{turn}:user", prefix(session)))
-                .ok_or("Stream has no user turn")?;
-            let created_at = projected[user].created_at.clone();
-            projected.insert(user + 1, Projected::new(id, "assistant", created_at));
-            user + 1
+            let created_at = next_stamp(start.created_at, &mut None)?;
+            projected.insert(
+                start.assistant_index,
+                Projected::new(id, "assistant", created_at),
+            );
+            start.assistant_index
         };
         let row = &mut projected[index];
         row.content.push_str(&content);
@@ -888,8 +895,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             }
         }
     }
-    // Synthetic assistants must sort between their user and the next turn,
-    // including when original events share the same millisecond.
+    // Keep display order even when turn events share the same millisecond.
     let mut last_stamp = if has_fork_messages(db)? {
         let last: Option<String> = db.query_row(
             "SELECT MAX(m.created_at) FROM rust_chat_fork_messages f
@@ -1348,6 +1354,71 @@ mod tests {
             write_receipt("u", "new").await.unwrap(),
             ReceiptWrite::Ignored
         ));
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn historical_stream_frames_stay_with_their_hidden_turn() {
+        let (auth, store) = setup();
+        store
+            .append(TurnEvent::User {
+                content: "Start".into(),
+            })
+            .await
+            .unwrap();
+        store
+            .append(TurnEvent::Assistant {
+                content: "First reply".into(),
+                thinking: String::new(),
+                tool_calls: vec![],
+            })
+            .await
+            .unwrap();
+        for (notice, text) in [
+            (None, "First continuation"),
+            (Some("Continuing"), "Second continuation"),
+        ] {
+            store
+                .append(TurnEvent::SyntheticUser {
+                    content: "Private notification".into(),
+                    notice: notice.map(String::from),
+                })
+                .await
+                .unwrap();
+            store
+                .append_stream_event(json!({"type":"token","content":text}))
+                .await
+                .unwrap();
+        }
+        store
+            .append(TurnEvent::User {
+                content: "Next".into(),
+            })
+            .await
+            .unwrap();
+        let result = page(&auth, 10, None).await;
+        let messages = result["messages"].as_array().unwrap();
+        let projected: Vec<_> = messages
+            .iter()
+            .map(|message| {
+                (
+                    message["role"].as_str().unwrap(),
+                    message["content"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            projected,
+            [
+                ("user", "Start"),
+                ("assistant", "First reply"),
+                ("assistant", "First continuation"),
+                ("system", "Continuing"),
+                ("assistant", "Second continuation"),
+                ("user", "Next"),
+            ]
+        );
+        assert_eq!(messages[3]["systemNotice"], true);
         auth.shutdown().await.unwrap();
     }
 
