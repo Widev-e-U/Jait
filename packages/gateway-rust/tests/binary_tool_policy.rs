@@ -1823,10 +1823,22 @@ async fn active_acp_steering_cancellation_tears_down_both_requests() {
 }
 
 #[cfg(unix)]
+#[tokio::test]
+async fn active_acp_steering_uses_antigravity_concurrent_prompts() {
+    run_active_acp_steering("concurrent").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_acp_unsupported_steering_waits_for_the_main_prompt() {
+    run_active_acp_steering("unsupported").await;
+}
+
+#[cfg(unix)]
 async fn run_active_acp_steering(outcome: &str) {
     let gateway = Gateway::start_with(|command, directory| {
         let agent = r#"
-import json, pathlib, sys, time
+import json, pathlib, select, sys, time
 
 def request():
     return json.loads(sys.stdin.readline())
@@ -1840,12 +1852,22 @@ def note(name, value):
     witness.write_text(json.dumps(value))
     witness.rename(path)
 
+def wait_for_release(name):
+    while not pathlib.Path(name).exists():
+        time.sleep(0.02)
+
 def token(text):
     print(json.dumps({"jsonrpc":"2.0", "method":"session/update", "params":{
         "sessionId":"steered-agent", "update":{"sessionUpdate":"agent_message_chunk", "content":{"type":"text", "text":text}}
     }}), flush=True)
 
-respond(request(), {"protocolVersion":1, "_meta":{"steering":{"supported":True}}})
+outcome = sys.argv[1]
+capabilities = {"protocolVersion":1}
+if outcome == "concurrent":
+    capabilities["agentInfo"] = {"name":"Antigravity ACP Server", "version":"1"}
+elif outcome != "unsupported":
+    capabilities["_meta"] = {"steering":{"supported":True}}
+respond(request(), capabilities)
 new = request()
 assert new["method"] == "session/new"
 respond(new, {"sessionId":"steered-agent"})
@@ -1853,20 +1875,37 @@ main = request()
 assert main["method"] == "session/prompt"
 token("Initial response. ")
 note("steering-request-1.json", main)
-steer = request()
-assert steer["method"] == "_session/steering"
-note("steering-request-2.json", steer)
-respond(main, {"stopReason":"end_turn"})
-while not pathlib.Path("release-steering").exists():
-    time.sleep(0.02)
-outcome = pathlib.Path("release-steering").read_text()
-respond(steer, {"outcome":outcome})
+if outcome == "unsupported":
+    wait_for_release("release-steering")
+    assert not select.select([sys.stdin], [], [], 0.05)[0], "Unexpected input while main is pending"
+    respond(main, {"stopReason":"end_turn"})
+    followup = request()
+    assert followup["method"] == "session/prompt"
+    note("steering-request-2.json", followup)
+    token("Follow-up response.")
+    respond(followup, {"stopReason":"end_turn"})
+else:
+    steer = request()
+    method = "session/prompt" if outcome == "concurrent" else "_session/steering"
+    assert steer["method"] == method
+    note("steering-request-2.json", steer)
+    if outcome != "cancelled":
+        respond(main, {"stopReason":"end_turn"})
+    wait_for_release("release-steering")
+    result = {"stopReason":"end_turn"} if outcome == "concurrent" else {"outcome":outcome}
+    respond(steer, result)
 if outcome == "promptRequired":
     next_prompt = request()
     assert next_prompt["method"] == "session/prompt"
     note("steering-request-3.json", next_prompt)
-    token("Follow-up response.")
+    token("Follow-up response. ")
+    wait_for_release("release-followup")
     respond(next_prompt, {"stopReason":"end_turn"})
+    last_prompt = request()
+    assert last_prompt["method"] == "session/prompt"
+    note("steering-request-4.json", last_prompt)
+    token("Final follow-up response.")
+    respond(last_prompt, {"stopReason":"end_turn"})
 else:
     unexpected = sys.stdin.readline()
     if unexpected:
@@ -1876,7 +1915,7 @@ else:
         std::fs::write(&script, agent).unwrap();
         command
             .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
-            .env("JAIT_ACP_ARGS", json!([script]).to_string());
+            .env("JAIT_ACP_ARGS", json!([script, outcome]).to_string());
     });
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -1996,11 +2035,12 @@ else:
     );
     let image =
         json!({"name":"sample.png","mimeType":"image/png","data":"data:image/png;base64,eA=="});
+    let file = json!({"name":"steer-notes.txt","mimeType":"text/plain","data":"c3RlZXIgbm90ZXM="});
     let receipt: Value = steer(
         &owner,
         json!({
             "expectedTurnId":turn_id, "queuedMessageId":" steering-receipt ",
-            "displayContent":"Visible steering", "attachments":[image.clone()],
+            "displayContent":"Visible steering", "attachments":[image.clone(),file],
         }),
     )
     .await
@@ -2014,19 +2054,18 @@ else:
         receipt,
         json!({"ok":true,"steered":true,"deferred":true,"queuedMessageId":"steering-receipt","turnId":turn_id})
     );
-    let delivered = read_agent_request(&gateway, "steering-request-2.json").await;
-    assert_eq!(
-        delivered["params"]["sessionId"],
-        main["params"]["sessionId"]
-    );
-    assert_eq!(
-        delivered["params"]["_meta"]["steering"]["idleBehavior"],
-        "promptRequired"
-    );
-    assert_eq!(
-        delivered["params"]["prompt"][1],
-        json!({"type":"image","mimeType":"image/png","data":"eA=="})
-    );
+    let delivered = if outcome == "unsupported" {
+        None
+    } else {
+        let delivered = read_agent_request(&gateway, "steering-request-2.json").await;
+        if outcome != "concurrent" {
+            assert_eq!(
+                delivered["params"]["_meta"]["steering"]["idleBehavior"],
+                "promptRequired"
+            );
+        }
+        Some(delivered)
+    };
     let active = snapshot().await;
     assert_eq!(active["turnId"], turn_id);
     assert!(!active.to_string().contains("Visible steering"), "{active}");
@@ -2050,15 +2089,58 @@ else:
     let release = gateway.directory.join("release.partial");
     std::fs::write(&release, outcome).unwrap();
     std::fs::rename(release, gateway.directory.join("release-steering")).unwrap();
+    let delivered = match delivered {
+        Some(delivered) => delivered,
+        None => read_agent_request(&gateway, "steering-request-2.json").await,
+    };
+    assert_eq!(
+        delivered["params"]["sessionId"],
+        main["params"]["sessionId"]
+    );
+    assert_eq!(
+        delivered["params"]["prompt"][1],
+        json!({"type":"image","mimeType":"image/png","data":"eA=="})
+    );
+    assert!(
+        delivered["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("steer notes")
+    );
     if outcome == "promptRequired" {
         let followup = read_agent_request(&gateway, "steering-request-3.json").await;
         assert_eq!(followup["params"]["sessionId"], main["params"]["sessionId"]);
         assert_eq!(followup["params"]["prompt"], delivered["params"]["prompt"]);
+        assert_eq!(
+            steer(
+                &owner,
+                json!({
+                    "expectedTurnId": turn_id,
+                    "queuedMessageId": "second-guidance",
+                    "message": "Steer while the first follow-up is pending",
+                })
+            )
+            .await
+            .unwrap()
+            .status(),
+            200,
+        );
+        std::fs::write(gateway.directory.join("release-followup"), "").unwrap();
+        let last = read_agent_request(&gateway, "steering-request-4.json").await;
+        assert_eq!(last["params"]["sessionId"], main["params"]["sessionId"]);
+        assert_eq!(
+            last["params"]["prompt"][0]["text"],
+            "[STEERING] Steer while the first follow-up is pending"
+        );
     }
     let sse = turn.await.unwrap();
+    if outcome == "promptRequired" {
+        assert_eq!(sse.matches("second-guidance").count(), 1, "{sse}");
+    }
     assert!(sse.contains("\"type\":\"done\""), "{sse}");
     assert_eq!(sse.matches("steering-receipt").count(), 1, "{sse}");
-    if outcome == "injected" {
+    assert!(!sse.contains("steer-notes.txt"), "{sse}");
+    if matches!(outcome, "injected" | "concurrent" | "unsupported") {
         assert!(!gateway.directory.join("steering-request-3.json").exists());
     }
     let response: Value = client
@@ -2081,7 +2163,7 @@ else:
         .any(|segment| {
             segment["type"] == "steering"
                 && segment["displayContent"] == "Visible steering"
-                && segment["attachments"][0] == image
+                && segment["attachments"] == json!([image])
         });
     assert!(has_segment, "{response}");
     let mut replay = client
@@ -2107,4 +2189,5 @@ else:
         "{replayed}"
     );
     assert!(replayed.contains("\"replay\":true"), "{replayed}");
+    assert!(!replayed.contains("steer-notes.txt"), "{replayed}");
 }

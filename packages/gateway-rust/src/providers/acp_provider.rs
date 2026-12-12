@@ -2417,10 +2417,20 @@ struct AcpSteeringDelivery<'a> {
     session: &'a str,
     turn_id: &'a str,
     events: &'a mpsc::Sender<AcpOwnedEvent>,
+    cancellation: &'a ProcessCancellation,
+    stop: &'a CancelToken,
 }
 
 impl AcpSteeringDelivery<'_> {
+    fn check_live(&self) -> Result<(), String> {
+        if self.cancellation.is_cancelled() || self.stop.is_cancelled() {
+            return Err("ACP turn cancelled".into());
+        }
+        Ok(())
+    }
+
     fn acknowledge(&self, receipt: Value) -> Result<(), String> {
+        self.check_live()?;
         self.events
             .try_send(AcpOwnedEvent {
                 turn_id: self.turn_id.to_owned(),
@@ -2436,7 +2446,7 @@ impl AcpSteeringDelivery<'_> {
         mut prompt_finished: oneshot::Receiver<bool>,
         started: &mut bool,
     ) -> Result<(), String> {
-        let (follow_up, first) = loop {
+        let (follow_up, mut first) = loop {
             let message = tokio::select! {
                 biased;
                 status = &mut prompt_finished => break (status.unwrap_or(false), None),
@@ -2445,33 +2455,43 @@ impl AcpSteeringDelivery<'_> {
             let Some(message) = message else {
                 return Ok(());
             };
+            self.check_live()?;
             *started = true;
             if !mode.deliver(self.writer, self.session, &message).await {
                 break (prompt_finished.await.unwrap_or(false), Some(message));
             }
             self.acknowledge(message.receipt)?;
         };
-        // Closing the receiver and draining admitted messages share the same channel boundary.
-        input.close();
         if !follow_up {
+            input.close();
             return Ok(());
         }
 
-        let mut text = Vec::new();
-        let mut images = Vec::new();
-        let mut message = first;
         loop {
-            if let Some(message) = message {
+            self.check_live()?;
+            if first.is_none() && input.is_empty() {
+                // Close only at settlement. A send racing with close either enters this final
+                // batch or receives a conflict, so no accepted message is stranded.
+                input.close();
+                first = input.recv().await;
+            }
+            // Take one bounded batch. Guidance submitted during this prompt stays queued
+            // for the next prompt on the same connection.
+            let batch = first
+                .take()
+                .into_iter()
+                .chain((0..input.len()).filter_map(|_| input.try_recv().ok()));
+            let mut text = Vec::new();
+            let mut images = Vec::new();
+            for message in batch {
                 self.acknowledge(message.receipt)?;
                 text.push(format!("[STEERING] {}", message.text));
                 images.extend(message.images);
             }
-            message = input.recv().await;
-            if message.is_none() {
+            if text.is_empty() {
                 break;
             }
-        }
-        if !text.is_empty() {
+            self.check_live()?;
             *started = true;
             let result = self
                 .writer
@@ -2486,6 +2506,10 @@ impl AcpSteeringDelivery<'_> {
                 .map_err(|error| error.to_string())?;
             if let Some(error) = read_acp_session_failure(&result["_meta"]) {
                 return Err(error);
+            }
+            if result["stopReason"] == "cancelled" {
+                input.close();
+                break;
             }
         }
         Ok(())
@@ -2595,6 +2619,8 @@ impl AcpSessionOwner {
                             session: &acp_session_id,
                             turn_id: &turn_id,
                             events: &event_tx,
+                            cancellation: &cancellation,
+                            stop: &task_stop,
                         };
                         let (finished, wait_finished) = oneshot::channel();
                         let main = async {

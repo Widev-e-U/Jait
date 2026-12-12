@@ -3857,8 +3857,16 @@ async fn session_steer(
     {
         receipt["displayContent"] = json!(display);
     }
-    if !attachments.is_empty() {
-        receipt["attachments"] = json!(attachments);
+    let transcript_images: Vec<_> = attachments
+        .iter()
+        .filter(|attachment| {
+            attachment["mimeType"]
+                .as_str()
+                .is_some_and(|mime| mime.starts_with("image/"))
+        })
+        .collect();
+    if !transcript_images.is_empty() {
+        receipt["attachments"] = json!(transcript_images);
     }
     let max_frame = state
         .limits
