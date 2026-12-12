@@ -9,9 +9,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 526,
   "native-tested": 526,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 720,
+  "nativeTested": 721,
   "nativeTestedDenominator": 721,
-  "nativeTestedPct": 99.86,
+  "nativeTestedPct": 100,
   "wsTotal": 159,
   "wsUpgrades": 6,
   "wsInbound": 47,
@@ -31,8 +31,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 0
   },
   "wsRustStatus": {
-    "native-tested": 158,
-    "native-untested": 1,
+    "native-tested": 159,
+    "native-untested": 0,
     "missing": 0
   },
   "serviceRustStatus": {
@@ -1179,7 +1179,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `surface.registry` — native-tested — `tests/binary_ws_messages.rs::surface_registry_snapshot_lists_only_owned_live_surfaces`
 - server-to-client-candidate: `surface.updated` — native-tested — `tests/binary_ws_messages.rs::surface_lifecycle_events_reach_only_the_owner_through_the_binary`
 - server-to-client-candidate: `terminal.execution` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary`
-- server-to-client-candidate: `terminal.exit` — native-untested — no binary test
+- server-to-client-candidate: `terminal.exit` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `terminal.op-request` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
 - server-to-client-candidate: `terminal.output` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::terminal_subscribe_replays_buffered_output_in_stream_order`
 - server-to-client-candidate: `thread.activity` — native-tested — `tests/binary_thread_turns.rs::thread_activity_reaches_only_the_owner_in_the_route_order`
