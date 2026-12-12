@@ -681,6 +681,23 @@ async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
         "done"
     );
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 1);
+    let loop_record: Value = fixture
+        .get("/api/sessions/session/loop")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        loop_record["loop"]["iteration"].as_f64(),
+        Some(1.0),
+        "{loop_record}"
+    );
+    assert!(
+        loop_record["loop"]["lastTurnDurationMs"].is_number(),
+        "{loop_record}"
+    );
     fixture.finish().await;
 }
 
