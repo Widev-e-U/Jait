@@ -10,6 +10,8 @@ pub mod command;
 mod provider_updates;
 
 pub mod application;
+#[cfg(windows)]
+mod windows_database_ownership;
 
 mod skill_review;
 pub mod skills_mount;
