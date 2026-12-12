@@ -1544,6 +1544,7 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-kit",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

@@ -988,43 +988,69 @@ pub fn parse_nuclei(raw: &str, url: &str, version: &str) -> Result<AdapterResult
     Ok(output)
 }
 
-/// Temporary directory holding the reviewed template/config, removed on drop.
+/// Temporary directory holding the reviewed template and config, removed on drop.
 struct TempDir {
     path: std::path::PathBuf,
+    #[cfg(windows)]
+    _directory: super::windows_private_dir::PrivateDirectory,
 }
+
+const NUCLEI_TEMPLATE_NAME: &str = "reviewed.yaml";
+const NUCLEI_CONFIG_NAME: &str = "config.yaml";
 
 impl TempDir {
     fn create_nuclei() -> Result<Self, EngineError> {
-        let unique = format!(
-            "jait-nuclei-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or_default()
-        );
-        let path = std::env::temp_dir().join(unique);
-        std::fs::create_dir_all(&path)?;
-        Ok(Self { path })
+        let parent = std::env::temp_dir();
+        let name = format!("jait-nuclei-{}", uuid::Uuid::new_v4());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+
+            let path = parent.join(name);
+            std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+            Ok(Self { path })
+        }
+        #[cfg(windows)]
+        {
+            let directory = super::windows_private_dir::PrivateDirectory::create(&parent, &name)?;
+            Ok(Self {
+                path: directory.path().to_path_buf(),
+                _directory: directory,
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Private engine staging is unavailable on this platform",
+        )
+        .into())
+    }
+
+    fn write_input(&self, name: &str, contents: &str) -> std::io::Result<std::path::PathBuf> {
+        use std::io::Write;
+
+        let path = self.path.join(name);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+
+            options.mode(0o600);
+        }
+        options.open(&path)?.write_all(contents.as_bytes())?;
+        Ok(path)
     }
 }
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
+        for input in [NUCLEI_TEMPLATE_NAME, NUCLEI_CONFIG_NAME] {
+            let _ = std::fs::remove_file(self.path.join(input));
+        }
+        #[cfg(unix)]
+        let _ = std::fs::remove_dir(&self.path);
     }
-}
-
-fn write_private(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    file.write_all(contents.as_bytes())
 }
 
 /// Run the pinned Nuclei template against one authorized URL.
@@ -1035,10 +1061,8 @@ pub async fn scan_nuclei(
 ) -> Result<AdapterResult, EngineError> {
     let version = engine_version(EngineName::Nuclei, cancel, runner).await?;
     let directory = TempDir::create_nuclei()?;
-    let template = directory.path.join("reviewed.yaml");
-    let config = directory.path.join("config.yaml");
-    write_private(&template, NUCLEI_TEMPLATE)?;
-    write_private(&config, "{}\n")?;
+    let template = directory.write_input(NUCLEI_TEMPLATE_NAME, NUCLEI_TEMPLATE)?;
+    let config = directory.write_input(NUCLEI_CONFIG_NAME, "{}\n")?;
 
     let args: Vec<String> = ["-u", url, "-t"]
         .iter()
@@ -1335,6 +1359,33 @@ fn is_cve_id(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn nuclei_inputs_are_private_exclusive_and_cleaned_up() {
+        let stage = TempDir::create_nuclei().unwrap();
+        let directory = stage.path.clone();
+        let input = stage.write_input(NUCLEI_TEMPLATE_NAME, "reviewed").unwrap();
+        let error = stage
+            .write_input(NUCLEI_TEMPLATE_NAME, "replacement")
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&input).unwrap(), "reviewed");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            for (path, mode) in [(&directory, 0o700), (&input, 0o600)] {
+                assert_eq!(
+                    std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                    mode
+                );
+            }
+        }
+        drop(stage);
+        assert!(!directory.exists());
+    }
+
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const NMAP_HEAD: &str = r#"<?xml version="1.0"?>
