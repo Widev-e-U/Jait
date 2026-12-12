@@ -397,8 +397,10 @@ fn next_stamp(now: i64, last: &mut Option<i64>) -> Result<String, Error> {
 
 pub(crate) enum ReceiptWrite {
     Ignored,
-    Standalone,
-    Inline { turn_id: String, data: String },
+    Recorded {
+        inline: Option<(String, String)>,
+        has_saved_loop: bool,
+    },
 }
 
 /// Persist a display-only receipt for a tracked execution. The caller supplies the
@@ -423,15 +425,16 @@ pub(crate) async fn record_terminal_receipt(
     auth.with_database(move |db| {
         let tx = db.unchecked_transaction()?;
         let now = chrono::Utc::now().timestamp_millis();
-        let eligible: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2 AND status='active')
+        let metadata: Option<Option<String>> = tx.query_row(
+            "SELECT metadata FROM sessions WHERE id=?1 AND user_id=?2 AND status='active'
              AND NOT EXISTS(SELECT 1 FROM session_events WHERE session_id=?1 AND type=?3
                 AND json_extract(payload,'$.terminalId')=?4
                 AND json_extract(payload,'$.executionId')=?5)",
             params![session, owner, TERMINAL_RECEIPT_EVENT, terminal, execution],
             |row| row.get(0),
-        )?;
-        if !eligible { return Ok(ReceiptWrite::Ignored); }
+        ).optional()?;
+        let Some(metadata) = metadata else { return Ok(ReceiptWrite::Ignored); };
+        let has_saved_loop = crate::services::chat_loops::read_chat_loop(metadata.as_deref()).is_some();
         let log_id = tx.query_row(
             "SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?",
             [&session], |row| row.get::<_, i64>(0),
@@ -473,12 +476,10 @@ pub(crate) async fn record_terminal_receipt(
         }
         project_log(&tx, &session)?;
         tx.commit()?;
-        if let Some((turn_id, data)) = frame {
+        if let Some((_, data)) = &frame {
             let _ = events.publish_serialized(&session, frame_id, data.clone());
-            Ok(ReceiptWrite::Inline { turn_id, data })
-        } else {
-            Ok(ReceiptWrite::Standalone)
         }
+        Ok(ReceiptWrite::Recorded { inline: frame, has_saved_loop })
     })
     .await
     .map_err(|error| error.to_string())
@@ -1312,7 +1313,10 @@ mod tests {
         ));
         assert!(matches!(
             write_receipt("u", "e").await.unwrap(),
-            ReceiptWrite::Standalone
+            ReceiptWrite::Recorded {
+                inline: None,
+                has_saved_loop: false
+            }
         ));
         assert!(matches!(
             write_receipt("u", "e").await.unwrap(),
@@ -1447,7 +1451,8 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            matches!(result, ReceiptWrite::Inline { turn_id, .. } if Some(turn_id.as_str()) == store.turn_id())
+            matches!(result, ReceiptWrite::Recorded { inline: Some((turn_id, _)), .. }
+                if Some(turn_id.as_str()) == store.turn_id())
         );
         let super::super::chat_events::Message::Durable(frame) = live.try_recv().unwrap() else {
             panic!("expected a durable terminal notice");

@@ -2301,9 +2301,13 @@ impl Application {
     ) -> Result<(), ApplicationError> {
         let scheduler = self.scheduler.clone();
         let scheduler_stop = self.scheduler_stop.clone();
-        if let Some(chat) = self.chat.as_ref() {
-            crate::routes::chat::loops::install_terminal_receipts(&chat.0, &self.terminal_monitor);
-        }
+        let terminal_dispatch = self.chat.as_ref().map(|chat| {
+            crate::routes::chat::terminal_dispatch::install(
+                &chat.0,
+                &self.terminal_monitor,
+                scheduler_stop.clone(),
+            )
+        });
         let loop_worker = self
             .loop_wakeups
             .zip(self.chat.as_ref())
@@ -2629,6 +2633,9 @@ impl Application {
         let _ = startup_recovery.await;
         if let Some(loop_worker) = loop_worker {
             let _ = loop_worker.await;
+        }
+        if let Some(terminal_dispatch) = terminal_dispatch {
+            let _ = terminal_dispatch.await;
         }
         let scheduler_result = match (&mut scheduler_owner.task).await {
             Ok(result) => result,

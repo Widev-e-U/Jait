@@ -2,6 +2,8 @@
 //! session admission and native persistence; it does not activate a provider.
 #[path = "chat_loop_dispatch.rs"]
 pub(crate) mod loops;
+#[path = "chat_terminal_dispatch.rs"]
+pub(crate) mod terminal_dispatch;
 #[path = "todo_execution.rs"]
 mod todo_execution;
 
@@ -166,6 +168,7 @@ struct ActiveState {
     database_owner: Option<Arc<std::fs::File>>,
     snapshots: Mutex<HashMap<String, Weak<AtomicU64>>>,
     turns: Mutex<HashMap<String, ActiveTurn>>,
+    admission_changed: tokio::sync::Notify,
     device_changes: Mutex<HashSet<String>>,
     // Guarded by turns when admitting or releasing a lease.
     queue_waiters: Mutex<HashMap<String, (String, tokio::runtime::Handle)>>,
@@ -524,6 +527,7 @@ impl ChatRoutes {
     /// Stop admission and signal active turns even when no async cleanup is polled.
     pub(crate) fn close(&self) {
         self.active.closed.store(true, Ordering::Release);
+        self.active.admission_changed.notify_waiters();
         self.events.close_all();
         let active = self.active.turns.lock().unwrap();
         self.active.queue_waiters.lock().unwrap().clear();
@@ -698,6 +702,7 @@ impl Drop for DeviceChangeLease {
             .remove(&self.session);
         let waiters = std::mem::take(&mut *self.routes.active.queue_waiters.lock().unwrap());
         drop(turns);
+        self.routes.active.admission_changed.notify_waiters();
         self.routes.wake_queue_waiters(waiters);
     }
 }
@@ -758,6 +763,7 @@ impl Drop for TurnLease {
             std::mem::take(&mut *self.routes.active.queue_waiters.lock().unwrap())
         };
         let _ = self.done.send(true);
+        self.routes.active.admission_changed.notify_waiters();
         self.routes.wake_queue_waiters(waiters);
     }
 }
@@ -792,6 +798,8 @@ struct ChatBody {
     // `202 loop-changed` (`chat.ts:4233`). Kept raw because the reference compares it strictly.
     #[serde(skip)]
     loop_revision: Option<Value>,
+    #[serde(skip)]
+    require_no_loop: bool,
 }
 fn client_message_id(input: &ChatBody) -> Option<String> {
     let id = input.client_message_id.as_ref()?.as_str()?;
@@ -1235,6 +1243,9 @@ async fn start_turn(
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
+    if input.require_no_loop && loop_at_start.is_some() {
+        return response(202, json!({"ok": true, "skipped": "loop-changed"}));
+    }
     if let Some(revision) = input.loop_revision.as_ref()
         && !loop_at_start.as_ref().is_some_and(|state| {
             state.status == "running" && Some(state.revision) == revision.as_f64()
@@ -2405,6 +2416,7 @@ impl ChatRoutes {
                 system_notification: None,
                 system_notice: None,
                 loop_revision: None,
+                require_no_loop: false,
             },
             lease,
             Admission::Recovery { attempts },

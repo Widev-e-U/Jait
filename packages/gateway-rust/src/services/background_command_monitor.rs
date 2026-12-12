@@ -95,8 +95,8 @@ pub(crate) struct TerminalSettlement {
 
 pub(crate) enum TerminalOutcome {
     Exited {
-        exit_code: Option<f64>,
-        timed_out: bool,
+        command: String,
+        completion: Completion,
     },
     Closed,
 }
@@ -994,9 +994,9 @@ impl ExternalWatch {
                 terminal_id: self.options.terminal_id.clone(),
                 execution_id,
                 outcome: match result {
-                    Some(result) => TerminalOutcome::Exited {
-                        exit_code: result.exit_code,
-                        timed_out: result.timed_out,
+                    Some(completion) => TerminalOutcome::Exited {
+                        command: self.options.command.clone(),
+                        completion,
                     },
                     None => TerminalOutcome::Closed,
                 },
