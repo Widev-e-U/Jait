@@ -491,11 +491,7 @@ mod tests {
             Ok(self.git_url.clone())
         }
 
-        fn git_default_branch(
-            &self,
-            _root: &str,
-            _remote: Option<&str>,
-        ) -> Result<String, String> {
+        fn git_default_branch(&self, _root: &str, _remote: Option<&str>) -> Result<String, String> {
             Ok(self
                 .git_default_branch
                 .clone()
@@ -681,7 +677,10 @@ mod tests {
             .tools()
             .execute("project.assign_repository", &json!({}), USER);
         assert_eq!(result["ok"], json!(false));
-        assert_eq!(result["message"], json!("projectId or projectRoot is required."));
+        assert_eq!(
+            result["message"],
+            json!("projectId or projectRoot is required.")
+        );
     }
 
     #[test]
@@ -728,7 +727,10 @@ mod tests {
         assert_eq!(assigned["data"]["skipped"], json!(false));
         assert_eq!(assigned["data"]["createdProject"], json!(false));
         assert_eq!(assigned["data"]["repo"]["id"], json!(repo.id));
-        assert_eq!(assigned["message"], json!("Assigned repository alpha to project Alpha."));
+        assert_eq!(
+            assigned["message"],
+            json!("Assigned repository alpha to project Alpha.")
+        );
 
         let again = tools.execute(
             "project.assign_repository",
@@ -737,7 +739,10 @@ mod tests {
         );
         assert_eq!(again["ok"], json!(true), "{again}");
         assert_eq!(again["data"]["skipped"], json!(true));
-        assert_eq!(again["message"], json!("Project already uses repository alpha."));
+        assert_eq!(
+            again["message"],
+            json!("Project already uses repository alpha.")
+        );
     }
 
     #[test]
@@ -836,7 +841,11 @@ mod tests {
         assert_eq!(reattached["data"]["assigned"], json!(true), "{reattached}");
         assert_eq!(reattached["data"]["skipped"], json!(false));
         let broadcasts = fixture.host.broadcasts.borrow();
-        assert_eq!(broadcasts.len(), 3, "attach + transfer + re-attach broadcast");
+        assert_eq!(
+            broadcasts.len(),
+            3,
+            "attach + transfer + re-attach broadcast"
+        );
         let events: Vec<(&str, &str)> = broadcasts
             .iter()
             .map(|(user, event, _)| (user.as_str(), event.as_str()))

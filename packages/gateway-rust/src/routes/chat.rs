@@ -1433,7 +1433,8 @@ async fn start_turn(
                 Ok(_) | Err(SessionTurnError::Turn(TurnError::Cancelled)) => None,
                 Err(error) => Some(public_error(error)),
             };
-            let loop_cancelled = matches!(&result, Err(SessionTurnError::Turn(TurnError::Cancelled)));
+            let loop_cancelled =
+                matches!(&result, Err(SessionTurnError::Turn(TurnError::Cancelled)));
             let loop_summary = match &result {
                 Ok(outcome) => Some(outcome.content.clone()),
                 _ => None,
@@ -1455,7 +1456,9 @@ async fn start_turn(
                     crate::services::session_waits::SessionWaitKind::Question
                 )
             };
-            let blocking_question = session_waits.iter().any(|wait| wait.blocking && is_question(wait));
+            let blocking_question = session_waits
+                .iter()
+                .any(|wait| wait.blocking && is_question(wait));
             let question_wait = session_waits.iter().any(is_question);
             if let Some(loop_id) = loop_at_start
                 .as_ref()
@@ -1465,20 +1468,18 @@ async fn start_turn(
                 match drain
                     .auth
                     .with_database(move |db| {
-                        Ok(
-                            crate::services::chat_loops::ChatLoopService::new(
-                                db,
-                                crate::services::chat_loops::LoopRuntime::default(),
-                            )
-                            .finish_turn(
-                                &loop_id,
-                                loop_error.as_deref(),
-                                loop_cancelled,
-                                Some(loop_duration_ms),
-                                loop_summary.as_deref(),
-                                blocking_question,
-                            ),
+                        Ok(crate::services::chat_loops::ChatLoopService::new(
+                            db,
+                            crate::services::chat_loops::LoopRuntime::default(),
                         )
+                        .finish_turn(
+                            &loop_id,
+                            loop_error,
+                            loop_cancelled,
+                            Some(loop_duration_ms),
+                            loop_summary.as_deref(),
+                            blocking_question,
+                        ))
                     })
                     .await
                 {

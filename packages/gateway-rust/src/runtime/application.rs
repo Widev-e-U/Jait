@@ -2616,7 +2616,9 @@ impl Application {
                 *error_slot.lock().unwrap() = Some(error);
             }
         };
-        let gateway = self.gateway.with_browser_cors(self.auth.cors_origin.clone());
+        let gateway = self
+            .gateway
+            .with_browser_cors(self.auth.cors_origin.clone());
         let result = if let Some(supervisor) = self.store_supervisor {
             gateway.serve_with_store(shutdown, &supervisor.0).await
         } else {

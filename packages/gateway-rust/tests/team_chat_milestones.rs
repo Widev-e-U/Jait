@@ -83,12 +83,7 @@ fn worker_sender() -> TeamSender {
     }
 }
 
-type Fixture = (
-    InMemoryTeamChatStore,
-    Directory,
-    NoThreads,
-    NoSessions,
-);
+type Fixture = (InMemoryTeamChatStore, Directory, NoThreads, NoSessions);
 
 fn fixture() -> Fixture {
     (
