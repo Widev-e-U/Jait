@@ -136,6 +136,11 @@ fn mount_store(
             user_skills_dir,
         },
     };
+    #[cfg(windows)]
+    let home = std::env::home_dir()
+        .filter(|path| path.is_absolute())
+        .ok_or("The Windows user profile must be an absolute path for the skill store")?;
+    #[cfg(not(windows))]
     let home = std::env::var_os("HOME").ok_or("HOME is required for the skill store")?;
     let state_dir = std::env::var("JAIT_STATE_DIR")
         .ok()

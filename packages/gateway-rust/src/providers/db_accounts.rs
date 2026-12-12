@@ -8,7 +8,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
     num::NonZeroU16,
-    path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
@@ -240,9 +239,14 @@ impl DbProviderDirectory {
         acp: Vec<AcpDefinition>,
         state_dir: &std::path::Path,
     ) -> Result<Self, String> {
+        #[cfg(windows)]
+        let host_home = std::env::home_dir()
+            .filter(|path| path.is_absolute())
+            .ok_or("The Windows user profile must be an absolute path")?;
+        #[cfg(not(windows))]
         let host_home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
             .ok_or("HOME must be an absolute path")?;
         let service = ProviderAccountService::new(
             auth.worker(),
