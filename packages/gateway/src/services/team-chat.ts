@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { evaluateDecision, systemOneEnabled } from "./system-one.js";
 import { personaAgentProfileSchema } from "@jait/shared";
 import { and, eq, desc, inArray, or, sql } from "drizzle-orm";
@@ -716,8 +717,16 @@ export class TeamChatService {
     if (sender.kind !== "user" && !(sender.kind === "agent" && sender.id === room.rootAgentId)) throw new Error("Only the user or coordinator can close the goal.");
     if (!room.goal || room.goal.status !== "active" || evidence.length !== room.goal.criteria.length || evidence.some(e => !e.trim())) throw new Error("Completion requires evidence for every acceptance criterion.");
     if (sender.kind !== "user" && !this.historyAfter(userId, roomId, room.goal?.verificationAfterId ?? "").some(message => message.kind === "verification" && message.sender.kind === "agent" && message.sender.id !== sender.id)) throw new Error("An independent team member must post verification before completion.");
+    const currentMilestones = teamGoalMilestones(room.goal, room.rootAgentId);
+    if (sender.kind !== "user") {
+      const outstanding = currentMilestones.filter(milestone => milestone.status !== "met");
+      if (outstanding.length) {
+        const titles = outstanding.map(milestone => milestone.title.slice(0, 160));
+        throw new Error("Verify the remaining milestones before closing the goal. " + titles.join(", "));
+      }
+    }
     const now = new Date().toISOString();
-    const milestones = teamGoalMilestones(room.goal, room.rootAgentId).map((milestone, index) => ({
+    const milestones = currentMilestones.map((milestone, index) => ({
       ...milestone, status: "met" as const, evidence: [...new Set([...milestone.evidence, evidence[index]!.trim()])],
       updatedAt: now, updatedBy: sender.id,
     }));
@@ -864,6 +873,7 @@ export class TeamChatService {
         const agent = this.agent(delivery.agentId, row.userId);
         if (agent && !agent.paused && !this.abandonedByStop(delivery.sessionId)) this.requestRecovery(row.userId, delivery, agent, delivery.error ?? "Execution blocked.");
       }
+      this.queueGoalFollowUp(row.userId, room.id);
     }
     await this.pump();
   }
@@ -994,6 +1004,60 @@ export class TeamChatService {
       ...(this.threadById(userId, work.sessionId) ? { workThreadId: work.sessionId } : {}),
     }, { kind: "completion", deliveryId: work.id });
   }
+  /** A manually continued or steered persona thread also settles outside a room delivery. */
+  threadTurnSettled(threadId: string): void {
+    const thread = this.profiles.getById(threadId);
+    if (!thread?.personaAgentId || !thread.userId || this.closed) return;
+    const work = this.workForSession(thread.userId, thread.id);
+    if (work) this.queueGoalFollowUp(thread.userId, work.roomId);
+  }
+  private queueGoalFollowUp(userId: string, roomId: string) {
+    const room = this.get(userId, roomId);
+    const goal = room.goal;
+    if (goal?.status !== "active" || this.isHalted(userId)) return;
+    const members = this.roomMembers(userId, roomId);
+    const coordinator = members.find(member => member.id === room.rootAgentId && !member.paused);
+    if (!coordinator) return;
+
+    const milestones = teamGoalMilestones(goal, room.rootAgentId);
+    const unstaffed = milestones.filter(milestone =>
+      (milestone.status === "pending" || milestone.status === "active") &&
+      milestone.ownerId !== coordinator.id && members.some(member => member.id === milestone.ownerId && !member.paused));
+    if (!unstaffed.length) return;
+
+    const deliveries = this.deliveries(userId, roomId);
+    if (deliveries.some(delivery => delivery.status === "queued" || delivery.status === "running")) return;
+    const work = deliveries.findLast(delivery => delivery.agentId === coordinator.id);
+    if (!work || (work.status !== "completed" && work.status !== "delivered")) return;
+    const threadIds = new Set(deliveries.map(delivery => delivery.sessionId));
+    if ([...threadIds].some(id => this.threadById(userId, id)?.status === "running")) return;
+    const anchor = goal.verificationAfterId ?? "";
+    if (work.messageId !== anchor && !this.historyAfter(userId, roomId, anchor).some(message => message.id === work.messageId)) return;
+
+    const thread = this.threadById(userId, work.sessionId);
+    if (!thread || (thread.status !== "idle" && thread.status !== "completed")) return;
+    const sender: TeamSender = { kind: "agent", id: coordinator.id, name: coordinator.name, avatar: coordinator.avatar, sourceSessionId: thread.id };
+    const authority = this.postAuthority(userId, { sender });
+    if ((authority?.runtimeMode === "supervised" && thread.runtimeMode !== "supervised") ||
+      ((authority?.allowedTools || coordinator.allowedTools.length) && thread.providerId !== "jait")) return;
+
+    const revision = goal.revision ?? 1;
+    const progress = createHash("sha256").update(JSON.stringify(milestones.map(({ status, ownerId }) => [status, ownerId]))).digest("hex");
+    const followUp = this.persistMessage(userId, roomId, {
+      sender, kind: "review", recipientIds: [coordinator.id], targetSessionId: thread.id,
+      parentMessageId: work.messageId, workSessionId: thread.id, workThreadId: thread.id,
+      clientKey: `goal:${revision}:follow-up:${progress}`,
+      content: "Assigned milestones are still open and have no work running. " +
+        unstaffed.map(milestone => `#${milestone.criterion + 1} ${milestone.title.slice(0, 160)}`).join(", ") + ".",
+    }, { kind: "goal-follow-up", deliveryId: work.id, revision });
+    if (followUp.id === work.messageId) {
+      this.post(userId, roomId, {
+        sender, kind: "blocked", recipientIds: [], parentMessageId: followUp.id,
+        workSessionId: thread.id, workThreadId: thread.id, clientKey: `${followUp.id}:still-open`,
+        content: "The coordinator's follow-up ended with open milestones and no next handoff. The goal is still active.",
+      });
+    }
+  }
   private requestRecovery(userId: string, delivery: TeamDelivery, agent: PersonaAgentProfile, reason: string) {
     const room = this.get(userId, delivery.roomId);
     const manager = agent.reportsToId ? this.agent(agent.reportsToId, userId) : undefined;
@@ -1026,6 +1090,10 @@ export class TeamChatService {
     if (!work) return message.content;
     const history = this.history(userId, message.roomId);
     const source = history.find(item => item.id === message.parentMessageId);
+    if (event.kind === "goal-follow-up") return [
+      message.content,
+      "Check the latest goal, evidence and existing work threads. Coordinate the next actionable step in the same scope, or record the exact blocker. Request independent review when required. An ended turn or a pushed commit does not satisfy open criteria.",
+    ].join("\n");
     const instruction = event.kind === "completion"
       ? "Verify the reported outcome against the delegated task and current goal criteria. Inspect the source thread and evidence; keep unmet work incomplete and coordinate the next executable step. A worker result does not close the goal. If no active goal covers this work, set it with team.chat action=goal before delegating the next step."
       : event.kind === "progress"
@@ -1067,6 +1135,13 @@ export class TeamChatService {
       agent = this.agent(delivery.agentId, userId);
       if (!agent || agent.paused || !this.roomMembers(userId, row.id).some(member => member.id === agent!.id)) throw new Error("Recipient is unavailable or has left the team.");
       const message = this.history(userId, delivery.roomId).find(item => item.id === delivery.messageId)!;
+      if (message.coordinationEvent?.kind === "goal-follow-up") {
+        const goal = this.get(userId, delivery.roomId).goal;
+        if (goal?.status !== "active" || (goal.revision ?? 1) !== message.coordinationEvent.revision) {
+          this.db.update(teamDeliveries).set({ status: "cancelled", error: "The goal changed before continuation." }).where(eq(teamDeliveries.id, delivery.id)).run();
+          return;
+        }
+      }
       const source = this.db.select({ data: teamMessages.data }).from(teamMessages).where(eq(teamMessages.id, delivery.messageId)).get();
       const authority = source ? readTeamHandoffAuthority(source.data) : undefined;
       const response = await this.dispatch!(delivery, agent, this.deliveryPrompt(userId, message), authority);
@@ -1102,6 +1177,7 @@ export class TeamChatService {
         sender: { kind: "agent", id: agent.id, name: agent.name, avatar: agent.avatar, sourceSessionId: delivery.sessionId },
         content: roomResult.slice(0,20_000), kind: "result", recipientIds: [], clientKey: delivery.id + ":result", parentMessageId: message.id, workSessionId: delivery.sessionId, ...(this.threadById(userId, delivery.sessionId) ? { workThreadId: delivery.sessionId } : {}),
       });
+      if (!response.delivered && latest?.kind !== "blocked") this.queueGoalFollowUp(userId, delivery.roomId);
     } catch (error) {
       if (this.closed || this.db.select().from(teamDeliveries).where(eq(teamDeliveries.id, delivery.id)).get()?.status !== "running") return;
       // A halt is not a delivery failure. Put the work back in the queue so

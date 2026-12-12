@@ -955,11 +955,58 @@ describe("persistent team coordination", () => {
     service.setGoal(owner, room.id, "Ship notifications", ["Tests pass", "QA approves"], lead);
     expect(() => service.completeGoal(owner, room.id, ["Tests pass"], lead)).toThrow("every");
     expect(() => service.completeGoal(owner, room.id, ["Test report", "QA report"], lead)).toThrow("independent");
-    service.post(owner, room.id, { content: "Verified tests and acceptance scenarios.", clientKey: "verify", sender: sender("QA"), kind: "verification", recipientIds: [] });
+    service.post(owner, room.id, { content: "Verified the test run. Acceptance review is still open.", clientKey: "verify-tests", sender: sender("QA"), kind: "verification", recipientIds: [] });
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "met", evidence: ["test log"] }, lead);
+    expect(() => service.completeGoal(owner, room.id, ["test log", "QA report"], lead)).toThrow("QA approves");
+    expect(service.get(owner, room.id).goal?.status).toBe("active");
+    service.post(owner, room.id, { content: "QA approves the final artifact.", clientKey: "verify-acceptance", sender: sender("QA"), kind: "verification", recipientIds: [] });
+    service.updateMilestone(owner, room.id, { criterion: 1, status: "met", evidence: ["QA report"] }, lead);
     expect(service.completeGoal(owner, room.id, ["test log", "QA report"], lead).goal?.status).toBe("completed");
     service.setGoal(owner, room.id, "Next ticket", ["Acceptance"], lead);
     expect(() => service.completeGoal(owner, room.id, ["Old QA report"], lead)).toThrow("independent");
     expect(() => service.setGoal(owner, room.id, "Take over", ["Test"], sender("Developer"))).toThrow("coordinator");
+  });
+
+  it("resumes the coordinator once when they finish a turn with an unstaffed review", async () => {
+    service.setGoal(owner, room.id, "Ship approval prompts", ["Implementation is on main", "QA reviews final commit"], human);
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "met", evidence: ["Commit on main"] }, sender("Scrum"));
+    service.updateMilestone(owner, room.id, { criterion: 1, status: "active", ownerId: "QA" }, sender("Scrum"));
+    const dispatcher = vi.fn<Parameters<TeamChatService["setDispatcher"]>[0]>(async () => ({ content: "The implementation is on main." }));
+    service.setDispatcher(dispatcher);
+    post("Finish the approval prompts milestone", "finish-approvals", ["Scrum"]);
+
+    await vi.waitFor(() => expect(dispatcher).toHaveBeenCalledTimes(2));
+    expect(dispatcher.mock.calls[1]?.[0].sessionId).toBe(dispatcher.mock.calls[0]?.[0].sessionId);
+    expect(dispatcher.mock.calls[1]?.[2]).toContain("QA reviews final commit");
+    expect(service.get(owner, room.id).goal?.status).toBe("active");
+    await vi.waitFor(() => expect(service.history(owner, room.id).filter(message => message.kind === "blocked")).toHaveLength(1));
+    await service.recover();
+    expect(dispatcher).toHaveBeenCalledTimes(2);
+    expect(service.history(owner, room.id).filter(message => message.kind === "blocked")).toHaveLength(1);
+  });
+
+  it("does not wake the coordinator while a reviewer is already running", async () => {
+    service.setGoal(owner, room.id, "Ship approval prompts", ["Independent review"], human);
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "active", ownerId: "QA" }, sender("Scrum"));
+    let releaseReviewer: () => void = () => {};
+    const reviewFinished = new Promise<void>(resolve => { releaseReviewer = resolve; });
+    const dispatcher = vi.fn<Parameters<TeamChatService["setDispatcher"]>[0]>(async (_delivery, agent) => {
+      if (agent.id === "QA") await reviewFinished;
+      return { content: "Work update." };
+    });
+    service.setDispatcher(dispatcher);
+    post("Review the final commit", "already-reviewing", ["QA"]);
+    post("Coordinate delivery", "review-coordinator", ["Scrum"]);
+    await vi.waitFor(() => expect(service.deliveries(owner, room.id).map(delivery => delivery.status)).toEqual(["running", "completed"]));
+    expect(dispatcher).toHaveBeenCalledTimes(2);
+    const coordinator = service.deliveries(owner, room.id)[1]!;
+    service.threadTurnSettled(coordinator.sessionId);
+    expect(dispatcher).toHaveBeenCalledTimes(2);
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "met", evidence: ["QA report"] }, sender("Scrum"));
+    releaseReviewer();
+    await vi.waitFor(() => expect(dispatcher).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(service.deliveries(owner, room.id).every(delivery => delivery.status === "completed")).toBe(true));
+    expect(service.history(owner, room.id).some(message => message.coordinationEvent?.kind === "goal-follow-up")).toBe(false);
   });
 
   it("recovers queued work and surfaces interrupted work without replaying it", async () => {

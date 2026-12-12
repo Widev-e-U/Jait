@@ -715,6 +715,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       hasPendingConsent,
       personaChatRuntime: (userId, personaId) => getPersonaChatRuntime(userId, personaId, hasPendingConsent),
       cancelQueuedTeamDeliveries: teamChat ? (threadId, reason) => teamChat.cancelQueuedDeliveries(threadId, reason) : undefined,
+      onThreadTurnSettled: teamChat ? threadId => teamChat.threadTurnSettled(threadId) : undefined,
       threadService: deps.threadService,
       providerRegistry: deps.providerRegistry,
       userService: deps.userService,
