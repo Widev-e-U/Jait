@@ -980,7 +980,20 @@ async fn yielded_terminal_receipts_reach_only_the_owning_chat_and_survive_reconn
 
 #[tokio::test]
 async fn yielded_terminal_exits_resume_the_owning_chat_with_its_saved_selection() {
-    let model = Model::default();
+    assert_yielded_command_continuation(false).await;
+}
+
+#[tokio::test]
+async fn yielded_terminal_exits_wait_for_a_busy_chat_to_release_its_turn() {
+    assert_yielded_command_continuation(true).await;
+}
+
+async fn assert_yielded_command_continuation(busy: bool) {
+    let gate = busy.then(|| Arc::new(ModelTurnGate::default()));
+    let model = Model {
+        turn_gate: gate.clone(),
+        ..Model::default()
+    };
     let (model_base, model_task) = serve_model(model.clone()).await;
     let gateway = Gateway::start();
     let client = client();
@@ -997,6 +1010,21 @@ async fn yielded_terminal_exits_resume_the_owning_chat_with_its_saved_selection(
     .await;
     assert_eq!(status, 200, "{saved}");
     let mut socket = WsClient::connect(base, &token).await;
+    let active_turn = if let Some(gate) = &gate {
+        let client = client.clone();
+        let base = base.clone();
+        let token = token.clone();
+        let session = session.clone();
+        let turn = tokio::spawn(async move {
+            chat_send(&client, &base, &token, &session, "wait for the goal change").await
+        });
+        tokio::time::timeout(WAIT, gate.received.notified())
+            .await
+            .unwrap();
+        Some(turn)
+    } else {
+        None
+    };
     let mut completion_reference = String::new();
     for (command, cancel) in [
         ("sleep 12", true),
@@ -1056,6 +1084,20 @@ async fn yielded_terminal_exits_resume_the_owning_chat_with_its_saved_selection(
         )
         .await;
     }
+    if let Some((gate, active_turn)) = gate.zip(active_turn) {
+        assert!(
+            model.requests.lock().unwrap().is_empty(),
+            "the active chat still owns the provider turn"
+        );
+        let history = session_messages(&client, base, &token, &session).await;
+        assert!(
+            !history.contains("Background completion handled."),
+            "{history}"
+        );
+        gate.release.notify_one();
+        let (status, frames) = active_turn.await.unwrap();
+        assert_eq!(status, 200, "{frames:?}");
+    }
     wait_for_message(
         &client,
         base,
@@ -1077,10 +1119,14 @@ async fn yielded_terminal_exits_resume_the_owning_chat_with_its_saved_selection(
         !history_text.contains("system-notification: background command finished"),
         "{history}"
     );
-    assert!(!history_text.contains(r#""role":"user""#), "{history}");
+    assert_eq!(
+        history_text.matches(r#""role":"user""#).count(),
+        usize::from(busy),
+        "{history}"
+    );
     let requests = model.requests.lock().unwrap();
-    assert_eq!(requests.len(), 1, "{requests:?}");
-    let request = &requests[0];
+    assert_eq!(requests.len(), 1 + usize::from(busy), "{requests:?}");
+    let request = requests.last().unwrap();
     assert_eq!(request["model"], "saved-chat-model", "{request}");
     let notification = request["messages"].as_array().unwrap().last().unwrap()["content"]
         .as_str()
