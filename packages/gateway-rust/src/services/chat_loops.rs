@@ -1,12 +1,17 @@
 //! Persisted chat goals over the existing session repository. Run database work
 //! on DatabaseWorker. Trusted callers supply session/user identity; goals confer
 //! no tool permissions and do not execute or schedule work on their own.
+use crate::services::background_command_monitor::BackgroundCommandMonitor;
 use crate::{
     contracts::{
         bounded_json::Utf16Text,
         ecmascript_json::{JsonDocument, JsonValue},
     },
-    services::sessions::{SessionFilter, SessionRecord, SessionService},
+    services::{
+        sessions::{SessionFilter, SessionRecord, SessionService},
+        system_one::system_one_enabled,
+        users::UserService,
+    },
     text::js_whitespace,
     time::{Clock, default_clock, iso},
 };
@@ -58,6 +63,12 @@ pub struct LoopContinuation {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LoopExecutionWait {
+    pub terminal_id: Utf16Text,
+    pub execution_id: Utf16Text,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatLoop {
     pub id: Utf16Text,
     pub goal: Utf16Text,
@@ -73,6 +84,8 @@ pub struct ChatLoop {
     pub summary: Utf16Text,
     pub next_message: Utf16Text,
     pub evidence: Vec<Utf16Text>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_for_execution: Option<LoopExecutionWait>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub execution_criteria: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -249,6 +262,13 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
         summary: text(doc, get("summary")?, 0, 8000, false)?,
         next_message: text(doc, get("nextMessage")?, 0, 8000, false)?,
         evidence: texts(doc, get("evidence")?, 0, 20, 0, 2000, false)?,
+        wait_for_execution: match get("waitForExecution") {
+            Some(wait) => Some(LoopExecutionWait {
+                terminal_id: text(doc, field(doc, wait, "terminalId")?, 1, 200, false)?,
+                execution_id: text(doc, field(doc, wait, "executionId")?, 1, 200, false)?,
+            }),
+            None => None,
+        },
         execution_criteria: match get("executionCriteria") {
             Some(id) => {
                 let JsonValue::Array(values) = &doc.nodes[id] else {
@@ -958,6 +978,7 @@ enum LoopCheckMode {
 }
 
 struct ValidatedLoopCheck {
+    wait_for_execution: Option<LoopExecutionWait>,
     state: ChatLoop,
     completed_milestones: Option<usize>,
     evidence: Vec<Utf16Text>,
@@ -1059,10 +1080,19 @@ fn update_loop_metadata(
 pub struct ChatLoopService<'a> {
     db: &'a Connection,
     runtime: LoopRuntime,
+    background_monitor: Option<&'a BackgroundCommandMonitor>,
 }
 impl<'a> ChatLoopService<'a> {
     pub fn new(db: &'a Connection, runtime: LoopRuntime) -> Self {
-        Self { db, runtime }
+        Self {
+            db,
+            runtime,
+            background_monitor: None,
+        }
+    }
+    pub fn with_background_monitor(mut self, monitor: &'a BackgroundCommandMonitor) -> Self {
+        self.background_monitor = Some(monitor);
+        self
     }
     pub fn get(&self, id: &str, user: Option<&str>) -> Result<Option<ChatLoop>, String> {
         Ok(SessionService::new(self.db)
@@ -1070,6 +1100,54 @@ impl<'a> ChatLoopService<'a> {
             .map_err(|e| e.to_string())?
             .and_then(|s| read_chat_loop(s.metadata.as_deref())))
     }
+    /// Advance continuation bookkeeping for a turn that needs no external review.
+    /// A missing result leaves dispatch idle, including when a configured review is due.
+    pub fn prepare_local_continuation(
+        &self,
+        id: &str,
+        revision: f64,
+        owner: &str,
+    ) -> Result<Option<ChatLoop>, String> {
+        let session = SessionService::new(self.db)
+            .get(id, Some(owner))
+            .map_err(|error| error.to_string())?;
+        let Some(mut state) = session
+            .filter(|session| !owner.is_empty() && session.status.as_deref() == Some("active"))
+            .and_then(|session| read_chat_loop(session.metadata.as_deref()))
+            .filter(|state| state.status == "running" && state.revision == revision)
+        else {
+            return Ok(None);
+        };
+        if state.iteration == 0.0
+            || state
+                .continuation
+                .as_ref()
+                .is_some_and(|continuation| continuation.iteration == state.iteration)
+        {
+            return Ok(Some(state));
+        }
+        let decision = if state.steering.as_deref() == Some("off") {
+            "agent"
+        } else {
+            let settings = UserService::new(self.db)
+                .get_settings(owner)
+                .map_err(|error| error.to_string())?;
+            let api_keys = settings.api_keys.into_iter().collect();
+            if system_one_enabled(Some(&api_keys)) {
+                return Ok(None);
+            }
+            "fallback"
+        };
+        state.continuation = Some(LoopContinuation {
+            iteration: state.iteration,
+            decision: decision.into(),
+            reviewed_at: Utf16Text::from(iso((self.runtime.clock)())?),
+            wait_until: None,
+        });
+        self.save(id, state, Some(owner), LoopWrite::Update)
+            .map(Some)
+    }
+
     fn save(
         &self,
         id: &str,
@@ -1300,6 +1378,7 @@ impl<'a> ChatLoopService<'a> {
                 summary: Utf16Text(vec![]),
                 next_message: Utf16Text(vec![]),
                 evidence: vec![],
+                wait_for_execution: None,
                 execution_criteria: Some(vec![]),
                 execution_evidence: None,
                 budget_start_iteration: None,
@@ -1400,6 +1479,7 @@ impl<'a> ChatLoopService<'a> {
             state.stalled_checks = Some(0.0);
             state.unchecked_turns = Some(0.0);
             state.continuation = None;
+            state.wait_for_execution = None;
             self.save(id, state, user, LoopWrite::Resume)
         } else {
             self.save(id, state, user, LoopWrite::Pause)
@@ -1732,7 +1812,33 @@ impl<'a> ChatLoopService<'a> {
             }
             .into());
         }
+        let wait_for_execution = input
+            .get("waitForExecution")
+            .map(|wait| {
+                let error = "Waiting for an execution requires outcome=continue and a tracked execution in this chat";
+                let valid_id = |key| {
+                    wait.get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty() && value.encode_utf16().count() <= 200)
+                };
+                let terminal_id = valid_id("terminalId").ok_or(error)?;
+                let execution_id = valid_id("executionId").ok_or(error)?;
+                if outcome != "continue"
+                    || user.is_none_or(str::is_empty)
+                    || self.background_monitor.is_none_or(|monitor| {
+                        monitor.inspect_execution(id, terminal_id, execution_id).is_none()
+                    })
+                {
+                    return Err(error);
+                }
+                Ok(LoopExecutionWait {
+                    terminal_id: terminal_id.into(),
+                    execution_id: execution_id.into(),
+                })
+            })
+            .transpose()?;
         Ok(ValidatedLoopCheck {
+            wait_for_execution,
             state,
             completed_milestones,
             evidence,
@@ -1748,6 +1854,7 @@ impl<'a> ChatLoopService<'a> {
         review: Option<PreparedCommit>,
     ) -> Result<ChatLoop, String> {
         let ValidatedLoopCheck {
+            wait_for_execution,
             mut state,
             completed_milestones,
             evidence,
@@ -1764,6 +1871,7 @@ impl<'a> ChatLoopService<'a> {
             }
             None => None,
         };
+        state.wait_for_execution = wait_for_execution;
         let gate = reviewed.as_ref().and_then(|commit| commit.gate.clone());
         let reviewed = reviewed.map(|commit| commit.monitor);
         let monitored = mode != LoopCheckMode::Direct;
@@ -3260,6 +3368,7 @@ mod loop_budget_tests {
             summary: "half done".into(),
             next_message: "go".into(),
             evidence: Vec::new(),
+            wait_for_execution: None,
             execution_criteria: Some(vec![0.0]),
             execution_evidence: None,
             budget_start_iteration: Some(2.0),
@@ -3377,6 +3486,92 @@ mod loop_budget_tests {
         db
     }
 
+    #[tokio::test]
+    async fn checkpoint_only_waits_for_executions_tracked_for_its_owned_chat() {
+        use crate::services::background_command_monitor::ExternalOptions;
+
+        let db = budget_db(40.0);
+        let monitor = BackgroundCommandMonitor::new();
+        for (session_id, execution_id) in [("chat", "owned"), ("other-chat", "foreign")] {
+            assert!(monitor.track_external(
+                ExternalOptions {
+                    session_id: session_id.into(),
+                    terminal_id: "terminal".into(),
+                    command: "test".into(),
+                    started_at: 0.0,
+                    should_notify: None,
+                    on_cancel: None,
+                    execution_id: Some(execution_id.into()),
+                    get_output: None,
+                },
+                Box::pin(std::future::pending()),
+            ));
+        }
+        let service =
+            ChatLoopService::new(&db, Default::default()).with_background_monitor(&monitor);
+        let before = service.get("chat", Some("owner")).unwrap().unwrap();
+        let mut checkpoint = json!({
+            "revision": before.revision,
+            "outcome": "continue",
+            "summary": "Waiting for the check",
+            "nextMessage": "Verify the check result",
+            "waitForExecution": {"terminalId": "terminal", "executionId": "foreign"},
+        });
+        assert_eq!(
+            service
+                .check("chat", &checkpoint, Some("owner"))
+                .unwrap_err(),
+            "Waiting for an execution requires outcome=continue and a tracked execution in this chat"
+        );
+        checkpoint["waitForExecution"]["executionId"] = json!("owned");
+        assert!(
+            service
+                .check("chat", &checkpoint, Some("foreign-owner"))
+                .is_err()
+        );
+        assert!(
+            ChatLoopService::new(&db, Default::default())
+                .check("chat", &checkpoint, Some("owner"))
+                .is_err()
+        );
+        let saved = service.check("chat", &checkpoint, Some("owner")).unwrap();
+        let stored = service.get("chat", Some("owner")).unwrap().unwrap();
+        assert_eq!(saved.revision, before.revision + 1.0);
+        assert_eq!(
+            serde_json::to_value(stored).unwrap()["waitForExecution"],
+            checkpoint["waitForExecution"],
+        );
+
+        let paused = service.control("chat", "pause", Some("owner")).unwrap();
+        assert!(paused.wait_for_execution.is_some());
+        let resumed = service.control("chat", "resume", Some("owner")).unwrap();
+        assert!(resumed.wait_for_execution.is_none());
+        checkpoint["revision"] = json!(resumed.revision);
+        let saved = service.check("chat", &checkpoint, Some("owner")).unwrap();
+        checkpoint["revision"] = json!(saved.revision);
+        checkpoint
+            .as_object_mut()
+            .unwrap()
+            .remove("waitForExecution");
+        let cleared = service.check("chat", &checkpoint, Some("owner")).unwrap();
+        assert!(cleared.wait_for_execution.is_none());
+        assert!(
+            service
+                .get("chat", Some("owner"))
+                .unwrap()
+                .unwrap()
+                .wait_for_execution
+                .is_none()
+        );
+        checkpoint["revision"] = json!(cleared.revision);
+        checkpoint["waitForExecution"] = json!({"terminalId": "terminal", "executionId": "owned"});
+        let prepared = service
+            .prepare_review("chat", &checkpoint, Some("owner"))
+            .unwrap();
+        monitor.clear_for_tests().unwrap();
+        assert!(service.commit_review(prepared).is_err());
+    }
+
     fn budget_db(max_turns: f64) -> Connection {
         let db = service_db();
         ChatLoopService::new(&db, Default::default())
@@ -3393,6 +3588,122 @@ mod loop_budget_tests {
             )
             .unwrap();
         db
+    }
+
+    fn configure_continuation_reviewer(db: &Connection) {
+        UserService::new(db)
+            .update_settings(
+                "owner",
+                crate::services::users::UserSettingsPatch {
+                    api_keys: Some([("SYSTEM_ONE_API_KEY".into(), "test-key".into())].into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn free_process_continuation_is_persisted_once_per_iteration() {
+        let db = budget_db(40.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        configure_continuation_reviewer(&db);
+        let finished = service
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
+        let ready = service
+            .prepare_local_continuation("chat", finished.revision, "owner")
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready.revision, finished.revision + 1.0);
+        assert_eq!(ready.next_message.0, finished.next_message.0);
+        let stored = service.get("chat", Some("owner")).unwrap().unwrap();
+        let continuation = stored.continuation.unwrap();
+        assert_eq!(continuation.iteration, finished.iteration);
+        assert_eq!(continuation.decision, "agent");
+        assert!(continuation.wait_until.is_none());
+        let repeated = service
+            .prepare_local_continuation("chat", ready.revision, "owner")
+            .unwrap()
+            .unwrap();
+        assert_eq!(repeated.revision, ready.revision);
+    }
+
+    #[test]
+    fn review_continuation_falls_back_only_without_system_one() {
+        let db = service_db();
+        let service = ChatLoopService::new(&db, Default::default());
+        let initial = service
+            .goal_with_options(
+                "chat",
+                Some(&json!("Ship parity")),
+                Some(&json!(["Ship parity"])),
+                Some("owner"),
+                None,
+                None,
+                None,
+                None,
+                Some("review"),
+            )
+            .unwrap();
+        let ready = service
+            .prepare_local_continuation("chat", initial.revision, "owner")
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready.revision, initial.revision);
+        assert!(ready.continuation.is_none());
+        let finished = service
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
+        let ready = service
+            .prepare_local_continuation("chat", finished.revision, "owner")
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready.continuation.unwrap().decision, "fallback");
+
+        configure_continuation_reviewer(&db);
+        let finished = service
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
+        let deferred = service
+            .prepare_local_continuation("chat", finished.revision, "owner")
+            .unwrap();
+        assert!(deferred.is_none());
+        let stored = service.get("chat", Some("owner")).unwrap().unwrap();
+        assert_eq!(stored.revision, finished.revision);
+        assert_eq!(
+            stored.continuation.unwrap().iteration,
+            finished.iteration - 1.0
+        );
+    }
+
+    #[test]
+    fn continuation_stamp_requires_owner_and_current_running_revision() {
+        let db = budget_db(40.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        let finished = service
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
+        for (revision, owner) in [
+            (finished.revision - 1.0, "owner"),
+            (finished.revision, "another-owner"),
+        ] {
+            let refused = service
+                .prepare_local_continuation("chat", revision, owner)
+                .unwrap();
+            assert!(refused.is_none());
+        }
+        let paused = service.control("chat", "pause", Some("owner")).unwrap();
+        let refused = service
+            .prepare_local_continuation("chat", paused.revision, "owner")
+            .unwrap();
+        assert!(refused.is_none());
+        let stored = service.get("chat", Some("owner")).unwrap().unwrap();
+        assert_eq!(stored.revision, paused.revision);
+        assert!(stored.continuation.is_none());
     }
 
     #[test]
