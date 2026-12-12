@@ -3,7 +3,7 @@ import { availableParallelism, homedir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { spawnRustCommand } from './tooling/rust-build-queue.mjs';
+import { ownerCheckout, spawnRustCommand } from './tooling/rust-build-queue.mjs';
 import { finishRun, startRun } from './tooling/run-evidence.mjs';
 import { cgroupLimitGiB, incrementalOverride, SMALL_CGROUP_GIB } from './tooling/rust-build-resources.mjs';
 
@@ -69,8 +69,8 @@ const invocation = mode === 'snapshot'
   : [cargo, cargoArgs];
 const previewTestEnv = {};
 if (mode === 'test' && !process.env.JAIT_PREVIEW_TEST_ARTIFACTS) {
-  // Frozen source roots and their TMPDIR can exceed Unix socket path limits.
-  const artifacts = join(process.env.JAIT_RUST_BUILD_QUEUE_ROOT || root, '.jait/artifacts/disposable');
+  // Linked worktree and frozen-source paths can exceed Unix socket path limits.
+  const artifacts = join(ownerCheckout(root), '.jait/artifacts/disposable');
   mkdirSync(artifacts, { recursive: true });
   previewTestEnv.JAIT_PREVIEW_TEST_ARTIFACTS = artifacts;
 }
