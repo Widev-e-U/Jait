@@ -1343,17 +1343,38 @@ async fn tool_discovery_respects_visibility_over_http_and_mcp() {
 #[tokio::test]
 #[cfg(unix)]
 async fn acp_question_grant_is_bound_to_the_turn_and_session() {
-    run_acp_question(false).await;
+    run_acp_question(AcpQuestion::Attached).await;
 }
 
 #[tokio::test]
 #[cfg(unix)]
 async fn detached_acp_question_resumes_on_the_interrupted_model() {
-    run_acp_question(true).await;
+    run_acp_question(AcpQuestion::Answered).await;
 }
 
 #[cfg(unix)]
-async fn run_acp_question(detached: bool) {
+#[tokio::test]
+async fn cancelled_detached_acp_question_resumes_with_cancellation() {
+    run_acp_question(AcpQuestion::Cancelled).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn detached_acp_question_does_not_resume_after_project_move() {
+    run_acp_question(AcpQuestion::Moved).await;
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AcpQuestion {
+    Attached,
+    Answered,
+    Cancelled,
+    Moved,
+}
+
+#[cfg(unix)]
+async fn run_acp_question(scenario: AcpQuestion) {
     // The test agent exposes its own test-only MCP references to the harness and
     // stays in the prompt until the harness verifies what they authorize.
     let gateway = Gateway::start_with(|command, directory| {
@@ -1394,6 +1415,9 @@ sys.stdin.readline()
         command
             .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
             .env("JAIT_ACP_ARGS", json!([script]).to_string());
+        if scenario == AcpQuestion::Moved {
+            command.stderr(std::fs::File::create(directory.join("gateway.stderr")).unwrap());
+        }
     });
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -1421,26 +1445,52 @@ sys.stdin.readline()
         .unwrap()
         .error_for_status()
         .unwrap();
-    let create_session = || async {
-        client
-            .post(url("/api/sessions"))
+    let session_body = if scenario == AcpQuestion::Moved {
+        let project: Value = client
+            .post(url("/api/projects"))
             .bearer_auth(token)
-            .json(&json!({}))
+            .json(&json!({"title":"Question project", "rootPath":gateway.directory, "nodeId":"gateway"}))
             .send()
             .await
             .unwrap()
             .error_for_status()
             .unwrap()
-            .json::<Value>()
+            .json()
             .await
-            .unwrap()
+            .unwrap();
+        json!({"projectId":project["id"], "projectPath":gateway.directory})
+    } else {
+        json!({})
     };
-    let session = create_session().await;
-    let sibling = create_session().await;
-    let chat = client
-        .post(url("/api/chat"))
-        .bearer_auth(token)
-        .json(&json!({"sessionId":session["id"], "content":"Use the question tool", "model":"original-model"}));
+    let create_session = |body: Value| {
+        let request = client
+            .post(url("/api/sessions"))
+            .bearer_auth(token)
+            .json(&body);
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let session = create_session(session_body.clone()).await;
+    if scenario == AcpQuestion::Moved {
+        assert_eq!(session["projectId"], session_body["projectId"]);
+    }
+    let sibling = create_session(json!({})).await;
+    let chat_request = |content: &str| {
+        client
+            .post(url("/api/chat"))
+            .bearer_auth(token)
+            .json(&json!({"sessionId":session["id"], "content":content, "model":"original-model"}))
+    };
+    let chat = chat_request("Use the question tool");
     let turn = tokio::spawn(async move {
         chat.send()
             .await
@@ -1577,7 +1627,7 @@ sys.stdin.readline()
             .bearer_auth(token)
             .json(&answer)
     };
-    if !detached {
+    if scenario == AcpQuestion::Attached {
         submit(json!({"answers":{"q1":{"selected":["a"]}}}))
             .send()
             .await
@@ -1599,31 +1649,98 @@ sys.stdin.readline()
     let transcript = turn.await.unwrap();
     assert!(transcript.contains("\"type\":\"done\""), "{transcript}");
     assert_ne!(question.await.unwrap()["result"]["isError"], false);
-    client
-        .patch(url("/api/auth/settings"))
-        .bearer_auth(token)
-        .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"jait"}}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
+    if scenario == AcpQuestion::Moved {
+        let session_id = session["id"].as_str().unwrap();
+        client
+            .post(url(&format!("/api/sessions/{session_id}/move")))
+            .bearer_auth(token)
+            .json(&json!({"projectId":null}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    } else {
+        client
+            .patch(url("/api/auth/settings"))
+            .bearer_auth(token)
+            .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"jait"}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
 
-    let answer = json!({"answers":{"q1":{"selected":["a"],"freeText":"private-question-answer"}}});
-    submit(answer.clone())
-        .send()
+    let settle = || {
+        if scenario == AcpQuestion::Cancelled {
+            client
+                .post(url(&format!(
+                    "/api/user-questions/requests/{request_id}/cancel"
+                )))
+                .bearer_auth(token)
+                .json(&json!({}))
+        } else {
+            submit(
+                json!({"answers":{"q1":{"selected":["a"],"freeText":"private-question-answer"}}}),
+            )
+        }
+    };
+    settle().send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(settle().send().await.unwrap().status(), 404);
+    if scenario == AcpQuestion::Moved {
+        let session_id = session["id"].as_str().unwrap();
+        let rejection =
+            format!("[user-question] Could not continue session {session_id}: 409 Conflict");
+        let log = gateway.directory.join("gateway.stderr");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if std::fs::read_to_string(&log).unwrap().contains(&rejection) {
+                    break;
+                }
+                assert!(!gateway.directory.join("mcp-refs-2.json").exists());
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
         .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    assert_eq!(submit(answer).send().await.unwrap().status(), 404);
+        .expect("the dispatcher must reject the old project binding");
+
+        let manual_chat = chat_request("Ordinary chat after moving projects");
+        let manual_turn = tokio::spawn(async move {
+            manual_chat
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        });
+        let manual = read_acp_question_turn(&gateway, 2).await;
+        let prompt = manual["prompt"].to_string();
+        assert!(prompt.contains("Ordinary chat after moving projects"));
+        assert!(!prompt.contains("pending question resolved"));
+        finish(2);
+        let transcript = manual_turn.await.unwrap();
+        assert!(transcript.contains("\"type\":\"done\""), "{transcript}");
+        return;
+    }
+
     let resumed = read_acp_question_turn(&gateway, 2).await;
     assert_eq!(resumed["model"], "original-model");
     let prompt = resumed["prompt"].to_string();
     assert!(prompt.contains("pending question resolved"));
+    let resolution = if scenario == AcpQuestion::Cancelled {
+        "The user cancelled the pending user.ask request."
+    } else {
+        "The user answered the pending user.ask request."
+    };
+    assert!(prompt.contains(resolution), "{prompt}");
     assert!(prompt.contains(request_id));
     assert!(!prompt.contains("private-question-answer"));
     assert!(!prompt.contains("Your answer was received"));
+    assert!(!prompt.contains("Question cancelled."));
     let new_ref = resumed["servers"]
         .as_array()
         .unwrap()
@@ -1652,12 +1769,17 @@ sys.stdin.readline()
         .json()
         .await
         .unwrap();
-    assert_eq!(result["result"]["isError"], false);
-    assert!(
-        result["result"]["content"]
-            .to_string()
-            .contains("private-question-answer")
-    );
+    let content = result["result"]["content"].to_string();
+    if scenario == AcpQuestion::Cancelled {
+        assert_eq!(result["result"]["isError"], true, "{result}");
+        assert!(
+            content.contains("The user cancelled the question request."),
+            "{result}"
+        );
+    } else {
+        assert_eq!(result["result"]["isError"], false, "{result}");
+        assert!(content.contains("private-question-answer"), "{result}");
+    }
     finish(2);
     assert!(!gateway.directory.join("duplicate-acp").exists());
 }
