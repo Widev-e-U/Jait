@@ -113,7 +113,7 @@ impl ChatFactory for ChatConfiguration {
         Box::pin(async move {
             // This configuration has one fixed model and no provider registry, so a request can only
             // name that model. Anything else is refused rather than run on the fixed one.
-            if selection.provider.is_some() {
+            if selection.provider.as_deref().is_some_and(|id| id != "jait") {
                 return Err(crate::routes::chat::PrepareError::refused(
                     400,
                     "PROVIDER_NOT_CONFIGURED",

@@ -76,7 +76,7 @@ pub struct PreparedChat {
 /// accepts). None of them can supply a URL, credential, tool, root, ownership or execution mode.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct TurnSelection {
-    /// The provider the user picked. `None` is the native OpenAI-compatible path.
+    /// An explicitly selected provider. `None` allows the configured gateway default.
     pub provider: Option<String>,
     pub model: Option<String>,
     pub reasoning_effort: Option<String>,
@@ -933,7 +933,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
         }
         Some(_) => return Err(invalid_chat_request()),
     }
-    let provider = option_text(take("provider"))?.filter(|id| id != "jait");
+    let provider = option_text(take("provider"))?;
     if provider
         .as_deref()
         .is_some_and(|id| id.len() > 128 || id.chars().any(char::is_control))
@@ -982,6 +982,8 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
     {
         return Err(invalid_chat_request());
     }
+    // A continuation names its provider even when the owner otherwise defaults to ACP.
+    let provider = provider.filter(|id| id != "jait" || system_notification.is_some());
     Ok(WebChoices {
         selection: TurnSelection {
             provider,

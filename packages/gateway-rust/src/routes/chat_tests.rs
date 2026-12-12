@@ -81,7 +81,7 @@ impl ChatFactory for TestFactory {
         self.selections.lock().unwrap().push(selection.clone());
         // Like the settings factory, a choice this fixture cannot honor is refused, not replaced.
         if selection.provider.as_deref().is_some_and(|provider| {
-            provider != "configured-provider" && provider != "other-configured-provider"
+            !["configured-provider", "other-configured-provider", "jait"].contains(&provider)
         }) {
             return Box::pin(async {
                 Err(super::PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED"))
@@ -448,6 +448,7 @@ async fn system_notification_appends_a_hidden_user_message_after_the_real_turn()
         .json(&json!({
             "sessionId":"session",
             "content":"Ignored content",
+            "provider":"jait",
             "_systemNotification":"  Loop instructions  ",
         }))
         .send()
@@ -457,6 +458,12 @@ async fn system_notification_appends_a_hidden_user_message_after_the_real_turn()
     assert_eq!(
         frames(&response.text().await.unwrap()).last().unwrap()["type"],
         "done"
+    );
+    assert_eq!(
+        fixture.factory.selections.lock().unwrap()[1]
+            .provider
+            .as_deref(),
+        Some("jait")
     );
     let bodies = fixture.bodies();
     let messages = bodies.last().unwrap()["messages"].as_array().unwrap();

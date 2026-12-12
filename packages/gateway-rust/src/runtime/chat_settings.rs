@@ -416,10 +416,11 @@ impl ChatFactory for SettingsChatFactory {
                 .and_then(|raw| serde_json::from_str(raw).ok())
                 .unwrap_or_default();
             let todo_delivery = metadata.get("todoDelivery");
-            if todo_delivery.is_some()
-                && (selection.provider.is_some()
-                    || api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp"))
-            {
+            let explicit_native = selection.provider.as_deref() == Some("jait");
+            let default_acp = !explicit_native
+                && api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp");
+            let external_provider = selection.provider.as_deref().filter(|id| *id != "jait");
+            if todo_delivery.is_some() && (external_provider.is_some() || default_acp) {
                 return Err(PrepareError::refused(409, "TODO_REQUIRES_NATIVE_JAIT"));
             }
             let question_branch = metadata["branch"]["kind"] == "question";
@@ -454,7 +455,7 @@ impl ChatFactory for SettingsChatFactory {
                 });
                 prepared
             };
-            if let Some(provider) = selection.provider.as_deref() {
+            if let Some(provider) = external_provider {
                 return self
                     .registered_acp_turn(
                         &user,
@@ -467,7 +468,7 @@ impl ChatFactory for SettingsChatFactory {
                     .await
                     .map(with_acp_summary);
             }
-            if api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp") {
+            if default_acp {
                 let config = self
                     .acp
                     .clone()
