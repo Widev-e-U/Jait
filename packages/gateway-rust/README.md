@@ -1,5 +1,12 @@
 # Native Rust gateway
 
+## Chat and thread transcript detail
+
+The chat history summary media type and the thread transcript view page through
+stored activity. The gateway previews large tool responses and serves the full
+stored calls by row ID to the owning account. The existing history response
+still returns full tool bodies for callers that use it.
+
 ## Outbound primary link
 
 Set `JAIT_PRIMARY_GATEWAY` to start the link alongside the HTTP gateway. Enable

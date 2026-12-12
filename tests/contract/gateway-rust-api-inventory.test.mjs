@@ -79,7 +79,7 @@ test('project collection dispatch branches map to their specific source candidat
 test('prefixed meeting plugin records typed routes and literal loop members', () => {
   const inventory = JSON.parse(readFileSync(new URL('../../docs/gateway-rust-api-inventory.json', import.meta.url)));
   const routes = inventory.entries.filter((entry) => entry.node.file === 'packages/gateway/src/routes/meeting-recordings.ts');
-  assert.equal(routes.length, 18);
+  assert.equal(routes.length, 25);
   for (const [method, suffix] of [
     ['GET', '/speaker-profiles/{}/sample'],
     ['PATCH', '/settings'],

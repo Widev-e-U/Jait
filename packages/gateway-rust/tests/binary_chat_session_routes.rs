@@ -566,3 +566,195 @@ async fn chat_usage_reports_owner_history_from_retained_context_flow() {
         (400, json!({"error":"INVALID_PERIOD"}))
     );
 }
+
+#[tokio::test]
+async fn chat_transcript_summary_and_owner_tool_details_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = client();
+    let (owner, intruder) = owner_and_intruder(&client, &gateway.base).await;
+    let session = new_session(&client, &gateway.base, &owner).await;
+    let other_session = new_session(&client, &gateway.base, &owner).await;
+    let full_output = "α".repeat(12_000);
+    let output_arg = "argument".repeat(1500);
+    let large_text = "A".repeat(540_000);
+    {
+        let db = gateway.db();
+        let seed = |id: &str, role: &str, content: &str, calls: Value, time: &str| {
+            db.execute(
+                "INSERT INTO messages(id, session_id, role, content, tool_calls, created_at)
+                 VALUES(?1,?2,?3,?4,?5,?6)",
+                rusqlite::params![id, session, role, content, calls.to_string(), time],
+            )
+            .unwrap();
+        };
+        seed(
+            "user-sent-prompt",
+            "user",
+            "Inspect the output",
+            json!([]),
+            "2030-01-01T00:00:01Z",
+        );
+        seed(
+            "stored-output",
+            "assistant",
+            &large_text,
+            json!([
+                {
+                    "callId":"wide-result", "tool":"terminal.run", "status":"complete",
+                    "args":{"reason":output_arg}, "output":full_output,
+                    "data":{"executionId":"retained-execution", "privateBody":full_output},
+                },
+                {
+                    "callId":"inline-image", "tool":"file.read", "status":"complete",
+                    "args":{"path":"artifact.png"}, "output":full_output,
+                }
+            ]),
+            "2030-01-01T00:00:02Z",
+        );
+        seed(
+            "later-message",
+            "assistant",
+            &large_text,
+            json!([]),
+            "2030-01-01T00:00:03Z",
+        );
+    }
+
+    let summary_media_type =
+        "application/json, application/vnd.jait.chat-history-summary+json; q=1";
+    let messages = format!("{}/api/sessions/{session}/messages", gateway.base);
+    let get = |url: String| {
+        client
+            .get(url)
+            .bearer_auth(&owner)
+            .header("Accept", summary_media_type)
+    };
+    let tail = get(messages.clone())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(tail.headers()["cache-control"], "private, no-store");
+    let tail: Value = tail.json().await.unwrap();
+    assert_eq!(tail["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(tail["messages"][0]["id"], format!("{session}-2"));
+    assert_eq!(tail["total"], 3);
+    assert_eq!(tail["hasMore"], true);
+    let earlier: Value = get(format!("{messages}?before=2"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(earlier["hasMore"], false);
+    assert_eq!(earlier["messages"][0]["id"], format!("{session}-0"));
+    let assistant = &earlier["messages"][1];
+    assert_eq!(assistant["historyRowId"], "stored-output");
+    assert_eq!(assistant["toolCalls"][0]["detailsDeferred"], true);
+    assert!(assistant["toolCalls"][0]["output"].as_str().unwrap().len() <= 2_048);
+    assert!(
+        assistant["toolCalls"][0]["args"]["reason"]
+            .as_str()
+            .unwrap()
+            .len()
+            <= 2_048
+    );
+    assert_eq!(
+        assistant["toolCalls"][0]["data"]["executionId"],
+        "retained-execution"
+    );
+    assert!(
+        assistant["toolCalls"][0]["data"]
+            .get("privateBody")
+            .is_none()
+    );
+    assert_eq!(assistant["toolCalls"][1]["output"], full_output);
+
+    let anchored: Value = get(format!("{messages}?start=1&limit=1"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(anchored["start"], 1);
+    assert_eq!(anchored["end"], 2);
+    assert_eq!(anchored["messages"][0], *assistant);
+    let index: Value = get(format!("{messages}?view=prompt-index"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        index,
+        json!({"prompts":[{
+            "id":format!("{session}-0"), "index":0, "clientMessageId":"user-sent-prompt",
+            "preview":"Inspect the output",
+        }]})
+    );
+
+    let detail_url = format!("{messages}/stored-output/tool-call?callId=wide-result");
+    let detail = client
+        .get(&detail_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(detail.headers()["cache-control"], "private, no-store");
+    let detail: Value = detail.json().await.unwrap();
+    assert_eq!(detail["toolCall"]["output"], full_output);
+    assert_eq!(detail["toolCall"]["args"]["reason"], output_arg);
+    assert_eq!(detail["toolCall"]["data"]["privateBody"], full_output);
+
+    let legacy: Value = client
+        .get(&messages)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(legacy["messages"][1].get("historyRowId").is_none());
+    assert_eq!(legacy["messages"][1]["toolCalls"][0], detail["toolCall"]);
+    assert_eq!(client.get(&detail_url).send().await.unwrap().status(), 401);
+    for (url, token) in [
+        (detail_url, &intruder),
+        (
+            format!("{messages}/stored-output/tool-call?callId=missing"),
+            &owner,
+        ),
+        (
+            format!(
+                "{}/api/sessions/{other_session}/messages/stored-output/tool-call?callId=wide-result",
+                gateway.base
+            ),
+            &owner,
+        ),
+    ] {
+        assert_eq!(
+            client
+                .get(url)
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+    }
+}
