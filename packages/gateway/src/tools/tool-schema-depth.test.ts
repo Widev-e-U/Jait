@@ -112,4 +112,50 @@ describe("pruneToolSchemaDepth", () => {
     expect(pruned).toContain("deep detail");
     expect(schemaDepth(JSON.parse(pruned))).toBeLessThanOrEqual(MAX_TOOL_SCHEMA_DEPTH + 2);
   });
+  it("preserves scalar leaves from the real user.ask tool schema (#271)", () => {
+    // Real createUserAskTool shape: root -> questions items (required) ->
+    // options items (required label) -> scalar leaves. All must survive pruning.
+    const schema = {
+      type: "object",
+      required: ["questions"],
+      properties: {
+        questions: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "header", "question"],
+            properties: {
+              id: { type: "string", description: "Stable question id." },
+              header: { type: "string", description: "Short label." },
+              question: { type: "string", description: "Full question text." },
+              allowFreeformInput: { type: "boolean", description: "Allow typed answer." },
+              multiSelect: { type: "boolean", description: "Allow several choices." },
+              options: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["label"],
+                  properties: {
+                    label: { type: "string", description: "Choice label." },
+                    description: { type: "string", description: "Optional choice description." },
+                    recommended: { type: "boolean", description: "Whether this choice is recommended." },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const pruned = pruneToolSchemaDepth(schema) as never as {
+      properties: { questions: { items: { required: string[]; properties: Record<string, unknown> & { options: { items: { required: string[]; properties: Record<string, unknown> } } } } } };
+    };
+    const items = pruned.properties.questions.items;
+    expect(items.required).toEqual(["id", "header", "question"]);
+    expect(items.properties.id).toEqual({ type: "string", description: "Stable question id." });
+    expect(items.properties.allowFreeformInput).toEqual({ type: "boolean", description: "Allow typed answer." });
+    expect(items.properties.options.items.required).toEqual(["label"]);
+    expect(items.properties.options.items.properties.label).toEqual({ type: "string", description: "Choice label." });
+    expect(items.properties.options.items.properties.recommended).toEqual({ type: "boolean", description: "Whether this choice is recommended." });
+  });
 });

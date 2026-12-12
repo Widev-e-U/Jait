@@ -1080,4 +1080,17 @@ describe("persistent team coordination", () => {
     post("Review", "paused", ["QA"]);
     expect(service.deliveries(owner, room.id).at(-1)).toMatchObject({ status: "failed", error: "Agent is paused." });
   });
+  it("#271 postNoRouting creates a passive question message with no deliveries", () => {
+    const message = service.postNoRouting(owner, room.id, {
+      content: "Ship now?", sender: sender("Developer"), kind: "question", clientKey: "question:q-1",
+    });
+    expect(message.kind).toBe("question");
+    expect(service.history(owner, room.id).map(found => found.id)).toContain(message.id);
+    expect(service.deliveries(owner, room.id).filter(delivery => delivery.messageId === message.id)).toEqual([]);
+    // Same clientKey dedupes instead of posting a second passive copy.
+    const again = service.postNoRouting(owner, room.id, {
+      content: "Ship now?", sender: sender("Developer"), kind: "question", clientKey: "question:q-1",
+    });
+    expect(again.id).toBe(message.id);
+  });
 });
