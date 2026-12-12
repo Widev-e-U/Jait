@@ -17,12 +17,16 @@
 //! through the secret prompt, and the answer is typed into the terminal without reaching the
 //! model. A cancelled or expired prompt interrupts the command.
 use crate::{
+    execution::process_runner::ProcessCancellation,
     routes::terminals::{
         TerminalHandle, TerminalRoutes, TerminalRun, TerminalRunOutcome, exit_marker,
         finish_output, strip_ansi,
     },
-    security::consent_executor::ToolExecutionContext,
-    services::input_requests::{SecretInput, SecretInputService},
+    security::consent_executor::{EffectAuthority, ToolExecutionContext, watch_project_authority},
+    services::{
+        background_command_monitor::{BackgroundCommandMonitor, Completion, ExternalOptions},
+        input_requests::{SecretInput, SecretInputService},
+    },
     ws::WsHub,
 };
 use regex::Regex;
@@ -124,6 +128,27 @@ pub struct ChatTerminals {
     hub: HubSlot,
     state: Arc<Mutex<State>>,
     secrets: Option<SecretInputService>,
+    monitor: BackgroundCommandMonitor,
+    authority: EffectAuthority,
+    runtime: tokio::runtime::Handle,
+}
+
+struct ClaimedCommand {
+    terminal_id: String,
+    handle: Arc<dyn TerminalHandle>,
+    _claim: Claim,
+    output_offset: usize,
+    execution: Value,
+}
+
+struct CancelUnyielded(Option<ProcessCancellation>);
+
+impl Drop for CancelUnyielded {
+    fn drop(&mut self) {
+        if let Some(cancellation) = &self.0 {
+            cancellation.cancel();
+        }
+    }
 }
 
 /// Releases a terminal claim when the command ends, however it ends.
@@ -145,12 +170,33 @@ fn now() -> String {
 }
 
 impl ChatTerminals {
-    pub(crate) fn new(routes: TerminalRoutes, hub: HubSlot) -> Self {
+    pub(crate) fn new(
+        routes: TerminalRoutes,
+        hub: HubSlot,
+        monitor: BackgroundCommandMonitor,
+        authority: EffectAuthority,
+    ) -> Self {
         Self {
             routes,
             hub,
             state: Arc::default(),
             secrets: None,
+            monitor,
+            authority,
+            runtime: tokio::runtime::Handle::current(),
+        }
+    }
+
+    pub(crate) fn execution(&self, input: &Value, context: &ToolExecutionContext) -> Value {
+        if !input["terminalId"]
+            .as_str()
+            .is_some_and(|id| self.routes.owned_handle(&context.user_id, id).is_some())
+        {
+            return json!({"ok": false, "message": "Tracked execution not found in this session (or expired)."});
+        }
+        match crate::tools::terminal_execution::execute(input, &context.session_id, &self.monitor) {
+            Ok(result) => json!(result),
+            Err(message) => json!({"ok": false, "message": message}),
         }
     }
 
@@ -168,20 +214,135 @@ impl ChatTerminals {
         command: &str,
         preferred: Option<&str>,
         timeout: Duration,
+        initial_wait: Option<Duration>,
+        background: bool,
     ) -> Result<Value, String> {
-        let (terminal_id, handle, _claim) = self.claim(context, preferred)?;
+        if context.cancellation.is_cancelled() {
+            return Err("Command was cancelled".into());
+        }
+        let (terminal_id, handle, claim) = self.claim(context, preferred)?;
         let output_offset = handle.output_since(usize::MAX).next;
-        let mut execution = json!({
+        let execution = json!({
             "command": command,
+            "executionId": context.action_id,
             "actionId": context.action_id,
             "startedAt": now(),
             "completedAt": null,
             "outputOffset": output_offset,
             "outputEndOffset": null,
-            "isBackground": false,
+            "isBackground": background,
             "watched": null,
         });
         self.announce(context, &terminal_id, execution.clone());
+        let claimed = ClaimedCommand {
+            terminal_id: terminal_id.clone(),
+            handle,
+            _claim: claim,
+            output_offset,
+            execution,
+        };
+        let Some(initial_wait) = initial_wait.filter(|wait| *wait < timeout) else {
+            return self.run_claimed(context, command, timeout, claimed).await;
+        };
+
+        let cancellation = ProcessCancellation::default();
+        let mut cancel_unyielded = CancelUnyielded(Some(cancellation.clone()));
+        let mut command_context = context.clone();
+        command_context.cancellation = cancellation.clone();
+        let terminals = self.clone();
+        let cmd = command.to_owned();
+        let started_at = chrono::Utc::now().timestamp_millis() as f64;
+        // The per-turn registry shuts down at turn end. Run on the gateway's runtime
+        // and keep checking the same authority after the tool result has returned.
+        let mut job = self.runtime.spawn(async move {
+            let mut running =
+                std::pin::pin!(terminals.run_claimed(&command_context, &cmd, timeout, claimed));
+            tokio::select! {
+                biased;
+                result = &mut running => result,
+                Some(reason) = watch_project_authority(&terminals.authority, &command_context) => {
+                    command_context.cancellation.cancel();
+                    let _ = running.await;
+                    Err(reason)
+                }
+            }
+        });
+        tokio::select! {
+            biased;
+            _ = context.cancellation.wait_cancelled() => {
+                cancellation.cancel();
+                return job.await.map_err(|error| error.to_string())?;
+            }
+            result = &mut job => return result.map_err(|error| error.to_string())?,
+            _ = tokio::time::sleep(initial_wait) => {}
+        }
+
+        let (settled, completion) = tokio::sync::oneshot::channel();
+        let cancel_command = cancellation.clone();
+        let watched = {
+            let _runtime = self.runtime.enter();
+            self.monitor.track_external(
+                ExternalOptions {
+                    session_id: context.session_id.clone(),
+                    terminal_id: terminal_id.clone(),
+                    command: command.to_owned(),
+                    started_at,
+                    should_notify: None,
+                    on_cancel: Some(Arc::new(move || {
+                        cancel_command.cancel();
+                        Ok(())
+                    })),
+                    execution_id: Some(context.action_id.clone()),
+                    // The live PTY stream is owner-scoped. The model receives only
+                    // settled output, after the secret-answer redaction has run.
+                    get_output: None,
+                },
+                Box::pin(async move { completion.await.map_err(|error| error.to_string()) }),
+            )
+        };
+        if !watched {
+            // Never hand out an execution reference without a watcher. The caller
+            // remains responsible for cancellation until the command settles.
+            return tokio::select! {
+                result = &mut job => result.map_err(|error| error.to_string())?,
+                _ = context.cancellation.wait_cancelled() => {
+                    cancellation.cancel();
+                    job.await.map_err(|error| error.to_string())?
+                }
+            };
+        }
+        self.runtime.spawn(async move {
+            let result = job.await.ok().and_then(Result::ok).unwrap_or(Value::Null);
+            let _ = settled.send(Completion {
+                exit_code: result["exitCode"].as_f64(),
+                timed_out: result["timedOut"] == true,
+                output: result["output"].as_str().unwrap_or_default().into(),
+            });
+        });
+        cancel_unyielded.0 = None;
+        Ok(json!({
+            "pending": true,
+            "watched": true,
+            "terminalId": terminal_id,
+            "executionId": context.action_id,
+            "outputOffset": output_offset,
+        }))
+    }
+
+    async fn run_claimed(
+        &self,
+        context: &ToolExecutionContext,
+        command: &str,
+        timeout: Duration,
+        claimed: ClaimedCommand,
+    ) -> Result<Value, String> {
+        let ClaimedCommand {
+            terminal_id,
+            handle,
+            _claim,
+            output_offset,
+            mut execution,
+        } = claimed;
         let marker = exit_marker();
         let mut run = std::pin::pin!(handle.run(TerminalRun {
             command,
@@ -276,7 +437,7 @@ impl ChatTerminals {
                     "Command timed out after {}ms and was stopped",
                     timeout.as_millis()
                 );
-                return Ok(json!({ "error": stopped(error) }));
+                return Ok(json!({ "error": stopped(error), "timedOut": true }));
             }
             Some(Ok(outcome)) => outcome,
         };
@@ -296,6 +457,7 @@ impl ChatTerminals {
             "exitCode": outcome.exit_code,
             "timedOut": false,
             "terminalId": terminal_id,
+            "executionId": context.action_id,
             "outputOffset": output_offset,
             "outputEndOffset": end.next,
         }))

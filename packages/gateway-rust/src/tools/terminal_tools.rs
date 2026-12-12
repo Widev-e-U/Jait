@@ -376,6 +376,11 @@ impl<C: Send + Sync> TerminalTools<C> {
             }
         }
 
+        let pending = result.get("pending").map(truthy).unwrap_or(false);
+        if pending {
+            data.insert("isBackground".into(), json!(true));
+            data.insert("watched".into(), json!(watched));
+        }
         if is_background {
             let message = if startup_timed_out {
                 "Command timed out (execution stopped)".to_string()
@@ -409,7 +414,7 @@ impl<C: Send + Sync> TerminalTools<C> {
             }));
         }
 
-        if timed_out {
+        if pending || timed_out {
             let message = format!(
                 "Command is still running after the {yield_ms}ms initial wait. Continue independent work or await automatic completion. Use terminal.execution with terminalId and executionId to inspect progress or cancel; do not rerun it."
             );

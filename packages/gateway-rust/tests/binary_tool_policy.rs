@@ -682,6 +682,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "messenger.search",
             "messenger.status",
             "skills.propose",
+            "terminal.execution",
             "terminal.run",
             "tools.list",
             "tools.search"
@@ -700,6 +701,15 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
 
 #[tokio::test]
 async fn project_revocation_stops_running_terminal_effect() {
+    assert_terminal_revocation(false).await;
+}
+
+#[tokio::test]
+async fn project_revocation_stops_yielded_terminal_effect() {
+    assert_terminal_revocation(true).await;
+}
+
+async fn assert_terminal_revocation(yielded: bool) {
     let gateway = Gateway::start();
     let original_root = gateway.directory.join("terminal-original");
     std::fs::create_dir(&original_root).unwrap();
@@ -745,7 +755,11 @@ async fn project_revocation_stops_running_terminal_effect() {
     let request = client
         .post(url("/api/tools/execute"))
         .bearer_auth(&token)
-        .json(&json!({"tool":"terminal.run", "sessionId":session_id, "input":{"command":"touch started && sleep 8 && touch finished"}}));
+        .json(&json!({
+            "tool": "terminal.run",
+            "sessionId": session_id,
+            "input": {"command": "touch started && sleep 8 && touch finished", "yieldMs": if yielded { 100 } else { 10_000 }},
+        }));
     let running = tokio::spawn(async move { request.send().await.unwrap().text().await.unwrap() });
     let consent_id = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -778,6 +792,46 @@ async fn project_revocation_stops_running_terminal_effect() {
         .await
         .unwrap();
     assert_eq!(approved.status(), 200);
+    let mut running = Some(running);
+    let execution =
+        if yielded {
+            let response = running.take().unwrap().await.unwrap();
+            let response: Value = serde_json::from_str(&response).unwrap();
+            assert_eq!(response["ok"], true, "{response}");
+            assert_eq!(response["data"]["watched"], true, "{response}");
+            let execution = json!({
+                "action": "inspect",
+                "terminalId": response["data"]["terminalId"],
+                "executionId": response["data"]["executionId"],
+            });
+            let other_session = client
+                .post(url("/api/sessions"))
+                .bearer_auth(&token)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            for (chat, expected) in [
+                (other_session["id"].as_str().unwrap(), false),
+                (session_id, true),
+            ] {
+                let response = client
+                .post(url("/api/tools/execute"))
+                .bearer_auth(&token)
+                .json(&json!({"tool": "terminal.execution", "sessionId": chat, "input": execution}))
+                .send().await.unwrap().json::<Value>().await.unwrap();
+                assert_eq!(response["ok"], expected, "{response}");
+                if expected {
+                    assert_eq!(response["data"]["status"], "running", "{response}");
+                }
+            }
+            Some(execution)
+        } else {
+            None
+        };
     // Revoke only once the command is running, so the test covers an effect already in flight.
     tokio::time::timeout(Duration::from_secs(10), async {
         while !original_root.join("started").exists() {
@@ -795,19 +849,36 @@ async fn project_revocation_stops_running_terminal_effect() {
         .unwrap();
     assert_eq!(moved.status(), 200);
     // The command sleeps for 8 seconds; revocation must end it within the recheck period.
-    let body = tokio::time::timeout(Duration::from_secs(5), running)
-        .await
-        .expect("revoked command must stop before its sleep ends")
-        .unwrap();
-    let body: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(body["ok"], json!(false), "{body}");
-    assert!(
-        body["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Project execution authority is no longer available"),
-        "{body}"
-    );
+    if let Some(execution) = execution {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let response = client
+                    .post(url("/api/tools/execute"))
+                    .bearer_auth(&token)
+                    .json(&json!({"tool": "terminal.execution", "sessionId": session_id, "input": execution}))
+                    .send().await.unwrap().json::<Value>().await.unwrap();
+                if response["data"]["status"] == "failed" {
+                    break;
+                }
+                assert_eq!(response["data"]["status"], "running", "{response}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await.expect("tracked command must settle after revocation");
+    } else {
+        let body = tokio::time::timeout(Duration::from_secs(5), running.unwrap())
+            .await
+            .expect("revoked command must stop before its sleep ends")
+            .unwrap();
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["ok"], json!(false), "{body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Project execution authority is no longer available"),
+            "{body}"
+        );
+    }
     // A surviving shell or sleep child would still create `finished` after its sleep.
     tokio::time::sleep(Duration::from_secs(10).saturating_sub(started_at.elapsed())).await;
     assert!(!original_root.join("finished").exists());

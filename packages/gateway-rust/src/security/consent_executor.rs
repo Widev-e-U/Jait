@@ -488,7 +488,7 @@ const EFFECT_AUTHORITY_RECHECK: std::time::Duration = std::time::Duration::from_
 
 /// Returns the revocation reason once project authority fails, or `None` if the caller cancels
 /// first. It never completes otherwise, so the caller's `select!` keeps waiting on the effect.
-async fn watch_project_authority(
+pub(crate) async fn watch_project_authority(
     authority: &EffectAuthority,
     context: &ToolExecutionContext,
 ) -> Option<String> {

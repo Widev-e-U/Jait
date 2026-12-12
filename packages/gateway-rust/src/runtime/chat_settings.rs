@@ -181,10 +181,12 @@ impl SettingsChatFactory {
         mut self,
         events: crate::routes::repositories::RepositoryEventSink,
         _state_dir: std::path::PathBuf,
+        terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
     ) -> Self {
         self.loops = HttpDecisionTransport::new(1 << 20).ok().map(|transport| {
             Arc::new(MonitoredLoopTools {
                 database: self.auth.worker(),
+                terminal_monitor,
                 runtime: LoopRuntime {
                     broadcast: Some(Arc::new(move |owner, event| {
                         events(owner, "chat.updated", event["payload"].clone());

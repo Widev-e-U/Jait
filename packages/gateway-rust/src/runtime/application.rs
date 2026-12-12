@@ -1146,9 +1146,16 @@ impl Application {
         let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
         #[cfg(unix)]
         let terminals = terminals.with_control(local_terminals.clone());
+        let terminal_monitor =
+            crate::services::background_command_monitor::BackgroundCommandMonitor::new();
         let chat_terminals = cfg!(unix).then(|| {
-            super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
-                .with_secrets(secret_input.clone())
+            super::chat_terminal::ChatTerminals::new(
+                terminals.clone(),
+                ws_hub.clone(),
+                terminal_monitor.clone(),
+                super::chat_tools::session_effect_authority(auth.clone(), config.project_root.clone()),
+            )
+            .with_secrets(secret_input.clone())
         });
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Reconcile scheduler state before starting services that retain database ownership.
@@ -1248,7 +1255,11 @@ impl Application {
                 .with_questions(questions.clone())
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
-                .with_saved_loops(repository_events.clone(), state_dir.clone())
+                .with_saved_loops(
+                    repository_events.clone(),
+                    state_dir.clone(),
+                    terminal_monitor,
+                )
                 // Only Unix builds attach a local terminal runtime to the routes.
                 .with_terminals(chat_terminals.clone()),
             ) as Arc<dyn ChatFactory>),
