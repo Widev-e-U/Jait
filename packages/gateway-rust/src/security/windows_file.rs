@@ -1,11 +1,10 @@
-//! Private scanner staging on Windows. The directory is created with an explicit access list and
-//! stays open without delete sharing for as long as the scanner can reopen its inputs by path.
+//! Handle-relative filesystem operations and private staging on Windows.
 use std::{
-    ffi::{OsString, c_void},
+    ffi::{OsStr, OsString, c_void},
     fs::{File, OpenOptions},
     io,
     os::windows::{
-        ffi::OsStringExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::{MetadataExt, OpenOptionsExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
@@ -16,7 +15,8 @@ use windows_sys::{
     Wdk::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
-            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
+            FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
         },
     },
     Win32::{
@@ -24,7 +24,7 @@ use windows_sys::{
             LocalFree, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
             UNICODE_STRING,
         },
-        Globalization::lstrlenW,
+        Globalization::{CSTR_EQUAL, CompareStringOrdinal, lstrlenW},
         Security::{
             Authorization::{
                 ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -34,10 +34,10 @@ use windows_sys::{
         },
         Storage::FileSystem::{
             DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
-            FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo,
-            GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, SYNCHRONIZE,
-            SetFileInformationByHandle, VOLUME_NAME_DOS,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+            FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            FileDispositionInfo, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
+            SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS,
         },
         System::{
             IO::IO_STATUS_BLOCK,
@@ -55,22 +55,16 @@ pub(super) struct PrivateDirectory {
 
 impl PrivateDirectory {
     pub(super) fn create(parent: &Path, name: &str) -> io::Result<Self> {
-        let parent = OpenOptions::new()
-            .access_mode(FILE_READ_ATTRIBUTES)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(parent.canonicalize()?)?;
-        let metadata = parent.metadata()?;
-        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Invalid staging parent",
-            ));
-        }
+        let parent = open_directory_path(&parent.canonicalize()?)?;
         require_persistent_acl(&parent)?;
-
         let descriptor = user_descriptor()?;
-        let file = create_directory(&parent, name, &descriptor)?;
+        let file = open_child(
+            &parent,
+            OsStr::new(name),
+            DELETE | FILE_READ_ATTRIBUTES,
+            ChildKind::Directory,
+            ChildCreation::New(Some(&descriptor)),
+        )?;
         let path = match directory_path(&file) {
             Ok(path) => path,
             Err(error) => {
@@ -96,7 +90,7 @@ impl Drop for PrivateDirectory {
     }
 }
 
-fn require_persistent_acl(directory: &File) -> io::Result<()> {
+pub(super) fn require_persistent_acl(directory: &File) -> io::Result<()> {
     let mut flags = 0;
     // SAFETY: the directory handle and output pointer are live. All unused outputs are null.
     let success = unsafe {
@@ -132,7 +126,11 @@ impl Drop for LocalAllocation {
     }
 }
 
-fn user_descriptor() -> io::Result<LocalAllocation> {
+pub(super) struct PrivateDescriptor {
+    allocation: LocalAllocation,
+}
+
+pub(super) fn user_descriptor() -> io::Result<PrivateDescriptor> {
     let mut token = null_mut();
     // SAFETY: the pseudo handle refers to the current process and token is writable.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
@@ -187,51 +185,90 @@ fn user_descriptor() -> io::Result<LocalAllocation> {
     {
         return Err(io::Error::last_os_error());
     }
-    Ok(LocalAllocation(descriptor))
+    Ok(PrivateDescriptor {
+        allocation: LocalAllocation(descriptor),
+    })
 }
 
-fn create_directory(parent: &File, name: &str, descriptor: &LocalAllocation) -> io::Result<File> {
-    // The caller supplies a single generated component. Do not accept stream or relative syntax.
-    if name.is_empty()
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    {
+pub(super) enum ChildKind {
+    Any,
+    Directory,
+    File,
+}
+
+pub(super) enum ChildCreation<'a> {
+    Existing,
+    New(Option<&'a PrivateDescriptor>),
+}
+
+pub(super) fn open_directory_path(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    reject_reparse_point(&file)?;
+    if !file.metadata()?.is_dir() {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Invalid staging name",
+            io::ErrorKind::NotADirectory,
+            "expected a directory",
         ));
     }
-    let mut name: Vec<_> = name.encode_utf16().collect();
-    let length = u16::try_from(size_of_val(name.as_slice())).map_err(io::Error::other)?;
-    let name = UNICODE_STRING {
+    Ok(file)
+}
+
+/// One directory handle and one literal component. The kernel never resolves an ancestor supplied
+/// by the request. Existing entries are checked against the normalized path to reject short names.
+pub(super) fn open_child(
+    directory: &File,
+    name: &OsStr,
+    access: u32,
+    kind: ChildKind,
+    creation: ChildCreation<'_>,
+) -> io::Result<File> {
+    let mut units = literal_name(name)?;
+    let length = u16::try_from(size_of_val(units.as_slice())).map_err(io::Error::other)?;
+    let name_string = UNICODE_STRING {
         Length: length,
         MaximumLength: length,
-        Buffer: name.as_mut_ptr(),
+        Buffer: units.as_mut_ptr(),
+    };
+    let (disposition, descriptor, reparse) = match creation {
+        ChildCreation::Existing => (FILE_OPEN, null(), FILE_OPEN_REPARSE_POINT),
+        ChildCreation::New(descriptor) => (
+            FILE_CREATE,
+            descriptor.map_or(null(), |descriptor| descriptor.allocation.0.cast()),
+            0,
+        ),
     };
     let attributes = OBJECT_ATTRIBUTES {
         Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
-        RootDirectory: parent.as_raw_handle(),
-        ObjectName: &name,
+        RootDirectory: directory.as_raw_handle(),
+        ObjectName: &name_string,
         Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
-        SecurityDescriptor: descriptor.0.cast(),
+        SecurityDescriptor: descriptor,
         SecurityQualityOfService: null(),
+    };
+    let kind = match kind {
+        ChildKind::Any => 0,
+        ChildKind::Directory => FILE_DIRECTORY_FILE,
+        ChildKind::File => FILE_NON_DIRECTORY_FILE,
     };
     let mut handle = null_mut();
     let mut status = IO_STATUS_BLOCK::default();
-    // SAFETY: the parent handle and descriptor remain live. Name, attributes and outputs match
-    // their ABI and last for the synchronous call. FILE_CREATE makes this an exclusive create.
+    // SAFETY: the parent handle and optional descriptor remain live. Name, attributes and outputs
+    // match their ABI and last for the synchronous call.
     let result = unsafe {
         NtCreateFile(
             &mut handle,
-            DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            access | SYNCHRONIZE,
             &attributes,
             &mut status,
             null(),
             FILE_ATTRIBUTE_NORMAL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_CREATE,
-            FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+            disposition,
+            kind | reparse | FILE_SYNCHRONOUS_IO_NONALERT,
             null(),
             0,
         )
@@ -243,10 +280,64 @@ fn create_directory(parent: &File, name: &str, descriptor: &LocalAllocation) -> 
         ));
     }
     // SAFETY: a successful NtCreateFile returned a new owned handle.
-    Ok(unsafe { File::from_raw_handle(handle) })
+    let file = unsafe { File::from_raw_handle(handle) };
+    if disposition == FILE_OPEN {
+        reject_reparse_point(&file)?;
+        let requested = directory_path(directory)?.join(name);
+        let actual = directory_path(&file)?;
+        if !same_windows_path(&requested, &actual) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "file name resolved to an alias",
+            ));
+        }
+    }
+    Ok(file)
 }
 
-fn directory_path(directory: &File) -> io::Result<PathBuf> {
+pub(super) fn literal_name(name: &OsStr) -> io::Result<Vec<u16>> {
+    let units: Vec<_> = name.encode_wide().collect();
+    if units.is_empty()
+        || matches!(units.last(), Some(0x20 | 0x2e))
+        || units.iter().any(|&unit| {
+            unit < 0x20 || matches!(unit, 0x22 | 0x2a | 0x2f | 0x3a | 0x3c..=0x3f | 0x5c | 0x7c)
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a literal file name",
+        ));
+    }
+    Ok(units)
+}
+
+fn reject_reparse_point(file: &File) -> io::Result<()> {
+    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "file is a reparse point",
+        ));
+    }
+    Ok(())
+}
+
+fn same_windows_path(requested: &Path, actual: &Path) -> bool {
+    let requested: Vec<u16> = requested.as_os_str().encode_wide().collect();
+    let actual: Vec<u16> = actual.as_os_str().encode_wide().collect();
+    // SAFETY: both UTF-16 buffers are live and their sizes are below the Windows path limit.
+    let comparison = unsafe {
+        CompareStringOrdinal(
+            requested.as_ptr(),
+            requested.len() as i32,
+            actual.as_ptr(),
+            actual.len() as i32,
+            1,
+        )
+    };
+    comparison == CSTR_EQUAL
+}
+
+pub(super) fn directory_path(directory: &File) -> io::Result<PathBuf> {
     // The maximum extended Windows path length is 32,767 UTF-16 units.
     let mut path = vec![0u16; 32_768];
     // SAFETY: the handle and writable path buffer are live for the call.
@@ -270,7 +361,7 @@ fn directory_path(directory: &File) -> io::Result<PathBuf> {
     Ok(OsString::from_wide(&path[..written]).into())
 }
 
-fn mark_for_deletion(directory: &File) {
+pub(super) fn mark_for_deletion(directory: &File) {
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     // SAFETY: the handle was opened with DELETE access. The disposition lives for the call.
     unsafe {

@@ -48,4 +48,4 @@ pub mod host_software;
 pub mod index;
 pub mod protocols;
 #[cfg(windows)]
-mod windows_private_dir;
+mod windows_file;

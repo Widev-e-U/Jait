@@ -1,4 +1,4 @@
-//! Linux directory-anchored file operations for the chat file tools.
+//! Directory-anchored file operations for the chat file tools.
 //! This module does not grant authority, provide consent, or apply the denied-path policy:
 //! callers run `PathGuard` first. It does no auditing, backups, or lifecycle.
 //! Directory relocation by an untrusted concurrent actor is not prevented. Callers
@@ -348,6 +348,11 @@ mod linux {
 }
 #[cfg(target_os = "linux")]
 pub use linux::ScopedFileRoot;
+#[cfg(windows)]
+#[path = "scoped_file_windows.rs"]
+mod windows;
+#[cfg(windows)]
+pub use windows::ScopedFileRoot;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

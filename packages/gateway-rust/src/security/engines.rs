@@ -992,7 +992,7 @@ pub fn parse_nuclei(raw: &str, url: &str, version: &str) -> Result<AdapterResult
 struct TempDir {
     path: std::path::PathBuf,
     #[cfg(windows)]
-    _directory: super::windows_private_dir::PrivateDirectory,
+    _directory: super::windows_file::PrivateDirectory,
 }
 
 const NUCLEI_TEMPLATE_NAME: &str = "reviewed.yaml";
@@ -1012,7 +1012,7 @@ impl TempDir {
         }
         #[cfg(windows)]
         {
-            let directory = super::windows_private_dir::PrivateDirectory::create(&parent, &name)?;
+            let directory = super::windows_file::PrivateDirectory::create(&parent, &name)?;
             Ok(Self {
                 path: directory.path().to_path_buf(),
                 _directory: directory,
