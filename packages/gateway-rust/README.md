@@ -27,6 +27,13 @@ grant checks, shutdown, and reconnect using the saved credential.
 
 Update to the 2026-12-02 note below: scheduled tool execution and the MCP project tools now receive the same `ChatTerminals` registry as chat turns and `/api/tools/execute` (`runtime/application.rs` passes it to `scheduled_tool_executor` and the channels mount; on Unix it is `Some(ChatTerminals::new(terminals, ws_hub))`). `terminal.run` in those paths therefore runs in a session PTY terminal instead of the one-shot runner the earlier note described for scheduled jobs. Browser smoke against the Rust binary alone covers login, projects, chat, threads, terminals, files and settings (`tests/e2e/rust-gateway-smoke.spec.ts`, 17/17).
 
+## Native Linux desktop host
+
+The opt-in desktop build starts the Rust binary with the desktop state
+and parent pipe. It shares the regular gateway's application, settings and
+WebSocket setup. See [desktop gateway hosting](../../docs/desktop-gateway-hosting.md#native-linux-development-build)
+for packaging and lifecycle checks. The native desktop build currently requires Linux.
+
 ## Native coverage ledger reconciliation — 2026-12-11
 
 `native-coverage.json` was reconciled on 2026-12-11: the two provider sources `providers/provider-retry.ts` and `providers/provider-login-terminal.ts` received explicit native mappings, and 62 components whose TypeScript references changed in `a6fc7ac53` were reset from verified to partial and re-hashed. Preflight (`tooling/check-native.mjs --preflight`) does **not** pass on the current tree; it exits 1. Measured numbers: 462 ledger components against 430 mapped reference paths and 501 live reference paths, 35 unknown ledger mappings, 42 missing ledger mappings, 74 gateway sources missing from the reference inventory, 3 reference sources that are missing, 62 drifted reference hashes, 3 missing validation inputs and one denominator-mismatch note (220 issues total). Treat it as a review queue, not as evidence of parity. The live component status is 259 verified, 94 partial, 29 implemented but unverified and 80 absent; the reset rows are not verified against current sources until their contract targets pass. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.

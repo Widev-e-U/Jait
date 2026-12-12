@@ -60,6 +60,38 @@ node packages/gateway/scripts/smoke-desktop.mjs
 
 Build the Tauri installer with `--config tauri.gateway.conf.json --features shell,frontend`. The shipped target remains Windows NSIS; Linux/macOS installer distribution is not added by this change.
 
+## Native Linux development build
+
+The `rust-gateway-host` feature launches the bundled `jait-gateway` in its
+private `--desktop-host` mode. It uses the existing desktop database path,
+session signing key, hook key and parent pipe protocol. The gateway defaults
+to a loopback listener. Choosing **Allow network access** in the desktop setup
+passes the explicit network argument to the native host.
+
+Stage a Rust binary and a built web UI from the same checkout. From the
+repository root on Linux, after building the web app, run:
+
+```sh
+node packages/gateway-rust/run.mjs build --bin jait-gateway
+stage="$PWD/.jait/artifacts/desktop-native-gateway"
+install -D -m 0755 .jait/artifacts/gateway-rust-target/debug/jait-gateway "$stage/runtime/jait-gateway"
+mkdir -p "$stage/web"
+cp -r apps/web/dist/. "$stage/web/"
+```
+
+From `apps/desktop/src-tauri`, build the Linux development package with
+`cargo tauri build --config tauri.native-gateway.conf.json --features shell,frontend,rust-gateway-host --bundles deb`.
+The overlay stages the Rust executable and web assets as the desktop gateway
+resources. The Windows NSIS release continues to use `tauri.gateway.conf.json`.
+Native desktop host locking and secret storage currently require Linux.
+
+The native binary lifecycle test exercises startup, HTTP, stable signing and
+hook keys, duplicate host refusal, explicit stop and parent-pipe closure. Run
+`node packages/gateway-rust/run.mjs test --test binary_desktop_host` from the
+repository root. With the resources staged above, the Tauri supervisor test
+uses `JAIT_HOSTING_TEST_RESOURCES="$stage"` and the `rust-gateway-host` feature
+to exercise crash recovery and restart against that executable.
+
 ## Validation
 
 - Shared/web/gateway contracts and all workspace TypeScript checks.

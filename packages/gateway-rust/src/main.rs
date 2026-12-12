@@ -1,5 +1,6 @@
 use jait_gateway::runtime::{
-    application::{Application, ApplicationConfig},
+    application::{Application, ApplicationConfig, ApplicationError},
+    chat_config::ChatConfiguration,
     primary_link::PrimaryLink,
 };
 use jait_gateway::ws::WsHubConfig;
@@ -7,6 +8,9 @@ use jait_gateway::{Gateway, config::GatewayConfig, health::HealthState};
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
 use std::time::Duration;
+
+#[cfg(target_os = "linux")]
+mod desktop_host;
 
 /// Concurrent websocket upgrades the hub serves before refusing new ones.
 const WS_MAX_CONNECTIONS: usize = 512;
@@ -121,7 +125,8 @@ impl jait_gateway::integrations::skills::install::SkillAuthority for Authenticat
 /// or `$HOME/.jait/skills`) backed by `ClawHubClient`, `SkillRegistry`, and `SkillStore`.
 fn mount_store(
     application: &mut Application,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    desktop_state: Option<&str>,
+) -> Result<(), ApplicationError> {
     use jait_gateway::execution::process_runner::ProcessCancellation;
     use jait_gateway::integrations::{
         clawhub::{ClawHubClient, store_adapter::RequestAuthority},
@@ -135,7 +140,10 @@ fn mount_store(
     let state_dir = std::env::var("JAIT_STATE_DIR")
         .ok()
         .filter(|s| !s.trim().is_empty());
-    let root = user_skills_dir(std::path::Path::new(&home), state_dir.as_deref())?;
+    let root = user_skills_dir(
+        std::path::Path::new(&home),
+        desktop_state.or(state_dir.as_deref()),
+    )?;
     std::fs::create_dir_all(&root)?;
     #[cfg(unix)]
     {
@@ -199,6 +207,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             eprintln!("{}", serde_json::json!({"event":"gateway.signal-error"}));
         }
     };
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--desktop-host") {
+        #[cfg(target_os = "linux")]
+        return desktop_host::run(args, shutdown).await;
+        #[cfg(not(target_os = "linux"))]
+        return Err("The native desktop gateway host currently requires Linux".into());
+    }
     let config = jait_gateway::app_config::load();
     let node_only = config.node_only;
     let link = PrimaryLink::from_config(config)?;
@@ -222,9 +237,7 @@ async fn serve_gateway(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let config = GatewayConfig::from_lookup(|key| std::env::var(key).ok())?;
     let application = ApplicationConfig::from_lookup(|key| std::env::var(key).ok())?;
-    let chat = jait_gateway::runtime::chat_config::ChatConfiguration::from_lookup(|key| {
-        std::env::var(key).ok()
-    })?;
+    let chat = ChatConfiguration::from_lookup(|key| std::env::var(key).ok())?;
     let chat_enabled = chat.is_some();
     if let Some(application) = application {
         let mut application = match chat {
@@ -233,16 +246,7 @@ async fn serve_gateway(
             }
             None => Application::bind_with_settings_chat(config, application).await?,
         };
-        mount_store(&mut application)?;
-        // The hub is mounted here, not by embedders, so `/ws` identity admission is
-        // always the database-backed authority bound to this runtime's signing secret.
-        let max_connections =
-            NonZeroUsize::new(WS_MAX_CONNECTIONS).ok_or("WS_MAX_CONNECTIONS must be non-zero")?;
-        application.mount_websocket(
-            WsHubConfig::default(),
-            max_connections,
-            WS_AUTHORITY_TIMEOUT,
-        )?;
+        mount_gateway_services(&mut application, None)?;
         println!(
             "{}",
             serde_json::json!({
@@ -260,5 +264,21 @@ async fn serve_gateway(
         );
         gateway.serve(shutdown).await?;
     }
+    Ok(())
+}
+
+fn mount_gateway_services(
+    application: &mut Application,
+    desktop_state: Option<&str>,
+) -> Result<(), ApplicationError> {
+    mount_store(application, desktop_state)?;
+    // WebSocket admission always uses the same database and signing secret as HTTP.
+    let max_connections =
+        NonZeroUsize::new(WS_MAX_CONNECTIONS).ok_or("WS_MAX_CONNECTIONS must be non-zero")?;
+    application.mount_websocket(
+        WsHubConfig::default(),
+        max_connections,
+        WS_AUTHORITY_TIMEOUT,
+    )?;
     Ok(())
 }

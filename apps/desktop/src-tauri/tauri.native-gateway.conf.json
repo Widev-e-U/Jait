@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "resources": {
+      "../../../.jait/artifacts/desktop-native-gateway/": "gateway/"
+    }
+  }
+}

@@ -1,4 +1,7 @@
 //! Owned gateway process. Independent of Tauri so lifecycle tests run headless.
+#[cfg(all(feature = "rust-gateway-host", not(target_os = "linux")))]
+compile_error!("The native desktop gateway host currently requires Linux");
+
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -185,7 +188,19 @@ impl GatewayHost {
             }
         }
     }
-    fn launch(&mut self) -> Result<(), String> {
+    #[cfg(feature = "rust-gateway-host")]
+    fn bundled_command(&self) -> Result<Command, String> {
+        let runtime = self.resources.join("runtime/jait-gateway");
+        if !runtime.is_file() || !self.resources.join("web/index.html").is_file() {
+            return Err("Native gateway runtime or web assets are missing. Install a desktop build that includes gateway hosting.".into());
+        }
+        let mut command = Command::new(runtime);
+        command.arg("--desktop-host");
+        Ok(command)
+    }
+
+    #[cfg(not(feature = "rust-gateway-host"))]
+    fn bundled_command(&self) -> Result<Command, String> {
         let runtime =
             self.resources
                 .join("runtime")
@@ -196,17 +211,25 @@ impl GatewayHost {
         if !runtime.is_file() || !entry.is_file() {
             return Err("Gateway runtime is missing. Install a desktop build that includes gateway hosting.".into());
         }
-        fs::create_dir_all(&self.data).map_err(|e| e.to_string())?;
         let mut command = Command::new(runtime);
+        command.arg(entry);
+        Ok(command)
+    }
+
+    fn launch(&mut self) -> Result<(), String> {
+        let mut command = self.bundled_command()?;
+        fs::create_dir_all(&self.data).map_err(|e| e.to_string())?;
         command
-            .arg(entry)
             .arg(self.data.join("state"))
             .arg(self.config.port.to_string())
             .arg(if self.config.allow_network {
                 "network"
             } else {
                 "local"
-            })
+            });
+        #[cfg(feature = "rust-gateway-host")]
+        command.arg(self.resources.join("web"));
+        command
             .current_dir(&self.data)
             .env_remove("NODE_OPTIONS")
             .env_remove("NODE_PATH")
@@ -410,22 +433,24 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let resources = dir.join("resources");
         fs::create_dir_all(resources.join("runtime")).unwrap();
-        fs::create_dir_all(resources.join("node_modules/@jait/gateway/bin")).unwrap();
-        fs::write(
-            resources.join("node_modules/@jait/gateway/bin/desktop-host.mjs"),
-            "",
-        )
-        .unwrap();
-        fs::write(
-            resources.join("runtime/node"),
-            format!("#!/bin/sh\n{script}\n"),
-        )
-        .unwrap();
-        fs::set_permissions(
-            resources.join("runtime/node"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        #[cfg(feature = "rust-gateway-host")]
+        let runtime = {
+            fs::create_dir_all(resources.join("web")).unwrap();
+            fs::write(resources.join("web/index.html"), "").unwrap();
+            resources.join("runtime/jait-gateway")
+        };
+        #[cfg(not(feature = "rust-gateway-host"))]
+        let runtime = {
+            fs::create_dir_all(resources.join("node_modules/@jait/gateway/bin")).unwrap();
+            fs::write(
+                resources.join("node_modules/@jait/gateway/bin/desktop-host.mjs"),
+                "",
+            )
+            .unwrap();
+            resources.join("runtime/node")
+        };
+        fs::write(&runtime, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o755)).unwrap();
         resources
     }
     #[cfg(unix)]

@@ -1,4 +1,4 @@
-//! Candidate Linux desktop-host lock, not wired to a runtime entrypoint.
+//! Single-instance lock for the Linux desktop gateway host.
 //!
 //! The caller must supply a directory handle already authorized and protected
 //! against untrusted writers, retain the returned guard for the entire host

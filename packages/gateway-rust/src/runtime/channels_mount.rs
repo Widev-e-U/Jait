@@ -904,18 +904,21 @@ pub fn hook_routes(
     auth: &crate::routes::auth::AuthState,
     scheduler: crate::scheduler::service::SchedulerService,
     project_root: &std::path::Path,
+    desktop_hook: Option<String>,
 ) -> crate::routes::hooks::HookRoutes {
-    let hook_secret = std::env::var("HOOK_SECRET")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            format!(
-                "{}{}",
-                uuid::Uuid::new_v4().simple(),
-                uuid::Uuid::new_v4().simple()
-            )
-        });
+    let hook_secret = desktop_hook.unwrap_or_else(|| {
+        std::env::var("HOOK_SECRET")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                format!(
+                    "{}{}",
+                    uuid::Uuid::new_v4().simple(),
+                    uuid::Uuid::new_v4().simple()
+                )
+            })
+    });
     let hooks = crate::scheduler::hooks::HookBus::new();
     crate::scheduler::hooks::register_built_in_hooks(&hooks, Some(project_root.to_path_buf()));
     let emit_hooks = hooks.clone();

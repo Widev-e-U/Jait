@@ -5,13 +5,13 @@ use crate::{
     db,
     health::{HealthConfig, HealthSnapshot, HealthState},
     routes::{
-        floorplan::FloorplanRoutes,
         assistant_profiles::AssistantProfileRoutes,
         auth::{AuthState, OidcSettings},
         calendar::CalendarRoutes,
         chat::{ChatFactory, ChatRoutes},
         environment::EnvironmentRoutes,
         filesystem::{BrowseEnvironment, FilesystemRoutes},
+        floorplan::FloorplanRoutes,
         git::GitRoutes,
         plans::PlanRoutes,
         project::ProjectRoutes,
@@ -895,38 +895,56 @@ impl Application {
         listener: GatewayConfig,
         config: ApplicationConfig,
     ) -> Result<Self, ApplicationError> {
-        Self::bind_inner(listener, config, None, false).await
+        Self::bind_inner(listener, config, None, false, None).await
     }
     /// Production entry: chat runs on the authenticated user's own saved provider settings.
     pub async fn bind_with_settings_chat(
         listener: GatewayConfig,
         config: ApplicationConfig,
     ) -> Result<Self, ApplicationError> {
-        Self::bind_inner(listener, config, None, true).await
+        Self::bind_inner(listener, config, None, true, None).await
     }
     pub async fn bind_with_chat(
         listener: GatewayConfig,
         config: ApplicationConfig,
         factory: Option<Arc<dyn ChatFactory>>,
     ) -> Result<Self, ApplicationError> {
-        Self::bind_inner(listener, config, factory, false).await
+        Self::bind_inner(listener, config, factory, false, None).await
     }
+    /// The desktop sidecar provides the state directory and existing hook key
+    /// after acquiring the desktop host lock and reading its private secrets.
+    pub async fn bind_desktop_host(
+        listener: GatewayConfig,
+        config: ApplicationConfig,
+        state_dir: PathBuf,
+        hook_secret: String,
+    ) -> Result<Self, ApplicationError> {
+        Self::bind_inner(listener, config, None, true, Some((state_dir, hook_secret))).await
+    }
+
     async fn bind_inner(
         listener: GatewayConfig,
         config: ApplicationConfig,
         factory: Option<Arc<dyn ChatFactory>>,
         settings_chat: bool,
+        desktop_state: Option<(PathBuf, String)>,
     ) -> Result<Self, ApplicationError> {
         config.validate()?;
         // Refuse a non-loopback bind before opening or migrating a database.
         if !listener.address.ip().is_loopback() && !listener.allow_non_loopback {
             return Err("migration gateway requires loopback".into());
         }
-        let state_dir = config
-            .database_path
-            .parent()
-            .map(std::path::Path::to_path_buf)
-            .ok_or("database path must have a parent directory")?;
+        let (state_dir, desktop_hook) = match desktop_state {
+            Some((state_dir, hook_secret)) => (state_dir, Some(hook_secret)),
+            None => (
+                config
+                    .database_path
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+                    .ok_or("database path must have a parent directory")?,
+                None,
+            ),
+        };
         let database_path = config.database_path;
         let jwt_secret = config.jwt_secret;
         let secrets_key = jwt_secret.clone();
@@ -1832,8 +1850,13 @@ impl Application {
                 .router(),
             )
             .merge(
-                super::channels_mount::hook_routes(&auth, scheduler.clone(), &config.project_root)
-                    .router(),
+                super::channels_mount::hook_routes(
+                    &auth,
+                    scheduler.clone(),
+                    &config.project_root,
+                    desktop_hook,
+                )
+                .router(),
             )
             .merge(email_routes.router());
         #[cfg(unix)]
@@ -2593,10 +2616,11 @@ impl Application {
                 *error_slot.lock().unwrap() = Some(error);
             }
         };
+        let gateway = self.gateway.with_browser_cors(self.auth.cors_origin.clone());
         let result = if let Some(supervisor) = self.store_supervisor {
-            self.gateway.serve_with_store(shutdown, &supervisor.0).await
+            gateway.serve_with_store(shutdown, &supervisor.0).await
         } else {
-            self.gateway.serve(shutdown).await
+            gateway.serve(shutdown).await
         };
         self.provider_login_watches.stop();
         scheduler_owner.stopped.cancel();
