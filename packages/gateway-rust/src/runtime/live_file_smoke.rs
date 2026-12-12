@@ -169,6 +169,7 @@ impl ChatFactory for SmokeFactory {
                 delegate,
             );
             Ok(PreparedChat {
+                steering: None,
                 notification_model: None,
                 config: TurnConfig {
                     model: "deepseek-v4.1-flash:cloud".into(),

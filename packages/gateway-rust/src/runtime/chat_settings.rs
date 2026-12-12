@@ -326,7 +326,9 @@ impl SettingsChatFactory {
             };
             (grants.clone(), user.id.clone(), scope)
         });
+        let (steering, steering_input) = tokio::sync::mpsc::channel(16);
         Ok(PreparedChat {
+            steering: Some(steering),
             notification_model: None,
             config: TurnConfig {
                 model: "acp-agent".into(),
@@ -347,6 +349,7 @@ impl SettingsChatFactory {
                 response_style: selection.response_style.clone(),
                 question_branch,
                 mcp,
+                steering: std::sync::Mutex::new(Some(steering_input)),
             }),
             tools: executor,
         })
@@ -590,6 +593,7 @@ impl ChatFactory for SettingsChatFactory {
                 executor
             };
             Ok(PreparedChat {
+                steering: None,
                 config: TurnConfig {
                     model: resolved.openai_model.clone(),
                     tools,

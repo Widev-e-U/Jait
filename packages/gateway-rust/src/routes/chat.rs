@@ -14,7 +14,7 @@ use super::chat_queue;
 use super::threads::{ThreadEventSink, thread_status_event};
 use crate::{
     execution::process_runner::ProcessCancellation,
-    providers::openai_stream::EventSink,
+    providers::{acp_provider::AcpSteeringMessage, openai_stream::EventSink},
     runtime::{
         chat_events::{EventBus, client_tool_frame},
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
@@ -72,6 +72,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot, watch};
 
 pub struct PreparedChat {
+    pub steering: Option<mpsc::Sender<AcpSteeringMessage>>,
     pub config: TurnConfig,
     pub notification_model: Option<crate::services::jait_llm::ResolvedJaitLlmConfig>,
     pub provider: Arc<dyn TurnProvider>,
@@ -163,6 +164,7 @@ struct ActiveTurn {
     thread: bool,
     stream_turn_id: Option<String>,
     receipt_stream: Option<ReceiptStream>,
+    steering: Option<mpsc::Sender<AcpSteeringMessage>>,
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
@@ -660,6 +662,7 @@ impl ChatRoutes {
                 thread,
                 stream_turn_id: None,
                 receipt_stream: None,
+                steering: None,
                 cancellation: cancellation.clone(),
                 done: done.clone(),
             },
@@ -719,11 +722,18 @@ struct TurnLease {
     done: watch::Sender<bool>,
 }
 impl TurnLease {
-    fn start_streaming(&self, admission: Admission, turn_id: &str, receipt_stream: ReceiptStream) {
+    fn start_streaming(
+        &self,
+        admission: Admission,
+        turn_id: &str,
+        receipt_stream: ReceiptStream,
+        steering: Option<mpsc::Sender<AcpSteeringMessage>>,
+    ) {
         let mut turns = self.routes.active.turns.lock().unwrap();
         let turn = turns.get_mut(&self.session).expect("admitted chat lease");
         turn.stream_turn_id = Some(turn_id.to_owned());
         turn.receipt_stream = Some(receipt_stream);
+        turn.steering = steering;
         self.publish_streaming(&turn.owner, true);
         let source = match admission {
             Admission::Drained => Some("queued_messages"),
@@ -1271,7 +1281,7 @@ async fn start_turn(
     // record how long the turn took once it finishes.
     let loop_turn_started = std::time::Instant::now();
     let cancellation = lease.cancellation.clone();
-    let prepared = tokio::select! {biased;
+    let mut prepared = tokio::select! {biased;
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
         result=tokio::time::timeout(Duration::from_secs(10),state.factory.prepare(user.clone(),session,input.selection.clone()))=>match result{
             Ok(Ok(prepared))=>prepared,
@@ -1392,6 +1402,7 @@ async fn start_turn(
             serial: serial.clone(),
             flags: flags.clone(),
         },
+        prepared.steering.take(),
     );
     let sink = event_sink(
         sender.clone(),
@@ -3779,8 +3790,6 @@ async fn session_approve(
         json!({"error":"CONFLICT","details":"No active provider session for approval"}),
     )
 }
-/// Node injects steering text into a running loop. The native loop has no injection point, so
-/// an active turn is refused instead of silently dropping the message.
 async fn session_steer(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
@@ -3803,29 +3812,180 @@ async fn session_steer(
     if let Err(error) = owned_session(&state, &user.id, &session).await {
         return *error;
     }
-    if value["message"]
-        .as_str()
-        .is_none_or(|m| m.trim().is_empty())
-    {
-        return validation("message is required");
+    let message = value["message"].as_str().unwrap_or_default();
+    let attachments = steering_attachments(&value);
+    if crate::text::js_trim(message).is_empty() && attachments.is_empty() {
+        return validation("message or attachments are required");
     }
-    let active = state
-        .active
-        .turns
-        .lock()
-        .unwrap()
+    let turns = state.active.turns.lock().unwrap();
+    let Some((turn, turn_id)) = turns
         .get(&session)
-        .is_some_and(|turn| turn.owner == user.id);
-    if !active {
-        return response(
-            409,
-            json!({"error":"CONFLICT","details":"No active stream for this session — steering only works during streaming"}),
+        .filter(|turn| turn.owner == user.id && !turn.cancellation.is_cancelled())
+        .and_then(|turn| turn.stream_turn_id.as_ref().map(|id| (turn, id)))
+    else {
+        return steering_conflict(
+            "No active stream for this session — steering only works during streaming",
         );
+    };
+    let Some(sender) = turn.steering.as_ref().filter(|sender| !sender.is_closed()) else {
+        return steering_conflict("No active turn for this session");
+    };
+    if let Some(expected) = value.get("expectedTurnId") {
+        let Some(expected) = expected
+            .as_str()
+            .filter(|id| !crate::text::js_trim(id).is_empty())
+        else {
+            return validation("expectedTurnId must be a non-empty string");
+        };
+        if expected != turn_id {
+            return steering_conflict("Active turn does not match expectedTurnId");
+        }
     }
-    response(
-        409,
-        json!({"error":"CONFLICT","details":"The active turn does not accept steering"}),
-    )
+    let id = value["queuedMessageId"]
+        .as_str()
+        .map(crate::text::js_trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("steer-{}", uuid::Uuid::new_v4()));
+    let mut receipt = json!({
+        "type": "steering", "sessionId": session, "message": message,
+        "queuedMessageId": id, "deferred": true,
+    });
+    if let Some(display) = value["displayContent"]
+        .as_str()
+        .filter(|display| !display.is_empty())
+    {
+        receipt["displayContent"] = json!(display);
+    }
+    if !attachments.is_empty() {
+        receipt["attachments"] = json!(attachments);
+    }
+    let max_frame = state
+        .limits
+        .event_bytes
+        .saturating_sub(8)
+        .min(crate::runtime::chat_store::MAX_STREAM_EVENT_BYTES);
+    if receipt.to_string().len() > max_frame {
+        return response(413, json!({"error":"STEERING_FRAME_TOO_LARGE"}));
+    }
+    let mut images = Vec::new();
+    let mut files = Vec::new();
+    for attachment in &attachments {
+        let mime = attachment["mimeType"].as_str().unwrap_or_default();
+        let data = attachment["data"].as_str().unwrap_or_default();
+        let data = if data.starts_with("data:") {
+            data.split_once(',').map_or("", |(_, data)| data)
+        } else {
+            data
+        };
+        if mime.starts_with("image/") {
+            images.push(json!({"type":"image","mimeType":mime,"data":data}));
+        } else {
+            files.push(steering_file_preview(attachment, data));
+        }
+    }
+    let mut text = message.to_owned();
+    if !files.is_empty() {
+        text.push_str("\n\nUploaded file attachments:\n\n");
+        text.push_str(&files.join("\n\n"));
+    }
+    match sender.try_send(AcpSteeringMessage {
+        text,
+        images,
+        receipt,
+    }) {
+        Ok(()) => response(
+            200,
+            json!({
+                "ok": true, "steered": true, "deferred": true, "queuedMessageId": id, "turnId": turn_id,
+            }),
+        ),
+        Err(mpsc::error::TrySendError::Closed(_)) => {
+            steering_conflict("No active turn for this session")
+        }
+        Err(mpsc::error::TrySendError::Full(_)) => {
+            response(503, json!({"error":"STEERING_QUEUE_FULL"}))
+        }
+    }
+}
+
+fn steering_conflict(details: &str) -> Response {
+    response(409, json!({"error":"CONFLICT","details":details}))
+}
+
+fn steering_attachments(value: &Value) -> Vec<Value> {
+    let explicit = value["attachments"].as_array().into_iter().flatten();
+    let segments = value["displaySegments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|segment| {
+            let mime = segment["mimeType"].as_str();
+            match segment["type"].as_str() {
+                Some("image") => mime.is_some_and(|mime| mime.starts_with("image/")),
+                Some("attachment") => mime.is_some_and(|mime| !mime.starts_with("image/")),
+                _ => false,
+            }
+        });
+    let mut attachments = Vec::new();
+    for (candidate, default_name) in explicit
+        .map(|item| (item, None))
+        .chain(segments.map(|item| {
+            (
+                item,
+                Some(if item["type"] == "image" {
+                    "Image"
+                } else {
+                    "Attachment"
+                }),
+            )
+        }))
+    {
+        let Some(name) = candidate["name"].as_str().or(default_name) else {
+            continue;
+        };
+        let Some(data) = candidate["data"].as_str().filter(|data| !data.is_empty()) else {
+            continue;
+        };
+        let mime = candidate["mimeType"]
+            .as_str()
+            .or_else(|| candidate["type"].as_str())
+            .unwrap_or("application/octet-stream");
+        let attachment = json!({"name":name,"data":data,"mimeType":mime});
+        if !attachments.contains(&attachment) {
+            attachments.push(attachment);
+        }
+    }
+    attachments
+}
+
+fn steering_file_preview(attachment: &Value, data: &str) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+    let data: String = data
+        .chars()
+        .take_while(|ch| *ch != '=')
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '-' | '_'))
+        .map(|ch| match ch {
+            '-' => '+',
+            '_' => '/',
+            ch => ch,
+        })
+        .collect();
+    let bytes = STANDARD_NO_PAD.decode(&data).unwrap_or_default();
+    let mut preview = format!(
+        "[File: {} ({}, {} bytes)]",
+        attachment["name"],
+        attachment["mimeType"],
+        bytes.len()
+    );
+    if !bytes.contains(&0) {
+        preview.push('\n');
+        preview.push_str(&String::from_utf8_lossy(&bytes[..bytes.len().min(20_000)]));
+        if bytes.len() > 20_000 {
+            preview.push_str("\n[Additional file content omitted]");
+        }
+    }
+    preview
 }
 /// Node retries from an in-memory log of the live loop's executed calls. Native turns keep no such
 /// log, so after the same checks Node applies, an idle owned session has no retryable call.

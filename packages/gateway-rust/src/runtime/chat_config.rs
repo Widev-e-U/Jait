@@ -136,6 +136,7 @@ impl ChatFactory for ChatConfiguration {
                 prompt: turn_prompt(&self.prompt, selection.response_style.as_deref()),
             };
             Ok(PreparedChat {
+                steering: None,
                 notification_model: Some(ResolvedJaitLlmConfig {
                     backend: JaitBackend::OpenAi,
                     openai_api_key: self.api_key.clone(),

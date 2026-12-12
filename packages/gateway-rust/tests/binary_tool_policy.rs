@@ -1786,7 +1786,12 @@ sys.stdin.readline()
 
 #[cfg(unix)]
 async fn read_acp_question_turn(gateway: &Gateway, turn: u8) -> Value {
-    let path = gateway.directory.join(format!("mcp-refs-{turn}.json"));
+    read_agent_request(gateway, &format!("mcp-refs-{turn}.json")).await
+}
+
+#[cfg(unix)]
+async fn read_agent_request(gateway: &Gateway, filename: &str) -> Value {
+    let path = gateway.directory.join(filename);
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             if let Ok(data) = std::fs::read(&path) {
@@ -1796,5 +1801,310 @@ async fn read_acp_question_turn(gateway: &Gateway, turn: u8) -> Value {
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("ACP agent did not start prompt {turn}"))
+    .unwrap_or_else(|_| panic!("ACP agent did not write {filename}"))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_acp_steering_waits_for_ack_and_replays_its_receipt() {
+    run_active_acp_steering("injected").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_acp_steering_follows_up_on_the_owned_connection() {
+    run_active_acp_steering("promptRequired").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_acp_steering_cancellation_tears_down_both_requests() {
+    run_active_acp_steering("cancelled").await;
+}
+
+#[cfg(unix)]
+async fn run_active_acp_steering(outcome: &str) {
+    let gateway = Gateway::start_with(|command, directory| {
+        let agent = r#"
+import json, pathlib, sys, time
+
+def request():
+    return json.loads(sys.stdin.readline())
+
+def respond(req, result):
+    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
+
+def note(name, value):
+    path = pathlib.Path(name)
+    witness = path.with_suffix('.partial')
+    witness.write_text(json.dumps(value))
+    witness.rename(path)
+
+def token(text):
+    print(json.dumps({"jsonrpc":"2.0", "method":"session/update", "params":{
+        "sessionId":"steered-agent", "update":{"sessionUpdate":"agent_message_chunk", "content":{"type":"text", "text":text}}
+    }}), flush=True)
+
+respond(request(), {"protocolVersion":1, "_meta":{"steering":{"supported":True}}})
+new = request()
+assert new["method"] == "session/new"
+respond(new, {"sessionId":"steered-agent"})
+main = request()
+assert main["method"] == "session/prompt"
+token("Initial response. ")
+note("steering-request-1.json", main)
+steer = request()
+assert steer["method"] == "_session/steering"
+note("steering-request-2.json", steer)
+respond(main, {"stopReason":"end_turn"})
+while not pathlib.Path("release-steering").exists():
+    time.sleep(0.02)
+outcome = pathlib.Path("release-steering").read_text()
+respond(steer, {"outcome":outcome})
+if outcome == "promptRequired":
+    next_prompt = request()
+    assert next_prompt["method"] == "session/prompt"
+    note("steering-request-3.json", next_prompt)
+    token("Follow-up response.")
+    respond(next_prompt, {"stopReason":"end_turn"})
+else:
+    unexpected = sys.stdin.readline()
+    if unexpected:
+        note("steering-request-3.json", json.loads(unexpected))
+"#;
+        let script = directory.join("steering-agent.py");
+        std::fs::write(&script, agent).unwrap();
+        command
+            .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
+            .env("JAIT_ACP_ARGS", json!([script]).to_string());
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let register = |name, invitation: Value| {
+        let request = client.post(url("/api/auth/register")).json(&json!({
+            "username": name,
+            "password": "owner-pass-123",
+            "invitation": invitation,
+        }));
+        async move {
+            let user: Value = request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            user["access_token"].as_str().unwrap().to_owned()
+        }
+    };
+    let owner = register("acp-steering-owner", Value::Null).await;
+    let invitation: Value = client
+        .post(url("/api/auth/invitations"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let stranger = register("acp-steering-stranger", invitation["invitation"].clone()).await;
+    client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"acp"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let chat: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let chat_id = chat["id"].as_str().unwrap();
+    let chat_path = format!("/api/sessions/{chat_id}");
+    let request = client
+        .post(url("/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":chat_id,"content":"Start the main prompt"}));
+    let turn = tokio::spawn(async move {
+        request
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    });
+    let main = read_agent_request(&gateway, "steering-request-1.json").await;
+    let snapshot = || async {
+        let mut response = client
+            .get(url(&format!("{chat_path}/stream")))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let mut frame = Vec::new();
+        while let Some(chunk) = response.chunk().await.unwrap() {
+            frame.extend_from_slice(&chunk);
+            if let Some(end) = frame.windows(2).position(|bytes| bytes == b"\n\n") {
+                let data = frame[..end].strip_prefix(b"data: ").unwrap();
+                let snapshot: Value = serde_json::from_slice(data).unwrap();
+                assert_eq!(snapshot["type"], "snapshot");
+                return snapshot;
+            }
+        }
+        panic!("Owner stream closed without a snapshot");
+    };
+    let active = snapshot().await;
+    let turn_id = active["turnId"].as_str().unwrap();
+    let steer = |token, input| {
+        client
+            .post(url(&format!("{chat_path}/steer")))
+            .bearer_auth(token)
+            .json(&input)
+            .send()
+    };
+    let stale = json!({"message":"Never deliver stale text","expectedTurnId":"stale-turn"});
+    assert_eq!(steer(&stranger, stale.clone()).await.unwrap().status(), 404);
+    assert_eq!(steer(&owner, stale).await.unwrap().status(), 409);
+    assert_eq!(
+        steer(&owner, json!({"message":"Invalid","expectedTurnId":null}))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let image =
+        json!({"name":"sample.png","mimeType":"image/png","data":"data:image/png;base64,eA=="});
+    let receipt: Value = steer(
+        &owner,
+        json!({
+            "expectedTurnId":turn_id, "queuedMessageId":" steering-receipt ",
+            "displayContent":"Visible steering", "attachments":[image.clone()],
+        }),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(
+        receipt,
+        json!({"ok":true,"steered":true,"deferred":true,"queuedMessageId":"steering-receipt","turnId":turn_id})
+    );
+    let delivered = read_agent_request(&gateway, "steering-request-2.json").await;
+    assert_eq!(
+        delivered["params"]["sessionId"],
+        main["params"]["sessionId"]
+    );
+    assert_eq!(
+        delivered["params"]["_meta"]["steering"]["idleBehavior"],
+        "promptRequired"
+    );
+    assert_eq!(
+        delivered["params"]["prompt"][1],
+        json!({"type":"image","mimeType":"image/png","data":"eA=="})
+    );
+    let active = snapshot().await;
+    assert_eq!(active["turnId"], turn_id);
+    assert!(!active.to_string().contains("Visible steering"), "{active}");
+    assert!(!turn.is_finished());
+    if outcome == "cancelled" {
+        client
+            .post(url(&format!("{chat_path}/cancel")))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let sse = turn.await.unwrap();
+        assert!(!sse.contains("steering-receipt"), "{sse}");
+        assert!(!gateway.directory.join("release-steering").exists());
+        assert!(!gateway.directory.join("steering-request-3.json").exists());
+        return;
+    }
+    let release = gateway.directory.join("release.partial");
+    std::fs::write(&release, outcome).unwrap();
+    std::fs::rename(release, gateway.directory.join("release-steering")).unwrap();
+    if outcome == "promptRequired" {
+        let followup = read_agent_request(&gateway, "steering-request-3.json").await;
+        assert_eq!(followup["params"]["sessionId"], main["params"]["sessionId"]);
+        assert_eq!(followup["params"]["prompt"], delivered["params"]["prompt"]);
+    }
+    let sse = turn.await.unwrap();
+    assert!(sse.contains("\"type\":\"done\""), "{sse}");
+    assert_eq!(sse.matches("steering-receipt").count(), 1, "{sse}");
+    if outcome == "injected" {
+        assert!(!gateway.directory.join("steering-request-3.json").exists());
+    }
+    let response: Value = client
+        .get(url(&format!("{chat_path}/messages")))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let has_segment = response["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["segments"].as_array())
+        .flatten()
+        .any(|segment| {
+            segment["type"] == "steering"
+                && segment["displayContent"] == "Visible steering"
+                && segment["attachments"][0] == image
+        });
+    assert!(has_segment, "{response}");
+    let mut replay = client
+        .get(url(&format!("{chat_path}/events")))
+        .bearer_auth(&owner)
+        .header("Last-Event-ID", "0")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut frames = Vec::new();
+    while let Some(chunk) = replay.chunk().await.unwrap() {
+        frames.extend(chunk);
+        if String::from_utf8_lossy(&frames).contains("\"type\":\"done\"") {
+            break;
+        }
+    }
+    let replayed = String::from_utf8(frames).unwrap();
+    assert_eq!(
+        replayed.matches("steering-receipt").count(),
+        1,
+        "{replayed}"
+    );
+    assert!(replayed.contains("\"replay\":true"), "{replayed}");
 }

@@ -172,6 +172,28 @@ fn apply_tool_frame(calls: &mut [Value], value: &Value) -> Result<bool, Error> {
         _ => Err("Invalid tool frame".into()),
     }
 }
+fn steering_segment(frame: &Value) -> Result<Value, Error> {
+    let content = frame["message"].as_str().ok_or("Invalid steering frame")?;
+    let mut segment = json!({"type":"steering","content":content});
+    if let Some(display) = frame["displayContent"].as_str() {
+        segment["displayContent"] = json!(display);
+    }
+    let images: Vec<_> = frame["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            item["mimeType"]
+                .as_str()
+                .is_some_and(|mime| mime.starts_with("image/"))
+        })
+        .collect();
+    if !images.is_empty() {
+        segment["attachments"] = json!(images);
+    }
+    Ok(segment)
+}
+
 fn add_tool_group(segments: &mut Vec<Value>, id: &str) {
     if let Some(ids) = segments
         .last_mut()
@@ -782,6 +804,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                                 &frame,
                             )?;
                         }
+                        Some("steering") => {
+                            let segment = steering_segment(&frame)?;
+                            earlier_notices.push(segment.clone());
+                            provider_segments.push(segment);
+                        }
                         Some("tool.start" | "tool.output" | "tool.result") => {
                             apply_display_tool_frame(
                                 &mut provider_calls,
@@ -797,6 +824,10 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             }
             match frame["type"].as_str() {
                 Some("terminal_notice") => segments.push(terminal_notice(&frame)?),
+                Some("steering") if frame["sessionId"] == session => {
+                    segments.push(steering_segment(&frame)?);
+                }
+
                 Some(kind @ ("token" | "thinking")) => {
                     append_display_text(&mut content, &mut thinking, &mut segments, kind, &frame)?;
                 }
@@ -829,8 +860,13 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 _ => return Err("Unprojected stream frame".into()),
             }
         }
-        if !provider_calls.is_empty() {
-            if !calls.is_empty() {
+        if !provider_calls.is_empty()
+            || (assistant_index.is_some()
+                && provider_segments
+                    .iter()
+                    .any(|segment| segment["type"] == "steering"))
+        {
+            if !provider_calls.is_empty() && !calls.is_empty() {
                 return Err("Provider and local tool calls share a turn".into());
             }
             if !provider_segments.is_empty() {
@@ -843,15 +879,17 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     provider_segments.retain(|segment| {
                         matches!(
                             segment["type"].as_str(),
-                            Some("toolGroup" | "terminal_notice")
+                            Some("toolGroup" | "terminal_notice" | "steering")
                         )
                     });
                     provider_segments.append(&mut assistant.segments);
                 }
                 assistant.segments = provider_segments;
             }
-            calls = provider_calls;
-            calls_changed = true;
+            if !provider_calls.is_empty() {
+                calls = provider_calls;
+                calls_changed = true;
+            }
         } else if !earlier_notices.is_empty() {
             earlier_notices.append(&mut segments);
             segments = earlier_notices;
@@ -1005,6 +1043,10 @@ fn stream_tail(
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
         match value["type"].as_str() {
             Some("terminal_notice") => segments.push(terminal_notice(&value)?),
+            Some("steering") if value["sessionId"] == session => {
+                segments.push(steering_segment(&value)?);
+            }
+
             Some(kind @ ("token" | "thinking")) => {
                 append_display_text(&mut content, &mut thinking, &mut segments, kind, &value)?;
             }
