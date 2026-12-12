@@ -31,16 +31,20 @@
   },
   {
     "name": "project.assign_repository",
-    "description": "Attach a git repository to a project so agents can address it by repository id.",
+    "description": "Assign a repository to a project. If repoId is omitted, detects or creates a repository from the project root when it contains .git.",
+    "tier": "standard",
+    "category": "gateway",
+    "source": "builtin",
     "parameters": {
       "type": "object",
       "properties": {
-        "projectId": { "type": "string", "description": "Project id" },
-        "repositoryId": { "type": "string", "description": "Repository id to attach" }
-      },
-      "required": ["projectId", "repositoryId"]
+        "projectId": { "type": "string", "description": "Project ID to update. If omitted, projectRoot or the current tool context project is used." },
+        "projectRoot": { "type": "string", "description": "Project folder path to resolve or create when projectId is omitted." },
+        "repoId": { "type": "string", "description": "Existing repository ID to assign. Omit to auto-detect/create from the project folder." }
+      }
     },
-    "risk": "write",
+    "risk": "low",
+    "defaultConsentLevel": "none",
     "consent": false
   },
   {

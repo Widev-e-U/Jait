@@ -10,10 +10,14 @@
 //! Host-owned concerns are expressed through [`ProjectToolsHost`] so the tool
 //! layer stays testable without a runtime.
 
+use crate::services::project_repositories::{
+    AssignmentError, ProjectRepositoryAssignments, RepositoryGit,
+};
 use crate::services::projects::{
     CreateProject, MoveRejection, ProjectError, ProjectRecord, ProjectService, parse_metadata,
     repository_id,
 };
+use crate::services::repositories::{RepositoryRecord, RepositoryService};
 use serde_json::{Map, Value, json};
 
 /// Cap on `project.list` results, matching the TypeScript tool contract.
@@ -25,18 +29,44 @@ const LIST_MAX_LIMIT: f64 = 100.0;
 /// * `path_exists` – probe a folder on another node. `Ok(None)` means the node
 ///   is unknown, `Ok(Some(false))` an unknown folder.
 /// * `broadcast` – push a client event so open project lists refresh.
-/// * `assign_repository` – resolve and attach a repository for the project
-///   root; `Ok(None)` leaves the project unattached.
+/// * `git_*` – repository detection probes (branch, preferred remote, remote
+///   url, default branch) used when a folder becomes a repository.
 pub trait ProjectToolsHost {
     /// Returns `Ok(None)` when the node id is not registered.
     fn path_exists(&self, node_id: &str, path: &str) -> Result<Option<bool>, String>;
     fn broadcast(&self, user_id: &str, event: &str, payload: Value);
-    fn assign_repository(
+    /// Git probing for repository detection. The reference reads these through
+    /// `GitService`; keeping them on the host keeps the tool layer pure.
+    fn git_status(&self, root: &str) -> Result<(Option<String>, Option<String>), String>;
+    fn git_preferred_remote(
         &self,
-        project_id: &str,
-        repository_id: &str,
-        user_id: &str,
+        root: &str,
+        branch: Option<&str>,
     ) -> Result<Option<String>, String>;
+    fn git_remote_url(&self, root: &str, remote: &str) -> Result<Option<String>, String>;
+    fn git_default_branch(&self, root: &str, remote: Option<&str>) -> Result<String, String>;
+}
+
+/// Adapter so [`ProjectRepositoryAssignments`] can probe git through the host
+/// boundary instead of spawning processes itself.
+struct HostGit<'a>(&'a dyn ProjectToolsHost);
+impl RepositoryGit for HostGit<'_> {
+    fn status(&mut self, root: &str) -> Result<(Option<String>, Option<String>), String> {
+        self.0.git_status(root)
+    }
+    fn preferred_remote(
+        &mut self,
+        root: &str,
+        branch: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        self.0.git_preferred_remote(root, branch)
+    }
+    fn remote_url(&mut self, root: &str, remote: &str) -> Result<Option<String>, String> {
+        self.0.git_remote_url(root, remote)
+    }
+    fn default_branch(&mut self, root: &str, remote: Option<&str>) -> Result<String, String> {
+        self.0.git_default_branch(root, remote)
+    }
 }
 
 /// Declarative tool metadata exposed to the tool registry.
@@ -74,6 +104,7 @@ pub fn tool_names() -> Vec<String> {
 /// Project tool surface bound to a store and a host adapter.
 pub struct ProjectTools<'a> {
     repo: ProjectService<'a>,
+    repositories: RepositoryService<'a>,
     host: &'a dyn ProjectToolsHost,
 }
 
@@ -81,6 +112,7 @@ impl<'a> ProjectTools<'a> {
     pub fn new(connection: &'a rusqlite::Connection, host: &'a dyn ProjectToolsHost) -> Self {
         Self {
             repo: ProjectService::new(connection),
+            repositories: RepositoryService::new(connection),
             host,
         }
     }
@@ -171,46 +203,84 @@ impl<'a> ProjectTools<'a> {
         })
     }
 
+    /// Reference `project.assign_repository` (`project-tools.ts:148-232`).
+    ///
+    /// Nothing is required: a `projectId` addresses an existing project, and a
+    /// missing one is resolved (or created) from `projectRoot`. A missing
+    /// `repoId` lets the service detect or create the repository for the
+    /// project root, which is how the reference keeps this tool idempotent.
     fn assign_repository(&self, input: &Value, user_id: &str) -> Value {
-        let (Some(project_id), Some(repository)) =
-            (text(input, "projectId"), text(input, "repositoryId"))
-        else {
-            return fail("projectId and repositoryId are required");
+        let mut created_project = false;
+        let project_id = match text(input, "projectId") {
+            Some(project_id) => project_id,
+            None => {
+                let Some(root) = text(input, "projectRoot") else {
+                    return fail("projectId or projectRoot is required.");
+                };
+                let project = match self.repo.get_or_create_for_root(CreateProject {
+                    user_id: Some(user_id.to_owned()),
+                    title: None,
+                    root_path: Some(root),
+                    node_id: Some("gateway".to_owned()),
+                    metadata: None,
+                    parent_id: None,
+                    instructions: None,
+                    description: None,
+                    color: None,
+                }) {
+                    Ok(project) => project,
+                    Err(error) => return fail(error.to_string()),
+                };
+                created_project = true;
+                project.id
+            }
         };
-        match self.repo.get(&project_id, Some(user_id)) {
-            Ok(None) => return fail("Project not found"),
-            Ok(Some(_)) => {}
-            Err(error) => return fail(error.to_string()),
-        }
-        let attached = match self
-            .host
-            .assign_repository(&project_id, &repository, user_id)
-        {
-            Ok(attached) => attached,
-            Err(message) => return fail(message),
+        let host = self.host;
+        let mut emit = |event: &str, repo: &RepositoryRecord| {
+            host.broadcast(user_id, &format!("repo.{event}"), json!({ "repo": repo }));
         };
-        let Some(attached) = attached else {
-            return fail(format!(
-                "Repository {repository} could not be resolved for this project"
-            ));
+        let mut assignments = ProjectRepositoryAssignments {
+            projects: &self.repo,
+            repositories: &self.repositories,
+            git: HostGit(host),
+            emit: &mut emit,
         };
-        match self
-            .repo
-            .assign_repository(&project_id, &attached, Some(user_id))
-        {
-            Ok(Some(_)) => {}
-            Ok(None) => return fail("Project not found"),
-            Err(error) => return fail(error.to_string()),
-        }
-        self.host.broadcast(
-            user_id,
-            "project.updated",
-            json!({ "projectId": project_id }),
-        );
-        match self.repo.get(&project_id, Some(user_id)) {
-            Ok(Some(project)) => json!({ "ok": true, "project": summary(&project) }),
-            Ok(None) => fail("Project not found"),
-            Err(error) => fail(error.to_string()),
+        let requested = text(input, "repoId");
+        match assignments.assign(&project_id, Some(user_id), requested.as_deref()) {
+            Ok(assignment) => {
+                let title = assignment
+                    .project
+                    .title
+                    .clone()
+                    .filter(|title| !crate::text::js_trim(title).is_empty())
+                    .unwrap_or_else(|| assignment.project.id.clone());
+                let message = if assignment.skipped {
+                    format!("Project already uses repository {}.", assignment.repo.name)
+                } else {
+                    format!(
+                        "Assigned repository {} to project {}.",
+                        assignment.repo.name, title
+                    )
+                };
+                json!({
+                    "ok": true,
+                    "message": message,
+                    "data": {
+                        "project": &assignment.project,
+                        "repo": &assignment.repo,
+                        "assigned": assignment.assigned,
+                        "skipped": assignment.skipped,
+                        "created": assignment.created,
+                        "createdProject": created_project,
+                    }
+                })
+            }
+            Err(AssignmentError::Rejected(code, message)) => json!({
+                "ok": false,
+                "message": message,
+                "data": { "code": code },
+            }),
+            Err(AssignmentError::Database(error)) => fail(error.to_string()),
         }
     }
 
@@ -363,6 +433,7 @@ fn fail(message: impl Into<String>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::repositories::CreateRepository;
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
 
@@ -371,7 +442,10 @@ mod tests {
         nodes: HashSet<String>,
         folders: HashMap<(String, String), bool>,
         broadcasts: RefCell<Vec<(String, String, Value)>>,
-        attach_as: Option<String>,
+        git_branch: Option<String>,
+        git_remote: Option<String>,
+        git_url: Option<String>,
+        git_default_branch: Option<String>,
     }
 
     impl FakeHost {
@@ -401,13 +475,31 @@ mod tests {
                 .push((user_id.to_owned(), event.to_owned(), payload));
         }
 
-        fn assign_repository(
+        fn git_status(&self, _root: &str) -> Result<(Option<String>, Option<String>), String> {
+            Ok((self.git_branch.clone(), self.git_remote.clone()))
+        }
+
+        fn git_preferred_remote(
             &self,
-            _project_id: &str,
-            _repository_id: &str,
-            _user_id: &str,
+            _root: &str,
+            _branch: Option<&str>,
         ) -> Result<Option<String>, String> {
-            Ok(self.attach_as.clone())
+            Ok(self.git_remote.clone())
+        }
+
+        fn git_remote_url(&self, _root: &str, _remote: &str) -> Result<Option<String>, String> {
+            Ok(self.git_url.clone())
+        }
+
+        fn git_default_branch(
+            &self,
+            _root: &str,
+            _remote: Option<&str>,
+        ) -> Result<String, String> {
+            Ok(self
+                .git_default_branch
+                .clone()
+                .unwrap_or_else(|| "main".to_owned()))
         }
     }
 
@@ -583,46 +675,131 @@ mod tests {
     }
 
     #[test]
-    fn assignment_does_not_broadcast_when_ownership_changes() {
-        let mut host = FakeHost::with_node("gateway");
-        host.attach_as = Some("repo-1".into());
-        let fixture = Fixture::new(host);
+    fn assignment_needs_a_project_or_a_root() {
+        let fixture = Fixture::new(FakeHost::with_node("gateway"));
+        let result = fixture
+            .tools()
+            .execute("project.assign_repository", &json!({}), USER);
+        assert_eq!(result["ok"], json!(false));
+        assert_eq!(result["message"], json!("projectId or projectRoot is required."));
+    }
+
+    #[test]
+    fn assignment_reports_a_missing_repository_with_its_code() {
+        let fixture = Fixture::new(FakeHost::with_node("gateway"));
         let tools = fixture.tools();
-        let created = tools.execute(
-            "project.create",
-            &json!({ "title": "Race", "projectRoot": "/work/race" }),
-            USER,
-        );
-        let id = created["project"]["id"].as_str().expect("id");
-        fixture
-            .connection
-            .execute_batch(
-                "CREATE TRIGGER assignment_owner_race AFTER UPDATE OF metadata ON projects
-             BEGIN UPDATE projects SET user_id = NULL WHERE id = NEW.id; END;",
-            )
-            .expect("trigger");
+        let created = tools.execute("project.create", &json!({ "title": "Alpha" }), USER);
+        let id = created["project"]["id"].as_str().expect("id").to_owned();
         let result = tools.execute(
             "project.assign_repository",
-            &json!({ "projectId": id, "repositoryId": "repo-1" }),
+            &json!({ "projectId": id, "repoId": "missing" }),
             USER,
         );
         assert_eq!(result["ok"], json!(false), "{result}");
-        assert_eq!(result["message"], "Project not found");
-        assert!(fixture.host.broadcasts.borrow().is_empty());
-        let project = ProjectService::new(&fixture.connection)
-            .get(id, Some(USER))
-            .unwrap()
-            .unwrap();
-        assert!(repository_id(Some(&project)).is_none());
+        assert_eq!(result["message"], json!("Repository not found."));
+        assert_eq!(result["data"]["code"], json!("REPOSITORY_NOT_FOUND"));
+    }
+
+    #[test]
+    fn assignment_attaches_a_named_repository_and_then_skips_it() {
+        let fixture = Fixture::new(FakeHost::with_node("gateway"));
+        let repo = RepositoryService::new(&fixture.connection)
+            .create(CreateRepository {
+                name: "alpha".into(),
+                local_path: "/work/alpha".into(),
+                user_id: Some(USER.into()),
+                device_id: None,
+                default_branch: None,
+                github_url: None,
+                forge_url: None,
+            })
+            .expect("repository");
+        let tools = fixture.tools();
+        let created = tools.execute("project.create", &json!({ "title": "Alpha" }), USER);
+        let id = created["project"]["id"].as_str().expect("id").to_owned();
+
+        let assigned = tools.execute(
+            "project.assign_repository",
+            &json!({ "projectId": id, "repoId": repo.id }),
+            USER,
+        );
+        assert_eq!(assigned["ok"], json!(true), "{assigned}");
+        assert_eq!(assigned["data"]["assigned"], json!(true));
+        assert_eq!(assigned["data"]["skipped"], json!(false));
+        assert_eq!(assigned["data"]["createdProject"], json!(false));
+        assert_eq!(assigned["data"]["repo"]["id"], json!(repo.id));
+        assert_eq!(assigned["message"], json!("Assigned repository alpha to project Alpha."));
+
+        let again = tools.execute(
+            "project.assign_repository",
+            &json!({ "projectId": id, "repoId": repo.id }),
+            USER,
+        );
+        assert_eq!(again["ok"], json!(true), "{again}");
+        assert_eq!(again["data"]["skipped"], json!(true));
+        assert_eq!(again["message"], json!("Project already uses repository alpha."));
+    }
+
+    #[test]
+    fn assignment_detects_a_repository_from_the_git_folder() {
+        let root = std::env::temp_dir().join(format!("jait-assign-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).expect("git folder");
+        let fixture = Fixture::new(FakeHost::with_node("gateway"));
+        let result = fixture.tools().execute(
+            "project.assign_repository",
+            &json!({ "projectRoot": root.to_str().expect("utf8 root") }),
+            USER,
+        );
+        assert_eq!(result["ok"], json!(true), "{result}");
+        assert_eq!(result["data"]["created"], json!(true));
+        assert_eq!(result["data"]["createdProject"], json!(true));
+        assert_eq!(
+            result["data"]["repo"]["localPath"],
+            json!(root.to_str().expect("utf8 root"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn assignment_rejects_a_project_folder_without_git() {
+        let fixture = Fixture::new(FakeHost::with_node("gateway"));
+        let tools = fixture.tools();
+        let created = tools.execute(
+            "project.create",
+            &json!({ "title": "Bare", "projectRoot": "/work/bare" }),
+            USER,
+        );
+        let id = created["project"]["id"].as_str().expect("id").to_owned();
+        let result = tools.execute(
+            "project.assign_repository",
+            &json!({ "projectId": id }),
+            USER,
+        );
+        assert_eq!(result["ok"], json!(false), "{result}");
+        assert_eq!(
+            result["message"],
+            json!("Project folder does not contain .git.")
+        );
+        assert_eq!(result["data"]["code"], json!("PROJECT_NOT_GIT"));
     }
 
     #[test]
     fn transfer_moves_project_and_clears_repository() {
         let mut host = FakeHost::with_node("gateway");
-        host.attach_as = Some("repo-1".into());
         host.folders
             .insert(("gateway".into(), "/srv/app".into()), true);
         let fixture = Fixture::new(host);
+        let repo = RepositoryService::new(&fixture.connection)
+            .create(CreateRepository {
+                name: "attached".into(),
+                local_path: "/work/attached".into(),
+                user_id: Some(USER.into()),
+                device_id: None,
+                default_branch: None,
+                github_url: None,
+                forge_url: None,
+            })
+            .expect("repository");
         let tools = fixture.tools();
         let created = tools.execute(
             "project.create",
@@ -633,11 +810,12 @@ mod tests {
 
         let attached = tools.execute(
             "project.assign_repository",
-            &json!({ "projectId": id, "repositoryId": "repo-1" }),
+            &json!({ "projectId": id, "repoId": repo.id }),
             USER,
         );
         assert_eq!(attached["ok"], json!(true), "attach: {attached}");
-        assert_eq!(attached["project"]["repositoryId"], json!("repo-1"));
+        assert_eq!(attached["data"]["assigned"], json!(true));
+        assert_eq!(attached["data"]["repo"]["id"], json!(repo.id));
 
         let transferred = tools.execute(
             "project.transfer",
@@ -648,16 +826,30 @@ mod tests {
         assert_eq!(transferred["repositoryCleared"], json!(true));
         assert_eq!(transferred["project"]["rootPath"], json!("/srv/app"));
         assert_eq!(transferred["project"]["nodeId"], json!("gateway"));
-        assert!(
-            transferred["project"].get("repositoryId").is_none(),
-            "repository must be detached: {transferred}",
+        // The transfer detaches the repository: re-attaching the same repository must
+        // report a fresh assignment rather than a skip.
+        let reattached = tools.execute(
+            "project.assign_repository",
+            &json!({ "projectId": id, "repoId": repo.id }),
+            USER,
         );
+        assert_eq!(reattached["data"]["assigned"], json!(true), "{reattached}");
+        assert_eq!(reattached["data"]["skipped"], json!(false));
         let broadcasts = fixture.host.broadcasts.borrow();
-        assert_eq!(broadcasts.len(), 2, "attach + transfer broadcast");
-        assert!(
-            broadcasts
-                .iter()
-                .all(|(user, event, _)| { user == USER && event == "project.updated" })
+        assert_eq!(broadcasts.len(), 3, "attach + transfer + re-attach broadcast");
+        let events: Vec<(&str, &str)> = broadcasts
+            .iter()
+            .map(|(user, event, _)| (user.as_str(), event.as_str()))
+            .collect();
+        // The assignment service mirrors the reference's `broadcastRepoEvent`
+        // (`project-repositories.ts:78-86`); `project.transfer` broadcasts a project event.
+        assert_eq!(
+            events,
+            vec![
+                (USER, "repo.updated"),
+                (USER, "project.updated"),
+                (USER, "repo.updated"),
+            ],
         );
     }
 
