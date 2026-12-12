@@ -2301,6 +2301,9 @@ impl Application {
     ) -> Result<(), ApplicationError> {
         let scheduler = self.scheduler.clone();
         let scheduler_stop = self.scheduler_stop.clone();
+        if let Some(chat) = self.chat.as_ref() {
+            crate::routes::chat::loops::install_terminal_receipts(&chat.0, &self.terminal_monitor);
+        }
         let loop_worker = self
             .loop_wakeups
             .zip(self.chat.as_ref())

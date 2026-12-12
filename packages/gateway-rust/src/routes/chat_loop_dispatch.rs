@@ -340,6 +340,64 @@ async fn stop(routes: &ChatRoutes, session: &str, owner: &str, revision: f64, re
 pub(crate) type WakeSender = tokio::sync::mpsc::UnboundedSender<String>;
 pub(crate) type WakeReceiver = tokio::sync::mpsc::UnboundedReceiver<String>;
 
+pub(crate) fn install_terminal_receipts(routes: &ChatRoutes, monitor: &BackgroundCommandMonitor) {
+    use crate::{
+        runtime::chat_projection::{ReceiptWrite, record_terminal_receipt},
+        services::background_command_monitor::TerminalOutcome,
+    };
+    use std::sync::Arc;
+    let auth = routes.auth.clone();
+    let events = routes.events.clone();
+    let active = Arc::downgrade(&routes.active);
+    let limits = routes.limits.clone();
+    monitor.set_settlement_handler(Arc::new(move |settlement| {
+        let auth = auth.clone();
+        let events = events.clone();
+        let active = active.clone();
+        let limits = limits.clone();
+        Box::pin(async move {
+            let terminal = settlement.terminal_id;
+            let execution = settlement.execution_id;
+            let status = match settlement.outcome {
+                TerminalOutcome::Closed => "Background terminal cancelled or its watcher closed".to_owned(),
+                TerminalOutcome::Exited { exit_code, timed_out } => {
+                    let status = match exit_code {
+                        _ if timed_out => "timed out",
+                        None | Some(0.0) => "finished",
+                        Some(_) => "failed",
+                    };
+                    let seconds = (settlement.duration_ms / 1000.0).round().max(1.0);
+                    let exit = exit_code.map(|code| format!(" (exit {code})")).unwrap_or_default();
+                    format!("Background terminal #{terminal} {status} in ~{seconds}s{exit}")
+                }
+            };
+            let content = format!("Background terminal result · {status} · terminal {terminal}, execution {execution}.");
+            let stream = active.upgrade().and_then(|state| {
+                let turns = state.turns.lock().unwrap();
+                let turn = turns.get(&settlement.session_id)?;
+                if turn.owner != settlement.owner_id { return None; }
+                Some((turn.stream_turn_id.clone()?, turn.receipt_stream.clone()?))
+            });
+            // Share the POST sink's ordering with provider frames and its final frame.
+            let _serial = match &stream {
+                Some((_, stream)) => Some(stream.serial.lock().await),
+                None => None,
+            };
+            match record_terminal_receipt(
+                &auth, events, settlement.owner_id, settlement.session_id, terminal, execution, content,
+            ).await {
+                Ok(ReceiptWrite::Inline { turn_id, data }) => {
+                    if let Some((post_turn, stream)) = &stream && *post_turn == turn_id {
+                        stream.deliver(data, &limits).await;
+                    }
+                }
+                Ok(ReceiptWrite::Ignored | ReceiptWrite::Standalone) => {}
+                Err(error) => eprintln!("[background-command] Could not persist terminal receipt: {error}"),
+            }
+        })
+    }));
+}
+
 pub(crate) async fn run_saved_loops(
     routes: ChatRoutes,
     mut wakeups: WakeReceiver,

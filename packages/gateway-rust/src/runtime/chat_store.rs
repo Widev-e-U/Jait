@@ -22,10 +22,10 @@ use std::sync::Arc;
 const EVENT_TYPE: &str = "rust.chat.message";
 const MAX_EVENT_BYTES: usize = 1024 * 1024;
 const MAX_HISTORY_EVENTS: usize = 512;
-const STREAM_EVENT_TYPE: &str = "rust.chat.stream";
-const MAX_STREAM_EVENTS: i64 = 8192;
-const MAX_STREAM_BYTES: i64 = 16 * 1024 * 1024;
-const MAX_STREAM_EVENT_BYTES: usize = 64 * 1024;
+pub(super) const STREAM_EVENT_TYPE: &str = "rust.chat.stream";
+pub(super) const MAX_STREAM_EVENTS: i64 = 8192;
+pub(super) const MAX_STREAM_BYTES: i64 = 16 * 1024 * 1024;
+pub(super) const MAX_STREAM_EVENT_BYTES: usize = 64 * 1024;
 const MAX_HISTORY_BYTES: usize = 8 * 1024 * 1024;
 
 // Forked tool summaries and system notices remain display-only. Model history is

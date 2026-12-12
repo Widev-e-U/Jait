@@ -1,6 +1,10 @@
 //! Materialized UI messages for the explicitly enabled native turn log.
 //! Rebuilds bounded records atomically with append; never overwrites foreign history.
-use super::chat_turn::TurnEvent;
+use super::{
+    chat_events::EventBus,
+    chat_store::{MAX_STREAM_BYTES, MAX_STREAM_EVENT_BYTES, MAX_STREAM_EVENTS, STREAM_EVENT_TYPE},
+    chat_turn::TurnEvent,
+};
 use crate::{
     routes::auth::{AuthState, Error},
     security::consent_manager::ConsentManager,
@@ -8,8 +12,13 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 const EVENT_TYPE: &str = "rust.chat.message";
+const INLINE_RECEIPT: &str = "\"inline-terminal-receipt\"";
+const TERMINAL_RECEIPT_EVENT: &str = "rust.chat.terminal_receipt";
+const MAX_TERMINAL_RECEIPTS: usize = 512;
+const MAX_TERMINAL_RECEIPT_BYTES: usize = 4096;
 const MAX_EVENTS: usize = 512;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 fn prefix(session: &str) -> String {
@@ -85,6 +94,7 @@ struct Projected {
     segments: Vec<Value>,
     created_at: String,
     client_id: Option<String>,
+    inline_receipt: bool,
 }
 impl Projected {
     fn new(id: String, role: &'static str, created_at: String) -> Self {
@@ -97,6 +107,7 @@ impl Projected {
             calls: vec![],
             segments: vec![],
             client_id: None,
+            inline_receipt: false,
         }
     }
 }
@@ -384,6 +395,95 @@ fn next_stamp(now: i64, last: &mut Option<i64>) -> Result<String, Error> {
     Ok(stamp)
 }
 
+pub(crate) enum ReceiptWrite {
+    Ignored,
+    Standalone,
+    Inline { turn_id: String, data: String },
+}
+
+/// Persist a display-only receipt for a tracked execution. The caller supplies the
+/// owner captured for the chat, and raw command text and output stay in the monitor.
+pub(crate) async fn record_terminal_receipt(
+    auth: &AuthState,
+    events: Arc<EventBus>,
+    owner: String,
+    session: String,
+    terminal: String,
+    execution: String,
+    content: String,
+) -> Result<ReceiptWrite, String> {
+    if terminal.is_empty() || execution.is_empty() || content.is_empty() {
+        return Err("Invalid terminal receipt".into());
+    }
+    let mut payload =
+        json!({"terminalId":terminal,"executionId":execution,"content":content,"inline":false});
+    if payload.to_string().len() > MAX_TERMINAL_RECEIPT_BYTES {
+        return Err("Terminal receipt exceeds projection limits".into());
+    }
+    auth.with_database(move |db| {
+        let tx = db.unchecked_transaction()?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let eligible: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2 AND status='active')
+             AND NOT EXISTS(SELECT 1 FROM session_events WHERE session_id=?1 AND type=?3
+                AND json_extract(payload,'$.terminalId')=?4
+                AND json_extract(payload,'$.executionId')=?5)",
+            params![session, owner, TERMINAL_RECEIPT_EVENT, terminal, execution],
+            |row| row.get(0),
+        )?;
+        if !eligible { return Ok(ReceiptWrite::Ignored); }
+        let log_id = tx.query_row(
+            "SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?",
+            [&session], |row| row.get::<_, i64>(0),
+        )?;
+        let lifecycle: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_turns')",
+            [], |row| row.get(0),
+        )?;
+        let turn_id: Option<String> = if lifecycle {
+            tx.query_row(
+                "SELECT turn_id FROM rust_chat_turns WHERE session_id=? AND owner_id=? AND state='started'",
+                params![session, owner], |row| row.get(0),
+            ).optional()?
+        } else { None };
+        let frame = if let Some(turn_id) = turn_id {
+            let data = json!({"type":"terminal_notice","content":content}).to_string();
+            let fits: bool = tx.query_row(
+                "SELECT count(*) < ?3 AND COALESCE(sum(length(CAST(payload AS BLOB))),0) <= ?4
+                 FROM session_events WHERE session_id=?1 AND type=?2",
+                params![session, STREAM_EVENT_TYPE, MAX_STREAM_EVENTS - 1,
+                    MAX_STREAM_BYTES - MAX_STREAM_EVENT_BYTES as i64 - data.len() as i64],
+                |row| row.get(0),
+            )?;
+            fits.then_some((turn_id, data))
+        } else { None };
+        if frame.is_some() {
+            payload["inline"] = Value::Bool(true);
+        }
+        tx.execute(
+            "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+            params![session, log_id, TERMINAL_RECEIPT_EVENT, payload.to_string(), now],
+        )?;
+        let frame_id = log_id + 1;
+        if let Some((_, data)) = frame.as_ref() {
+            tx.execute(
+                "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+                params![session, frame_id, STREAM_EVENT_TYPE, data, now],
+            )?;
+        }
+        project_log(&tx, &session)?;
+        tx.commit()?;
+        if let Some((turn_id, data)) = frame {
+            let _ = events.publish_serialized(&session, frame_id, data.clone());
+            Ok(ReceiptWrite::Inline { turn_id, data })
+        } else {
+            Ok(ReceiptWrite::Standalone)
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
 /// Caller holds a transaction and has checked owner/active status. No independent commit.
 pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     require_native_history(db, session)?;
@@ -394,12 +494,48 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     let mut user_log: Option<i64> = None;
     let mut bytes = 0;
     let mut last_visible_stamp: Option<i64> = None;
-    let mut statement=db.prepare("SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)) FROM session_events WHERE session_id=? AND type=? ORDER BY log_id LIMIT ?")?;
-    let mut records = statement.query(params![session, EVENT_TYPE, (MAX_EVENTS + 1) as i64])?;
+    let mut statement = db.prepare(
+        "SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type
+         FROM session_events WHERE session_id=?1 AND type=?2
+         UNION ALL
+         SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type FROM (
+           SELECT log_id,payload,created_at,type FROM session_events
+           WHERE session_id=?1 AND type=?3 ORDER BY log_id DESC LIMIT ?4
+         ) ORDER BY log_id LIMIT ?5",
+    )?;
+    let mut records = statement.query(params![
+        session,
+        EVENT_TYPE,
+        TERMINAL_RECEIPT_EVENT,
+        MAX_TERMINAL_RECEIPTS as i64,
+        (MAX_EVENTS + MAX_TERMINAL_RECEIPTS + 1) as i64,
+    ])?;
     let mut count = 0;
     while let Some(record) = records.next()? {
-        count += 1;
         let size: i64 = record.get(3)?;
+        let kind: String = record.get(4)?;
+        if kind == TERMINAL_RECEIPT_EVENT {
+            if !(1..=MAX_TERMINAL_RECEIPT_BYTES as i64).contains(&size) {
+                return Err("Terminal receipt exceeds projection limits".into());
+            }
+            let log: i64 = record.get(0)?;
+            let payload: String = record.get(1)?;
+            let now: i64 = record.get(2)?;
+            let receipt: Value = serde_json::from_str(&payload)?;
+            let content = receipt["content"]
+                .as_str()
+                .ok_or("Invalid terminal receipt")?;
+            let mut row = Projected::new(
+                format!("{}{log}:terminal-receipt", prefix(session)),
+                "system",
+                next_stamp(now, &mut last_visible_stamp)?,
+            );
+            row.content = content.to_owned();
+            row.inline_receipt = receipt["inline"] == true;
+            projected.push(row);
+            continue;
+        }
+        count += 1;
         if !(0..=1024 * 1024).contains(&size) {
             return Err("Turn projection event exceeds limits".into());
         }
@@ -569,6 +705,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         let (mut provider_content, mut provider_thinking, mut provider_segments) =
             (String::new(), String::new(), Vec::new());
         let mut provider_calls = Vec::new();
+        let mut earlier_notices = Vec::new();
         let (mut skill_calls, mut skill_segments) = (Vec::new(), Vec::new());
         while let Some(row) = rows.next()? {
             let size: i64 = row.get(1)?;
@@ -595,6 +732,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 continue;
             }
             if row.get::<_, i64>(3)? < last_model {
+                if frame["type"] == "terminal_notice" {
+                    let notice = terminal_notice(&frame)?;
+                    earlier_notices.push(notice.clone());
+                    provider_segments.push(notice);
+                }
                 if frame["sessionId"] == session {
                     match frame["type"].as_str() {
                         Some(kind @ ("token" | "thinking")) => {
@@ -620,6 +762,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 continue;
             }
             match frame["type"].as_str() {
+                Some("terminal_notice") => segments.push(terminal_notice(&frame)?),
                 Some(kind @ ("token" | "thinking")) => {
                     append_display_text(&mut content, &mut thinking, &mut segments, kind, &frame)?;
                 }
@@ -663,13 +806,21 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 // streamed segmentation when those frames describe the same response.
                 if provider_content != assistant.content || provider_thinking != assistant.thinking
                 {
-                    provider_segments.retain(|segment| segment["type"] == "toolGroup");
+                    provider_segments.retain(|segment| {
+                        matches!(
+                            segment["type"].as_str(),
+                            Some("toolGroup" | "terminal_notice")
+                        )
+                    });
                     provider_segments.append(&mut assistant.segments);
                 }
                 assistant.segments = provider_segments;
             }
             calls = provider_calls;
             calls_changed = true;
+        } else if !earlier_notices.is_empty() {
+            earlier_notices.append(&mut segments);
+            segments = earlier_notices;
         }
         if !skill_calls.is_empty() {
             skill_calls.append(&mut calls);
@@ -744,7 +895,14 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     }
     for row in projected {
         let id = row.client_id.clone().unwrap_or_else(|| row.id.clone());
-        db.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,thinking,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,session,row.role,row.content,if row.calls.is_empty(){None}else{Some(serde_json::to_string(&row.calls)?)},if row.segments.is_empty(){None}else{Some(serde_json::to_string(&row.segments)?)},if row.thinking.is_empty(){None}else{Some(row.thinking)},row.created_at])?;
+        let segments = if row.inline_receipt {
+            Some(INLINE_RECEIPT.to_owned())
+        } else if row.segments.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&row.segments)?)
+        };
+        db.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,thinking,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,session,row.role,row.content,if row.calls.is_empty(){None}else{Some(serde_json::to_string(&row.calls)?)},segments,if row.thinking.is_empty(){None}else{Some(row.thinking)},row.created_at])?;
     }
     Ok(())
 }
@@ -754,6 +912,11 @@ type StreamTail = (String, String, Vec<Value>, Option<Vec<Value>>);
 
 // Reconstruct displayable frames after the last durable model record. The
 // transaction pins both this tail and the returned cursor to the same snapshot.
+fn terminal_notice(frame: &Value) -> Result<Value, Error> {
+    let content = frame["content"].as_str().ok_or("Invalid terminal notice")?;
+    Ok(json!({"type":"terminal_notice","content":content}))
+}
+
 fn stream_tail(
     db: &Connection,
     session: &str,
@@ -789,7 +952,7 @@ fn stream_tail(
     let mut statement = db.prepare("SELECT payload,created_at FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? ORDER BY log_id")?;
     let mut rows = statement.query(params![session, last_model])?;
     let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
-    let raw_calls: Option<String> = db.query_row("SELECT tool_calls FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at DESC,id DESC LIMIT 1", [session], |r| r.get(0)).optional()?.flatten();
+    let raw_calls: Option<String> = db.query_row("SELECT tool_calls FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1", [session], |r| r.get(0)).optional()?.flatten();
     let mut calls: Vec<Value> = match raw_calls {
         Some(raw) => serde_json::from_str(&raw)?,
         None => vec![],
@@ -807,6 +970,7 @@ fn stream_tail(
     while let Some(row) = rows.next()? {
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
         match value["type"].as_str() {
+            Some("terminal_notice") => segments.push(terminal_notice(&value)?),
             Some(kind @ ("token" | "thinking")) => {
                 append_display_text(&mut content, &mut thinking, &mut segments, kind, &value)?;
             }
@@ -968,15 +1132,15 @@ pub(crate) async fn project_messages_for_reader(
         if has_log {project_log(&tx,&session)?;}
         let (partial_content, partial_thinking, partial_segments, partial_calls)=stream_tail(&tx,&session,consent.as_ref().filter(|_| is_owner))?;
         let has_partial=!partial_segments.is_empty();
-        let last_role:Option<String>=tx.query_row("SELECT role FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at DESC,id DESC LIMIT 1",[&session],|row|row.get(0)).optional()?;
+        let last_role:Option<String>=tx.query_row("SELECT role FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1",[&session],|row|row.get(0)).optional()?;
         let synthetic=has_partial && last_role.as_deref()!=Some("assistant");
-        let total:i64=tx.query_row("SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool'",[&session],|row|row.get(0))?;
+        let total:i64=tx.query_row("SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')",[&session],|row|row.get(0))?;
         let total=usize::try_from(total).map_err(|_| "Invalid message count")? + usize::from(synthetic);
         let end=before.filter(|before|*before<total).unwrap_or(total);
         let start=end.saturating_sub(limit);
         let db_end=end.min(total-usize::from(synthetic));
         let db_start=start.min(db_end);
-        let mut sizes=tx.prepare("SELECT length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)+COALESCE(length(CAST(segments AS BLOB)),0)+COALESCE(length(CAST(thinking AS BLOB)),0)+COALESCE(length(CAST(author_user_id AS BLOB)),0) FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
+        let mut sizes=tx.prepare("SELECT length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)+COALESCE(length(CAST(segments AS BLOB)),0)+COALESCE(length(CAST(thinking AS BLOB)),0)+COALESCE(length(CAST(author_user_id AS BLOB)),0) FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at,id LIMIT ? OFFSET ?")?;
         let mut page_bytes=0usize;
         for size in sizes.query_map(params![session,(db_end-db_start) as i64,db_start as i64],|row|row.get::<_,i64>(0))? {
             let size=usize::try_from(size?).map_err(|_|"Invalid stored message length")?;
@@ -984,7 +1148,7 @@ pub(crate) async fn project_messages_for_reader(
             if page_bytes>MAX_BYTES{return Err("Message page exceeds output limits".into());}
         }
         drop(sizes);
-        let mut statement=tx.prepare("SELECT role,content,tool_calls,segments,thinking,id,author_user_id FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
+        let mut statement=tx.prepare("SELECT role,content,tool_calls,segments,thinking,id,author_user_id FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at,id LIMIT ? OFFSET ?")?;
         let messages=statement.query_map(params![session,(db_end-db_start) as i64,db_start as i64],|row|{
             let role:String=row.get(0)?;
             let mut value=json!({"role":role,"content":row.get::<_,String>(1)?});
@@ -1088,6 +1252,136 @@ mod tests {
         .await
         .unwrap()
     }
+    #[tokio::test]
+    async fn terminal_receipt_survives_projection_without_entering_model_history() {
+        let (auth, store) = setup();
+        store
+            .append(TurnEvent::User {
+                content: "Check the build".into(),
+            })
+            .await
+            .unwrap();
+        let receipt = "Background terminal result · finished · terminal t, execution e.";
+        let write_receipt = |owner: &str, execution: &str| {
+            record_terminal_receipt(
+                &auth,
+                EventBus::new(),
+                owner.into(),
+                "s".into(),
+                "t".into(),
+                execution.into(),
+                receipt.into(),
+            )
+        };
+        assert!(matches!(
+            write_receipt("other", "e").await.unwrap(),
+            ReceiptWrite::Ignored
+        ));
+        assert!(matches!(
+            write_receipt("u", "e").await.unwrap(),
+            ReceiptWrite::Standalone
+        ));
+        assert!(matches!(
+            write_receipt("u", "e").await.unwrap(),
+            ReceiptWrite::Ignored
+        ));
+        store
+            .append(TurnEvent::User {
+                content: "Continue".into(),
+            })
+            .await
+            .unwrap();
+        let history = store.load().await.unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(
+            history
+                .iter()
+                .all(|message| matches!(message, TurnEvent::User { .. }))
+        );
+        let page = page(&auth, 10, None).await;
+        let messages = page["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3, "{page}");
+        assert_eq!(messages[1]["role"], "system");
+        assert_eq!(messages[1]["systemNotice"], true);
+        assert_eq!(messages[1]["content"], receipt);
+        auth.with_database(|db| {
+            db.execute("UPDATE sessions SET status='archived' WHERE id='s'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            write_receipt("u", "new").await.unwrap(),
+            ReceiptWrite::Ignored
+        ));
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn inline_terminal_receipt_commits_before_fanout_and_survives_reconnect() {
+        let (auth, store) = setup();
+        let bus = EventBus::new();
+        let store = store.with_events(bus.clone()).with_turn();
+        store
+            .append(TurnEvent::User {
+                content: "Check the build".into(),
+            })
+            .await
+            .unwrap();
+        let (mut live, _) = bus.subscribe("s", "u").unwrap();
+        let receipt = "Background terminal result · finished · terminal t, execution e.";
+        let result = record_terminal_receipt(
+            &auth,
+            bus,
+            "u".into(),
+            "s".into(),
+            "t".into(),
+            "e".into(),
+            receipt.into(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(result, ReceiptWrite::Inline { turn_id, .. } if Some(turn_id.as_str()) == store.turn_id())
+        );
+        let super::super::chat_events::Message::Durable(frame) = live.try_recv().unwrap() else {
+            panic!("expected a durable terminal notice");
+        };
+        let notice = json!({"type":"terminal_notice","content":receipt});
+        assert_eq!(serde_json::from_str::<Value>(&frame.data).unwrap(), notice);
+        let live_page = page(&auth, 10, None).await;
+        assert_eq!(live_page["seq"], frame.log_id);
+        assert_eq!(live_page["total"], 2);
+        assert_eq!(live_page["messages"][1]["role"], "assistant");
+        assert_eq!(live_page["messages"][1]["segments"], json!([notice]));
+        store
+            .append(TurnEvent::Assistant {
+                content: "Build checked".into(),
+                thinking: String::new(),
+                tool_calls: vec![],
+            })
+            .await
+            .unwrap();
+        store
+            .append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        let after = page(&auth, 10, None).await;
+        assert_eq!(after["total"], 2);
+        assert_eq!(after["messages"][1]["content"], "Build checked");
+        assert_eq!(
+            after["messages"][1]["segments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|segment| **segment == notice)
+                .count(),
+            1
+        );
+        assert_eq!(store.load().await.unwrap().len(), 2);
+        auth.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn native_events_materialize_compatible_rows_and_rebuild_idempotently() {
         let (auth, store) = setup();

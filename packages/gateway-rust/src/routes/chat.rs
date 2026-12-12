@@ -155,6 +155,7 @@ struct ActiveTurn {
     owner: String,
     thread: bool,
     stream_turn_id: Option<String>,
+    receipt_stream: Option<ReceiptStream>,
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
@@ -649,6 +650,7 @@ impl ChatRoutes {
                 owner: owner.into(),
                 thread,
                 stream_turn_id: None,
+                receipt_stream: None,
                 cancellation: cancellation.clone(),
                 done: done.clone(),
             },
@@ -707,10 +709,11 @@ struct TurnLease {
     done: watch::Sender<bool>,
 }
 impl TurnLease {
-    fn start_streaming(&self, admission: Admission, turn_id: &str) {
+    fn start_streaming(&self, admission: Admission, turn_id: &str, receipt_stream: ReceiptStream) {
         let mut turns = self.routes.active.turns.lock().unwrap();
         let turn = turns.get_mut(&self.session).expect("admitted chat lease");
         turn.stream_turn_id = Some(turn_id.to_owned());
+        turn.receipt_stream = Some(receipt_stream);
         self.publish_streaming(&turn.owner, true);
         let source = match admission {
             Admission::Drained => Some("queued_messages"),
@@ -1342,10 +1345,6 @@ async fn start_turn(
     }
     // Keep the previous failure visible if preparation or capacity checks fail.
     state.events.clear_failure(&input.session_id);
-    lease.start_streaming(
-        admission,
-        store.turn_id().expect("admitted durable chat turn"),
-    );
     let (sender, receiver) = mpsc::channel(state.limits.channel_capacity);
     if admission == Admission::Synthetic {
         let start =
@@ -1360,6 +1359,15 @@ async fn start_turn(
     let (terminal_sender, terminal_receiver) = oneshot::channel();
     let serial = Arc::new(tokio::sync::Mutex::new(()));
     let flags = StreamFlags::default();
+    lease.start_streaming(
+        admission,
+        store.turn_id().expect("admitted durable chat turn"),
+        ReceiptStream {
+            sender: sender.downgrade(),
+            serial: serial.clone(),
+            flags: flags.clone(),
+        },
+    );
     let sink = event_sink(
         sender.clone(),
         cancellation.clone(),
@@ -3496,10 +3504,54 @@ impl Drop for StreamTaskFailure {
 /// Lifecycle flags shared by the sink and the turn task for one chat stream.
 #[derive(Clone, Default)]
 struct StreamFlags {
+    bytes: Arc<AtomicUsize>,
     closed: Arc<AtomicBool>,
     delivery_failed: Arc<AtomicBool>,
     stream_failed: Arc<AtomicBool>,
     has_timed_out_tools: Arc<AtomicBool>,
+}
+
+impl StreamFlags {
+    fn reserve_frame(&self, limits: &ChatLimits, size: usize) -> bool {
+        size <= limits.event_bytes
+            && self
+                .bytes
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |bytes| {
+                    bytes
+                        .checked_add(size)
+                        .filter(|total| *total <= limits.stream_bytes - 1024)
+                })
+                .is_ok()
+    }
+}
+
+#[derive(Clone)]
+struct ReceiptStream {
+    sender: mpsc::WeakSender<String>,
+    serial: Arc<tokio::sync::Mutex<()>>,
+    flags: StreamFlags,
+}
+
+impl ReceiptStream {
+    async fn deliver(&self, data: String, limits: &ChatLimits) {
+        if self.flags.closed.load(Ordering::Acquire)
+            || self.flags.delivery_failed.load(Ordering::Acquire)
+        {
+            return;
+        }
+        let Some(sender) = self.sender.upgrade() else {
+            return;
+        };
+        let data = format!("data: {data}\n\n");
+        if !self.flags.reserve_frame(limits, data.len())
+            || !matches!(
+                tokio::time::timeout(limits.send_timeout, sender.send(data)).await,
+                Ok(Ok(()))
+            )
+        {
+            self.flags.delivery_failed.store(true, Ordering::Release);
+        }
+    }
 }
 
 fn event_sink(
@@ -3511,11 +3563,9 @@ fn event_sink(
     flags: StreamFlags,
     ws_session_events: Option<(SessionEventSink, String, String)>,
 ) -> EventSink {
-    let bytes = Arc::new(AtomicUsize::new(0));
     Arc::new(move |event| {
         let sender = sender.clone();
         let cancellation = cancellation.clone();
-        let bytes = bytes.clone();
         let limits = limits.clone();
         let store = store.clone();
         let serial = serial.clone();
@@ -3538,14 +3588,7 @@ fn event_sink(
                 }
                 let client_frame = client_tool_frame(&event);
                 let data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
-                if data.len() > limits.event_bytes
-                    || bytes
-                        .try_update(Ordering::AcqRel, Ordering::Acquire, |bytes| {
-                            bytes
-                                .checked_add(data.len())
-                                .filter(|total| *total <= limits.stream_bytes - 1024)
-                        })
-                        .is_err()
+                if !flags.reserve_frame(&limits, data.len())
                 {
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();

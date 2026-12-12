@@ -281,7 +281,8 @@ impl ChatTerminals {
         let cancel_command = cancellation.clone();
         let watched = {
             let _runtime = self.runtime.enter();
-            self.monitor.track_external(
+            self.monitor.track_chat_external(
+                context.user_id.clone(),
                 ExternalOptions {
                     session_id: context.session_id.clone(),
                     terminal_id: terminal_id.clone(),
@@ -312,7 +313,7 @@ impl ChatTerminals {
             };
         }
         self.runtime.spawn(async move {
-            let result = job.await.ok().and_then(Result::ok).unwrap_or(Value::Null);
+            let Ok(Ok(result)) = job.await else { return };
             let _ = settled.send(Completion {
                 exit_code: result["exitCode"].as_f64(),
                 timed_out: result["timedOut"] == true,
