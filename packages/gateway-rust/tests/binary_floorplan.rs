@@ -1,13 +1,15 @@
 //! Floorplan requests through the real gateway executable and isolated storage.
 #![cfg(unix)]
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     time::Duration,
 };
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 struct Gateway {
     child: Child,
@@ -17,12 +19,16 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_configured(|_, _| {})
+    }
+
+    fn start_configured(configure: impl FnOnce(&Path, &mut Command)) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-floorplan-tests")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
-        let (child, base) = Self::launch(&directory);
+        let (child, base) = Self::launch(&directory, configure);
         Self {
             child,
             directory,
@@ -30,8 +36,9 @@ impl Gateway {
         }
     }
 
-    fn launch(directory: &std::path::Path) -> (Child, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+    fn launch(directory: &Path, configure: impl FnOnce(&Path, &mut Command)) -> (Child, String) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        command
             .env_clear()
             .env("HOME", directory)
             .env("JAIT_RUST_APPLICATION", "1")
@@ -40,9 +47,9 @@ impl Gateway {
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-binary-floorplan-test-secret")
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::inherit());
+        configure(directory, &mut command);
+        let mut child = command.spawn().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -76,7 +83,7 @@ impl Drop for Gateway {
     }
 }
 
-fn encode(project: &std::path::Path) -> String {
+fn encode(project: &Path) -> String {
     url::form_urlencoded::Serializer::new(String::new())
         .append_pair("projectRoot", project.to_str().unwrap())
         .finish()
@@ -422,6 +429,138 @@ async fn floorplan_serves_status_stores_and_viewer_hooks() {
         .await
         .unwrap();
     assert_eq!(cancel, json!({"ok": true}));
+}
+
+async fn next_session_event(
+    socket: &mut WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+    session_id: &str,
+    kind: &str,
+) -> Value {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                let event: Value = serde_json::from_str(text.as_ref()).unwrap();
+                if event["type"] == kind && event["sessionId"] == session_id {
+                    return event;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {kind} in session {session_id}"))
+}
+
+#[tokio::test]
+async fn floorplan_scan_build_and_refresh_publish_session_updates() {
+    let gateway = Gateway::start_configured(|directory, command| {
+        let skill = directory.join("skill");
+        let scripts = skill.join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        // Exercise the real subprocess boundary with fixture scripts that check their cwd
+        // and arguments. These fixtures need only the platform shell.
+        std::fs::write(
+            scripts.join("scan.mjs"),
+            r#"set -eu
+[ "$1" = "$PWD" ]
+printf '%s' '{"files":[{}]}' > floorplan/.cache/scan.json
+printf '%s\n' scan >> invocations
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            scripts.join("build.mjs"),
+            r#"set -eu
+[ "$1" = "$PWD" ]
+[ "$2" = --claude-md ]
+[ -s floorplan/.cache/scan.json ]
+printf '%s' '{}' > floorplan/graph.json
+printf '%s' '<html>Floorplan fixture</html>' > floorplan/index.html
+printf '%s\n' build >> invocations
+"#,
+        )
+        .unwrap();
+        command
+            .env("JAIT_FLOORPLAN_SKILL_DIR", skill)
+            .env("JAIT_NODE_BIN", "/bin/sh");
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let token = login(&client, &gateway).await;
+    let project = gateway.directory.join("project");
+    std::fs::create_dir(&project).unwrap();
+    let project_record: Value = client
+        .post(format!("{}/api/projects", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({"title": "Floorplan", "rootPath": project, "nodeId": "gateway"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session: Value = client
+        .post(format!("{}/api/sessions", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({"projectId": project_record["id"], "projectPath": project}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap();
+
+    let ws_base = gateway.base.replacen("http://", "ws://", 1);
+    let (mut socket, _) = tokio::time::timeout(
+        Duration::from_secs(5),
+        connect_async(format!("{ws_base}/ws?token={token}")),
+    )
+    .await
+    .expect("WebSocket upgrade timed out")
+    .unwrap();
+    socket
+        .send(Message::Text(
+            json!({"type": "subscribe", "sessionId": session_id})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let ack = next_session_event(&mut socket, session_id, "session.created").await;
+    assert_eq!(ack["payload"]["subscribed"], true);
+
+    for phase in ["scan", "build", "refresh"] {
+        let response: Value = client
+            .post(format!("{}/api/floorplan/{phase}", gateway.base))
+            .bearer_auth(&token)
+            .json(&json!({"projectRoot": project, "sessionId": session_id, "claudeMd": true}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(response["ok"], true, "{phase}: {response}");
+        assert_eq!(response["status"]["counts"]["files"], 1, "{phase}");
+        assert_eq!(response["status"]["hasMap"], phase != "scan", "{phase}");
+        let event = next_session_event(&mut socket, session_id, "ui.command").await;
+        assert_eq!(
+            event["payload"],
+            json!({"command": "floorplan.update", "data": {"projectRoot": project, "phase": phase}}),
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.join("invocations")).unwrap(),
+        "scan\nbuild\nscan\nbuild\n",
+    );
 }
 
 #[tokio::test]

@@ -29,6 +29,7 @@ use crate::{
     time::default_clock,
 };
 use futures_util::{StreamExt, future::BoxFuture};
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{
     Map, Value, json,
@@ -551,75 +552,91 @@ pub struct NativeChannelHost {
     msteams: Arc<MsTeamsWebhookConnector>,
 }
 
-impl NativeChannelHost {
-    fn run_db<T, F>(&self, job: F) -> ChannelResult<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&rusqlite::Connection) -> Result<T, String> + Send + 'static,
-    {
-        // The worker thread progresses independently of any async runtime, so
-        // a blocking submission is safe on multi-thread and current-thread
-        // runtimes alike (unlike `block_in_place`, which panics on the latter).
-        self.db
-            .run_blocking(move |conn| {
-                job(conn).map_err(Box::<dyn std::error::Error + Send + Sync>::from)
-            })
-            .map_err(|error| ChannelError::Message(error.to_string()))
-    }
+fn load_config(db: &Connection, id: &str) -> rusqlite::Result<ChannelResult<ChannelFields>> {
+    let row: Option<(i64, String)> = db
+        .query_row(
+            "SELECT enabled, config FROM channels WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((enabled, raw_config)) = row else {
+        return Ok(Ok(ChannelFields::new()));
+    };
+    let fields = serde_json::from_str::<ChannelFields>(&raw_config)
+        .map(|mut fields| {
+            fields.insert("enabled".into(), raw(enabled != 0));
+            fields
+        })
+        .map_err(|error| ChannelError::Message(format!("Invalid channel config: {error}")));
+    Ok(fields)
+}
 
+fn apply_config_patch(
+    db: &Connection,
+    id: &str,
+    patch: ChannelFields,
+) -> rusqlite::Result<ChannelResult<ChannelFields>> {
+    let mut merged = match load_config(db, id)? {
+        Ok(fields) => fields,
+        Err(error) => return Ok(Err(error)),
+    };
+    merged.extend(patch);
+    let enabled = config_enabled(&merged);
+    let mut stored = merged.clone();
+    stored.remove("enabled");
+    let serialized = match serde_json::to_string(&stored) {
+        Ok(serialized) => serialized,
+        Err(error) => return Ok(Err(ChannelError::Message(error.to_string()))),
+    };
+    let updated_at = chrono::Utc::now().to_rfc3339();
+    db.execute(
+        "INSERT INTO channels (id, enabled, config, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(id) DO UPDATE SET
+           enabled = excluded.enabled,
+           config = excluded.config,
+           updated_at = excluded.updated_at",
+        rusqlite::params![id, i64::from(enabled), serialized, updated_at],
+    )?;
+    Ok(Ok(merged))
+}
+
+fn config_enabled(fields: &ChannelFields) -> bool {
+    fields
+        .get("enabled")
+        .and_then(|value| serde_json::from_str::<bool>(value.get()).ok())
+        .unwrap_or(false)
+}
+
+impl NativeChannelHost {
     fn read_config_sync(&self, id: &str) -> ChannelResult<ChannelFields> {
         let id = id.to_owned();
-        let row = self.run_db(move |conn| {
-            let mut stmt = conn
-                .prepare("SELECT enabled, config FROM channels WHERE id = ?1")
-                .map_err(|error| error.to_string())?;
-            let mut rows = stmt.query([&id]).map_err(|error| error.to_string())?;
-            if let Some(row) = rows.next().map_err(|error| error.to_string())? {
-                let enabled: i64 = row.get(0).map_err(|error| error.to_string())?;
-                let config: String = row.get(1).map_err(|error| error.to_string())?;
-                Ok(Some((enabled != 0, config)))
-            } else {
-                Ok(None)
-            }
-        })?;
-        let Some((enabled, raw_config)) = row else {
-            return Ok(ChannelFields::new());
-        };
-        let mut fields: ChannelFields = serde_json::from_str(&raw_config)
-            .map_err(|error| ChannelError::Message(format!("Invalid channel config: {error}")))?;
-        fields.insert("enabled".into(), raw(enabled));
-        Ok(fields)
+        self.db
+            .run_blocking(move |db| Ok(load_config(db, &id)?))
+            .map_err(|error| ChannelError::Message(error.to_string()))?
+    }
+
+    async fn read_config(&self, id: &str) -> ChannelResult<ChannelFields> {
+        let id = id.to_owned();
+        self.db
+            .run(move |db| Ok(load_config(db, &id)?))
+            .await
+            .map_err(|error| ChannelError::Message(error.to_string()))?
     }
 
     fn write_config_sync(&self, id: &str, patch: ChannelFields) -> ChannelResult<ChannelFields> {
-        let mut merged = self.read_config_sync(id)?;
-        for (key, value) in patch {
-            merged.insert(key, value);
-        }
-        let enabled = merged
-            .get("enabled")
-            .and_then(|value| serde_json::from_str::<Value>(value.get()).ok())
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        let mut stored = merged.clone();
-        stored.remove("enabled");
-        let serialized = serde_json::to_string(&stored)
-            .map_err(|error| ChannelError::Message(error.to_string()))?;
-        let id_owned = id.to_owned();
-        let updated_at = chrono::Utc::now().to_rfc3339();
-        self.run_db(move |conn| {
-            conn.execute(
-                "INSERT INTO channels (id, enabled, config, updated_at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(id) DO UPDATE SET
-                   enabled = excluded.enabled,
-                   config = excluded.config,
-                   updated_at = excluded.updated_at",
-                rusqlite::params![id_owned, i64::from(enabled), serialized, updated_at],
-            )
-            .map_err(|error| error.to_string())?;
-            Ok(())
-        })?;
-        Ok(merged)
+        let id = id.to_owned();
+        self.db
+            .run_blocking(move |db| Ok(apply_config_patch(db, &id, patch)?))
+            .map_err(|error| ChannelError::Message(error.to_string()))?
+    }
+
+    async fn write_config(&self, id: &str, patch: ChannelFields) -> ChannelResult<ChannelFields> {
+        let id = id.to_owned();
+        self.db
+            .run(move |db| Ok(apply_config_patch(db, &id, patch)?))
+            .await
+            .map_err(|error| ChannelError::Message(error.to_string()))?
     }
 
     fn record_pairing(&self, id: &str, pairing: &ChannelPairing) {
@@ -657,17 +674,13 @@ impl NativeChannelHost {
 
     /// Auto-start every persisted channel marked `enabled` (Node `ChannelManager.startEnabled`).
     pub async fn start_enabled(&self) {
-        let ids: Vec<String> = self.channels.keys().cloned().collect();
-        for id in ids {
-            let enabled = self
-                .read_config_sync(&id)
-                .ok()
-                .and_then(|fields| fields.get("enabled").cloned())
-                .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if enabled {
-                let _ = self.start(id, ChannelPairOptions::default()).await;
+        for id in self.channels.keys() {
+            if self
+                .read_config(id)
+                .await
+                .is_ok_and(|fields| config_enabled(&fields))
+            {
+                let _ = self.start(id.clone(), ChannelPairOptions::default()).await;
             }
         }
     }
@@ -733,11 +746,7 @@ impl ChannelHost for NativeChannelHost {
         let mut rows = Vec::with_capacity(self.channels.len());
         for entry in self.channels.values() {
             let config = self.read_config_sync(&entry.id)?;
-            let enabled = config
-                .get("enabled")
-                .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let enabled = config_enabled(&config);
             let managed = entry
                 .record
                 .lock()
@@ -805,7 +814,7 @@ impl ChannelHost for NativeChannelHost {
             let entry = self.channel(&id)?;
             let mut enable_patch = ChannelFields::new();
             enable_patch.insert("enabled".into(), raw(true));
-            let current_fields = self.write_config_sync(&id, enable_patch)?;
+            let current_fields = self.write_config(&id, enable_patch).await?;
             {
                 let status = entry.record.lock().expect("channel record poisoned").status;
                 if matches!(
@@ -854,7 +863,7 @@ impl ChannelHost for NativeChannelHost {
             let entry = self.channel(&id)?;
             let mut disable_patch = ChannelFields::new();
             disable_patch.insert("enabled".into(), raw(false));
-            self.write_config_sync(&id, disable_patch)?;
+            self.write_config(&id, disable_patch).await?;
             entry.connector.stop().await?;
             if let Ok(mut guard) = entry.record.lock() {
                 guard.status = ChannelStatus::Stopped;
