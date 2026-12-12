@@ -541,9 +541,10 @@ pub fn team_reporting_chain(
 
 /// True when `manager_id` is an ancestor of `agent_id` in the saved hierarchy.
 pub fn is_manager_above(manager_id: &str, agent_id: &str, agents: &[PersonaAgentProfile]) -> bool {
-    team_reporting_chain(agent_id, agents)
-        .iter()
-        .any(|agent| agent.id == manager_id)
+    manager_id != agent_id
+        && team_reporting_chain(agent_id, agents)
+            .iter()
+            .any(|agent| agent.id == manager_id)
 }
 
 /// Decodes the `teamWork` blob stored on a session/thread metadata string.

@@ -1464,11 +1464,7 @@ async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
         .await;
         assert_eq!(status, 200, "{body}");
 
-        let expected_reply = if action == "resume" {
-            "Unexpected request."
-        } else {
-            "Follow-up answered."
-        };
+        let expected_reply = "Follow-up answered.";
         let mut activities = Vec::new();
         for (socket, is_owner) in [(&mut owner_socket, true), (&mut stranger_socket, false)] {
             let deadline = tokio::time::Instant::now() + WAIT;
