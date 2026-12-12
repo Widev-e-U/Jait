@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { evidenceDirectory } from './run-evidence.mjs';
 
 // A frozen tree has no .git of its own. Its caller supplies the owning checkout.
-function ownerCheckout(root, env) {
+export function ownerCheckout(root, env = process.env) {
   const checkout = env.JAIT_RUST_BUILD_QUEUE_ROOT ? realpathSync(env.JAIT_RUST_BUILD_QUEUE_ROOT) : resolve(root);
   const git = existsSync(join(checkout, '.git'))
     ? spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: checkout, encoding: 'utf8' })
