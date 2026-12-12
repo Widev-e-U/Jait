@@ -1421,6 +1421,7 @@ struct ProjectMcpTools {
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    questions: crate::services::input_requests::UserQuestionService,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
 }
 
@@ -1449,15 +1450,18 @@ impl ProjectMcpTools {
         messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
         calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
         chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+        questions: crate::services::input_requests::UserQuestionService,
     ) -> Result<Self, String> {
         let descriptors = super::chat_tools::project_tool_definitions()?
-            .iter()
+            .into_iter()
+            .chain(std::iter::once(crate::tools::user_ask::metadata().clone()))
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
                     "file.read" | "file.list" | "file.stat" | "jait.catalog" | "jait.link"
                     | "tools.list" | "tools.search" | "calendar_list" | "calendar_events" => "read",
                     "terminal.run" => "execute",
+                    "user.ask" => "low",
                     name if name.starts_with("messenger.") => "read",
                     _ => "write",
                 };
@@ -1479,6 +1483,7 @@ impl ProjectMcpTools {
             messenger,
             calendar,
             chat_terminals,
+            questions,
             descriptors,
         })
     }
@@ -1548,6 +1553,36 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             if !project_root.is_absolute() {
                 return Err("Session project root is invalid".into());
             }
+            // While the session awaits a user's answer, other actions stay paused.
+            if !matches!(name, "context.read" | "tools.search" | "jait.catalog")
+                && let Some(pending) = self
+                    .questions
+                    .list_pending(Some(&session_id), Some(&user_id))
+                    .into_iter()
+                    .find(|request| request.user_id.as_deref() == Some(&user_id))
+            {
+                let tool = match pending.requested_by.as_deref() {
+                    Some("browser.handoff") => "browser.handoff",
+                    _ => "user.ask",
+                };
+                if name != tool || args["requestId"].as_str() != Some(&pending.id) {
+                    let id = serde_json::json!(pending.id);
+                    let message = format!(
+                        "Waiting for the user's answer. Call {tool} with only requestId={id}; other actions are paused until answered or cancelled."
+                    );
+                    let text = serde_json::json!({
+                        "ok": false,
+                        "message": message,
+                        "data": {"status": "pending", "requestId": id}
+                    });
+                    return Ok(crate::routes::mcp_server::McpToolOutcome {
+                        ok: false,
+                        content: vec![
+                            serde_json::json!({"type": "text", "text": text.to_string()}),
+                        ],
+                    });
+                }
+            }
             let disabled_tools = self.disabled_tools(&user_id).await?;
             let (_, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user_id,
@@ -1559,6 +1594,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     messenger: Some(self.messenger.clone()),
                     calendar: Some(self.calendar.clone()),
                     terminals: self.chat_terminals.clone(),
+                    questions: Some(self.questions.clone()),
                     ..Default::default()
                 },
             )?;
@@ -1602,6 +1638,7 @@ pub fn mcp_routes(
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    questions: crate::services::input_requests::UserQuestionService,
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
         crate::routes::mcp_server::McpRoutes::new()
@@ -1612,6 +1649,7 @@ pub fn mcp_routes(
                 messenger,
                 calendar,
                 chat_terminals,
+                questions,
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),

@@ -2,6 +2,7 @@
 use jait_gateway::config::GatewayConfig;
 use jait_gateway::runtime::application::{Application, ApplicationConfig};
 use jait_gateway::services::input_requests::QuestionInput;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 #[tokio::test]
@@ -137,7 +138,7 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
     assert_eq!(
         post(
             format!("/api/user-questions/requests/{}/cancel", first.id),
-            bob,
+            bob.clone(),
             serde_json::json!({})
         )
         .await
@@ -178,7 +179,93 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
         200
     );
     assert!(second.result.await.unwrap().is_none());
-    assert_eq!(listed(alice).await, 0);
+    assert_eq!(listed(alice.clone()).await, 0);
+
+    let create_session = || async {
+        let response = post("/api/sessions".into(), alice.clone(), json!({})).await;
+        assert_eq!(response.status(), 201);
+        response.json::<Value>().await.unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let session = create_session().await;
+    let sibling = create_session().await;
+    let request = questions.start_resumable(QuestionInput {
+        session_id: session.clone(),
+        user_id: Some(alice_id),
+        requested_by: Some("user.ask".into()),
+        questions: vec![json!({"id":"q1","header":"Choice","question":"Which?"})],
+        ..Default::default()
+    });
+    let retrieve = |owner: &str, session: &str| {
+        client
+            .post(format!("{base}/mcp"))
+            .bearer_auth(owner)
+            .header("x-jait-session-id", session)
+            .json(
+                &json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
+                    "name":"user_ask", "arguments":{"requestId":request}
+                }}),
+            )
+            .send()
+    };
+    assert_eq!(retrieve(&bob, &session).await.unwrap().status(), 404);
+    let result: Value = retrieve(&alice, &sibling)
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["result"]["isError"], true, "{result}");
+    assert!(
+        result.to_string().contains("Question request not found"),
+        "{result}"
+    );
+    let blocked: Value = client
+        .post(format!("{base}/mcp"))
+        .bearer_auth(&alice)
+        .header("x-jait-session-id", &session)
+        .json(
+            &json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{
+                "name":"file_list", "arguments":{"path":"."}
+            }}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(blocked["result"]["isError"], true, "{blocked}");
+    let pending: Value =
+        serde_json::from_str(blocked["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        pending["data"],
+        json!({"status":"pending", "requestId":request})
+    );
+
+    let submit = format!("/api/user-questions/requests/{request}/submit");
+    assert_eq!(
+        post(
+            submit,
+            alice.clone(),
+            json!({"answers":{"q1":{"selected":["a"]}}})
+        )
+        .await
+        .status(),
+        200
+    );
+    let result: Value = retrieve(&alice, &session)
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["result"]["isError"], false, "{result}");
+    let answer: Value =
+        serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(answer["data"]["answers"]["q1"]["selected"], json!(["a"]));
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)

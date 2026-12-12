@@ -825,9 +825,14 @@ pub(crate) fn project_tools_with_terminals(
                 if let Some(questions) = questions {
                     registry.register(
                         crate::tools::user_ask::metadata().clone(),
-                        Rc::new(move |_definition, input, _ctx| {
+                        Rc::new(move |_definition, input, ctx| {
                             let questions = questions.clone();
-                            let context = question_context.clone();
+                            let mut context = question_context.clone();
+                            if ctx.capabilities.execution().origin
+                                == crate::security::consent_executor::ExecutionOrigin::Mcp
+                            {
+                                context.requested_by = Some("mcp-client".into());
+                            }
                             let input = input.value();
                             Box::pin(async move {
                                 let out = match serde_json::from_value(input) {

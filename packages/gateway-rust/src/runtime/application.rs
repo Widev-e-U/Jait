@@ -1914,6 +1914,7 @@ impl Application {
                     messenger_bridge.clone(),
                     calendar_tools.clone(),
                     chat_terminals.clone(),
+                    questions.clone(),
                 )
                 .map_err(std::io::Error::other)?,
             );
