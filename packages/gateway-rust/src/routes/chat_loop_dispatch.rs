@@ -355,15 +355,8 @@ pub(crate) async fn run_saved_loops(
             Ok(())
         })
     }));
-    let running = routes
-        .auth
-        .with_database(|db| Ok(ChatLoopService::new(db, LoopRuntime::default()).running()))
-        .await;
-    if let Ok(Ok(running)) = running {
-        for entry in running {
-            routes.wake_loop(&entry.session_id);
-        }
-    }
+    let mut watcher_ends = monitor.subscribe_watcher_ends();
+    wake_running_loops(&routes).await;
     let mut tasks = FuturesUnordered::new();
     let mut active = HashSet::new();
     let mut pending = HashSet::new();
@@ -391,6 +384,15 @@ pub(crate) async fn run_saved_loops(
                     tasks.push(dispatch_after(session, delay));
                 }
             }
+            ended = watcher_ends.recv() => {
+                match ended {
+                    Ok(session) => routes.wake_loop(&session),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        wake_running_loops(&routes).await;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
             next = wakeups.recv() => {
                 let Some(session) = next else { break };
                 if active.insert(session.clone()) {
@@ -402,4 +404,16 @@ pub(crate) async fn run_saved_loops(
         }
     }
     completion_handler.unsubscribe();
+}
+
+async fn wake_running_loops(routes: &ChatRoutes) {
+    let running = routes
+        .auth
+        .with_database(|db| Ok(ChatLoopService::new(db, LoopRuntime::default()).running()))
+        .await;
+    if let Ok(Ok(running)) = running {
+        for entry in running {
+            routes.wake_loop(&entry.session_id);
+        }
+    }
 }

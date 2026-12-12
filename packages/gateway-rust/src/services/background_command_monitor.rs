@@ -10,7 +10,7 @@ use std::sync::{
     Arc, LazyLock, Mutex, Weak,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
 
 pub const DEFAULT_MAX_WATCH_MS: f64 = 21_600_000.0;
 pub const MAX_CONCURRENT_WATCHERS: usize = 50;
@@ -109,6 +109,7 @@ struct Core {
     warn: WarningSink,
     notifications: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     history: Mutex<Vec<(String, ExecutionSnapshot)>>,
+    watcher_ends: broadcast::Sender<String>,
 }
 struct Entry {
     id: u64,
@@ -249,8 +250,13 @@ impl BackgroundCommandMonitor {
                 warn,
                 notifications: Mutex::new(vec![]),
                 history: Mutex::new(vec![]),
+                watcher_ends: broadcast::channel(MAX_CONCURRENT_WATCHERS * 2).0,
             }),
         }
+    }
+    /// Observe the session whose watcher was removed, including cancellation and expiry.
+    pub(crate) fn subscribe_watcher_ends(&self) -> broadcast::Receiver<String> {
+        self.core.watcher_ends.subscribe()
     }
     pub fn inspect_execution(
         &self,
@@ -488,7 +494,16 @@ impl Core {
         }
     }
     fn remove(&self, id: u64) {
-        self.active.lock().unwrap().retain(|e| e.id != id);
+        let ended = {
+            let mut active = self.active.lock().unwrap();
+            active
+                .iter()
+                .position(|entry| entry.id == id)
+                .map(|index| active.remove(index))
+        };
+        if let Some(entry) = ended {
+            let _ = self.watcher_ends.send(entry.session.clone());
+        }
     }
     fn invoke(&self, result: BackgroundCommandResult) {
         let handler = self.handler.lock().unwrap().clone();
@@ -824,5 +839,43 @@ impl ExternalWatch {
                 timed_out: result.timed_out,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn watcher_end_reports_the_session_after_cancellation() {
+        let monitor = BackgroundCommandMonitor::new();
+        let mut ended = monitor.subscribe_watcher_ends();
+        assert!(monitor.track_external(
+            ExternalOptions {
+                session_id: "owner-session".into(),
+                terminal_id: "terminal".into(),
+                command: "test".into(),
+                started_at: 0.0,
+                should_notify: None,
+                on_cancel: None,
+                execution_id: Some("execution".into()),
+                get_output: None,
+            },
+            Box::pin(std::future::pending()),
+        ));
+        assert!(
+            monitor
+                .cancel_execution("foreign-session", "terminal", "execution")
+                .unwrap()
+                .is_none()
+        );
+        assert!(ended.try_recv().is_err());
+        let cancelled = monitor
+            .cancel_execution("owner-session", "terminal", "execution")
+            .unwrap()
+            .unwrap();
+        assert_eq!(cancelled.status, "cancelled");
+        assert_eq!(ended.try_recv().unwrap(), "owner-session");
+        assert!(ended.try_recv().is_err());
     }
 }
