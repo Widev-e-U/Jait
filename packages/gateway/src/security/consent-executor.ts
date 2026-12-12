@@ -57,6 +57,8 @@ export interface ExecuteOptions {
   schedulerApproved?: boolean;
   /** Stop at the consent boundary instead of prompting for an autonomous saved agent. */
   suppressApprovalPrompt?: boolean;
+  /** Authenticated one-to-one agent chat eligible for an exact team-message approval. */
+  allowDirectTeamRelay?: boolean;
 }
 
 export class ConsentAwareExecutor {
@@ -116,9 +118,13 @@ export class ConsentAwareExecutor {
     const destination = toolName === "channel.send" ? resolveChannelTarget(args, context) : null;
     const sendsOutsideChannel = destination && (!activeChannel || destination.channelId !== activeChannel.channelId || destination.conversationId !== activeChannel.conversationId);
     const isFullAccess = context.runtimeMode === "full-access";
+    const directTeamRelay = !isFullAccess && options.allowDirectTeamRelay === true
+      && toolName === "team.chat" && args.action === "send"
+      && typeof args.roomId === "string" && args.roomId.trim().length > 0
+      && typeof args.content === "string" && args.content.trim().length > 0;
     const changesDefaultAccess = settingsWrite && Object.hasOwn(args, "defaultChatRuntimeMode");
     const requiresActionApproval = changesDefaultAccess || (!isFullAccess && (
-      toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel)
+      directTeamRelay || toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel)
     ));
 
     if (settingsWrite && (!context.userId || (context.requestedBy === "mcp-client" && !context.settingsAccess))) {
@@ -131,6 +137,7 @@ export class ConsentAwareExecutor {
     // Build a summary for the consent card
     const summary = toolName === "email_send" ? `Send email to ${args.to}`
       : sendsOutsideChannel ? `Send to ${destination.channelId} conversation ${destination.conversationId}`
+      : directTeamRelay ? "Send a message to the selected team chat"
       : toolName === "browser.eval" ? "Run JavaScript in the browser"
       : this.buildSummary(toolName, input);
     const preview = destination ? { ...this.buildPreview(toolName, input), ...destination } : this.buildPreview(toolName, input);
@@ -225,7 +232,7 @@ export class ConsentAwareExecutor {
       return result;
     }
 
-    if (options.suppressApprovalPrompt) {
+    if (options.suppressApprovalPrompt && !directTeamRelay) {
       return { ok: false, message: "This action is outside the saved agent's current execution authority." };
     }
 

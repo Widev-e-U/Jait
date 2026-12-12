@@ -878,6 +878,7 @@ export async function handleMcpRequest(
         providerId: contextOverrides.providerId,
         model: contextOverrides.model,
         settingsAccess: contextOverrides.settingsAccess,
+        authenticatedMcpSession: contextOverrides.settingsAccess && !contextOverrides.sessionIdInferred,
         runtimeMode: tool.name === SETTINGS_UPDATE
           ? contextOverrides.settingsFullAccess ? "full-access" : "supervised"
           : contextOverrides.runtimeMode,

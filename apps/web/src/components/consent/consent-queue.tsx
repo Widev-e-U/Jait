@@ -126,6 +126,8 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
     const actionClass = 'inline-flex min-h-10 items-center justify-center whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors disabled:opacity-50'
     const command = first.preview?.command
     const showCommand = typeof command === 'string' && first.summary === `Run command: ${command}`
+    const teamMessage = first.toolName === 'team.chat' && first.preview?.action === 'send'
+      && typeof first.preview.content === 'string' ? first.preview.content : ''
     return (
       <section aria-label="Tool approval" className={`border-l-2 border-amber-500/60 bg-amber-500/[0.05] px-3 py-2.5 ${className}`}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
@@ -176,6 +178,11 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
             </button>
           </div>
         </div>
+        {teamMessage && (
+          <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-foreground [overflow-wrap:anywhere]">
+            {teamMessage}
+          </p>
+        )}
         {failedRequestId === first.id && <p role="alert" className="mt-1.5 text-xs text-destructive">Couldn’t send the decision. Try again.</p>}
       </section>
     )

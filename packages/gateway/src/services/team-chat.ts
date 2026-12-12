@@ -792,7 +792,7 @@ export class TeamChatService {
         "This is your direct chat with the user: a one-to-one conversation, not a team chat. Talking here never creates a team chat.",
         "Reply directly in this chat. To update the user from a work thread, post one concise result with user.notify there; it appears in this chat. Finishing a thread sends no automatic notification.",
         memberProfiles.length > 1 ? "Your team: " + JSON.stringify(members) : "",
-        room ? "An existing team chat for this team is available if the user asks for team work: " + room.id + ". Open it from the Team Chats panel; do not create team rooms from this direct chat." : "If the user asks for team work, ask them to open or create a team chat in the Team Chats panel on the Agents page.",
+        room ? "An existing team chat for this team is available if the user asks for team work: " + room.id + ". If asked to relay a message, use team.chat action=send with this roomId. In supervised mode Jait asks the user to approve the message. Do not create team rooms from this direct chat." : "If the user asks for team work, ask them to open or create a team chat in the Team Chats panel on the Agents page.",
       ].filter(Boolean).join("\n");
     }
     if (!room && !memberProfiles.some(member => member.id !== agent.id)) {
