@@ -1582,7 +1582,7 @@ async fn start_turn(
                 }
                 Ok(service.finish_turn(
                     &loop_session,
-                    loop_error.as_deref(),
+                    loop_error,
                     loop_cancelled,
                     Some(loop_duration_ms),
                     loop_summary.as_deref(),

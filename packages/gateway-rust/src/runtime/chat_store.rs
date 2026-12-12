@@ -685,15 +685,13 @@ impl SqliteTurnStore {
             // Store the receipt first, so reconnect's stream tail starts after the projected segment.
             let event_id = next + i64::from(steering.is_some());
             tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session,event_id,EVENT_TYPE,payload,now.timestamp_millis()])?;
-            if start.is_some() {
-                if let Some(turn_id) = &turn_id {
-                    ensure_lifecycle_schema(&tx)?;
-                    tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id) VALUES(?,?,?,'started',?)", params![turn_id,session,owner,next+1])?;
-                    if let Some((selection, attempts)) = recovery {
-                        tx.execute("INSERT INTO rust_chat_recovery(session_id,turn_id,selection,attempts) VALUES(?,?,?,?)
-                            ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id, selection=excluded.selection, attempts=excluded.attempts",
-                            params![session,turn_id,selection,attempts])?;
-                    }
+            if start.is_some() && let Some(turn_id) = &turn_id {
+                ensure_lifecycle_schema(&tx)?;
+                tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id) VALUES(?,?,?,'started',?)", params![turn_id,session,owner,next+1])?;
+                if let Some((selection, attempts)) = recovery {
+                    tx.execute("INSERT INTO rust_chat_recovery(session_id,turn_id,selection,attempts) VALUES(?,?,?,?)
+                        ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id, selection=excluded.selection, attempts=excluded.attempts",
+                        params![session,turn_id,selection,attempts])?;
                 }
             }
             let frame = start.map(|data| (next + 1, data)).or(steering.map(|data| (next, data)));
