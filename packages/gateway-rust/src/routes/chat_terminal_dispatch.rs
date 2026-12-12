@@ -89,10 +89,10 @@ pub(crate) fn install(
                 }
             };
             drop(serial);
-            if !has_saved_loop && matches!(&settlement.outcome, TerminalOutcome::Exited { .. })
-                && let Err(mpsc::error::TrySendError::Full(_)) = dispatch.try_send(settlement)
-            {
-                eprintln!("[background-command] Completion queue is full; terminal receipt was saved");
+            if !has_saved_loop && matches!(&settlement.outcome, TerminalOutcome::Exited { .. }) {
+                // The owned watcher retains its permit while it waits for queue space.
+                // Shutdown closes the receiver and releases waiting settlements.
+                let _ = dispatch.send(settlement).await;
             }
         })
     }));

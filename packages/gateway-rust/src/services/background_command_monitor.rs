@@ -964,7 +964,7 @@ impl ExternalWatch {
         self.finish(status, result.ok());
     }
     fn finish(&self, status: &str, result: Option<Completion>) {
-        self.slot.lock().unwrap().take();
+        let slot = self.slot.lock().unwrap().take();
         let Some(core) = self.core.upgrade() else {
             return;
         };
@@ -1014,6 +1014,8 @@ impl ExternalWatch {
             tasks.push(self.runtime.spawn(async move {
                 let session = settlement.session_id.clone();
                 handler(settlement).await;
+                // Include settlements in the watcher limit while dispatch is backed up.
+                drop(slot);
                 if let Some(core) = weak.upgrade() {
                     core.settling.lock().unwrap().remove(&id);
                     let _ = core.watcher_ends.send(session);
@@ -1021,6 +1023,7 @@ impl ExternalWatch {
             }));
             active.retain(|entry| entry.id != self.id);
         } else {
+            drop(slot);
             core.remove(self.id);
             if let Some(result) = result
                 && !self
@@ -1106,6 +1109,10 @@ mod tests {
             assert!(monitor.execution_blocks_loop("chat", "terminal", execution));
             assert!(!monitor.execution_blocks_loop("sibling", "terminal", execution));
             assert!(ended.try_recv().is_err());
+            assert_eq!(
+                monitor.core.slots.available_permits(),
+                MAX_CONCURRENT_WATCHERS - 1
+            );
             release.add_permits(1);
             assert_eq!(
                 tokio::time::timeout(std::time::Duration::from_secs(2), ended.recv())
@@ -1115,6 +1122,10 @@ mod tests {
                 "chat"
             );
             assert!(!monitor.execution_blocks_loop("chat", "terminal", execution));
+            assert_eq!(
+                monitor.core.slots.available_permits(),
+                MAX_CONCURRENT_WATCHERS
+            );
             assert_eq!(receipt.owner_id, "user");
             assert_eq!(receipt.execution_id, execution);
             assert_eq!(receipt.terminal_id, "terminal");
