@@ -672,11 +672,11 @@ pub fn with_export_policy(html: &str) -> String {
         }
         return format!("{}{tag}\n{}", &stripped[..end], &stripped[end..]);
     }
-    if let Some(start) = find_ci(&stripped, "<head", 0) {
-        if let Some(offset) = stripped[start..].find('>') {
-            let end = start + offset + 1;
-            return format!("{}\n{tag}\n{}", &stripped[..end], &stripped[end..]);
-        }
+    if let Some(start) = find_ci(&stripped, "<head", 0)
+        && let Some(offset) = stripped[start..].find('>')
+    {
+        let end = start + offset + 1;
+        return format!("{}\n{tag}\n{}", &stripped[..end], &stripped[end..]);
     }
     format!("{tag}\n{stripped}")
 }

@@ -3120,24 +3120,25 @@ installed gateway have not been switched over.
 ## Completion target
 
 The requested target is **every inventoried API entry served natively and tested**. The measure is
-`docs/api-inventory.json`, which in this tree derives 508 HTTP routes, 158 WebSocket message types and 36 background
-services, and reports all 702 entries as native and tested. That 100% is only as good as the inventory's coverage of
+`docs/api-inventory.json`, which in this tree derives 526 HTTP routes, 159 WebSocket message types and 36 background
+services, and reports all 721 entries as native and tested. That 100% is only as good as the inventory's coverage of
 the Node gateway. The three provider login terminal routes
 `GET`/`POST`/`DELETE /api/providers/:id/auth/login/terminal/:terminalId`, registered at
-`packages/gateway/src/routes/providers.ts:766` and served natively from `src/routes/providers.rs`, were the last gap in
-that coverage; they now have inventory rows backed by
-`tests/binary_providers_routes.rs::login_terminal_routes_through_the_binary`, which passed in the 2026-12-11 run of that
-file (12 tests, 12 passed, 0 failed). One WebSocket frame, `provider_retry`, is still absent because the generator scans
-`packages/gateway/src/ws.ts` and the client event-type constants. Treat the ledger as under-reporting that frame
-rather than as proof of complete parity. Earlier denominators such as 370/370 and the 55/361 checkpoint described below
-are historical and do not apply. For the component-level question, `native-coverage.json` scores 262 verified, 94
-partial, 27 implemented but unverified and 79 absent out of 462 source references, and its preflight fails on the same
-snapshot: 430 mapped reference paths against 464 live paths, 32 live gateway sources with no ledger component, 2 ledger
-paths flagged as missing a native component mapping, 34 gateway sources missing from the reference inventory and 62
-drifted reference hashes. The 62 components whose TypeScript
-references changed in the provider feature commit were reset to partial and re-hashed rather than silently kept
-verified, so no current-source verification is claimed for them until their contracts rerun. The
-two measures answer different questions: the route inventory asks whether the web UI, CLI and desktop clients can talk
+`packages/gateway/src/routes/providers.ts:766` and served natively from `src/routes/providers.rs`, have inventory rows
+backed by `tests/binary_providers_routes.rs::login_terminal_routes_through_the_binary`, which passed in the 2026-12-11
+run of that file (12 tests, 12 passed, 0 failed). The server-to-client `terminal.exit` frame is backed by
+`tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`, which passed in the final
+snapshot (1 test, 1 passed, 0 failed). All 159 WebSocket rows, including the earlier `provider_retry` gap, are now
+reported native-tested; treat that as the inventory's claim, not as independent proof that every Node client path was
+replayed. Earlier denominators such as 702/702, 370/370 and the 55/361 checkpoint described below are historical and
+do not apply. For the component-level question, `native-coverage.json` scores 259 verified, 94 partial, 29 implemented
+but unverified and 80 absent out of 462 source references, and its preflight still fails on the same snapshot: 430
+mapped reference paths against 501 live paths, 35 unknown ledger mappings, 42 missing ledger mappings, 74 gateway
+sources missing from the reference inventory, 3 missing reference sources, 62 drifted reference hashes, 3 missing
+validation inputs and one denominator-mismatch note (220 issues total). The 62 components whose TypeScript references
+changed in the provider feature commit remain partial and re-hashed rather than silently kept verified, so no
+current-source verification is claimed for them until their contracts rerun. The two measures answer different
+questions: the route inventory asks whether the web UI, CLI and desktop clients can talk
 to the Rust binary, and the component ledger asks how much reviewed Rust work exists per Node source file.
 The source-bound report covers formatting, strict Clippy, seven native tests and
 345 contract-test executions across thirty targets (including repeated driver checks). Focused cases expand into multiple
@@ -3245,10 +3246,10 @@ The terminal reference change was reviewed and its ledger fingerprint refreshed
 only after the native comparison passed. The session HTTP candidate remains
 uncredited.
 
-The 100% goal remains open, with **245 components remaining**. See
+The route-inventory target is met in the committed ledger (721/721 native-tested). The component ledger still records
+80 absent and 29 implemented-but-unverified records, so it remains a review queue rather than cutover proof. See
 .jait/artifacts/gateway-rust/remaining-native-components.json and
-.jait/artifacts/gateway-rust/next-provider-slice.json. Production startup and
-cutover readiness remain separate.
+.jait/artifacts/gateway-rust/next-provider-slice.json. Production startup and cutover readiness remain separate.
 
 ## Explicit native text-chat application
 

@@ -244,7 +244,7 @@ async fn page(
     let model = VIEWER_MODEL;
     match state
         .service
-        .page_html(std::path::Path::new(&root), VIEWER_API_BASE, &token, &model)
+        .page_html(std::path::Path::new(&root), VIEWER_API_BASE, &token, model)
         .await
     {
         Some(html) => html_response(html, None),
@@ -333,12 +333,12 @@ async fn store_flow(
                     && flow.get("steps").map(Value::is_array).unwrap_or(false)
             })
             .unwrap_or(false);
-        if complete {
-            if let Some(flow) = flow.and_then(Value::as_object) {
-                let mut record = flow.clone();
-                record.insert("createdAt".into(), json!(iso8601(SystemTime::now())));
-                flows.push(Value::Object(record));
-            }
+        if complete
+            && let Some(flow) = flow.and_then(Value::as_object)
+        {
+            let mut record = flow.clone();
+            record.insert("createdAt".into(), json!(iso8601(SystemTime::now())));
+            flows.push(Value::Object(record));
         }
     }
     let next = json!({ "flows": flows });
@@ -429,12 +429,12 @@ async fn store_dismissal(
         .into_iter()
         .filter(|entry| entry.get("id").and_then(Value::as_str) != Some(id))
         .collect();
-    if keep {
-        if let Some(record) = body.as_object() {
-            let mut record = record.clone();
-            record.insert("at".into(), json!(iso8601(SystemTime::now())));
-            dismissed.push(Value::Object(record));
-        }
+    if keep
+        && let Some(record) = body.as_object()
+    {
+        let mut record = record.clone();
+        record.insert("at".into(), json!(iso8601(SystemTime::now())));
+        dismissed.push(Value::Object(record));
     }
     if let Err(error) = state.service.write_dismissed(root, &dismissed).await {
         return json_response(
@@ -830,12 +830,11 @@ fn query_param(query: Option<&str>, wanted: &str) -> Option<String> {
 
 /// The viewer runs in an iframe, so its token can arrive as a query parameter.
 fn viewer_headers(mut headers: HeaderMap, query: Option<&str>) -> HeaderMap {
-    if bearer_token(&headers).is_none() {
-        if let Some(token) = query_param(query, "token") {
-            if let Ok(value) = header::HeaderValue::from_str(&format!("Bearer {token}")) {
-                headers.insert(header::AUTHORIZATION, value);
-            }
-        }
+    if bearer_token(&headers).is_none()
+        && let Some(token) = query_param(query, "token")
+        && let Ok(value) = header::HeaderValue::from_str(&format!("Bearer {token}"))
+    {
+        headers.insert(header::AUTHORIZATION, value);
     }
     headers
 }
@@ -913,12 +912,11 @@ fn html_response(html: String, file_name: Option<String>) -> Response {
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("no-store"),
     );
-    if let Some(file_name) = file_name {
-        if let Ok(value) =
+    if let Some(file_name) = file_name
+        && let Ok(value) =
             header::HeaderValue::from_str(&format!("attachment; filename=\"{file_name}\""))
-        {
-            headers.insert(header::CONTENT_DISPOSITION, value);
-        }
+    {
+        headers.insert(header::CONTENT_DISPOSITION, value);
     }
     response
 }
