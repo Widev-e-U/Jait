@@ -9,13 +9,22 @@
 //! user. Everything else here (output cap, the absolute login deadline, status
 //! transitions) mirrors the reference implementation so the web UI behaves identically.
 
+#[cfg(windows)]
+use conpty_oxide::{
+    ConPtyBackend, ExitStatus, PtyController, SessionOptions, Size,
+    blocking::{Child, Command, OwnedWriteHalf},
+};
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
-use std::os::unix::process::ExitStatusExt;
+#[cfg(unix)]
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+#[cfg(unix)]
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -121,13 +130,22 @@ impl Screen {
     }
 }
 
+struct TerminalInput {
+    #[cfg(unix)]
+    writer: File,
+    #[cfg(windows)]
+    writer: OwnedWriteHalf,
+    #[cfg(windows)]
+    controller: PtyController,
+}
+
 /// One running login. Cloning the `Arc` is how the route handlers reach it.
 pub struct LoginTerminal {
     id: String,
     provider_id: String,
     owner: String,
     label: String,
-    master: Mutex<File>,
+    input: Mutex<TerminalInput>,
     child: Mutex<Option<Child>>,
     screen: Mutex<Screen>,
     started_at: Mutex<Instant>,
@@ -186,8 +204,8 @@ impl LoginTerminal {
         if data.is_empty() || !self.is_running() {
             return false;
         }
-        let mut master = self.master.lock().unwrap();
-        master.write_all(data.as_bytes()).is_ok() && master.flush().is_ok()
+        let mut input = self.input.lock().unwrap();
+        input.writer.write_all(data.as_bytes()).is_ok() && input.writer.flush().is_ok()
     }
 
     /// Forward a terminal resize to the pty while the login is still running.
@@ -195,8 +213,17 @@ impl LoginTerminal {
         if cols == 0 || rows == 0 || !self.is_running() {
             return false;
         }
-        let master = self.master.lock().unwrap();
-        set_window_size(master.as_raw_fd(), cols, rows).is_ok()
+        let input = self.input.lock().unwrap();
+        #[cfg(unix)]
+        {
+            set_window_size(input.writer.as_raw_fd(), cols, rows).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            Size::try_new(cols, rows)
+                .and_then(|size| input.controller.resize(size))
+                .is_ok()
+        }
     }
 
     /// Claim the completion announcement. Returns true exactly once per terminal, so the
@@ -230,11 +257,15 @@ impl LoginTerminal {
             }
             *settled = true;
         }
-        if kill {
-            let mut child = self.child.lock().unwrap();
-            if let Some(child) = child.as_mut() {
+        if kill && let Some(mut child) = self.child.lock().unwrap().take() {
+            #[cfg(unix)]
+            {
                 kill_process_group(child.id());
                 let _ = child.kill();
+                let _ = child.wait();
+            }
+            #[cfg(windows)]
+            if child.kill().is_ok() {
                 let _ = child.wait();
             }
         }
@@ -244,10 +275,7 @@ impl LoginTerminal {
     }
 }
 
-unsafe extern "C" {
-    fn setsid() -> i32;
-}
-
+#[cfg(unix)]
 fn kill_process_group(pid: u32) {
     // The login runs in its own session (see `pre_exec`), so a negative pid reaches the
     // whole group and cannot touch the gateway.
@@ -257,6 +285,7 @@ fn kill_process_group(pid: u32) {
     }
 }
 
+#[cfg(unix)]
 fn set_window_size(fd: RawFd, cols: u16, rows: u16) -> std::io::Result<()> {
     let size = libc::winsize {
         ws_row: rows,
@@ -271,14 +300,10 @@ fn set_window_size(fd: RawFd, cols: u16, rows: u16) -> std::io::Result<()> {
     Ok(())
 }
 
-struct Pty {
-    master: File,
-    slave: RawFd,
-}
-
-fn open_pty(cols: u16, rows: u16) -> Result<Pty, String> {
+#[cfg(unix)]
+fn open_pty(cols: u16, rows: u16) -> Result<(File, File), String> {
     unsafe {
-        let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
         if master < 0 {
             return Err(format!(
                 "open login pty failed: {}",
@@ -296,7 +321,7 @@ fn open_pty(cols: u16, rows: u16) -> Result<Pty, String> {
             libc::close(master);
             return Err(format!("resolve login pty slave failed: {err}"));
         }
-        let slave = libc::open(name, libc::O_RDWR | libc::O_NOCTTY);
+        let slave = libc::open(name, libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
         if slave < 0 {
             let err = std::io::Error::last_os_error();
             libc::close(master);
@@ -307,16 +332,96 @@ fn open_pty(cols: u16, rows: u16) -> Result<Pty, String> {
             libc::close(slave);
             return Err(format!("size login pty failed: {err}"));
         }
-        Ok(Pty { master, slave })
+        Ok((master, File::from_raw_fd(slave)))
     }
 }
 
-fn dup_fd(fd: RawFd) -> std::io::Result<RawFd> {
-    let dup = unsafe { libc::dup(fd) };
-    if dup < 0 {
-        return Err(std::io::Error::last_os_error());
+fn login_command(spec: &LoginSpec) -> Command {
+    let mut command = Command::new(&spec.command);
+    command.args(&spec.args);
+    for (key, value) in &spec.env {
+        match value {
+            Some(value) => {
+                command.env(key, value);
+            }
+            None => {
+                command.env_remove(key);
+            }
+        }
     }
-    Ok(dup)
+    if let Some(cwd) = &spec.cwd {
+        command.current_dir(cwd);
+    }
+    command
+}
+
+#[cfg(unix)]
+fn spawn_login(spec: &LoginSpec) -> Result<(TerminalInput, Child, File), String> {
+    let (reader, slave) = open_pty(spec.cols, spec.rows)?;
+    let writer = reader
+        .try_clone()
+        .map_err(|err| format!("clone login pty failed: {err}"))?;
+    let stdin = slave
+        .try_clone()
+        .map_err(|err| format!("dup login stdin failed: {err}"))?;
+    let stdout = slave
+        .try_clone()
+        .map_err(|err| format!("dup login stdout failed: {err}"))?;
+    let mut command = login_command(spec);
+    command
+        .stdin(Stdio::from(stdin))
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(slave));
+    unsafe {
+        command.pre_exec(|| {
+            // Own session so the pty is the controlling terminal and Ctrl+C or the
+            // gateway's own process group cannot reach the login process.
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = command
+        .spawn()
+        .map_err(|err| format!("failed to start login command: {err}"))?;
+    Ok((TerminalInput { writer }, child, reader))
+}
+
+#[cfg(windows)]
+fn spawn_login(
+    spec: &LoginSpec,
+) -> Result<(TerminalInput, Child, conpty_oxide::blocking::OwnedReadHalf), String> {
+    let size = Size::try_new(spec.cols.max(20), spec.rows.max(5))
+        .map_err(|err| format!("size login pty failed: {err}"))?;
+    let backend = ConPtyBackend::system().map_err(|err| format!("open login pty failed: {err}"))?;
+    // Managed sessions put the child in a kill-on-close Job before it runs.
+    let session = login_command(spec)
+        .spawn_with(SessionOptions::new().size(size).backend(backend))
+        .map_err(|err| format!("failed to start login command: {err}"))?
+        .into_parts();
+    let input = TerminalInput {
+        writer: session.input,
+        controller: session.controller,
+    };
+    Ok((input, session.child, session.output))
+}
+
+fn failed_exit_message(status: ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        match status.code() {
+            Some(code) => format!("OpenCode login ended with exit code {code}."),
+            None => format!(
+                "OpenCode login ended with signal {}.",
+                status.signal().unwrap_or(0)
+            ),
+        }
+    }
+    #[cfg(windows)]
+    {
+        format!("OpenCode login ended with exit code {}.", status.code())
+    }
 }
 
 /// Registry of live login terminals, one per process. Ownership is checked on every
@@ -367,53 +472,7 @@ impl LoginTerminals {
             return Err("Login command is empty.".into());
         }
         self.sweep();
-        let pty = open_pty(spec.cols, spec.rows)?;
-        let stdin = dup_fd(pty.slave).map_err(|err| format!("dup login stdin failed: {err}"))?;
-        let stdout = dup_fd(pty.slave).map_err(|err| format!("dup login stdout failed: {err}"))?;
-        let stderr = dup_fd(pty.slave).map_err(|err| format!("dup login stderr failed: {err}"))?;
-
-        let mut command = Command::new(&spec.command);
-        command.args(&spec.args);
-        for (key, value) in &spec.env {
-            match value {
-                Some(value) => {
-                    command.env(key, value);
-                }
-                None => {
-                    command.env_remove(key);
-                }
-            }
-        }
-        if let Some(cwd) = &spec.cwd {
-            command.current_dir(cwd);
-        }
-        command
-            .stdin(Stdio::from(unsafe { File::from_raw_fd(stdin) }))
-            .stdout(Stdio::from(unsafe { File::from_raw_fd(stdout) }))
-            .stderr(Stdio::from(unsafe { File::from_raw_fd(stderr) }));
-        unsafe {
-            use std::os::unix::process::CommandExt;
-            command.pre_exec(|| {
-                // Own session so the pty is the controlling terminal and Ctrl+C or the
-                // gateway's own process group cannot reach the login process.
-                if setsid() < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if libc::ioctl(0, libc::TIOCSCTTY, 0) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let child = command.spawn().map_err(|err| {
-            unsafe {
-                libc::close(pty.slave);
-            }
-            format!("failed to start login command: {err}")
-        })?;
-        unsafe {
-            libc::close(pty.slave);
-        }
+        let (input, child, mut output) = spawn_login(&spec)?;
 
         let id = format!(
             "login-{}-{}",
@@ -425,11 +484,7 @@ impl LoginTerminals {
             provider_id: provider_id.to_string(),
             owner: owner.to_string(),
             label: spec.label,
-            master: Mutex::new(
-                pty.master
-                    .try_clone()
-                    .map_err(|err| format!("clone login pty failed: {err}"))?,
-            ),
+            input: Mutex::new(input),
             child: Mutex::new(Some(child)),
             screen: Mutex::new(Screen::new()),
             started_at: Mutex::new(Instant::now()),
@@ -444,13 +499,12 @@ impl LoginTerminals {
         // Pump pty output into the screen buffer until the login exits.
         let reader = {
             let terminal = Arc::clone(&terminal);
-            let mut master = pty.master;
             std::thread::Builder::new()
                 .name(format!("login-pty-{id}"))
                 .spawn(move || {
                     let mut chunk = [0u8; 8192];
                     loop {
-                        match master.read(&mut chunk) {
+                        match output.read(&mut chunk) {
                             Ok(0) => break,
                             Ok(read) => {
                                 let mut screen = terminal.screen.lock().unwrap();
@@ -468,18 +522,7 @@ impl LoginTerminals {
                         .and_then(|child| child.wait().ok());
                     let (status, message) = match exit {
                         Some(status) if status.success() => (STATUS_COMPLETED, None),
-                        Some(status) => {
-                            let message = match status.code() {
-                                Some(code) => {
-                                    format!("OpenCode login ended with exit code {code}.")
-                                }
-                                None => format!(
-                                    "OpenCode login ended with signal {}.",
-                                    status.signal().unwrap_or(0)
-                                ),
-                            };
-                            (STATUS_ERROR, Some(message))
-                        }
+                        Some(status) => (STATUS_ERROR, Some(failed_exit_message(status))),
                         None => (
                             STATUS_ERROR,
                             Some("OpenCode login ended with exit code unknown.".into()),
@@ -642,6 +685,7 @@ mod tests {
         LoginTerminals::default()
     }
 
+    #[cfg(unix)]
     fn spec() -> LoginSpec {
         LoginSpec {
             label: "OpenCode".into(),
@@ -657,6 +701,47 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    const LOGIN_CHILD_ENV: &str = "JAIT_TEST_OPENCODE_LOGIN_CHILD";
+    #[cfg(windows)]
+    const LOGIN_CHILD_READY: &str = "jait-login-ready";
+
+    #[cfg(windows)]
+    fn spec() -> LoginSpec {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        LoginSpec {
+            label: "OpenCode".into(),
+            command: std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            args: vec![
+                "--exact".into(),
+                format!("{module}::windows_login_child_fixture"),
+                "--nocapture".into(),
+            ],
+            env: vec![(LOGIN_CHILD_ENV.into(), Some("1".into()))],
+            cols: 80,
+            rows: 24,
+            ..LoginSpec::default()
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_login_child_fixture() {
+        if std::env::var(LOGIN_CHILD_ENV).as_deref() != Ok("1") {
+            return;
+        }
+        println!("{LOGIN_CHILD_READY}");
+        std::io::stdout().flush().unwrap();
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).unwrap();
+        println!("jait-login-received:{}", line.trim_end());
+        std::io::stdout().flush().unwrap();
+        std::process::exit(7);
+    }
+
     fn wait_for_status(terminal: &Arc<LoginTerminal>, want: &str) {
         for _ in 0..200 {
             if terminal.snapshot().status == want {
@@ -667,6 +752,7 @@ mod tests {
         panic!("terminal never reached {want}: {:?}", terminal.snapshot());
     }
 
+    #[cfg(unix)]
     #[test]
     fn start_write_and_complete_through_a_real_pty() {
         let store = store();
@@ -692,6 +778,7 @@ mod tests {
         store.shutdown_all();
     }
 
+    #[cfg(unix)]
     #[test]
     fn close_kills_the_login_and_ignores_later_input() {
         let store = store();
@@ -720,6 +807,7 @@ mod tests {
         store.shutdown_all();
     }
 
+    #[cfg(unix)]
     #[test]
     fn sweep_times_out_login_after_absolute_deadline() {
         let store = store();
@@ -745,6 +833,7 @@ mod tests {
         store.shutdown_all();
     }
 
+    #[cfg(unix)]
     #[test]
     fn nonzero_exit_uses_the_reference_message() {
         let store = store();
@@ -765,6 +854,34 @@ mod tests {
             Some("OpenCode login ended with exit code 7.")
         );
         store.shutdown_all();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_conpty_forwards_input_resize_and_exit() {
+        let store = store();
+        let id = store.start("opencode", "user-1", spec()).expect("start");
+        let terminal = store.get("opencode", "user-1", &id).expect("owned");
+        for _ in 0..200 {
+            if terminal.read(None).output.contains(LOGIN_CHILD_READY) || !terminal.is_running() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let ready = terminal.read(None);
+        assert!(ready.output.contains(LOGIN_CHILD_READY), "{ready:?}");
+        assert!(terminal.resize(120, 40));
+        assert!(terminal.write("hello\r"));
+        wait_for_status(&terminal, STATUS_ERROR);
+        let final_update = terminal.read(Some(ready.cursor));
+        assert!(
+            final_update.output.contains("jait-login-received:hello"),
+            "{final_update:?}"
+        );
+        assert_eq!(
+            final_update.message.as_deref(),
+            Some("OpenCode login ended with exit code 7.")
+        );
     }
 
     #[test]
