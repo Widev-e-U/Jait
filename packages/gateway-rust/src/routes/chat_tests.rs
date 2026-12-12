@@ -25,15 +25,17 @@ struct TestProvider {
     burst: usize,
     retain: AtomicBool,
     retained: Mutex<Option<EventSink>>,
+    bodies: Mutex<Vec<Value>>,
 }
 impl TurnProvider for TestProvider {
     fn stream<'a>(
         &'a self,
-        _: Value,
+        body: Value,
         _: &'a ProcessCancellation,
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         Box::pin(async move {
+            self.bodies.lock().unwrap().push(body);
             self.started.store(true, Ordering::SeqCst);
             if self.retain.load(Ordering::SeqCst) {
                 *self.retained.lock().unwrap() = Some(sink.clone());
@@ -154,6 +156,7 @@ impl Fixture {
                 burst,
                 retain: AtomicBool::new(false),
                 retained: Mutex::new(None),
+                bodies: Mutex::new(Vec::new()),
             }),
             calls: AtomicUsize::new(0),
             selections: Mutex::new(Vec::new()),
@@ -223,6 +226,9 @@ impl Fixture {
         self.client
             .get(format!("{}{path}", self.url))
             .bearer_auth(&self.token)
+    }
+    fn bodies(&self) -> Vec<Value> {
+        self.factory.provider.bodies.lock().unwrap().clone()
     }
     async fn events(&self) -> Vec<TurnEvent> {
         SqliteTurnStore::new(self.auth.clone(), "owner".into(), "session".into())
@@ -388,10 +394,7 @@ async fn web_options_are_explicitly_rejected_before_preparation() {
         ("attachments", json!([])),
         ("_queuedDrain", json!(true)),
         ("_queuedMessageId", json!("queue")),
-        ("_systemNotification", json!("notice")),
-        ("_systemNotice", json!("notice")),
         ("_recoveryAttempts", json!(1)),
-        ("_loopRevision", json!(1)),
     ] {
         let mut payload = json!({"sessionId":"session","content":"hi"});
         payload[option] = value;
@@ -408,6 +411,7 @@ async fn web_options_are_explicitly_rejected_before_preparation() {
             json!({"error":"UNSUPPORTED_CHAT_OPTION","option":option})
         );
     }
+
     let response = fixture
         .post("/api/chat")
         .json(&json!({"sessionId":"session","content":"hi","unexpected":true}))
@@ -421,6 +425,262 @@ async fn web_options_are_explicitly_rejected_before_preparation() {
     );
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
     assert!(fixture.events().await.is_empty());
+    fixture.finish().await;
+}
+
+/// A notification follows prior turns and ignores ordinary content in the same request.
+#[tokio::test]
+async fn system_notification_appends_a_hidden_user_message_after_the_real_turn() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let real = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"Real question"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(real.status(), 200);
+    assert_eq!(
+        frames(&real.text().await.unwrap()).last().unwrap()["type"],
+        "done"
+    );
+    let response = fixture
+        .post("/api/chat")
+        .json(&json!({
+            "sessionId":"session",
+            "content":"Ignored content",
+            "_systemNotification":"  Loop instructions  ",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        frames(&response.text().await.unwrap()).last().unwrap()["type"],
+        "done"
+    );
+    let bodies = fixture.bodies();
+    let messages = bodies.last().unwrap()["messages"].as_array().unwrap();
+    let user_turns: Vec<_> = messages
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .collect();
+    assert_eq!(user_turns.len(), 2);
+    assert_eq!(user_turns[0]["content"], "Real question");
+    assert_eq!(user_turns[1]["content"], "  Loop instructions  ");
+    let projection: Value = fixture
+        .get("/api/sessions/session/messages?limit=5")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let users: Vec<_> = projection["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .map(|message| message["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(users, vec!["Real question"]);
+    let hidden_text_persisted = fixture.auth.with_database(|db| {
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_events WHERE session_id='session' AND instr(payload, 'Loop instructions') > 0)",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?)
+    }).await.unwrap();
+    assert!(!hidden_text_persisted);
+    fixture.finish().await;
+}
+
+/// chat.ts:4189: a continuation carries its instruction as content, so no user text is required.
+#[tokio::test]
+async fn system_notification_alone_is_accepted_without_user_content() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let response = fixture
+        .post("/api/chat")
+        .json(&json!({
+            "sessionId":"session",
+            "_systemNotification":"Loop instructions",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        frames(&response.text().await.unwrap()).last().unwrap()["type"],
+        "done"
+    );
+    fixture.finish().await;
+}
+
+/// chat.ts:4189: without user text or a hidden notification the send is still refused.
+#[tokio::test]
+async fn blank_system_notification_still_requires_content() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    for notification in [None, Some(json!("   ")), Some(json!(7))] {
+        let mut payload = json!({"sessionId":"session","content":""});
+        if let Some(notification) = notification {
+            payload["_systemNotification"] = notification;
+        }
+        let response = fixture
+            .post("/api/chat")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400, "{payload}");
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error":"INVALID_CHAT_REQUEST"})
+        );
+    }
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    fixture.finish().await;
+}
+
+/// chat.ts:4159-4161: the notice is a short display line. It is persisted for the reader as a gray
+/// `system` row and never becomes provider content.
+#[tokio::test]
+async fn system_notice_is_persisted_for_display_but_never_sent_to_the_provider() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let response = fixture
+        .post("/api/chat")
+        .json(&json!({
+            "sessionId":"session",
+            "content":"Real question",
+            "_systemNotification":"Loop instructions",
+            "_systemNotice":"  Resumed the loop.  ",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let stream = frames(&response.text().await.unwrap());
+    assert_eq!(stream.last().unwrap()["type"], "done");
+    assert_eq!(
+        stream[0],
+        json!({
+            "type":"request",
+            "content":"",
+            "systemNotice":true,
+            "noticeText":"Resumed the loop."
+        })
+    );
+    let bodies = fixture.bodies();
+    let messages = bodies.last().unwrap()["messages"].as_array().unwrap();
+    assert!(messages.iter().all(|message| {
+        !message["content"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Resumed the loop")
+    }));
+    let projection = fixture
+        .get("/api/sessions/session/messages?limit=5")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(projection.status(), 200);
+    let projection: Value = projection.json().await.unwrap();
+    assert!(
+        projection["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| {
+                message["role"] == "system"
+                    && message["content"] == "Resumed the loop."
+                    && message["systemNotice"] == true
+            })
+    );
+    fixture.finish().await;
+}
+
+/// chat.ts:4233-4237: a continuation carrying a stale `_loopRevision` is dropped with a 202
+/// `{"ok":true,"skipped":"loop-changed"}` before admission; a matching revision runs the turn.
+#[tokio::test]
+async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let (status, revision) = fixture
+        .auth
+        .with_database(|db| {
+            let loop_record = crate::services::chat_loops::ChatLoopService::new(
+                db,
+                crate::services::chat_loops::LoopRuntime::default(),
+            )
+            .goal_with_options(
+                "session",
+                Some(&json!("Ship parity")),
+                Some(&json!(["Ship parity"])),
+                Some("owner"),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>((
+                loop_record.status,
+                loop_record.revision,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(status, "running");
+    // A stale revision is dropped before admission: no provider call.
+    let stale = fixture
+        .post("/api/chat")
+        .json(&json!({
+            "sessionId":"session",
+            "content":"",
+            "_systemNotification":"Next message to yourself",
+            "_loopRevision": revision + 1.0,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), 202);
+    assert_eq!(
+        stale.json::<Value>().await.unwrap(),
+        json!({"ok":true,"skipped":"loop-changed"})
+    );
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    // A revision without a hidden notification is not a loop continuation either.
+    let plain = fixture
+        .post("/api/chat")
+        .json(&json!({
+            "sessionId":"session",
+            "content":"A direct message",
+            "_loopRevision": revision,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(plain.status(), 202);
+    assert_eq!(
+        plain.json::<Value>().await.unwrap(),
+        json!({"ok":true,"skipped":"loop-changed"})
+    );
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    // The matching revision runs the continuation turn.
+    let current = fixture
+        .post("/api/chat")
+        .json(&json!({
+            "sessionId":"session",
+            "content":"",
+            "_systemNotification":"Next message to yourself",
+            "_loopRevision": revision,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(current.status(), 200);
+    assert_eq!(
+        frames(&current.text().await.unwrap()).last().unwrap()["type"],
+        "done"
+    );
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 1);
     fixture.finish().await;
 }
 
@@ -629,6 +889,17 @@ async fn same_session_send_queues_and_owner_cancel_persists_partial_then_runs_th
         .await
         .unwrap();
     first.chunk().await.unwrap().unwrap();
+    let synthetic = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","_systemNotification":"Check progress"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(synthetic.status(), 202);
+    assert_eq!(
+        synthetic.json::<Value>().await.unwrap(),
+        json!({"ok":true,"skipped":"already-streaming"})
+    );
     // A send during the running turn joins the session's queue instead of starting a second turn.
     let queued = fixture
         .post("/api/chat")
@@ -1555,7 +1826,7 @@ async fn stream_replays_durable_events_with_ascending_ids() {
     assert!(!durable.is_empty(), "a completed turn persists UI frames");
 
     let stream = fixture
-        .get("/api/sessions/session/stream")
+        .get("/api/sessions/session/events")
         .header("Last-Event-ID", "0")
         .send()
         .await
@@ -1639,7 +1910,7 @@ async fn provisional_identity_survives_http_snapshot_and_reconnect() {
         sink(event).await.unwrap();
     }
     let stream = fixture
-        .get("/api/sessions/session/stream")
+        .get("/api/sessions/session/events")
         .header("Last-Event-ID", before.to_string())
         .send()
         .await
@@ -1769,7 +2040,7 @@ async fn stream_delivers_live_events_published_after_subscribe() {
     // pushed by the bus rather than read back from SQLite.
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let stream = fixture
-        .get("/api/sessions/session/stream")
+        .get("/api/sessions/session/events")
         .send()
         .await
         .unwrap();

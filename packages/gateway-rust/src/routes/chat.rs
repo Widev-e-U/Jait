@@ -683,14 +683,17 @@ impl TurnLease {
         let turn = turns.get_mut(&self.session).expect("admitted chat lease");
         turn.stream_turn_id = Some(turn_id.to_owned());
         self.publish_streaming(&turn.owner, true);
-        if admission == Admission::Drained
-            && let Some(events) = &self.routes.session_events
-        {
+        let source = match admission {
+            Admission::Drained => Some("queued_messages"),
+            Admission::Synthetic => Some("system_notification"),
+            _ => None,
+        };
+        if let (Some(source), Some(events)) = (source, &self.routes.session_events) {
             events(
                 &turn.owner,
                 &self.session,
                 "message.started",
-                json!({"source":"queued_messages"}),
+                json!({"source": source}),
             );
         }
     }
@@ -731,7 +734,7 @@ impl Drop for TurnLease {
 struct ChatBody {
     #[serde(rename = "sessionId", alias = "session_id")]
     session_id: String,
-    #[serde(alias = "message")]
+    #[serde(alias = "message", default)]
     content: String,
     // Like the Node route, anything but a well-formed string is ignored.
     #[serde(rename = "clientMessageId", default)]
@@ -745,6 +748,18 @@ struct ChatBody {
     // `queuedMessageId`. A queue drain carries none, because its entry is already consumed.
     #[serde(skip)]
     queued_message_id: Option<String>,
+    // Hidden system text that starts the turn without a user bubble. The reference calls it
+    // `_systemNotification`; loop continuations and background-command continuations carry it.
+    #[serde(skip)]
+    system_notification: Option<String>,
+    // The gray one-line notice the chat shows for an internal continuation. Display only: the
+    // projection persists it as a system row and it never reaches the provider (`chat.ts:4562`).
+    #[serde(skip)]
+    system_notice: Option<String>,
+    // The loop revision the sender based this continuation on. A stale value drops the turn with a
+    // `202 loop-changed` (`chat.ts:4233`). Kept raw because the reference compares it strictly.
+    #[serde(skip)]
+    loop_revision: Option<Value>,
 }
 fn client_message_id(input: &ChatBody) -> Option<String> {
     let id = input.client_message_id.as_ref()?.as_str()?;
@@ -843,10 +858,7 @@ const UNSUPPORTED_CHAT_OPTIONS: &[&str] = &[
     "attachments",
     "_queuedDrain",
     "_queuedMessageId",
-    "_systemNotification",
-    "_systemNotice",
     "_recoveryAttempts",
-    "_loopRevision",
 ];
 
 fn invalid_chat_request() -> Box<Response> {
@@ -873,6 +885,9 @@ fn parse_chat_request(mut value: Value) -> Result<ChatBody, Box<Response>> {
     body.selection = choices.selection;
     body.display_segments = choices.display_segments;
     body.queued_message_id = choices.queued_message_id;
+    body.system_notification = choices.system_notification;
+    body.system_notice = choices.system_notice;
+    body.loop_revision = choices.loop_revision;
     Ok(body)
 }
 
@@ -882,6 +897,9 @@ struct WebChoices {
     selection: TurnSelection,
     display_segments: Option<String>,
     queued_message_id: Option<String>,
+    system_notification: Option<String>,
+    system_notice: Option<String>,
+    loop_revision: Option<Value>,
 }
 
 /// Reads the web options out of the body. A malformed value is refused rather than replaced with a
@@ -890,7 +908,8 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
     let Some(object) = value.as_object_mut() else {
         return Ok(WebChoices::default());
     };
-    // `null` means the same as an omitted key for every option read here.
+    // Unlike the other options, an explicit null revision is stale.
+    let loop_revision = object.remove("_loopRevision");
     let mut take = |key: &str| object.remove(key).filter(|v| !v.is_null());
     match take("mode") {
         None => {}
@@ -943,6 +962,19 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
         Some(_) => return Err(invalid_chat_request()),
     };
     let display_segments = display_segments(take("displaySegments"))?;
+    // Hidden system text (`chat.ts:4153`). Internal-only: the gateway's own injects set it, and it
+    // starts a turn with no user bubble. The reference requires a non-blank `trim()` but forwards
+    // the raw string, and it ignores a non-string value rather than refusing the send.
+    let system_notification = match take("_systemNotification") {
+        Some(Value::String(text)) if !text.trim().is_empty() => Some(text),
+        _ => None,
+    };
+    // The short human line shown in place of that text (`chat.ts:4159`). Display only: it is
+    // trimmed, persisted as a system row, and never reaches the provider.
+    let system_notice = match take("_systemNotice") {
+        Some(Value::String(text)) if !text.trim().is_empty() => Some(text.trim().to_owned()),
+        _ => None,
+    };
     let queued_message_id = option_text(take("queuedMessageId"))?;
     if queued_message_id
         .as_deref()
@@ -959,6 +991,9 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
         },
         display_segments,
         queued_message_id,
+        system_notification,
+        system_notice,
+        loop_revision,
     })
 }
 
@@ -1009,6 +1044,7 @@ fn display_segments(value: Option<Value>) -> Result<Option<String>, Box<Response
         Some(_) => Err(invalid_chat_request()),
     }
 }
+
 async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
     let user = match auth::require_user(&state.auth, request.headers()).await {
         Ok(user) => user,
@@ -1018,8 +1054,11 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
         Ok(input) => input,
         Err(error) => return *error,
     };
+    // A turn that carries hidden system text does not need a user message: the reference allows
+    // exactly this so an internal continuation can start a turn with no user bubble.
+    let carries_notification = input.system_notification.is_some();
     if !valid_session(&input.session_id)
-        || input.content.trim().is_empty()
+        || (input.content.trim().is_empty() && !carries_notification)
         || input.content.len() > 32 * 1024
     {
         return response(400, json!({"error":"INVALID_CHAT_REQUEST"}));
@@ -1057,8 +1096,44 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
             Err(_) => return auth::internal_error(),
         }
     }
+    // chat.ts:4233-4237: a continuation built against a stale loop revision is dropped, not failed.
+    // The answer is a 202 with no error key, so the sender neither retries nor pauses the loop.
+    if let Some(revision) = input.loop_revision.as_ref() {
+        let session_id = input.session_id.clone();
+        let owner_id = user.id.clone();
+        let live = state
+            .auth
+            .with_database(move |db| {
+                Ok(crate::services::chat_loops::ChatLoopService::new(
+                    db,
+                    crate::services::chat_loops::LoopRuntime::default(),
+                )
+                .get(&session_id, Some(&owner_id)))
+            })
+            .await;
+        let live = match live {
+            Ok(Ok(record)) => record,
+            Ok(Err(error)) => {
+                eprintln!("chat loop revision check failed: {error}");
+                None
+            }
+            Err(_) => return auth::internal_error(),
+        };
+        let running = live
+            .as_ref()
+            .is_some_and(|record| record.status == "running");
+        if input.system_notification.is_none()
+            || !running
+            || live.as_ref().map(|record| record.revision) != revision.as_f64()
+        {
+            return response(202, json!({"ok": true, "skipped": "loop-changed"}));
+        }
+    }
     let lease = match state.try_admit(&user.id, &input.session_id, false) {
         Ok(lease) => lease,
+        Err(AdmitError::Busy { chat_turn: true }) if carries_notification => {
+            return response(202, json!({"ok": true, "skipped": "already-streaming"}));
+        }
         // A send during a chat turn joins the session's queue, as Node's does. A thread turn or a
         // device change still refuses with CHAT_BUSY.
         Err(AdmitError::Busy { chat_turn: true }) => {
@@ -1066,7 +1141,12 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
         }
         Err(error) => return error.response(),
     };
-    start_turn(&state, user, input, lease, Admission::Direct).await
+    let admission = if carries_notification {
+        Admission::Synthetic
+    } else {
+        Admission::Direct
+    };
+    start_turn(&state, user, input, lease, admission).await
 }
 
 /// How a turn was admitted. A direct send is checked against the queue and claims its entry before
@@ -1074,6 +1154,7 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Admission {
     Direct,
+    Synthetic,
     Drained,
     Recovery { attempts: i64 },
 }
@@ -1147,14 +1228,20 @@ async fn start_turn(
         input.session_id.clone(),
     )
     .map(|store| {
-        store
+        let store = store
             .with_events(state.events.clone())
             .with_database_owner(state.active.database_owner.clone())
-            .with_client_message_id(client_id)
-            .with_display_segments(display_segments)
-            .with_recovery(selection, attempts)
-            .with_project_activity(state.project_activity.clone())
-            .with_turn()
+            .with_turn();
+        if admission == Admission::Synthetic {
+            // Ordinary send recovery cannot safely replay work tied to its source.
+            store
+        } else {
+            store
+                .with_client_message_id(client_id)
+                .with_display_segments(display_segments)
+                .with_recovery(selection, attempts)
+                .with_project_activity(state.project_activity.clone())
+        }
     }) {
         Ok(store) => store,
         Err(_) => return auth::internal_error(),
@@ -1184,8 +1271,12 @@ async fn start_turn(
         }
         Err(_) => return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"})),
     };
+    let turn_content = input
+        .system_notification
+        .as_deref()
+        .unwrap_or(&input.content);
     if admitted
-        .validate_user_content(&input.content, prepared.config.max_history_bytes)
+        .validate_user_content(turn_content, prepared.config.max_history_bytes)
         .is_err()
     {
         return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"}));
@@ -1218,6 +1309,14 @@ async fn start_turn(
         store.turn_id().expect("admitted durable chat turn"),
     );
     let (sender, receiver) = mpsc::channel(state.limits.channel_capacity);
+    if admission == Admission::Synthetic {
+        let start =
+            crate::runtime::chat_store::synthetic_request_frame(input.system_notice.as_deref());
+        // The channel is open and empty, so this frame precedes provider output.
+        sender
+            .try_send(format!("data: {start}\n\n"))
+            .expect("empty chat channel");
+    }
     // The terminal frame has its own bounded slot, so a full token channel
     // cannot discard completion/error after cancellation.
     let (terminal_sender, terminal_receiver) = oneshot::channel();
@@ -1242,6 +1341,14 @@ async fn start_turn(
     tokio::spawn(async move {
         let _lease = lease;
         let task = input.content.clone();
+        // chat.ts:4558-4562: an internal continuation is the turn's user message, while only the
+        // optional notice becomes a visible row. The hidden text never renders as a user bubble.
+        let synthetic = input.system_notification.is_some().then(|| {
+            crate::runtime::chat_sessions::SyntheticUser {
+                notice: input.system_notice.clone(),
+            }
+        });
+        let user_content = input.system_notification.unwrap_or(input.content);
         let mut admitted = admitted;
         if let Some(skills) = &drain.turn_skills
             && let Some(loaded) = tokio::time::timeout_at(
@@ -1273,7 +1380,8 @@ async fn start_turn(
                     tools: &*prepared.tools,
                     store: &store,
                     context: &context,
-                    user_content: input.content,
+                    user_content,
+                    synthetic,
                     sink,
                 },
                 admitted,
@@ -2237,6 +2345,9 @@ impl ChatRoutes {
                 client_message_id: None,
                 display_segments: None,
                 queued_message_id: None,
+                system_notification: None,
+                system_notice: None,
+                loop_revision: None,
             },
             lease,
             Admission::Recovery { attempts },
@@ -3208,6 +3319,7 @@ async fn admit_thread_turn(
                 store: &store,
                 context: &context,
                 user_content: message,
+                synthetic: None,
                 sink,
             })
             .await;

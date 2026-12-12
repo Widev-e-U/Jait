@@ -56,8 +56,15 @@ fn history_usage(db: &Connection, session: &str, has_fork: bool) -> Result<(usiz
     ))
 }
 
-// Serialize directly so fields that already implement lossless JSON encoding do
-// not first pass through serde_json::Value. Replay still uses the v1 reader.
+pub(crate) fn synthetic_request_frame(notice: Option<&str>) -> Value {
+    let mut event = json!({"type": "request", "content": "", "systemNotice": true});
+    if let Some(notice) = notice {
+        event["noticeText"] = json!(notice);
+    }
+    event
+}
+
+// Serialize directly so lossless JSON fields bypass serde_json::Value. Replay still uses v1.
 fn encode_event_envelope<T: serde::Serialize>(event: &T) -> Result<String, serde_json::Error> {
     #[derive(serde::Serialize)]
     struct Envelope<'a, T> {
@@ -407,7 +414,10 @@ impl SqliteTurnStore {
                     if value["version"] != 1 {
                         return Err("Unsupported stored turn history version".into());
                     }
-                    events.push(serde_json::from_value(value["event"].clone())?);
+                    let event = serde_json::from_value(value["event"].clone())?;
+                    if !matches!(event, TurnEvent::SyntheticUser { .. }) {
+                        events.push(event);
+                    }
                 }
             }
             tx.commit()?;
@@ -609,6 +619,10 @@ impl SqliteTurnStore {
                 serde_json::to_string(&json!({"type":"request","content":content}))
                     .map_err(|_| "Stream event could not be encoded")?,
             ),
+            // Preserve the turn boundary and reconnect cursor without exposing model-only text.
+            TurnEvent::SyntheticUser { notice, .. } => {
+                Some(synthetic_request_frame(notice.as_deref()).to_string())
+            }
             _ => None,
         };
         if start

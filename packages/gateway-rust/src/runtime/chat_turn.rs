@@ -29,6 +29,15 @@ pub enum TurnEvent {
     User {
         content: String,
     },
+    /// `chat.ts:4558-4562`: an internal continuation enters provider history as a user message,
+    /// while the chat shows only the optional one-line notice. The notification text never becomes
+    /// a visible user bubble, and a turn without a notice persists no chat row at all.
+    SyntheticUser {
+        // The text is sent to the provider for this turn only.
+        #[serde(skip)]
+        content: String,
+        notice: Option<String>,
+    },
     Assistant {
         content: String,
         thinking: String,
@@ -46,6 +55,7 @@ impl TurnEvent {
     pub fn to_message(&self) -> Value {
         match self {
             Self::User { content } => json!({"role":"user","content":content}),
+            Self::SyntheticUser { content, .. } => json!({"role":"user","content":content}),
             Self::Assistant {
                 content,
                 thinking,
@@ -222,14 +232,24 @@ impl TurnCoordinator<'_> {
         context: &ToolExecutionContext,
         sink: EventSink,
     ) -> Result<TurnOutcome, TurnError> {
-        self.run_with_skill_card(history, user_content, context, sink, None)
-            .await
+        self.run_with_skill_card(
+            history,
+            TurnEvent::User {
+                content: user_content,
+            },
+            context,
+            sink,
+            None,
+        )
+        .await
     }
 
+    /// `event` is the turn's user-role entry; internal continuations pass a `SyntheticUser` so the
+    /// model sees the notification while the chat only shows the notice line.
     pub(crate) async fn run_with_skill_card(
         &self,
         mut history: Vec<Value>,
-        user_content: String,
+        user: TurnEvent,
         context: &ToolExecutionContext,
         sink: EventSink,
         mut skill_card: Option<SkillCard>,
@@ -238,9 +258,6 @@ impl TurnCoordinator<'_> {
         let deadline = Instant::now() + self.config.timeout;
         check_cancelled(&context.cancellation)?;
         let mut ids = validate_turn_history(&history, self.config.max_history_bytes)?;
-        let user = TurnEvent::User {
-            content: user_content,
-        };
         self.persist(&mut history, user, deadline).await?;
         let mut total_calls = 0;
         for round in 1..=self.config.max_rounds {

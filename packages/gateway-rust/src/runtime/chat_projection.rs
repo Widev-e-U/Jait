@@ -416,6 +416,22 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         }
         let event: TurnEvent = serde_json::from_value(value["event"].clone())?;
         match event {
+            // chat.ts:4558-4562: an internal continuation enters provider history as a user message
+            // but never becomes a user bubble. Only the short notice is persisted, as a gray
+            // `system` row that the history reader flags with `systemNotice: true`.
+            TurnEvent::SyntheticUser { notice, .. } => {
+                user_log = Some(log);
+                assistant = None;
+                if let Some(notice) = notice {
+                    let mut row = Projected::new(
+                        format!("{}{log}:notice", prefix(session)),
+                        "system",
+                        next_stamp(now, &mut last_visible_stamp)?,
+                    );
+                    row.content = notice;
+                    projected.push(row);
+                }
+            }
             TurnEvent::User { content } => {
                 user_log = Some(log);
                 assistant = None;

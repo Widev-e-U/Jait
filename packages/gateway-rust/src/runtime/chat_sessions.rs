@@ -66,7 +66,15 @@ pub struct SessionTurn<'a> {
     pub store: &'a dyn SessionTurnStore,
     pub context: &'a ToolExecutionContext,
     pub user_content: String,
+    /// `Some(..)` marks an internal continuation (`chat.ts:4558`): `user_content` reaches the
+    /// model as a user message, but the chat shows only the optional notice line.
+    pub synthetic: Option<SyntheticUser>,
     pub sink: EventSink,
+}
+#[derive(Clone, Debug, Default)]
+pub struct SyntheticUser {
+    /// One-line notice persisted for the user, if the caller supplies one.
+    pub notice: Option<String>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum SessionTurnError {
@@ -171,6 +179,15 @@ impl SessionTurnManager {
         }
         request.config.validate().map_err(SessionTurnError::Turn)?;
         let (system_context, skill_card) = system_context.unzip();
+        let user = match request.synthetic {
+            Some(SyntheticUser { notice }) => TurnEvent::SyntheticUser {
+                content: request.user_content,
+                notice: notice.filter(|notice| !notice.trim().is_empty()),
+            },
+            None => TurnEvent::User {
+                content: request.user_content,
+            },
+        };
         let result = async {
             request.config.timeout = deadline
                 .checked_duration_since(Instant::now())
@@ -188,7 +205,7 @@ impl SessionTurnManager {
                     .map(TurnEvent::to_message)
                     .chain(system_context)
                     .collect(),
-                request.user_content,
+                user,
                 request.context,
                 request.sink,
                 skill_card,
@@ -470,6 +487,7 @@ mod tests {
             store,
             context,
             user_content: "hello".into(),
+            synthetic: None,
             sink: Arc::new(|_| Box::pin(async { Ok(()) })),
         }
     }

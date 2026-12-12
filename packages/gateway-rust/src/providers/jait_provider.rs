@@ -198,6 +198,7 @@ mod orchestration_tests {
                         store: &store,
                         context: &context,
                         user_content: "hello".into(),
+                        synthetic: None,
                         sink: Arc::new(|_| Box::pin(async { Ok(()) })),
                     })
                     .await
@@ -520,6 +521,7 @@ impl JaitProvider {
                 store,
                 context,
                 user_content: message,
+                synthetic: None,
                 sink: mapped,
             })
             .await;
