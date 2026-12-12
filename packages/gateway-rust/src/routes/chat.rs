@@ -161,7 +161,7 @@ struct ActiveTurn {
 struct ActiveState {
     closed: AtomicBool,
     // Entries exist only while at least one snapshot for that session is in flight.
-    database_owner: Option<Arc<std::fs::File>>,
+    database_owner: Option<Arc<dyn Send + Sync>>,
     snapshots: Mutex<HashMap<String, Weak<AtomicU64>>>,
     turns: Mutex<HashMap<String, ActiveTurn>>,
     device_changes: Mutex<HashSet<String>>,
@@ -404,7 +404,7 @@ impl ChatRoutes {
         self.user_events = Some(sink);
         self
     }
-    pub(crate) fn with_database_owner(mut self, owner: Arc<std::fs::File>) -> Self {
+    pub(crate) fn with_database_owner(mut self, owner: Arc<dyn Send + Sync>) -> Self {
         // This is called before the routes are cloned or accept requests. TurnLease
         // retains ActiveState even if shutdown times out or the router is dropped.
         Arc::get_mut(&mut self.active)

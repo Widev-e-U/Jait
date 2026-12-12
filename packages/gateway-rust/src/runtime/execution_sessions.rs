@@ -15,7 +15,7 @@ pub(crate) const RECOVERY_CONCURRENCY: usize = 4;
 pub(crate) const RECOVERY_PROMPT: &str = "The gateway process terminated during the previous turn. Continue the unfinished task from the saved conversation and current workspace state. Treat partial output and completed tool calls as progress; verify side effects before repeating actions. Check ongoing commands and existing helper threads before launching replacements. Finish the original task with a user-visible response.";
 
 /// Finish the interruption records before admitting new messages.
-pub(crate) async fn prepare(auth: &AuthState, owner: Arc<std::fs::File>) -> Result<(), Error> {
+pub(crate) async fn prepare(auth: &AuthState, owner: Arc<dyn Send + Sync>) -> Result<(), Error> {
     chat_store::reconcile_startup_owned(auth, owner.clone()).await?;
     let mut after = None;
     loop {

@@ -140,7 +140,17 @@ fn required_path(
 // flock is independent of SQLite's byte-range locks and is released on process death.
 // All participating gateways must honor this advisory lock; never unlink the database
 // while a gateway is running. Other platforms fail closed until their locking is reviewed.
-fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<File>, ApplicationError> {
+struct DatabaseOwner(File);
+
+impl Drop for DatabaseOwner {
+    fn drop(&mut self) {
+        // A fork can briefly inherit the descriptor before exec. Releasing the
+        // lock here lets the next gateway bind as soon as the last owner drops.
+        let _ = self.0.unlock();
+    }
+}
+
+fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<DatabaseOwner>, ApplicationError> {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = path;
@@ -162,7 +172,7 @@ fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<File>, Applicati
         }
         file.try_lock()
             .map_err(|_| "Gateway database is already owned or cannot be locked")?;
-        Ok(Arc::new(file))
+        Ok(Arc::new(DatabaseOwner(file)))
     }
 }
 
@@ -201,7 +211,7 @@ fn ensure_node_orchestration_stopped(database: &std::path::Path) -> Result<(), A
 // when an application future is cancelled while a blocking job is running.
 struct OwnedDatabase {
     connection: rusqlite::Connection,
-    _owner: Arc<File>,
+    _owner: Arc<DatabaseOwner>,
 }
 impl db::worker::ConnectionOwner for OwnedDatabase {
     fn connection_mut(&mut self) -> &mut rusqlite::Connection {
@@ -492,7 +502,7 @@ pub struct Application {
     gateway: Gateway,
     auth: AuthState,
     chat: Option<ChatOwner>,
-    _database_owner: Arc<File>,
+    _database_owner: Arc<DatabaseOwner>,
     _database_admission: DatabaseAdmission,
     store_supervisor: Option<StoreOwner>,
     ws_transport: Option<crate::runtime::ws_transport::WsTransport>,
@@ -4196,6 +4206,22 @@ mod ownership_tests {
             .unwrap();
         assert_eq!(state, "interrupted");
         restarted.auth.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn last_database_owner_unlocks_even_with_an_inherited_descriptor() {
+        let path = fixture();
+        let owner = acquire_database_owner(&path).unwrap();
+        let worker_owner = Arc::clone(&owner);
+        let inherited_descriptor = owner.0.try_clone().unwrap();
+
+        drop(owner);
+        assert!(acquire_database_owner(&path).is_err());
+        drop(worker_owner);
+        assert!(acquire_database_owner(&path).is_ok());
+
+        drop(inherited_descriptor);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
