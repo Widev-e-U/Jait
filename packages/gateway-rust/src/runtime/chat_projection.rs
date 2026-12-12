@@ -484,6 +484,33 @@ pub(crate) async fn record_terminal_receipt(
     .map_err(|error| error.to_string())
 }
 
+pub(crate) struct TerminalReceiptReference {
+    pub terminal_id: String,
+    pub execution_id: String,
+    pub content: String,
+}
+
+/// Caller has checked ownership on the same connection.
+pub(crate) fn recent_terminal_receipts(
+    db: &Connection,
+    session: &str,
+) -> Result<Vec<TerminalReceiptReference>, rusqlite::Error> {
+    let mut statement = db.prepare(
+        "SELECT json_extract(payload,'$.terminalId'), json_extract(payload,'$.executionId'),
+                json_extract(payload,'$.content')
+         FROM session_events WHERE session_id=?1 AND type=?2 ORDER BY log_id DESC LIMIT 8",
+    )?;
+    statement
+        .query_map(params![session, TERMINAL_RECEIPT_EVENT], |row| {
+            Ok(TerminalReceiptReference {
+                terminal_id: row.get(0)?,
+                execution_id: row.get(1)?,
+                content: row.get(2)?,
+            })
+        })?
+        .collect()
+}
+
 /// Caller holds a transaction and has checked owner/active status. No independent commit.
 pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     require_native_history(db, session)?;
@@ -1304,7 +1331,14 @@ mod tests {
         assert_eq!(messages[1]["role"], "system");
         assert_eq!(messages[1]["systemNotice"], true);
         assert_eq!(messages[1]["content"], receipt);
-        auth.with_database(|db| {
+        auth.with_database(move |db| {
+            let references = recent_terminal_receipts(db, "s")?;
+            assert_eq!(references.len(), 1);
+            let reference = &references[0];
+            assert_eq!(reference.content, receipt);
+            assert_eq!(reference.terminal_id, "t");
+            assert_eq!(reference.execution_id, "e");
+            assert!(recent_terminal_receipts(db, "other")?.is_empty());
             db.execute("UPDATE sessions SET status='archived' WHERE id='s'", [])?;
             Ok(())
         })

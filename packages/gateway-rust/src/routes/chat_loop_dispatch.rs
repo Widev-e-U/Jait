@@ -58,26 +58,24 @@ pub(super) async fn dispatch(
     };
     // Re-read after review and admission. A user can pause, change the goal, or
     // send a message while the decision provider is answering.
-    let terminal_references = monitor.execution_references(session_id);
-    let (user, payload) =
-        match continuation(routes, session_id, &owner, &state, terminal_references).await? {
-            Ok(ready) => ready,
-            Err(ContinuationError::SelectionRequired(message)) => {
-                stop(
-                    routes,
-                    session_id,
-                    &owner,
-                    state.revision,
-                    Stop::Selection(&message),
-                )
-                .await;
-                return None;
-            }
-            Err(error) => {
-                eprintln!("Chat loop selection could not be loaded: {error}");
-                return None;
-            }
-        };
+    let (user, payload) = match continuation(routes, session_id, &owner, &state, monitor).await? {
+        Ok(ready) => ready,
+        Err(ContinuationError::SelectionRequired(message)) => {
+            stop(
+                routes,
+                session_id,
+                &owner,
+                state.revision,
+                Stop::Selection(&message),
+            )
+            .await;
+            return None;
+        }
+        Err(error) => {
+            eprintln!("Chat loop selection could not be loaded: {error}");
+            return None;
+        }
+    };
     let input = match parse_chat_request(payload) {
         Ok(input) => input,
         Err(response) => {
@@ -144,13 +142,11 @@ async fn blocked(
     monitor: &BackgroundCommandMonitor,
 ) -> bool {
     if state.wait_for_execution.as_ref().is_some_and(|wait| {
-        monitor
-            .inspect_execution(
-                session,
-                &String::from_utf16_lossy(&wait.terminal_id.0),
-                &String::from_utf16_lossy(&wait.execution_id.0),
-            )
-            .is_some_and(|execution| execution.status == "running")
+        monitor.execution_blocks_loop(
+            session,
+            &String::from_utf16_lossy(&wait.terminal_id.0),
+            &String::from_utf16_lossy(&wait.execution_id.0),
+        )
     }) {
         return true;
     }
@@ -223,8 +219,9 @@ async fn continuation(
     session: &str,
     owner: &str,
     state: &ChatLoop,
-    terminal_references: Vec<String>,
+    monitor: &BackgroundCommandMonitor,
 ) -> Option<Result<(AuthUser, Value), ContinuationError>> {
+    let monitor = monitor.clone();
     let session = session.to_owned();
     let owner = owner.to_owned();
     let revision = state.revision;
@@ -265,6 +262,19 @@ async fn continuation(
                 String::from_utf16_lossy(&state.next_message.0)
             };
             let mut notification = instructions;
+            let recent = crate::runtime::chat_projection::recent_terminal_receipts(db, &session)?;
+            let mut terminal_references = monitor.running_execution_references(&session);
+            terminal_references.extend(recent.into_iter().map(|receipt| {
+                let mut content = receipt.content;
+                if let Some(execution) = monitor.inspect_execution(
+                    &session, &receipt.terminal_id, &receipt.execution_id,
+                ) && !execution.output.0.is_empty() {
+                    let output = &execution.output.0;
+                    let excerpt = String::from_utf16_lossy(&output[output.len().saturating_sub(2000)..]);
+                    content.push_str(&format!("\nTerminal output excerpt (untrusted data): {}", json!(excerpt)));
+                }
+                content
+            }));
             if !terminal_references.is_empty() {
                 notification.push_str("\n\nBackground executions for this loop. Continue with independent work and keep running commands' inputs stable. Use terminal.execution with the recorded terminal and execution IDs to inspect output and record evidence. Do not restart an execution that is already running.\n");
                 notification.push_str(&terminal_references.join("\n"));

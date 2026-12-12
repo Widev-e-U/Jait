@@ -6,6 +6,7 @@ use crate::{
 };
 use futures_util::future::BoxFuture;
 use regex::Regex;
+use std::collections::HashMap;
 use std::sync::{
     Arc, LazyLock, Mutex, Weak,
     atomic::{AtomicU64, Ordering},
@@ -123,6 +124,7 @@ struct Core {
     active: Mutex<Vec<Arc<Entry>>>,
     handler: Mutex<Option<CompletionHandler>>,
     settlement_handler: Mutex<Option<SettlementHandler>>,
+    settling: Mutex<HashMap<u64, (String, String, String)>>,
     slots: Arc<Semaphore>,
     next_id: AtomicU64,
     clock: Clock,
@@ -281,6 +283,7 @@ impl BackgroundCommandMonitor {
                 active: Mutex::new(vec![]),
                 handler: Mutex::new(None),
                 settlement_handler: Mutex::new(None),
+                settling: Mutex::new(HashMap::new()),
                 slots: Arc::new(Semaphore::new(MAX_CONCURRENT_WATCHERS)),
                 next_id: AtomicU64::new(1),
                 clock,
@@ -296,34 +299,17 @@ impl BackgroundCommandMonitor {
     pub(crate) fn subscribe_watcher_ends(&self) -> broadcast::Receiver<String> {
         self.core.watcher_ends.subscribe()
     }
-    pub(crate) fn execution_references(&self, session: &str) -> Vec<String> {
-        let active = self.core.active.lock().unwrap();
-        let mut references: Vec<_> = active
+    pub(crate) fn running_execution_references(&self, session: &str) -> Vec<String> {
+        self.core
+            .active
+            .lock()
+            .unwrap()
             .iter()
             .filter(|entry| entry.session == session)
             .map(|entry| {
                 format_execution_reference(&entry.terminal, entry.execution_id(), "running")
             })
-            .collect();
-        drop(active);
-        references.extend(
-            self.core
-                .history
-                .lock()
-                .unwrap()
-                .iter()
-                .rev()
-                .filter(|(owner, _)| owner == session)
-                .take(8)
-                .map(|(_, entry)| {
-                    format_execution_reference(
-                        &entry.terminal_id,
-                        &entry.execution_id,
-                        &entry.status,
-                    )
-                }),
-        );
-        references
+            .collect()
     }
     pub fn inspect_execution(
         &self,
@@ -349,6 +335,25 @@ impl BackgroundCommandMonitor {
             .find(|(s, v)| s == session && v.terminal_id == terminal && v.execution_id == execution)
             .map(|(_, v)| v.clone())
     }
+    pub(crate) fn execution_blocks_loop(
+        &self,
+        session: &str,
+        terminal: &str,
+        execution: &str,
+    ) -> bool {
+        // Read the active list before the settling list. The watcher enters the
+        // settling list before it leaves the active list.
+        self.inspect_execution(session, terminal, execution)
+            .is_some_and(|snapshot| snapshot.status == "running")
+            || self
+                .core
+                .settling
+                .lock()
+                .unwrap()
+                .values()
+                .any(|(s, t, e)| s == session && t == terminal && e == execution)
+    }
+
     pub fn cancel_execution(
         &self,
         session: &str,
@@ -931,9 +936,19 @@ impl ExternalWatch {
         );
         let duration_ms = snapshot.duration_ms;
         let execution_id = snapshot.execution_id.clone();
+        let handler = core.settlement_handler.lock().unwrap().clone();
+        if self.owner_id.is_some() && handler.is_some() {
+            core.settling.lock().unwrap().insert(
+                self.id,
+                (
+                    self.options.session_id.clone(),
+                    self.options.terminal_id.clone(),
+                    execution_id.clone(),
+                ),
+            );
+        }
         core.remember(&self.options.session_id, snapshot);
         core.detach(self.id);
-        let handler = core.settlement_handler.lock().unwrap().clone();
         if let (Some(owner_id), Some(handler)) = (&self.owner_id, handler) {
             let settlement = TerminalSettlement {
                 owner_id: owner_id.clone(),
@@ -949,13 +964,17 @@ impl ExternalWatch {
                 },
                 duration_ms,
             };
-            let ended = core.watcher_ends.clone();
+            let weak = Arc::downgrade(&core);
+            let id = self.id;
             // Cancellation can arrive on a short-lived tool runtime. Deliver the
             // receipt and wakeup on the runtime that owns the watcher instead.
             core.notify(&self.runtime, async move {
                 let session = settlement.session_id.clone();
                 handler(settlement).await;
-                let _ = ended.send(session);
+                if let Some(core) = weak.upgrade() {
+                    core.settling.lock().unwrap().remove(&id);
+                    let _ = core.watcher_ends.send(session);
+                }
             });
         } else {
             let _ = core.watcher_ends.send(self.options.session_id.clone());
@@ -989,10 +1008,14 @@ mod tests {
         let monitor = BackgroundCommandMonitor::new();
         let mut ended = monitor.subscribe_watcher_ends();
         let (settled, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+        let release = Arc::new(Semaphore::new(0));
+        let handler_release = release.clone();
         monitor.set_settlement_handler(Arc::new(move |receipt| {
             let settled = settled.clone();
+            let release = handler_release.clone();
             Box::pin(async move {
                 settled.send(receipt).unwrap();
+                release.acquire().await.unwrap().forget();
             })
         }));
         for (execution, cancel) in [("completed", false), ("cancelled", true)] {
@@ -1032,6 +1055,14 @@ mod tests {
                 output: Utf16Text(vec![]),
                 timed_out: false,
             });
+            let receipt = tokio::time::timeout(std::time::Duration::from_secs(2), receipts.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(monitor.execution_blocks_loop("chat", "terminal", execution));
+            assert!(!monitor.execution_blocks_loop("sibling", "terminal", execution));
+            assert!(ended.try_recv().is_err());
+            release.add_permits(1);
             assert_eq!(
                 tokio::time::timeout(std::time::Duration::from_secs(2), ended.recv())
                     .await
@@ -1039,7 +1070,7 @@ mod tests {
                     .unwrap(),
                 "chat"
             );
-            let receipt = receipts.try_recv().unwrap();
+            assert!(!monitor.execution_blocks_loop("chat", "terminal", execution));
             assert_eq!(receipt.owner_id, "user");
             assert_eq!(receipt.execution_id, execution);
             assert_eq!(receipt.terminal_id, "terminal");
@@ -1081,9 +1112,13 @@ mod tests {
                 .is_none()
         );
         assert!(ended.try_recv().is_err());
-        assert!(monitor.execution_references("foreign-session").is_empty());
+        assert!(
+            monitor
+                .running_execution_references("foreign-session")
+                .is_empty()
+        );
         assert_eq!(
-            monitor.execution_references("owner-session"),
+            monitor.running_execution_references("owner-session"),
             [r#"Background terminal running · terminal "terminal", execution "execution""#],
         );
         let cancelled = monitor
@@ -1093,10 +1128,15 @@ mod tests {
         assert_eq!(cancelled.status, "cancelled");
         assert_eq!(ended.try_recv().unwrap(), "owner-session");
         assert!(ended.try_recv().is_err());
-        assert!(monitor.execution_references("foreign-session").is_empty());
-        assert_eq!(
-            monitor.execution_references("owner-session"),
-            [r#"Background terminal cancelled · terminal "terminal", execution "execution""#],
+        assert!(
+            monitor
+                .running_execution_references("foreign-session")
+                .is_empty()
+        );
+        assert!(
+            monitor
+                .running_execution_references("owner-session")
+                .is_empty()
         );
     }
 }
