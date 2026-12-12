@@ -221,6 +221,138 @@ pub(crate) fn completion_sink(
     })
 }
 
+/// A goal-loop notification (`routes/chat.ts:3094` `notifyLoopAttention`).
+///
+/// The reference sends no completion notification for a goal-loop turn; it sends one of these
+/// instead, so the owner learns that the loop stopped, paused on its budget or needs an answer.
+/// It reuses the completion `replaceId`, so it replaces that session's last notification.
+pub(crate) struct LoopAttention {
+    pub owner: String,
+    pub session: String,
+    pub title: String,
+    pub body: String,
+}
+
+pub(crate) type LoopAttentionSink = Arc<dyn Fn(LoopAttention) + Send + Sync>;
+
+/// `notificationPreview` from `packages/shared/src/notifications.ts` (line 132).
+///
+/// Fenced code collapses to ` [code] `, links keep their text, tags and markdown marks go,
+/// whitespace collapses, the text is trimmed and the first 200 UTF-16 units are kept.
+pub(crate) fn notification_preview(value: &str) -> String {
+    static RULES: std::sync::OnceLock<[regex::Regex; 5]> = std::sync::OnceLock::new();
+    let rules = RULES.get_or_init(|| {
+        [
+            regex::Regex::new(r"```[\s\S]*?```").unwrap(),
+            regex::Regex::new(r"!?\[([^\]]*)\]\([^)]*\)").unwrap(),
+            regex::Regex::new(r"<[^>]*>").unwrap(),
+            regex::Regex::new(r"[#*_`~]").unwrap(),
+            regex::Regex::new(r"\s+").unwrap(),
+        ]
+    });
+    let mut text = rules[0].replace_all(value, " [code] ").into_owned();
+    text = rules[1].replace_all(&text, "$1").into_owned();
+    text = rules[2].replace_all(&text, "").into_owned();
+    text = rules[3].replace_all(&text, "").into_owned();
+    text = rules[4].replace_all(&text, " ").into_owned();
+    let text = crate::text::js_trim(&text);
+    let mut preview = String::new();
+    let mut units = 0;
+    for character in text.chars() {
+        let width = character.len_utf16();
+        if units + width > 200 {
+            break;
+        }
+        preview.push(character);
+        units += width;
+    }
+    preview
+}
+
+/// Deliver a goal-loop notification the way `publishChatNotification` does: store the read
+/// state, publish it to the owner's clients and push it to their phones, all best effort.
+pub(crate) fn loop_attention_sink(
+    database: DatabaseWorker,
+    hub: Arc<Mutex<Option<Arc<WsHub>>>>,
+    push: Option<Arc<MobilePushService>>,
+) -> LoopAttentionSink {
+    Arc::new(move |attention: LoopAttention| {
+        let database = database.clone();
+        let hub = hub.clone();
+        let push = push.clone();
+        tokio::spawn(async move {
+            let preview = notification_preview(&attention.body);
+            // `notificationPreview(body) || "Open the chat to review."`
+            let body = if preview.is_empty() {
+                "Open the chat to review.".to_owned()
+            } else {
+                preview
+            };
+            let owner = attention.owner;
+            let session = attention.session;
+            let id = format!("chat-loop:{session}:{}", uuid::Uuid::new_v4());
+            let replace_id = format!("chat-complete:{session}");
+            let state = json!({
+                "id": id.clone(),
+                "sessionId": session.clone(),
+                "replaceId": replace_id.clone(),
+                "read": false,
+            });
+            let store_owner = owner.clone();
+            // `notifyLoopAttention` resolves the session first: no live session, no
+            // notification. The read state is stored before the broadcast, as in
+            // `publishChatNotification`.
+            let project = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                database.run(move |db| {
+                    let session_id = state["sessionId"].as_str().unwrap_or_default();
+                    let current = crate::services::sessions::SessionService::new(db)
+                        .get(session_id, Some(&store_owner))?;
+                    let Some(current) = current else {
+                        return Ok(None);
+                    };
+                    if current.status.as_deref() == Some("deleted") {
+                        return Ok(None);
+                    }
+                    let session_state = crate::services::json_state::SessionStateService::new(db);
+                    crate::services::chat_notifications::ChatNotificationsService::new(Some(
+                        session_state,
+                    ))
+                    .set(&store_owner, &state)?;
+                    Ok(Some(current.project_id))
+                }),
+            )
+            .await;
+            let project = match project {
+                Ok(Ok(Some(project))) => project,
+                _ => return,
+            };
+            let notification = json!({
+                "id": id,
+                "replaceId": replace_id,
+                "kind": "attention",
+                "sessionId": session,
+                "title": attention.title,
+                "body": body,
+                "link": chat_notification_link(&session, project.as_deref()),
+            });
+            if let Some(hub) = hub.lock().ok().and_then(|slot| slot.clone()) {
+                hub.broadcast_to_user_session(
+                    &owner,
+                    &session,
+                    "notification",
+                    notification.clone(),
+                );
+            }
+            if let (Some(push), Value::Object(notification)) = (push, notification) {
+                tokio::spawn(async move {
+                    let _ = push.send_chat_completed(&owner, &notification).await;
+                });
+            }
+        });
+    })
+}
+
 pub(crate) type UserNotificationSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 /// Deliver a persisted user notification to the owner's sockets and phones.

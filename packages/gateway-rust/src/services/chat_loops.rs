@@ -1931,10 +1931,14 @@ impl<'a> ChatLoopService<'a> {
         cancelled: bool,
         duration_ms: Option<f64>,
         turn_summary: Option<&str>,
+        blocking_question: bool,
     ) -> Result<Option<ChatLoop>, String> {
         let Some(mut state) = self.get(id, None)? else {
             return Ok(None);
         };
+        // `chat-loops.ts:487` evaluates the waiting rule against the status the
+        // turn started with, not the one the budget pause may have just set.
+        let started_running = state.status == "running";
         let checked = state.checked_iteration == state.iteration;
         // The reference keeps counting turns since the last checkpoint, but only
         // the turn budget pauses a loop; nothing else here stops it.
@@ -1972,6 +1976,12 @@ impl<'a> ChatLoopService<'a> {
                 String::from_utf16_lossy(&state.summary.0)
             );
             state.summary = Utf16Text(text.encode_utf16().take(8000).collect());
+        }
+        // A blocking `user.ask` question is what stops a loop at a turn boundary;
+        // the reference lets it win over a budget pause and then overrides it with
+        // an error or a cancellation.
+        if started_running && blocking_question {
+            state.status = "waiting".into();
         }
         if let Some(error) = error.filter(|s| !s.is_empty()) {
             state.status = "error".into();
@@ -3391,7 +3401,7 @@ mod loop_budget_tests {
         let service = ChatLoopService::new(&db, Default::default());
         let long = "x".repeat(4200);
         let first = service
-            .finish_turn("chat", None, false, Some(1250.4), Some(&long))
+            .finish_turn("chat", None, false, Some(1250.4), Some(&long), false)
             .unwrap()
             .unwrap();
         assert_eq!(first.last_turn_duration_ms, Some(1250.0));
@@ -3402,7 +3412,7 @@ mod loop_budget_tests {
         // a loop for that alone; only the budget and explicit resume do.
         for _ in 0..3 {
             service
-                .finish_turn("chat", None, false, Some(-5.0), None)
+                .finish_turn("chat", None, false, Some(-5.0), None, false)
                 .unwrap();
         }
         let after = service.get("chat", None).unwrap().unwrap();
@@ -3416,10 +3426,10 @@ mod loop_budget_tests {
     fn budget_pauses_the_loop_once_max_turns_are_used() {
         let db = budget_db(2.0);
         let service = ChatLoopService::new(&db, Default::default());
-        let first = service.finish_turn("chat", None, false, None, None).unwrap().unwrap();
+        let first = service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap();
         assert_eq!(first.status, "running");
         assert_eq!(first.iteration, 1.0);
-        let paused = service.finish_turn("chat", None, false, None, None).unwrap().unwrap();
+        let paused = service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap();
         assert_eq!(paused.status, "paused");
         assert_eq!(paused.iteration, 2.0);
         assert_eq!(
@@ -3433,10 +3443,10 @@ mod loop_budget_tests {
         let db = budget_db(2.0);
         let service = ChatLoopService::new(&db, Default::default());
         assert_eq!(
-            service.finish_turn("chat", None, false, None, None).unwrap().unwrap().status,
+            service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap().status,
             "running"
         );
-        let paused = service.finish_turn("chat", None, false, None, None).unwrap().unwrap();
+        let paused = service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap();
         assert_eq!(paused.status, "paused");
         assert_eq!(paused.iteration, 2.0);
         let resumed = service.control("chat", "resume", Some("owner")).unwrap();
@@ -3444,7 +3454,7 @@ mod loop_budget_tests {
         assert_eq!(resumed.budget_start_iteration, Some(2.0));
         // Reference arithmetic: turns_used = iteration + 1 - budget_start, so the resumed
         // loop gets a fresh count of 1 and stays running with a two-turn budget.
-        let next = service.finish_turn("chat", None, false, None, None).unwrap().unwrap();
+        let next = service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap();
         assert_eq!(next.status, "running");
         assert_eq!(next.iteration, 3.0);
     }
@@ -3454,7 +3464,7 @@ mod loop_budget_tests {
         let db = budget_db(1.0);
         let service = ChatLoopService::new(&db, Default::default());
         let failed = service
-            .finish_turn("chat", Some("provider exploded"), false, None, None)
+            .finish_turn("chat", Some("provider exploded"), false, None, None, false)
             .unwrap()
             .unwrap();
         assert_eq!(failed.status, "error");
@@ -3462,6 +3472,54 @@ mod loop_budget_tests {
             String::from_utf16(&failed.summary.0).unwrap(),
             "provider exploded"
         );
+    }
+
+    /// Reference `chat-loops.ts:487`: a blocking `user.ask` question, and only that,
+    /// ends a turn as `waiting`.
+    #[test]
+    fn a_blocking_question_waits_instead_of_running() {
+        let db = budget_db(4.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        let waiting = service
+            .finish_turn("chat", None, false, None, None, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiting.status, "waiting");
+        // The question itself must survive the turn so the owner can still answer it.
+        assert_eq!(waiting.iteration, 1.0);
+    }
+
+    #[test]
+    fn a_blocking_question_outranks_the_budget_but_not_an_error() {
+        let db = budget_db(1.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        // Both rules fire on one turn; the reference applies the waiting rule last,
+        // so the loop waits with the budget summary still recorded.
+        let waiting = service
+            .finish_turn("chat", None, false, None, None, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiting.status, "waiting");
+        assert_eq!(
+            String::from_utf16(&waiting.summary.0).unwrap(),
+            "Turn budget spent (1/1). Last progress: "
+        );
+        let errored = service
+            .finish_turn("chat", Some("provider exploded"), false, None, None, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(errored.status, "error");
+    }
+
+    #[test]
+    fn a_turn_without_a_blocking_question_keeps_running() {
+        let db = budget_db(4.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        let running = service
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(running.status, "running");
     }
 
     #[test]

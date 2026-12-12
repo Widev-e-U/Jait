@@ -1330,6 +1330,12 @@ impl Application {
                         ws_hub.clone(),
                         mobile_push.clone(),
                     ));
+                    chat.loop_attention = Some(super::chat_completion::loop_attention_sink(
+                        auth.worker(),
+                        ws_hub.clone(),
+                        mobile_push.clone(),
+                    ));
+                    chat.session_waits = Some(session_waits.clone());
                     chat.with_database_owner(database_owner.clone())
                         .with_user_events(repository_events.clone())
                         .with_thread_events(thread_events.clone())

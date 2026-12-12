@@ -244,6 +244,10 @@ pub struct ChatRoutes {
     /// Publishes the completion notification of a chat turn that finished normally.
     pub(crate) completion: Option<crate::runtime::chat_completion::CompletionSink>,
     pub(crate) thread_completion: Option<crate::runtime::chat_completion::UserNotificationSink>,
+    /// Replaces the completion notification for a goal-loop turn (`chat.ts:3094`).
+    pub(crate) loop_attention: Option<crate::runtime::chat_completion::LoopAttentionSink>,
+    /// Lets a loop turn end as `waiting` when a blocking question is open (`chat-loops.ts:480`).
+    pub(crate) session_waits: Option<crate::runtime::session_waits_host::SessionWaits>,
     pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
     pub(crate) consent_claim: Option<super::consent::ConsentClaim>,
     pub(crate) ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
@@ -356,6 +360,8 @@ impl ChatRoutes {
             project_activity: None,
             completion: None,
             thread_completion: None,
+            loop_attention: None,
+            session_waits: None,
             consent: None,
             consent_claim: None,
             ws_hub: None,
@@ -1308,6 +1314,7 @@ async fn start_turn(
         // Reference chat.ts:6446 (guarded by isGoalLoopTurn): the loop records the
         // finished turn — iteration, duration, summary, budget pause, error or pause —
         // before the completion notification reads the updated loop.
+        let mut loop_at_end = None;
         if loop_at_start.is_some() {
             let loop_error = match &result {
                 Ok(_) | Err(SessionTurnError::Turn(TurnError::Cancelled)) => None,
@@ -1319,12 +1326,30 @@ async fn start_turn(
                 _ => None,
             };
             let loop_duration_ms = loop_turn_started.elapsed().as_secs_f64() * 1000.0;
+            // `chat-loops.ts:480`: the loop only waits while a blocking question is open. The
+            // waits live in their own task, so the turn end reads one snapshot.
+            let waits = match &drain.session_waits {
+                Some(waits) => waits.snapshot().await.unwrap_or_default(),
+                None => Vec::new(),
+            };
+            let session_waits: Vec<&crate::services::session_waits::SessionWait> = waits
+                .iter()
+                .filter(|wait| String::from_utf16_lossy(&wait.session_id.0) == session_id)
+                .collect();
+            let is_question = |wait: &&crate::services::session_waits::SessionWait| {
+                matches!(
+                    wait.kind,
+                    crate::services::session_waits::SessionWaitKind::Question
+                )
+            };
+            let blocking_question = session_waits.iter().any(|wait| wait.blocking && is_question(wait));
+            let question_wait = session_waits.iter().any(is_question);
             if let Some(loop_id) = loop_at_start
                 .as_ref()
                 .map(|state| String::from_utf16_lossy(&state.id.0))
             {
                 // A loop write must never fail the turn, so the outcome is only logged.
-                let written = drain
+                match drain
                     .auth
                     .with_database(move |db| {
                         Ok(
@@ -1338,12 +1363,40 @@ async fn start_turn(
                                 loop_cancelled,
                                 Some(loop_duration_ms),
                                 loop_summary.as_deref(),
+                                blocking_question,
                             ),
                         )
                     })
-                    .await;
-                if let Err(error) = written {
-                    eprintln!("chat loop finish failed: {error}");
+                    .await
+                {
+                    Ok(Ok(state)) => loop_at_end = state,
+                    Ok(Err(error)) => eprintln!("chat loop finish failed: {error}"),
+                    Err(error) => eprintln!("chat loop finish failed: {error}"),
+                }
+                // Reference chat.ts:6453-6462: a goal-loop turn sends an attention
+                // notification instead of the completion notification.
+                if let (Some(state), Some(attention)) =
+                    (loop_at_end.as_ref(), drain.loop_attention.as_ref())
+                {
+                    let summary = String::from_utf16_lossy(&state.summary.0);
+                    let title = match state.status.as_str() {
+                        "error" => Some("Loop stopped"),
+                        "paused" if !loop_cancelled && summary.starts_with("Turn budget spent") => {
+                            Some("Loop turn budget spent")
+                        }
+                        "waiting" if !question_wait => Some("Loop needs your answer"),
+                        // `completionRetry.paused` has no Rust counterpart yet: the reference
+                        // only pauses there after a verification review, which is not ported.
+                        _ => None,
+                    };
+                    if let Some(title) = title {
+                        attention(crate::runtime::chat_completion::LoopAttention {
+                            owner: owner.clone(),
+                            session: session_id.clone(),
+                            title: title.to_owned(),
+                            body: summary,
+                        });
+                    }
                 }
             }
         }
