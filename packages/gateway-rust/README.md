@@ -24,6 +24,14 @@ Update to the 2026-12-02 note below: scheduled tool execution and the MCP projec
 
 `native-coverage.json` was reconciled on 2026-12-11: the two provider sources `providers/provider-retry.ts` and `providers/provider-login-terminal.ts` received explicit native mappings, and 62 components whose TypeScript references changed in `a6fc7ac53` were reset from verified to partial and re-hashed. Preflight (`tooling/check-native.mjs --preflight`) does **not** pass on the committed snapshot; it exits 1. Measured numbers: 462 ledger components against 430 mapped reference paths and 464 live reference paths, 32 live gateway sources with no ledger component, 2 ledger paths flagged as missing a native component mapping, 34 gateway sources missing from the reference inventory, 62 drifted reference hashes and one denominator-mismatch note. Treat it as a review queue, not as evidence of parity. The live component status is 262 verified, 94 partial, 27 implemented but unverified and 79 absent; the reset rows are not verified against current sources until their contract targets pass. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.
 
+Floorplan follow-up on the same reconciliation: `native-coverage.json` currently carries 465 component records against
+an `inventory_total` of 462, and `tests/contract/coverage.json` does not list `routes/floorplan.ts`,
+`services/floorplan.ts` or `tools/floorplan-tools.ts`, so preflight reports those three ledgers as unknown mappings and
+reports the denominator mismatch. The three floorplan ledgers are deliberately left in the file with their honest
+statuses because the code exists; the missing reference-inventory rows and the count mismatch are unfixed work, not
+accepted parity. Route-level floorplan parity is tracked in `docs/api-inventory.json` (20 rows, `native-tested`; see the
+floorplan section below).
+
 ## Provider retry notices and the login terminal ledger correction — 2026-12-11
 
 ACP provider turns now send the same retry notice as the OpenAI-compatible agent loop. When a
@@ -38,15 +46,28 @@ extra wiring was needed. `tests/provider_contract.rs` covers the ACP-to-contract
 
 Ledger correction: the committed `docs/api-inventory.json` had no rows for the provider login terminal routes that
 Node registers at `packages/gateway/src/routes/providers.ts:766` — `GET`, `POST` and `DELETE`
-`/api/providers/:id/auth/login/terminal/:terminalId`. The regenerated inventory reports 508 HTTP rows, all native-tested, and the three new entries in
+`/api/providers/:id/auth/login/terminal/:terminalId`. The regenerated inventory reports 526 HTTP rows; the three new entries in
 `tooling/binary-test-evidence.json` point at
 `tests/binary_providers_routes.rs::login_terminal_routes_through_the_binary`. That test passed in the recorded run of
-2026-12-11 — the file ran 12 tests, 12 passed, 0 failed — so those three rows are verified coverage rather than claimed,
-and `docs/api-inventory.json` in this tree is the regenerated 508-row scan. The test covers authentication, the shared
+2026-12-11 — the file ran 12 tests, 12 passed, 0 failed — so those three rows are verified coverage rather than claimed.
+`docs/api-inventory.json` in this tree is the regenerated 526-row scan; its per-row `native-tested` mark
+means a mapped test file exists, not that every row has passed a recorded run, and the ledger preflight above
+still fails. The test covers authentication, the shared
 404 for unknown and foreign terminals, `cache-control: no-store`, and 405 for other methods; it does not drive a real
 OpenCode login. The
 WebSocket `provider_retry` frame has no inventory row at all because the scan reads `packages/gateway/src/ws.ts` and
 the client event-type constants, so the ledger under-reports that frame rather than overstating it.
+
+Floorplan port: the 20 routes Node registers in `packages/gateway/src/routes/floorplan.ts` now have Rust handlers in
+`src/routes/floorplan.rs` on top of `src/services/floorplan.rs`, mounted in the composed application and scanned by
+`tooling/api-inventory.mjs` as 20 rows. `tests/binary_floorplan.rs` drives all 20 through the composed binary —
+authentication, the `scan`/`build`/`refresh` guards, flow storage, health dismissals, export, ask, plan undo, cancel,
+the SSE streams and the viewer shim — and passed in a recorded run (`test result: ok. 2 passed; 0 failed`), so those
+20 rows carry evidence in `tooling/binary-test-evidence.json` and report `native-tested`.
+
+That evidence covers the floorplan surface only. The run was scoped to `tests/binary_floorplan.rs` rather than the whole
+suite, and `tooling/api-inventory.mjs --check` (which passes here) verifies inventory consistency, not runtime
+behaviour. The full native gate in `tooling/check-native.mjs` was not run against this change.
 
 ## Chat commands in a live terminal — 2026-12-02
 

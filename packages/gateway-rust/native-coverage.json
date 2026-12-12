@@ -1801,27 +1801,6 @@
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
     },
     {
-      "reference": "packages/gateway/src/routes/architecture.ts",
-      "reference_sha256": "890e77e5e5c18c95c1e6e810b183b644148c0124b9ef610331c64c2b391db911",
-      "status": "verified",
-      "native": [
-        "packages/gateway-rust/src/routes/architecture.rs",
-        "packages/gateway-rust/src/runtime/server.rs"
-      ],
-      "contracts": [
-        "tests/contract/tests/gateway_rust_architecture_http.rs",
-        "tests/contract/drivers/nativearchitecturehttp.ts",
-        "tests/contract/reviews/native-architecture-http.md"
-      ],
-      "targets": [
-        "gateway_rust_architecture_http"
-      ],
-      "review": "Opt-in real authenticated architecture HTTP routes: storage/projection, GET/PUT/HEAD, owner fallback, parser boundaries and partial failed-save effects.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": null
-    },
-    {
       "reference": "packages/gateway/src/routes/assistant-profiles.ts",
       "reference_sha256": "7bb8c719525ec5d28ebd75046b4995f9ce67acff0a9dbddf033cdb5d96164ff6",
       "status": "verified",
@@ -2066,6 +2045,19 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/routes/floorplan.ts",
+      "reference_sha256": "7593335401d70f33681a58df7c1cd93d22e28b8b4c774f4a3888f0f0276dc6cb",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/routes/floorplan.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_floorplan.rs"
+      ],
+      "targets": [],
+      "review": "Native port of the 20 floorplan routes (panel + map API + ask SSE) mounted in the composition root, with `floorplan.update` WS broadcasts on scan/build/refresh. Covered by a black-box binary test; not yet through the full gate."
     },
     {
       "reference": "packages/gateway/src/routes/git-node-routing.ts",
@@ -3433,26 +3425,6 @@
       "remaining": null
     },
     {
-      "reference": "packages/gateway/src/services/architecture-diagrams.ts",
-      "reference_sha256": "83189ae84787a5f1685ee2240f646c1ae36988016ba80e6780af8fd2b6c798c8",
-      "status": "verified",
-      "native": [
-        "packages/gateway-rust/src/services/architecture_diagrams.rs"
-      ],
-      "contracts": [
-        "tests/contract/tests/gateway_rust_diagrams.rs",
-        "tests/contract/drivers/nativediagrams.ts",
-        "tests/contract/reviews/native-diagrams.md"
-      ],
-      "targets": [
-        "gateway_rust_diagrams"
-      ],
-      "review": "Real file-first storage, SQLite fallback/ownership, update identity and partial effects from failed file/database writes. Native rejects a directory at the diagram path and the reference falls back to SQLite.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": null
-    },
-    {
       "reference": "packages/gateway/src/services/assistant-profiles.ts",
       "reference_sha256": "73c113215dc824a598fc33e0618f47b3612d487439692cfe98f39694a8661f49",
       "status": "verified",
@@ -4298,6 +4270,17 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
+    },
+    {
+      "reference": "packages/gateway/src/services/floorplan.ts",
+      "reference_sha256": "2995c59732482cb6dd7f624bad44e9d98697db2e973a372606e45db516b3b64f",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/services/floorplan.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "Native floorplan store, paths, single-flight script runner, viewer shim and export policy. The map generators (scan.mjs/build.mjs/query.mjs) remain the vendored skill's Node scripts, spawned and bounded from Rust."
     },
     {
       "reference": "packages/gateway/src/services/git-forge.ts",
@@ -6323,27 +6306,6 @@
       "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
     },
     {
-      "reference": "packages/gateway/src/tools/architecture-tools.ts",
-      "reference_sha256": "f6a475058b2d854a08e5935476a01a480fb2ffbecd2eebe2a84a89a23b071f29",
-      "status": "verified",
-      "native": [
-        "packages/gateway-rust/src/tools/diagrams.rs",
-        "packages/gateway-rust/src/tools/diagrams-metadata.json"
-      ],
-      "contracts": [
-        "tests/contract/tests/gateway_rust_diagrams.rs",
-        "tests/contract/drivers/nativediagrams.ts",
-        "tests/contract/reviews/native-diagrams.md"
-      ],
-      "targets": [
-        "gateway_rust_diagrams"
-      ],
-      "review": "Full metadata and tool execution, optional storage/UI sink, authenticated ownership, UTF-16 lengths and delivery-failure ordering.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": null
-    },
-    {
       "reference": "packages/gateway/src/tools/browser-handoff.ts",
       "reference_sha256": "91f59db829a01de3432144c8e4b5c660003d4c9ae95a905018255a2ae0fc1579",
       "status": "absent",
@@ -6963,6 +6925,15 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification."
+    },
+    {
+      "reference": "packages/gateway/src/tools/floorplan-tools.ts",
+      "reference_sha256": "7c6cf7d45c26087a2f2adff34f119c9804178da6b9c79507e15fefbf28184bfd",
+      "status": "absent",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "Agent tools for the floorplan skill are not ported yet; the routes and stores they would call are native."
     },
     {
       "reference": "packages/gateway/src/tools/gateway-tools.ts",
@@ -8613,5 +8584,5 @@
       "remaining": "No native implementation; component remains unported."
     }
   ],
-  "updated_at": "2026-12-11T15:12:58Z"
+  "updated_at": "2026-12-11T22:07:27Z"
 }

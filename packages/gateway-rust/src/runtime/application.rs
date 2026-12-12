@@ -5,6 +5,7 @@ use crate::{
     db,
     health::{HealthConfig, HealthSnapshot, HealthState},
     routes::{
+        floorplan::FloorplanRoutes,
         assistant_profiles::AssistantProfileRoutes,
         auth::{AuthState, OidcSettings},
         calendar::CalendarRoutes,
@@ -1590,6 +1591,17 @@ impl Application {
             .merge(ReminderRoutes::new(auth.clone()).with_native_projects().with_native_threads().with_native_memory().router())
             .merge(composed_filesystem_routes(auth.clone(), &config.project_root, filesystem_nodes.clone()).router())
             .merge(AssistantProfileRoutes { auth: auth.clone() }.router())
+            .merge(
+                FloorplanRoutes::new(
+                    auth.clone(),
+                    Arc::new(crate::services::floorplan::FloorplanService::from_env(
+                        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("../gateway/skills/floorplan"),
+                    )),
+                )
+                .with_ws_hub(ws_hub.clone())
+                .router(),
+            )
             .merge(
                 UserQuestionRoutes {
                     auth: auth.clone(),

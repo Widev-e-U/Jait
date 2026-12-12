@@ -11,17 +11,18 @@
 use std::{
     collections::HashMap,
     path::{Component, Path, PathBuf},
+    process::Stdio,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    process::{Command, Stdio},
+    process::Command,
     sync::{Mutex, OnceCell},
 };
 
@@ -208,15 +209,21 @@ impl FloorplanService {
     pub async fn scan(&self, project_root: &Path) -> FloorplanScriptRun {
         let paths = self.paths(project_root);
         let _ = tokio::fs::create_dir_all(paths.map_dir.join(".cache")).await;
-        self.run_script("scan.mjs", &[], &paths.root, self.scan_timeout).await
+        self.run_script("scan.mjs", &[], &paths.root, self.scan_timeout)
+            .await
     }
 
     /// Build `graph.json` + `index.html` from `architecture.json` and the cache.
     pub async fn build(&self, project_root: &Path, claude_md: bool) -> FloorplanScriptRun {
         let paths = self.paths(project_root);
         let _ = tokio::fs::create_dir_all(&paths.map_dir).await;
-        let args: Vec<String> = if claude_md { vec!["--claude-md".into()] } else { Vec::new() };
-        self.run_script("build.mjs", &args, &paths.root, self.build_timeout).await
+        let args: Vec<String> = if claude_md {
+            vec!["--claude-md".into()]
+        } else {
+            Vec::new()
+        };
+        self.run_script("build.mjs", &args, &paths.root, self.build_timeout)
+            .await
     }
 
     /// Scan then build. Used by the "refresh map" action.
@@ -262,7 +269,11 @@ impl FloorplanService {
             .await
             .clone();
         let mut running = self.running.lock().await;
-        if running.get(&key).map(|entry| Arc::ptr_eq(entry, &cell)).unwrap_or(false) {
+        if running
+            .get(&key)
+            .map(|entry| Arc::ptr_eq(entry, &cell))
+            .unwrap_or(false)
+        {
             running.remove(&key);
         }
         run
@@ -331,7 +342,9 @@ impl FloorplanService {
                 let exit_code = status.ok().and_then(|status| status.code());
                 // Upstream scripts exit 0 even when they bail out with a "✗"
                 // line, so that marker counts as failure too.
-                let bailed = output.lines().any(|line| line.trim_start().starts_with('✗'));
+                let bailed = output
+                    .lines()
+                    .any(|line| line.trim_start().starts_with('✗'));
                 FloorplanScriptRun {
                     ok: exit_code == Some(0) && !bailed,
                     duration_ms: started.elapsed().as_millis() as u64,
@@ -361,20 +374,17 @@ impl FloorplanService {
         let paths = self.paths(project_root);
         let html = tokio::fs::read_to_string(&paths.index_file).await.ok()?;
         let base = api_base.trim_end_matches('/');
-        let shim = page_shim(
-            base,
-            token,
-            model,
-            &paths.root.to_string_lossy(),
-        );
-        Some(match find_ci(&html, "<head", 0).and_then(|start| {
-            html[start..]
-                .find('>')
-                .map(|offset| (start, start + offset + 1))
-        }) {
-            Some((start, end)) => format!("{}\n{shim}{}", &html[..end], &html[end..]),
-            None => format!("{shim}\n{html}"),
-        })
+        let shim = page_shim(base, token, model, &paths.root.to_string_lossy());
+        Some(
+            match find_ci(&html, "<head", 0).and_then(|start| {
+                html[start..]
+                    .find('>')
+                    .map(|offset| (start, start + offset + 1))
+            }) {
+                Some((_, end)) => format!("{}\n{shim}{}", &html[..end], &html[end..]),
+                None => format!("{shim}\n{html}"),
+            },
+        )
     }
 
     /// Ask the built map a structured question ("overview", "find", "show",
@@ -402,7 +412,9 @@ impl FloorplanService {
         let Ok(backup) = tokio::fs::read(&paths.architecture_backup).await else {
             return false;
         };
-        tokio::fs::write(&paths.architecture_file, backup).await.is_ok()
+        tokio::fs::write(&paths.architecture_file, backup)
+            .await
+            .is_ok()
     }
 
     pub fn read_flows(&self, project_root: &Path) -> Value {
@@ -454,7 +466,9 @@ impl FloorplanService {
         let paths = self.paths(project_root);
         let html = tokio::fs::read_to_string(&paths.index_file).await.ok()?;
         let start = html.find(DATA_START)?;
-        let end = html[start..].find(";</script>").map(|offset| start + offset)?;
+        let end = html[start..]
+            .find(";</script>")
+            .map(|offset| start + offset)?;
 
         let mut data: serde_json::Map<String, Value> =
             serde_json::from_str(html.get(start + DATA_START.len()..end)?).ok()?;
@@ -613,7 +627,9 @@ pub fn with_export_policy(html: &str) -> String {
         let Some(close) = find_ci(&stripped, "</script>", attrs_end) else {
             break;
         };
-        let body = stripped[attrs_end + 1..close].replace("\r\n", "\n");
+        let body = stripped[attrs_end + 1..close]
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
         cursor = close + "</script>".len();
         if has_src_attribute(attrs) {
             continue;
@@ -872,8 +888,14 @@ mod tests {
         let paths = service().paths(project);
         assert_eq!(paths.root, PathBuf::from("/tmp/demo"));
         assert_eq!(paths.map_dir, PathBuf::from("/tmp/demo/floorplan"));
-        assert_eq!(paths.scan_file, PathBuf::from("/tmp/demo/floorplan/.cache/scan.json"));
-        assert_eq!(paths.index_file, PathBuf::from("/tmp/demo/floorplan/index.html"));
+        assert_eq!(
+            paths.scan_file,
+            PathBuf::from("/tmp/demo/floorplan/.cache/scan.json")
+        );
+        assert_eq!(
+            paths.index_file,
+            PathBuf::from("/tmp/demo/floorplan/index.html")
+        );
         assert_eq!(
             paths.dismissed_file,
             PathBuf::from("/tmp/demo/floorplan/health-dismissed.json")
@@ -995,14 +1017,20 @@ mod tests {
     #[tokio::test]
     async fn page_html_needs_a_built_page_and_points_it_here() {
         let project = temp_project("page");
-        assert!(service()
-            .page_html(&project, "/api/floorplan", "tok", "Jait")
-            .await
-            .is_none());
+        assert!(
+            service()
+                .page_html(&project, "/api/floorplan", "tok", "Jait")
+                .await
+                .is_none()
+        );
 
         let paths = service().paths(&project);
         std::fs::create_dir_all(&paths.map_dir).unwrap();
-        std::fs::write(&paths.index_file, "<html><head><title>x</title></head></html>").unwrap();
+        std::fs::write(
+            &paths.index_file,
+            "<html><head><title>x</title></head></html>",
+        )
+        .unwrap();
         let html = service()
             .page_html(&project, "/api/floorplan/", "tok", "Jait")
             .await
@@ -1083,11 +1111,18 @@ mod tests {
             .export_page(&project, &["flows".into()], &[json!({ "id": "extra" })])
             .await
             .unwrap();
-        assert_eq!(page.file_name, format!(
-            "{}-map.html",
-            project.file_name().unwrap().to_string_lossy()
-        ));
-        assert!(!page.html.contains("Content-Security-Policy\" data-floorplan-policy=\"view\""));
+        assert_eq!(
+            page.file_name,
+            format!(
+                "{}-map.html",
+                project.file_name().unwrap().to_string_lossy()
+            )
+        );
+        assert!(
+            !page
+                .html
+                .contains("Content-Security-Policy\" data-floorplan-policy=\"view\"")
+        );
         assert!(page.html.contains("data-floorplan-policy=\"export\""));
         assert!(page.html.contains("connect-src 'none'"));
         let start = page.html.find(DATA_START).unwrap() + DATA_START.len();
@@ -1131,7 +1166,20 @@ mod tests {
         let hashes: Vec<&str> = tag.matches("'sha256-").collect();
         assert_eq!(hashes.len(), 2, "one hash per inline script, none for src");
         assert!(tag.contains("connect-src 'none'"));
-        assert!(exported.contains("<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\""));
+        assert!(
+            exported
+                .contains("<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\"")
+        );
+    }
+
+    #[test]
+    fn inline_scripts_normalise_lone_carriage_returns() {
+        // Node normalises both \r\n and lone \r, so the hash must match its output.
+        let crlf = with_export_policy("<html><body><script>a\r\nb</script></body></html>");
+        let cr = with_export_policy("<html><body><script>a\rb</script></body></html>");
+        let lf = with_export_policy("<html><body><script>a\nb</script></body></html>");
+        assert_eq!(cr, lf);
+        assert_eq!(crlf, lf);
     }
 
     #[test]
@@ -1146,7 +1194,8 @@ mod tests {
     fn script_src_attributes_are_recognised() {
         assert!(has_src_attribute(" src=\"x.js\""));
         assert!(has_src_attribute("src=x.js"));
-        assert!(has_src_attribute(" type=\"module\" data-src = \"x\""));
+        // Node's /\ssrc\s*=/ needs whitespace before `src`, so `data-src` is not an src.
+        assert!(!has_src_attribute(" type=\"module\" data-src = \"x\""));
         assert!(!has_src_attribute(""));
         assert!(!has_src_attribute(" type=\"module\""));
     }

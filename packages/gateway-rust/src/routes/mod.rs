@@ -12,6 +12,8 @@ pub mod secrets;
 
 pub mod assistant_profiles;
 
+pub mod floorplan;
+
 pub mod agent_control;
 
 mod skill_proposals;

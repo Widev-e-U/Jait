@@ -1,32 +1,32 @@
 {
   "summary": {
-    "httpTotal": 508,
-    "native-tested": 508,
+    "httpTotal": 526,
+    "native-tested": 526,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 702,
-    "nativeTestedDenominator": 702,
-    "nativeTestedPct": 100,
-    "wsTotal": 158,
+    "nativeTested": 720,
+    "nativeTestedDenominator": 721,
+    "nativeTestedPct": 99.86,
+    "wsTotal": 159,
     "wsUpgrades": 6,
     "wsInbound": 47,
-    "wsOutboundCandidates": 105,
+    "wsOutboundCandidates": 106,
     "wsWithoutDirectionalRustReference": 0,
-    "clientPathCandidates": 283,
+    "clientPathCandidates": 285,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 24,
-    "clientRequestCalls": 444,
+    "clientRequestCalls": 445,
     "clientNonLiteralRequestCalls": 114,
     "clientReviewedRequestSites": 85,
     "backgroundServices": 36,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 508,
+      "native-tested": 526,
       "native-untested": 0,
       "missing": 0
     },
     "wsRustStatus": {
       "native-tested": 158,
-      "native-untested": 0,
+      "native-untested": 1,
       "missing": 0
     },
     "serviceRustStatus": {
@@ -244,6 +244,40 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/floorplan/api/flows",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/floorplan/api/health/dismissed",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
         }
       ],
       "rustStatus": "native-tested"
@@ -842,23 +876,6 @@
         {
           "file": "tests/binary_github_app_routes.rs",
           "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
-      "method": "GET",
-      "path": "/api/architecture",
-      "nodeFiles": [
-        "routes/architecture.ts"
-      ],
-      "status": "native-tested",
-      "testPathReference": true,
-      "rustFile": "routes/architecture.rs",
-      "binaryTests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -1597,6 +1614,142 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/cloud/prompt",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/events",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_events_stream_starts_with_ready"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/flows",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/health",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/health/dismissed",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/status",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/page",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
         }
       ],
       "rustStatus": "native-tested"
@@ -5305,6 +5458,176 @@
     },
     {
       "method": "POST",
+      "path": "/api/floorplan/api/ask",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/floorplan/api/cancel",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/floorplan/api/cloud/:action",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/floorplan/api/export",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/floorplan/api/flows",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/floorplan/api/health/dismissed",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/floorplan/api/plan/undo",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/floorplan/build",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": false,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/floorplan/refresh",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": false,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/floorplan/scan",
+      "nodeFiles": [
+        "routes/floorplan.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/floorplan.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
       "path": "/api/git/branches",
       "nodeFiles": [
         "routes/git.ts"
@@ -8732,27 +9055,6 @@
     },
     {
       "method": "PUT",
-      "path": "/api/architecture",
-      "nodeFiles": [
-        "routes/architecture.ts"
-      ],
-      "status": "native-tested",
-      "testPathReference": true,
-      "rustFile": "routes/architecture.rs",
-      "binaryTests": [
-        {
-          "file": "tests/binary_architecture.rs",
-          "name": "architecture_refuses_linked_storage_outside_project"
-        },
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
-      "method": "PUT",
       "path": "/api/meeting-recordings/jobs/:id/audio",
       "nodeFiles": [
         "routes/meeting-recordings.ts"
@@ -10757,6 +11059,14 @@
       "rustStatus": "native-tested"
     },
     {
+      "type": "terminal.exit",
+      "direction": "server-to-client-candidate",
+      "rustReference": true,
+      "status": "native-untested",
+      "binaryTests": [],
+      "rustStatus": "native-untested"
+    },
+    {
       "type": "terminal.op-request",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -11163,7 +11473,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:185 primaryLink.start",
-        "index.ts:1766 primaryLink.start"
+        "index.ts:1771 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -11198,7 +11508,7 @@
       "name": "projectWatcher",
       "kind": "service",
       "nodeSites": [
-        "index.ts:402 projectWatcher.watch"
+        "index.ts:403 projectWatcher.watch"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11215,7 +11525,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1032 scheduler.start",
+        "index.ts:1033 scheduler.start",
         "scheduler/service.ts:305 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11284,7 +11594,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3114 wakeLoop"
+        "routes/chat.ts:3110 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11301,7 +11611,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1033 threadReviewSync.start",
+        "index.ts:1034 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11319,7 +11629,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1717 ws.start",
+        "index.ts:1722 ws.start",
         "ws.ts:312 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11337,7 +11647,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1739 databaseRetention.start",
+        "index.ts:1744 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -11359,7 +11669,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1740 diskJanitor.start",
+        "index.ts:1745 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -11377,7 +11687,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1744 jaitProvider.startSandboxMaintenance",
+        "index.ts:1749 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:185 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11395,7 +11705,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1754 channelManager.startEnabled"
+        "index.ts:1759 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11412,7 +11722,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1346 mcpManager.connectAll"
+        "index.ts:1347 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11429,7 +11739,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1303 pluginManager.syncAndLoad"
+        "index.ts:1304 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11446,7 +11756,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1735 ensureGraphifyRuntime"
+        "index.ts:1740 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11480,7 +11790,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1771 setInterval"
+        "index.ts:1776 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11497,7 +11807,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1836 setInterval"
+        "index.ts:1841 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11565,7 +11875,7 @@
       "name": "threadRecoverySweep",
       "kind": "service",
       "nodeSites": [
-        "services/execution-sessions.ts:37 setInterval"
+        "services/execution-sessions.ts:41 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11720,7 +12030,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1745 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1750 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11831,14 +12141,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4769 setInterval",
-        "routes/chat.ts:6960 setInterval",
-        "routes/chat.ts:7074 setInterval",
-        "routes/chat.ts:7082 setInterval",
-        "routes/chat.ts:7170 setInterval",
-        "routes/chat.ts:7204 setInterval",
-        "routes/chat.ts:7282 setInterval",
-        "routes/chat.ts:7298 setInterval"
+        "routes/chat.ts:4823 setInterval",
+        "routes/chat.ts:7025 setInterval",
+        "routes/chat.ts:7139 setInterval",
+        "routes/chat.ts:7147 setInterval",
+        "routes/chat.ts:7235 setInterval",
+        "routes/chat.ts:7269 setInterval",
+        "routes/chat.ts:7347 setInterval",
+        "routes/chat.ts:7363 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -11849,6 +12159,13 @@
         "routes/mcp-server.ts:686 setInterval"
       ],
       "reason": "keepalive on one MCP connection"
+    },
+    {
+      "key": "routes/floorplan.ts|registerFloorplanRoutes",
+      "sites": [
+        "routes/floorplan.ts:354 setInterval"
+      ],
+      "reason": "keep-alive pings for one floorplan SSE response, cleared when the request closes"
     },
     {
       "key": "tools/browser-handoff.ts|createBrowserHandoffTool.wait",
@@ -11874,7 +12191,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5643 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5697 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12022,7 +12339,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1823 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1828 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }
@@ -12164,17 +12481,6 @@
       "serverRoutes": [
         "DELETE /api/agents/:agentId/github-app",
         "GET /api/agents/:agentId/github-app"
-      ]
-    },
-    {
-      "path": "/api/architecture",
-      "files": [
-        "apps/web/src/App.tsx"
-      ],
-      "serverPathReference": true,
-      "serverRoutes": [
-        "GET /api/architecture",
-        "PUT /api/architecture"
       ]
     },
     {
@@ -12844,6 +13150,39 @@
       "serverPathReference": true,
       "serverRoutes": [
         "GET /api/filesystem/roots"
+      ]
+    },
+    {
+      "path": "/api/floorplan",
+      "files": [
+        "apps/web/src/components/project/floorplan-map.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/floorplan"
+      ]
+    },
+    {
+      "path": "/api/floorplan/{}",
+      "files": [
+        "apps/web/src/components/project/floorplan-map.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/floorplan/page",
+        "POST /api/floorplan/build",
+        "POST /api/floorplan/refresh",
+        "POST /api/floorplan/scan"
+      ]
+    },
+    {
+      "path": "/api/floorplan/page",
+      "files": [
+        "apps/web/src/components/project/floorplan-map.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/floorplan/page"
       ]
     },
     {
