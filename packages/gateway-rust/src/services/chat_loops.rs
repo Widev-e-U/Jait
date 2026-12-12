@@ -1328,6 +1328,7 @@ impl<'a> ChatLoopService<'a> {
     }
     /// Attach the protected-file snapshot captured for a just-created checked
     /// goal. Fails closed when the loop changed while the snapshot was taken.
+    #[cfg(target_os = "linux")]
     pub(crate) fn attach_created_guard(
         &self,
         id: &str,
@@ -3197,6 +3198,7 @@ mod gate_plan_tests {
         assert!(saved.get("guard").is_none(), "{saved}");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn attach_created_guard_requires_the_created_revision() {
         let db = goal_checks_db();
