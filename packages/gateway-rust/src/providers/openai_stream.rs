@@ -1,6 +1,7 @@
 //! Bounded OpenAI chat/completions HTTP and incremental SSE transport.
 //! Endpoints and credentials must come from authenticated server configuration,
 //! never model arguments. Redirects are disabled so credentials cannot move hosts.
+use super::provider_retry::{ProviderRetryClassification, classify, parse_retry_after_ms};
 use crate::{
     execution::process_runner::ProcessCancellation, services::llm_headers::LlmRequestConfig,
     text::js_trim,
@@ -47,6 +48,11 @@ pub enum StreamFailure {
     Http {
         status: u16,
         message: String,
+    },
+    RetryableHttp {
+        status: u16,
+        message: String,
+        classification: ProviderRetryClassification,
     },
     Cancelled,
     Other(String),
@@ -116,6 +122,12 @@ impl OpenAiHttp {
         }
         if !response.status().is_success() {
             let status = response.status().as_u16();
+            let retry_after_ms = parse_retry_after_ms(
+                response
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok()),
+            );
             let mut bytes = Vec::new();
             loop {
                 let next = tokio::select! {_=cancel.wait_cancelled()=>return Err(StreamFailure::Cancelled),result=response.chunk()=>result.map_err(|_|StreamFailure::Other("Model error response could not be read".into()))?};
@@ -131,11 +143,32 @@ impl OpenAiHttp {
             }
             let text = String::from_utf8_lossy(&bytes);
             let message = format_llm_error(status, &text);
+            // Normalize JSON before redacting the copy used for user-visible retry detail.
+            let retry_text = if self.secret.is_empty() {
+                text
+            } else {
+                let normalized = serde_json::from_str::<Value>(&text)
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|_| text.into_owned());
+                let quoted_secret = serde_json::to_string(&self.secret).expect("serializable key");
+                normalized
+                    .replace(&quoted_secret[1..quoted_secret.len() - 1], "[REDACTED]")
+                    .replace(&self.secret, "[REDACTED]")
+                    .into()
+            };
             let message = if self.secret.is_empty() {
                 message
             } else {
                 message.replace(&self.secret, "[REDACTED]")
             };
+            if let Some(mut classification) = classify(Some(status), Some(&retry_text)) {
+                classification.retry_after_ms = retry_after_ms.or(classification.retry_after_ms);
+                return Err(StreamFailure::RetryableHttp {
+                    status,
+                    message,
+                    classification,
+                });
+            }
             return Err(StreamFailure::Http { status, message });
         }
         if !response

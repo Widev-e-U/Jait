@@ -12,7 +12,10 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 const EVENT_TYPE: &str = "rust.chat.message";
 const INLINE_RECEIPT: &str = "\"inline-terminal-receipt\"";
@@ -172,6 +175,29 @@ fn apply_tool_frame(calls: &mut [Value], value: &Value) -> Result<bool, Error> {
         _ => Err("Invalid tool frame".into()),
     }
 }
+fn append_provider_retry(segments: &mut Vec<Value>, frame: &Value) -> Result<(), Error> {
+    let content = frame["message"]
+        .as_str()
+        .ok_or("Invalid provider retry frame")?;
+    let mut segment = json!({
+        "type": "provider_retry", "content": content,
+        "attempt": frame["attempt"], "maxAttempts": frame["maxAttempts"],
+        "delayMs": frame["delayMs"], "retryAt": frame["retryAt"], "reason": frame["reason"],
+    });
+    if let Some(detail) = frame["detail"].as_str() {
+        segment["detail"] = json!(detail);
+    }
+    if let Some(last) = segments
+        .last_mut()
+        .filter(|last| last["type"] == "provider_retry")
+    {
+        *last = segment;
+    } else {
+        segments.push(segment);
+    }
+    Ok(())
+}
+
 fn steering_segment(frame: &Value) -> Result<Value, Error> {
     let content = frame["message"].as_str().ok_or("Invalid steering frame")?;
     let mut segment = json!({"type":"steering","content":content});
@@ -538,6 +564,7 @@ struct ProjectedTurnStart {
     log_id: i64,
     assistant_index: usize,
     created_at: i64,
+    segment_boundaries: Vec<(i64, usize)>,
 }
 
 /// Caller holds a transaction and has checked owner/active status. No independent commit.
@@ -629,6 +656,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     log_id: log,
                     assistant_index: projected.len(),
                     created_at: now,
+                    segment_boundaries: Vec::new(),
                 });
             }
             TurnEvent::User { content } => {
@@ -666,6 +694,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     log_id: log,
                     assistant_index: projected.len(),
                     created_at: now,
+                    segment_boundaries: Vec::new(),
                 });
             }
             TurnEvent::Steering { receipt, .. } => {
@@ -683,6 +712,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     index
                 };
                 projected[index].segments.push(steering_segment(&receipt)?);
+                turns
+                    .last_mut()
+                    .ok_or("Missing projected turn")?
+                    .segment_boundaries
+                    .push((log, projected[index].segments.len()));
                 native_receipts.insert(log - 1);
             }
             TurnEvent::Assistant {
@@ -728,6 +762,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 if !ids.is_empty() {
                     row.segments.push(json!({"type":"toolGroup","callIds":ids}));
                 }
+                turns
+                    .last_mut()
+                    .ok_or("Missing projected turn")?
+                    .segment_boundaries
+                    .push((log, row.segments.len()));
             }
             TurnEvent::Tool {
                 tool_call_id,
@@ -774,6 +813,14 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         let mut calls = assistant_index
             .map(|index| projected[index].calls.clone())
             .unwrap_or_default();
+        let uses_durable_segments = !calls.is_empty()
+            || assistant_index.is_some_and(|index| {
+                projected[index]
+                    .segments
+                    .iter()
+                    .any(|segment| segment["type"] == "steering")
+            });
+        let mut retry_placements: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
         let mut calls_changed = false;
         let mut slots = std::collections::HashMap::new();
         let (mut provider_content, mut provider_thinking, mut provider_segments) =
@@ -826,6 +873,24 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                                 &frame,
                             )?;
                         }
+                        Some("provider_retry") if uses_durable_segments => {
+                            // Insert after the last committed response or steering event.
+                            // This keeps retry notices between local tool groups and replies.
+                            let boundary = start
+                                .segment_boundaries
+                                .partition_point(|(id, _)| *id < log_id);
+                            let position = start.segment_boundaries[..boundary]
+                                .last()
+                                .map_or(0, |(_, len)| *len);
+                            append_provider_retry(
+                                retry_placements.entry(position).or_default(),
+                                &frame,
+                            )?;
+                        }
+                        Some("provider_retry") => {
+                            append_provider_retry(&mut earlier_notices, &frame)?;
+                            append_provider_retry(&mut provider_segments, &frame)?;
+                        }
                         Some("steering") => {
                             let segment = steering_segment(&frame)?;
                             earlier_notices.push(segment.clone());
@@ -846,6 +911,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             }
             match frame["type"].as_str() {
                 Some("terminal_notice") => segments.push(terminal_notice(&frame)?),
+                Some("provider_retry") if frame["sessionId"] == session => {
+                    append_provider_retry(&mut segments, &frame)?;
+                }
                 Some("steering") if frame["sessionId"] == session => {
                     segments.push(steering_segment(&frame)?);
                 }
@@ -884,9 +952,13 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         }
         if !provider_calls.is_empty()
             || (assistant_index.is_some()
-                && provider_segments
-                    .iter()
-                    .any(|segment| segment["type"] == "steering"))
+                && !uses_durable_segments
+                && provider_segments.iter().any(|segment| {
+                    matches!(
+                        segment["type"].as_str(),
+                        Some("steering" | "provider_retry")
+                    )
+                }))
         {
             if !provider_calls.is_empty() && !calls.is_empty() {
                 return Err("Provider and local tool calls share a turn".into());
@@ -901,7 +973,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     provider_segments.retain(|segment| {
                         matches!(
                             segment["type"].as_str(),
-                            Some("toolGroup" | "terminal_notice" | "steering")
+                            Some("toolGroup" | "terminal_notice" | "steering" | "provider_retry")
                         )
                     });
                     provider_segments.append(&mut assistant.segments);
@@ -915,6 +987,21 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         } else if !earlier_notices.is_empty() {
             earlier_notices.append(&mut segments);
             segments = earlier_notices;
+        }
+        if !retry_placements.is_empty() {
+            let index = assistant_index.ok_or("Provider retry has no assistant")?;
+            let row = &mut projected[index];
+            let durable = std::mem::take(&mut row.segments);
+            let end = durable.len();
+            for (position, segment) in durable.into_iter().enumerate() {
+                if let Some(notices) = retry_placements.remove(&position) {
+                    row.segments.extend(notices);
+                }
+                row.segments.push(segment);
+            }
+            if let Some(notices) = retry_placements.remove(&end) {
+                row.segments.extend(notices);
+            }
         }
         if !skill_calls.is_empty() {
             skill_calls.append(&mut calls);
@@ -1065,6 +1152,9 @@ fn stream_tail(
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
         match value["type"].as_str() {
             Some("terminal_notice") => segments.push(terminal_notice(&value)?),
+            Some("provider_retry") if value["sessionId"] == session => {
+                append_provider_retry(&mut segments, &value)?;
+            }
             Some("steering") if value["sessionId"] == session => {
                 segments.push(steering_segment(&value)?);
             }

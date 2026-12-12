@@ -7,6 +7,9 @@ use crate::{
     providers::openai_stream::{
         EventSink, MAX_TOOL_ARGUMENT_BYTES, OpenAiHttp, OpenAiToolCall, ParsedStream, StreamFailure,
     },
+    providers::provider_retry::{
+        MAX_PROVIDER_RETRY_ATTEMPTS, ProviderRetryNotice, provider_retry_delay_ms,
+    },
     security::consent_executor::{
         ConsentAwareExecutor, ExecuteOptions, ToolExecutionContext, ToolResult,
     },
@@ -336,21 +339,46 @@ impl TurnCoordinator<'_> {
                     emit_tool_event(&sink, frame, &context.cancellation, deadline).await?;
                 }
             }
-            let (round_sink, partial) = partial_sink(sink.clone(), snapshot_budget);
-            bounded(
-                self.persistence.check_authority(),
-                &context.cancellation,
-                deadline,
-            )
-            .await?
-            .map_err(TurnError::Persistence)?;
-            let result = bounded(
-                self.provider
-                    .stream(body, &context.cancellation, round_sink),
-                &context.cancellation,
-                deadline,
-            )
-            .await;
+            let mut attempt = 0;
+            let (result, partial) = loop {
+                let (round_sink, partial) = partial_sink(sink.clone(), snapshot_budget);
+                bounded(
+                    self.persistence.check_authority(),
+                    &context.cancellation,
+                    deadline,
+                )
+                .await?
+                .map_err(TurnError::Persistence)?;
+                let result = bounded(
+                    self.provider
+                        .stream(body.clone(), &context.cancellation, round_sink),
+                    &context.cancellation,
+                    deadline,
+                )
+                .await;
+                let Ok(Err(StreamFailure::RetryableHttp { classification, .. })) = &result else {
+                    break (result, partial);
+                };
+                if attempt == MAX_PROVIDER_RETRY_ATTEMPTS {
+                    break (result, partial);
+                }
+                attempt += 1;
+                let delay = provider_retry_delay_ms(attempt, classification.retry_after_ms);
+                let notice = ProviderRetryNotice::new(
+                    &context.session_id,
+                    attempt,
+                    MAX_PROVIDER_RETRY_ATTEMPTS,
+                    delay,
+                    classification,
+                );
+                emit_tool_event(&sink, notice.to_value(), &context.cancellation, deadline).await?;
+                bounded(
+                    tokio::time::sleep(Duration::from_millis(delay)),
+                    &context.cancellation,
+                    deadline,
+                )
+                .await?;
+            };
             let parsed = match result {
                 Ok(Ok(parsed)) => parsed,
                 failed => {
@@ -374,6 +402,11 @@ impl TurnCoordinator<'_> {
                         Ok(Err(StreamFailure::Http { status, message })) => {
                             TurnError::Provider(format!("HTTP {status}: {message}"))
                         }
+                        Ok(Err(StreamFailure::RetryableHttp {
+                            status, message, ..
+                        })) => TurnError::Provider(format!(
+                            "HTTP {status}: {message}\nStopped retrying after {attempt} attempts."
+                        )),
                         Ok(Err(StreamFailure::Other(message))) => TurnError::Provider(message),
                         Ok(Err(StreamFailure::SettingRejected(message))) => {
                             TurnError::SettingRejected(message)

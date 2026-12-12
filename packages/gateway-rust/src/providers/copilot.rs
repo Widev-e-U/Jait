@@ -589,7 +589,10 @@ pub fn redact(text: &str, secret: &str) -> String {
 pub fn failure_message(failure: &StreamFailure) -> String {
     match failure {
         StreamFailure::Cancelled => "Model request was cancelled.".to_string(),
-        StreamFailure::Http { status, message } => {
+        StreamFailure::Http { status, message }
+        | StreamFailure::RetryableHttp {
+            status, message, ..
+        } => {
             format!("Request failed ({status}): {message}")
         }
         StreamFailure::Other(message) => message.clone(),

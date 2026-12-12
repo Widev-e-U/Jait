@@ -2175,8 +2175,20 @@ else:
 
 #[tokio::test]
 async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
-    use axum::{Json, Router, routing::post};
-    use std::sync::Arc;
+    run_native_steering(false).await;
+}
+
+#[tokio::test]
+async fn native_http_retry_preserves_steering_and_reconnect_order() {
+    run_native_steering(true).await;
+}
+
+async fn run_native_steering(retry: bool) {
+    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     use tokio::{
         sync::{Semaphore, mpsc},
         time::timeout,
@@ -2188,24 +2200,40 @@ async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
         "/v1/chat/completions",
         post({
             let release = Arc::clone(&release);
-            move |Json(body): Json<Value>| async move {
-                let followup = body["messages"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|message| message["role"] == "assistant");
-                requests.send(body).await.unwrap();
-                release.acquire().await.unwrap().forget();
-                let text = if followup {
-                    "Updated answer."
-                } else {
-                    "Initial answer. "
-                };
-                let frame = json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]});
-                (
-                    [("content-type", "text/event-stream")],
-                    format!("data: {frame}\n\ndata: [DONE]\n\n"),
-                )
+            let calls = Arc::new(AtomicUsize::new(0));
+            move |Json(body): Json<Value>| {
+                let attempt = calls.fetch_add(1, Ordering::Relaxed);
+                let requests = requests.clone();
+                let release = Arc::clone(&release);
+                async move {
+                    let followup = body["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|message| message["role"] == "assistant");
+                    requests.send(body).await.unwrap();
+                    if retry && attempt == 1 {
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            [("retry-after", "1")],
+                            "Service unavailable for test-key",
+                        )
+                            .into_response();
+                    }
+                    release.acquire().await.unwrap().forget();
+                    let text = if followup {
+                        "Updated answer."
+                    } else {
+                        "Initial answer. "
+                    };
+                    let frame =
+                        json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]});
+                    (
+                        [("content-type", "text/event-stream")],
+                        format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                    )
+                        .into_response()
+                }
             }
         }),
     );
@@ -2217,38 +2245,11 @@ async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
         .timeout(Duration::from_secs(30))
         .build()
         .unwrap();
-    let url = |suffix: &str| format!("{}{suffix}", gateway.base);
-    let owner: Value = client
-        .post(url("/api/auth/register"))
-        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let owner = owner["access_token"].as_str().unwrap();
-    client.patch(url("/api/auth/settings")).bearer_auth(owner)
-        .json(&json!({"api_keys":{"OPENAI_BASE_URL":model_base,"OPENAI_API_KEY":"test-key"}, "selected_model":"test-model"}))
-        .send().await.unwrap().error_for_status().unwrap();
-    let session: Value = client
-        .post(url("/api/sessions"))
-        .bearer_auth(owner)
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let session = session["id"].as_str().unwrap();
-    let session_url = url(&format!("/api/sessions/{session}"));
+    let (owner, session) = prepare_native_chat(&client, &gateway, &model_base).await;
+    let owner = owner.as_str();
+    let session_url = format!("{}/api/sessions/{session}", gateway.base);
     let request = client
-        .post(url("/api/chat"))
+        .post(format!("{}/api/chat", gateway.base))
         .bearer_auth(owner)
         .json(&json!({"sessionId":session,"content":"Start"}));
     let chat = tokio::spawn(async move {
@@ -2310,8 +2311,23 @@ async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
             {"type":"text","text":"[File: notes.txt]\nnotes"},
         ]})
     );
+    if retry {
+        let retried = timeout(Duration::from_secs(15), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retried, second, "retry changed the provider request");
+    }
     let active = read_owner_snapshot(&client, &stream_url, owner).await;
     assert_eq!(active["turnId"], turn);
+    if retry {
+        assert_eq!(
+            active.to_string().matches("provider_retry").count(),
+            1,
+            "{active}"
+        );
+        assert!(!active.to_string().contains("test-key"), "{active}");
+    }
     assert_eq!(
         active.to_string().matches("Visible correction").count(),
         1,
@@ -2326,6 +2342,19 @@ async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
     );
     assert_eq!(sse.matches("native-guidance").count(), 1, "{sse}");
     assert!(!sse.contains("notes.txt"), "{sse}");
+    if retry {
+        let retry_frame = sse
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str::<Value>(data).unwrap())
+            .find(|event| event["type"] == "provider_retry")
+            .unwrap();
+        assert_eq!(retry_frame["attempt"], 1);
+        assert_eq!(retry_frame["maxAttempts"], 5);
+        assert_eq!(retry_frame["delayMs"], 1000);
+        assert_eq!(retry_frame["reason"], "overloaded");
+        assert!(!sse.contains("test-key"), "{sse}");
+    }
     let history: Value = client
         .get(format!("{session_url}/messages"))
         .bearer_auth(owner)
@@ -2340,13 +2369,20 @@ async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
     let rows = history["messages"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{history}");
     assert_eq!(rows[1]["content"], "Initial answer. Updated answer.");
+    let mut segments = rows[1]["segments"].as_array().unwrap().clone();
+    if retry {
+        let notice = segments.remove(2);
+        assert_eq!(notice["type"], "provider_retry");
+        assert_eq!(notice["delayMs"], 1000);
+        assert!(!notice.to_string().contains("test-key"), "{notice}");
+    }
     assert_eq!(
-        rows[1]["segments"],
-        json!([
-            {"type":"text","content":"Initial answer. "},
-            {"type":"steering","content":"Update this","displayContent":"Visible correction","attachments":[image]},
-            {"type":"text","content":"Updated answer."}
-        ])
+        segments,
+        vec![
+            json!({"type":"text","content":"Initial answer. "}),
+            json!({"type":"steering","content":"Update this","displayContent":"Visible correction","attachments":[image]}),
+            json!({"type":"text","content":"Updated answer."}),
+        ]
     );
     let mut replay = client
         .get(format!("{session_url}/events"))
@@ -2367,7 +2403,145 @@ async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
     let frames = String::from_utf8(bytes).unwrap();
     assert_eq!(frames.matches("native-guidance").count(), 1, "{frames}");
     assert!(frames.contains("\"replay\":true"), "{frames}");
+    assert_eq!(
+        frames.matches("provider_retry").count(),
+        usize::from(retry),
+        "{frames}"
+    );
     model.abort();
+}
+
+#[tokio::test]
+async fn native_http_retry_is_cancellable_during_backoff() {
+    run_native_http_failure(false).await;
+}
+
+#[tokio::test]
+async fn native_http_permanent_quota_does_not_retry() {
+    run_native_http_failure(true).await;
+}
+
+async fn run_native_http_failure(permanent: bool) {
+    use axum::{Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::time::timeout;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = Router::new().route(
+        "/v1/chat/completions",
+        post({
+            let calls = Arc::clone(&calls);
+            move || async move {
+                calls.fetch_add(1, Ordering::Relaxed);
+                let response = if permanent {
+                    r#"{"error":{"code":"insufficient_quota","message":"Quota exhausted"}}"#
+                } else {
+                    r#"{"error":{"message":"Please slow down"}}"#
+                };
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("retry-after", "30"), ("content-type", "application/json")],
+                    response,
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let (owner, session) = prepare_native_chat(&client, &gateway, &model_base).await;
+    let mut chat = client
+        .post(format!("{}/api/chat", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId": session, "content": "Start"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    if permanent {
+        let sse = timeout(Duration::from_secs(10), chat.text())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(sse.contains(r#""type":"error""#), "{sse}");
+        assert!(!sse.contains("provider_retry"), "{sse}");
+    } else {
+        let sse = timeout(Duration::from_secs(10), async {
+            let mut sse = Vec::new();
+            while let Some(chunk) = chat.chunk().await.unwrap() {
+                sse.extend(chunk);
+                let text = String::from_utf8_lossy(&sse);
+                if text.contains("provider_retry") && text.ends_with("\n\n") {
+                    break;
+                }
+            }
+            String::from_utf8(sse).unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(sse.contains(r#""delayMs":30000"#), "{sse}");
+        client
+            .post(format!("{}/api/sessions/{session}/cancel", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let sse = timeout(Duration::from_secs(10), chat.text())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(sse.contains(r#""cancelled":true"#), "{sse}");
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    model.abort();
+}
+
+async fn prepare_native_chat(
+    client: &reqwest::Client,
+    gateway: &Gateway,
+    model_base: &str,
+) -> (String, String) {
+    let url = |suffix: &str| format!("{}{suffix}", gateway.base);
+    let owner: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner = owner["access_token"].as_str().unwrap().to_string();
+    client.patch(url("/api/auth/settings")).bearer_auth(&owner)
+        .json(&json!({"api_keys":{"OPENAI_BASE_URL":model_base,"OPENAI_API_KEY":"test-key"}, "selected_model":"test-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    (owner, session["id"].as_str().unwrap().to_string())
 }
 
 async fn read_owner_snapshot(client: &reqwest::Client, url: &str, owner: &str) -> Value {
