@@ -33,7 +33,7 @@ const isFunctionNode = (node) => ts.isArrowFunction(node) || ts.isFunctionExpres
 export const ROUTE_SITES = [
   { key: 'routes/agent-control.ts|registerAgentControlRoutes', count: 3 },
   { key: 'routes/agent-github-apps.ts|registerAgentGithubAppRoutes', count: 12 },
-  { key: 'routes/floorplan.ts|registerFloorplanRoutes', count: 13 },
+  { key: 'routes/floorplan.ts|registerFloorplanRoutes', count: 20 },
   { key: 'routes/assistant-profiles.ts|registerAssistantProfileRoutes', count: 5 },
   { key: 'routes/auth-methods.ts|registerAuthMethodRoutes', count: 11 },
   { key: 'routes/auth.ts|registerAuthRoutes', count: 13 },

@@ -247,12 +247,14 @@ test('the inventory lists paired-node frames in their actual direction', () => {
   const directionsFor = (type) => inventory.ws.filter((row) => row.type === type).map((row) => row.direction);
   for (const type of [
     'node.hello', 'node.update-response', 'fs.register-node', 'fs.browse-response',
-    'fs.roots-response', 'fs.op-response', 'terminal.op-response', 'terminal.exit',
+    'fs.roots-response', 'fs.op-response', 'terminal.op-response',
     'tool.op-response', 'tool.background-complete',
   ]) {
     assert.deepEqual(directionsFor(type), ['client-to-server-candidate'], type);
   }
-  assert.deepEqual(directionsFor('terminal.output'), ['client-to-server-candidate', 'server-to-client-candidate']);
+  for (const type of ['terminal.output', 'terminal.exit']) {
+    assert.deepEqual(directionsFor(type), ['client-to-server-candidate', 'server-to-client-candidate'], type);
+  }
   for (const type of ['terminal.op-request', 'tool.op-request']) {
     assert.deepEqual(directionsFor(type), ['server-to-client-candidate'], type);
   }
