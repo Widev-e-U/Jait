@@ -2033,3 +2033,23 @@ before sending headers. The web client source handles non-2xx responses as error
 but this inspection is not a browser or Node differential test.
 This does not reserve or persist a client message ID, and does not establish
 replacement readiness.
+
+### Native provider stream recovery
+
+Native OpenAI-compatible and Copilot tool rounds share a budget of five retries
+across transient HTTP and stream failures. A retryable stream failure rolls back
+that attempt's text, thinking and provisional tool calls before the retry notice.
+Reconnect replays the rollback, and Stop cancels the retry delay. When the last
+attempt fails in the stream, the public error is `The provider kept failing after
+5 retries.` The provider's raw error stays out of that response.
+
+TypeScript already emits a text rollback after discarding a generation. Rust
+includes optional thinking and provisional tool-call fields in that event so the
+web client can discard those fragments after hydrating from a snapshot. Older
+text-only rollback events still work. The native tool-policy suite passed all 28
+tests with strict all-target Clippy in `01a26c1a-4ffe-7d52-8e90-5bac1e108add`.
+The 35 web message-stream tests passed in `01a26c36-3a22-70c3-937e-e139ca1103f8`.
+[TypeScript retry budget](../packages/gateway/src/providers/provider-retry.ts) ·
+[TypeScript rollback](../packages/gateway/src/tools/agent-loop.ts) ·
+[Native tool-policy tests](../packages/gateway-rust/tests/binary_tool_policy.rs) ·
+[Web message-stream tests](../apps/web/src/lib/message-stream.test.ts).

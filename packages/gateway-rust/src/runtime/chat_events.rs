@@ -14,14 +14,21 @@ use std::{
 };
 use tokio::sync::broadcast;
 
-/// Translate external provider and synthetic skill events to the chat SSE contract.
-/// Stored events retain their origins for history projection.
-pub(crate) fn client_tool_frame(event: &Value) -> Option<Value> {
+/// Translate durable events to the chat SSE contract. Stored events retain
+/// their origins and provider attempt identifiers for history projection.
+pub(crate) fn client_stream_frame(event: &Value) -> Option<Value> {
     let kind = match event["type"].as_str()? {
         "tool.start" | "skill.start" => "tool_start",
         "tool.output" => "tool_output",
         "tool.result" | "skill.result" => "tool_result",
         "tool.approval-required" => "approval_required",
+        "token" | "thinking" | "tool_call_delta" | "content_rollback"
+            if event.get("providerAttemptId").is_some() =>
+        {
+            let mut fields = event.as_object()?.clone();
+            fields.remove("providerAttemptId");
+            return Some(Value::Object(fields));
+        }
         _ => return None,
     };
     let mut fields = event.as_object()?.clone();

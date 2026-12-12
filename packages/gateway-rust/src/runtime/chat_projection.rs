@@ -798,6 +798,17 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     // A provider-owned tool call remains a stream record even after its model
     // response commits. Project those summaries and preserve the display tail
     // of earlier turns, which stream_tail can no longer reach.
+    let mut rollbacks = db.prepare(
+        "SELECT json_extract(payload,'$.providerAttemptId') FROM session_events
+         WHERE session_id=? AND type='rust.chat.stream'
+           AND json_extract(payload,'$.type')='content_rollback' LIMIT 8193",
+    )?;
+    let discarded_attempts: HashSet<String> = rollbacks
+        .query_map([session], |row| row.get::<_, Option<String>>(0))?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     let mut historical = Vec::new();
     let mut stream_count = 0usize;
     let mut stream_bytes = 0usize;
@@ -839,6 +850,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 return Err("Stream history exceeds limits".into());
             }
             let frame: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            if is_discarded_provider_delta(&frame, &discarded_attempts) {
+                continue;
+            }
             // Skills are announced before the first provider response, regardless of
             // how many later model records the turn writes.
             if matches!(frame["type"].as_str(), Some("skill.start" | "skill.result"))
@@ -945,7 +959,8 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                         row.get(2)?,
                     );
                 }
-                Some("request" | "done" | "tool.approval-required") => {}
+                // Discarded attempt deltas were filtered before projection.
+                Some("content_rollback" | "request" | "done" | "tool.approval-required") => {}
                 Some("activity" | "session.started") if frame["sessionId"] == session => {}
                 _ => return Err("Unprojected stream frame".into()),
             }
@@ -1098,6 +1113,15 @@ fn terminal_notice(frame: &Value) -> Result<Value, Error> {
     Ok(json!({"type":"terminal_notice","content":content}))
 }
 
+fn is_discarded_provider_delta(frame: &Value, discarded_attempts: &HashSet<String>) -> bool {
+    matches!(
+        frame["type"].as_str(),
+        Some("token" | "thinking" | "tool_call_delta")
+    ) && frame["providerAttemptId"]
+        .as_str()
+        .is_some_and(|id| discarded_attempts.contains(id))
+}
+
 fn stream_tail(
     db: &Connection,
     session: &str,
@@ -1112,6 +1136,7 @@ fn stream_tail(
     let mut rows = statement.query([session])?;
     let mut count = 0usize;
     let mut bytes = 0usize;
+    let mut discarded_attempts = HashSet::new();
     while let Some(row) = rows.next()? {
         count += 1;
         let size: i64 = row.get(1)?;
@@ -1124,6 +1149,11 @@ fn stream_tail(
         }
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
         match value["type"].as_str() {
+            Some("content_rollback") => {
+                if let Some(id) = value["providerAttemptId"].as_str() {
+                    discarded_attempts.insert(id.to_owned());
+                }
+            }
             Some(_) => {}
             None => return Err("Invalid stream frame".into()),
         }
@@ -1150,6 +1180,9 @@ fn stream_tail(
     let mut skill_calls = Vec::new();
     while let Some(row) = rows.next()? {
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        if is_discarded_provider_delta(&value, &discarded_attempts) {
+            continue;
+        }
         match value["type"].as_str() {
             Some("terminal_notice") => segments.push(terminal_notice(&value)?),
             Some("provider_retry") if value["sessionId"] == session => {
@@ -1200,7 +1233,8 @@ fn stream_tail(
                     calls_changed = true;
                 }
             }
-            Some("request" | "done") => {}
+            // The first pass applied the rollback by identifying discarded attempts.
+            Some("content_rollback" | "request" | "done") => {}
             Some("activity" | "session.started") if value["sessionId"] == session => {}
             // Never advance past a frame whose UI effects we cannot reconstruct.
             _ => return Err("Unprojected stream frame".into()),

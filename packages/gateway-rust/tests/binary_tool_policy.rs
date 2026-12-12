@@ -2175,16 +2175,29 @@ else:
 
 #[tokio::test]
 async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
-    run_native_steering(false).await;
+    run_native_steering(NativeSteeringRetry::None).await;
 }
 
 #[tokio::test]
 async fn native_http_retry_preserves_steering_and_reconnect_order() {
-    run_native_steering(true).await;
+    run_native_steering(NativeSteeringRetry::Http).await;
 }
 
-async fn run_native_steering(retry: bool) {
-    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+#[tokio::test]
+async fn native_stream_retry_discards_the_attempt_and_preserves_steering() {
+    run_native_steering(NativeSteeringRetry::Stream).await;
+}
+
+#[derive(Clone, Copy)]
+enum NativeSteeringRetry {
+    None,
+    Http,
+    Stream,
+}
+
+async fn run_native_steering(mode: NativeSteeringRetry) {
+    use axum::{Json, Router, body::Body, http::StatusCode, response::IntoResponse, routing::post};
+    use futures_util::{StreamExt, stream};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -2194,17 +2207,21 @@ async fn run_native_steering(retry: bool) {
         time::timeout,
     };
 
+    let retry = !matches!(mode, NativeSteeringRetry::None);
     let (requests, mut received) = mpsc::channel::<Value>(4);
     let release = Arc::new(Semaphore::new(0));
+    let release_error = Arc::new(Semaphore::new(0));
     let provider = Router::new().route(
         "/v1/chat/completions",
         post({
             let release = Arc::clone(&release);
+            let release_error = Arc::clone(&release_error);
             let calls = Arc::new(AtomicUsize::new(0));
             move |Json(body): Json<Value>| {
                 let attempt = calls.fetch_add(1, Ordering::Relaxed);
                 let requests = requests.clone();
                 let release = Arc::clone(&release);
+                let release_error = Arc::clone(&release_error);
                 async move {
                     let followup = body["messages"]
                         .as_array()
@@ -2212,7 +2229,22 @@ async fn run_native_steering(retry: bool) {
                         .iter()
                         .any(|message| message["role"] == "assistant");
                     requests.send(body).await.unwrap();
-                    if retry && attempt == 1 {
+                    if matches!(mode, NativeSteeringRetry::Stream) && attempt == 1 {
+                        let partial = json!({"choices":[{"delta":{
+                            "content":"Discarded text.",
+                            "reasoning_content":"Discarded reasoning.",
+                            "tool_calls":[{"index":0,"function":{"name":"discarded_tool","arguments":"{}"}}],
+                        }}]});
+                        let error = json!({"error":{"code":"overloaded_error","message":"test-key: try again in 1s"}});
+                        let chunks = stream::once(async move {
+                            Ok::<_, std::io::Error>(format!("data: {partial}\n\n"))
+                        }).chain(stream::once(async move {
+                            release_error.acquire().await.unwrap().forget();
+                            Ok(format!("data: {error}\n\n"))
+                        }));
+                        return ([("content-type", "text/event-stream")], Body::from_stream(chunks)).into_response();
+                    }
+                    if matches!(mode, NativeSteeringRetry::Http) && attempt == 1 {
                         return (
                             StatusCode::SERVICE_UNAVAILABLE,
                             [("retry-after", "1")],
@@ -2221,6 +2253,17 @@ async fn run_native_steering(retry: bool) {
                             .into_response();
                     }
                     release.acquire().await.unwrap().forget();
+                    if matches!(mode, NativeSteeringRetry::Stream) && attempt == 2 {
+                        let frame = json!({"choices":[{"delta":{"tool_calls":[{
+                            "index":0,"id":"replacement-call","type":"function",
+                            "function":{"name":"jait_catalog","arguments":"{}"},
+                        }]},"finish_reason":"tool_calls"}]});
+                        return (
+                            [("content-type", "text/event-stream")],
+                            format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                        )
+                            .into_response();
+                    }
                     let text = if followup {
                         "Updated answer."
                     } else {
@@ -2311,6 +2354,25 @@ async fn run_native_steering(retry: bool) {
             {"type":"text","text":"[File: notes.txt]\nnotes"},
         ]})
     );
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        let partial = timeout(Duration::from_secs(10), async {
+            loop {
+                let snapshot = read_owner_snapshot(&client, &stream_url, owner).await;
+                if snapshot.to_string().contains("discarded_tool") {
+                    break snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(partial.to_string().contains("Discarded text."), "{partial}");
+        assert!(
+            partial.to_string().contains("Discarded reasoning."),
+            "{partial}"
+        );
+        release_error.add_permits(1);
+    }
     if retry {
         let retried = timeout(Duration::from_secs(15), received.recv())
             .await
@@ -2320,6 +2382,8 @@ async fn run_native_steering(retry: bool) {
     }
     let active = read_owner_snapshot(&client, &stream_url, owner).await;
     assert_eq!(active["turnId"], turn);
+    assert!(!active.to_string().contains("Discarded"), "{active}");
+    assert!(!active.to_string().contains("discarded_tool"), "{active}");
     if retry {
         assert_eq!(
             active.to_string().matches("provider_retry").count(),
@@ -2335,6 +2399,18 @@ async fn run_native_steering(retry: bool) {
     );
 
     release.add_permits(1);
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        let after_tool = timeout(Duration::from_secs(15), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let tool_result = after_tool["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(tool_result["role"], "tool");
+        assert_eq!(tool_result["tool_call_id"], "replacement-call");
+        let result: Value = serde_json::from_str(tool_result["content"].as_str().unwrap()).unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        release.add_permits(1);
+    }
     let sse = chat.await.unwrap();
     assert!(
         sse.contains("Updated answer.") && sse.contains("\"type\":\"done\""),
@@ -2355,6 +2431,24 @@ async fn run_native_steering(retry: bool) {
         assert_eq!(retry_frame["reason"], "overloaded");
         assert!(!sse.contains("test-key"), "{sse}");
     }
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        assert!(sse.contains("Discarded text."), "{sse}");
+        assert!(!sse.contains("providerAttemptId"), "{sse}");
+        let rollback = sse.find("content_rollback").unwrap();
+        let retry = sse.find("provider_retry").unwrap();
+        assert!(
+            sse.find("discarded_tool").unwrap() < rollback && rollback < retry,
+            "{sse}"
+        );
+        let started: Vec<Value> = sse
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str(data).unwrap())
+            .filter(|event: &Value| event["type"] == "tool_start")
+            .collect();
+        assert_eq!(started.len(), 1, "{sse}");
+        assert_eq!(started[0]["call_id"], "replacement-call");
+    }
     let history: Value = client
         .get(format!("{session_url}/messages"))
         .bearer_auth(owner)
@@ -2366,6 +2460,8 @@ async fn run_native_steering(retry: bool) {
         .json()
         .await
         .unwrap();
+    assert!(!history.to_string().contains("Discarded"), "{history}");
+    assert!(!history.to_string().contains("discarded_tool"), "{history}");
     let rows = history["messages"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{history}");
     assert_eq!(rows[1]["content"], "Initial answer. Updated answer.");
@@ -2375,6 +2471,12 @@ async fn run_native_steering(retry: bool) {
         assert_eq!(notice["type"], "provider_retry");
         assert_eq!(notice["delayMs"], 1000);
         assert!(!notice.to_string().contains("test-key"), "{notice}");
+    }
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        assert_eq!(
+            segments.remove(2),
+            json!({"type":"toolGroup","callIds":["replacement-call"]})
+        );
     }
     assert_eq!(
         segments,
@@ -2408,21 +2510,48 @@ async fn run_native_steering(retry: bool) {
         usize::from(retry),
         "{frames}"
     );
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        assert!(!frames.contains("providerAttemptId"), "{frames}");
+        let rollback = frames.find("content_rollback").unwrap();
+        let retry = frames.find("provider_retry").unwrap();
+        assert!(
+            frames.find("discarded_tool").unwrap() < rollback && rollback < retry,
+            "{frames}"
+        );
+    }
     model.abort();
 }
 
 #[tokio::test]
 async fn native_http_retry_is_cancellable_during_backoff() {
-    run_native_http_failure(false).await;
+    run_native_retry_failure(NativeRetryFailure::HttpCancellation).await;
 }
 
 #[tokio::test]
 async fn native_http_permanent_quota_does_not_retry() {
-    run_native_http_failure(true).await;
+    run_native_retry_failure(NativeRetryFailure::PermanentQuota).await;
 }
 
-async fn run_native_http_failure(permanent: bool) {
-    use axum::{Router, http::StatusCode, routing::post};
+#[tokio::test]
+async fn native_stream_retry_is_cancellable_after_rollback() {
+    run_native_retry_failure(NativeRetryFailure::StreamCancellation).await;
+}
+
+#[tokio::test]
+async fn native_mixed_retries_stop_at_the_round_limit() {
+    run_native_retry_failure(NativeRetryFailure::MixedExhaustion).await;
+}
+
+#[derive(Clone, Copy)]
+enum NativeRetryFailure {
+    HttpCancellation,
+    StreamCancellation,
+    PermanentQuota,
+    MixedExhaustion,
+}
+
+async fn run_native_retry_failure(mode: NativeRetryFailure) {
+    use axum::{Router, http::StatusCode, response::IntoResponse, routing::post};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -2435,17 +2564,43 @@ async fn run_native_http_failure(permanent: bool) {
         post({
             let calls = Arc::clone(&calls);
             move || async move {
-                calls.fetch_add(1, Ordering::Relaxed);
-                let response = if permanent {
-                    r#"{"error":{"code":"insufficient_quota","message":"Quota exhausted"}}"#
-                } else {
-                    r#"{"error":{"message":"Please slow down"}}"#
+                let attempt = calls.fetch_add(1, Ordering::Relaxed);
+                let (status, retry_after, content_type, response) = match mode {
+                    NativeRetryFailure::PermanentQuota => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "30",
+                        "application/json",
+                        r#"{"error":{"code":"insufficient_quota","message":"Quota exhausted"}}"#.to_owned(),
+                    ),
+                    NativeRetryFailure::HttpCancellation => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "30",
+                        "application/json",
+                        r#"{"error":{"message":"Please slow down"}}"#.to_owned(),
+                    ),
+                    NativeRetryFailure::MixedExhaustion if attempt.is_multiple_of(2) => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "0",
+                        "application/json",
+                        r#"{"error":{"message":"Service unavailable"}}"#.to_owned(),
+                    ),
+                    NativeRetryFailure::StreamCancellation | NativeRetryFailure::MixedExhaustion => {
+                        let wait = if matches!(mode, NativeRetryFailure::StreamCancellation) {
+                            "30s"
+                        } else {
+                            "0ms"
+                        };
+                        let partial = json!({"choices":[{"delta":{"content":"Abandoned retry text"}}]});
+                        let error = json!({"error":{"code":"overloaded_error","message":format!("Try again in {wait}")}});
+                        (
+                            StatusCode::OK,
+                            "0",
+                            "text/event-stream",
+                            format!("data: {partial}\n\ndata: {error}\n\n"),
+                        )
+                    }
                 };
-                (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    [("retry-after", "30"), ("content-type", "application/json")],
-                    response,
-                )
+                (status, [("retry-after", retry_after), ("content-type", content_type)], response).into_response()
             }
         }),
     );
@@ -2467,13 +2622,33 @@ async fn run_native_http_failure(permanent: bool) {
         .unwrap()
         .error_for_status()
         .unwrap();
-    if permanent {
+    if matches!(
+        mode,
+        NativeRetryFailure::PermanentQuota | NativeRetryFailure::MixedExhaustion
+    ) {
         let sse = timeout(Duration::from_secs(10), chat.text())
             .await
             .unwrap()
             .unwrap();
         assert!(sse.contains(r#""type":"error""#), "{sse}");
-        assert!(!sse.contains("provider_retry"), "{sse}");
+        if matches!(mode, NativeRetryFailure::MixedExhaustion) {
+            assert_eq!(
+                sse.matches(r#""type":"provider_retry""#).count(),
+                5,
+                "{sse}"
+            );
+            assert_eq!(
+                sse.matches(r#""type":"content_rollback""#).count(),
+                3,
+                "{sse}"
+            );
+            assert!(
+                sse.contains("The provider kept failing after 5 retries."),
+                "{sse}"
+            );
+        } else {
+            assert!(!sse.contains("provider_retry"), "{sse}");
+        }
     } else {
         let sse = timeout(Duration::from_secs(10), async {
             let mut sse = Vec::new();
@@ -2489,6 +2664,14 @@ async fn run_native_http_failure(permanent: bool) {
         .await
         .unwrap();
         assert!(sse.contains(r#""delayMs":30000"#), "{sse}");
+        if matches!(mode, NativeRetryFailure::StreamCancellation) {
+            let partial = sse.find("Abandoned retry text").unwrap();
+            let rollback = sse.find("content_rollback").unwrap();
+            assert!(
+                partial < rollback && rollback < sse.find("provider_retry").unwrap(),
+                "{sse}"
+            );
+        }
         client
             .post(format!("{}/api/sessions/{session}/cancel", gateway.base))
             .bearer_auth(&owner)
@@ -2504,7 +2687,32 @@ async fn run_native_http_failure(permanent: bool) {
             .unwrap();
         assert!(sse.contains(r#""cancelled":true"#), "{sse}");
     }
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    let expected_calls = if matches!(mode, NativeRetryFailure::MixedExhaustion) {
+        6
+    } else {
+        1
+    };
+    assert_eq!(calls.load(Ordering::Relaxed), expected_calls);
+    if matches!(
+        mode,
+        NativeRetryFailure::StreamCancellation | NativeRetryFailure::MixedExhaustion
+    ) {
+        let history: Value = client
+            .get(format!("{}/api/sessions/{session}/messages", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            !history.to_string().contains("Abandoned retry text"),
+            "{history}"
+        );
+    }
     model.abort();
 }
 
@@ -2545,14 +2753,14 @@ async fn prepare_native_chat(
 }
 
 async fn read_owner_snapshot(client: &reqwest::Client, url: &str, owner: &str) -> Value {
-    let mut response = client
-        .get(url)
-        .bearer_auth(owner)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
+    let mut response = client.get(url).bearer_auth(owner).send().await.unwrap();
+    let status = response.status();
+    if !status.is_success() {
+        panic!(
+            "Owner stream returned {status}: {}",
+            response.text().await.unwrap()
+        );
+    }
     let mut frame = Vec::new();
     while let Some(chunk) = response.chunk().await.unwrap() {
         frame.extend_from_slice(&chunk);

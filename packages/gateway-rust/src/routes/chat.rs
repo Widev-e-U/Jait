@@ -16,7 +16,7 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{acp_provider::AcpSteeringMessage, openai_stream::EventSink},
     runtime::{
-        chat_events::{EventBus, client_tool_frame},
+        chat_events::{EventBus, client_stream_frame},
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::{self, SqliteTurnStore},
         chat_turn::{NativeSteeringMessage, TurnConfig, TurnError, TurnProvider, TurnTools},
@@ -3551,6 +3551,9 @@ fn public_error(error: &SessionTurnError) -> &'static str {
         }
         SessionTurnError::Turn(TurnError::HistoryLimit) => "Chat history limit reached",
         SessionTurnError::Turn(TurnError::SettingRejected(message)) => message,
+        SessionTurnError::Turn(TurnError::ProviderStreamRetryExhausted) => {
+            "The provider kept failing after 5 retries."
+        }
         _ => "Chat turn could not complete",
     }
 }
@@ -3650,7 +3653,7 @@ fn event_sink(
                 if event["type"] == "tool.approval-response" {
                     return store.record_thread_approval_response(event).await;
                 }
-                let client_frame = client_tool_frame(&event);
+                let client_frame = client_stream_frame(&event);
                 let data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
                 if !flags.reserve_frame(&limits, data.len())
                 {
