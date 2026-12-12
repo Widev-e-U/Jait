@@ -4,8 +4,8 @@ use super::{
     chat_events::SkillCard,
     chat_store::SqliteTurnStore,
     chat_turn::{
-        TurnConfig, TurnCoordinator, TurnError, TurnEvent, TurnOutcome, TurnPersistence,
-        TurnProvider, TurnTools, validate_turn_history,
+        NativeSteeringMessage, TurnConfig, TurnCoordinator, TurnError, TurnEvent, TurnOutcome,
+        TurnPersistence, TurnProvider, TurnTools, validate_turn_history,
     },
 };
 use crate::{
@@ -156,13 +156,14 @@ impl SessionTurnManager {
         let prepared = self
             .prepare(&request.config, request.store, request.context)
             .await?;
-        self.run_prepared(request, prepared).await
+        self.run_prepared(request, prepared, None).await
     }
 
     pub(crate) async fn run_prepared(
         &self,
         mut request: SessionTurn<'_>,
         prepared: PreparedSessionTurn,
+        steering: Option<tokio::sync::mpsc::Receiver<NativeSteeringMessage>>,
     ) -> Result<TurnOutcome, SessionTurnError> {
         let PreparedSessionTurn {
             store,
@@ -209,6 +210,7 @@ impl SessionTurnManager {
                 request.context,
                 request.sink,
                 skill_card,
+                steering,
             )
             .await
             .map_err(SessionTurnError::Turn)
@@ -510,7 +512,7 @@ mod tests {
             .prepare(&turn.config, &store, &context)
             .await
             .unwrap();
-        manager.run_prepared(turn, prepared).await.unwrap();
+        manager.run_prepared(turn, prepared, None).await.unwrap();
         let prepared = manager
             .prepare(
                 &request(&store, &context, &provider).config,

@@ -21,7 +21,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::time::Instant;
+use tokio::{sync::mpsc, time::Instant};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -37,6 +37,10 @@ pub enum TurnEvent {
         #[serde(skip)]
         content: String,
         notice: Option<String>,
+    },
+    Steering {
+        content: Value,
+        receipt: Value,
     },
     Assistant {
         content: String,
@@ -56,6 +60,7 @@ impl TurnEvent {
         match self {
             Self::User { content } => json!({"role":"user","content":content}),
             Self::SyntheticUser { content, .. } => json!({"role":"user","content":content}),
+            Self::Steering { content, .. } => json!({"role":"user","content":content}),
             Self::Assistant {
                 content,
                 thinking,
@@ -216,6 +221,11 @@ pub struct TurnOutcome {
     pub content: String,
 }
 
+pub(crate) struct NativeSteeringMessage {
+    pub content: Value,
+    pub receipt: Value,
+}
+
 /// Callers must lease the authenticated session for the full turn. Independent
 /// coordinators must never concurrently append/execute against the same session.
 pub struct TurnCoordinator<'a> {
@@ -240,6 +250,7 @@ impl TurnCoordinator<'_> {
             context,
             sink,
             None,
+            None,
         )
         .await
     }
@@ -253,6 +264,7 @@ impl TurnCoordinator<'_> {
         context: &ToolExecutionContext,
         sink: EventSink,
         mut skill_card: Option<SkillCard>,
+        mut steering: Option<mpsc::Receiver<NativeSteeringMessage>>,
     ) -> Result<TurnOutcome, TurnError> {
         let tools = self.config.tools()?;
         let deadline = Instant::now() + self.config.timeout;
@@ -260,8 +272,39 @@ impl TurnCoordinator<'_> {
         let mut ids = validate_turn_history(&history, self.config.max_history_bytes)?;
         self.persist(&mut history, user, deadline).await?;
         let mut total_calls = 0;
+        let mut steering_head = None;
         for round in 1..=self.config.max_rounds {
             check_cancelled(&context.cancellation)?;
+            if let Some(input) = &mut steering {
+                let mut batch = Vec::new();
+                batch.extend(steering_head.take());
+                if round == self.config.max_rounds {
+                    // Reserve the final request for guidance already admitted. Later sends
+                    // receive a conflict and can use the ordinary chat queue.
+                    input.close();
+                    while let Some(message) =
+                        bounded(input.recv(), &context.cancellation, deadline).await?
+                    {
+                        batch.push(message);
+                    }
+                } else {
+                    batch.extend((0..input.len()).filter_map(|_| input.try_recv().ok()));
+                }
+                for message in batch {
+                    check_cancelled(&context.cancellation)?;
+                    self.persist(
+                        &mut history,
+                        TurnEvent::Steering {
+                            content: message.content,
+                            receipt: message.receipt.clone(),
+                        },
+                        deadline,
+                    )
+                    .await?;
+                    emit_tool_event(&sink, message.receipt, &context.cancellation, deadline)
+                        .await?;
+                }
+            }
             let mut body = json!({"model":self.config.model,"messages":history,"stream":true,"stream_options":{"include_usage":true}});
             if !tools.is_empty() {
                 body["tools"] = json!(self.config.tools.iter().map(|tool| json!({"type":"function","function":{"name":tool.name.replace('.',"_"),"description":tool.description,"parameters":tool.parameters}})).collect::<Vec<_>>());
@@ -364,6 +407,18 @@ impl TurnCoordinator<'_> {
                     deadline,
                 )
                 .await?;
+                if let Some(input) = steering.as_mut().filter(|_| round < self.config.max_rounds) {
+                    if !input.is_empty() {
+                        continue;
+                    }
+                    input.close();
+                    // A sender racing with close either receives a conflict or contributes
+                    // a message we must still send to the provider.
+                    steering_head = bounded(input.recv(), &context.cancellation, deadline).await?;
+                    if steering_head.is_some() {
+                        continue;
+                    }
+                }
                 return Ok(TurnOutcome {
                     rounds: round,
                     tool_calls: total_calls,

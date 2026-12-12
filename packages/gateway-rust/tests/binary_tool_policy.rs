@@ -1993,27 +1993,8 @@ else:
             .unwrap()
     });
     let main = read_agent_request(&gateway, "steering-request-1.json").await;
-    let snapshot = || async {
-        let mut response = client
-            .get(url(&format!("{chat_path}/stream")))
-            .bearer_auth(&owner)
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap();
-        let mut frame = Vec::new();
-        while let Some(chunk) = response.chunk().await.unwrap() {
-            frame.extend_from_slice(&chunk);
-            if let Some(end) = frame.windows(2).position(|bytes| bytes == b"\n\n") {
-                let data = frame[..end].strip_prefix(b"data: ").unwrap();
-                let snapshot: Value = serde_json::from_slice(data).unwrap();
-                assert_eq!(snapshot["type"], "snapshot");
-                return snapshot;
-            }
-        }
-        panic!("Owner stream closed without a snapshot");
-    };
+    let stream_url = url(&format!("{chat_path}/stream"));
+    let snapshot = || read_owner_snapshot(&client, &stream_url, &owner);
     let active = snapshot().await;
     let turn_id = active["turnId"].as_str().unwrap();
     let steer = |token, input| {
@@ -2190,4 +2171,223 @@ else:
     );
     assert!(replayed.contains("\"replay\":true"), "{replayed}");
     assert!(!replayed.contains("steer-notes.txt"), "{replayed}");
+}
+
+#[tokio::test]
+async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
+    use axum::{Json, Router, routing::post};
+    use std::sync::Arc;
+    use tokio::{
+        sync::{Semaphore, mpsc},
+        time::timeout,
+    };
+
+    let (requests, mut received) = mpsc::channel::<Value>(4);
+    let release = Arc::new(Semaphore::new(0));
+    let provider = Router::new().route(
+        "/v1/chat/completions",
+        post({
+            let release = Arc::clone(&release);
+            move |Json(body): Json<Value>| async move {
+                let followup = body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|message| message["role"] == "assistant");
+                requests.send(body).await.unwrap();
+                release.acquire().await.unwrap().forget();
+                let text = if followup {
+                    "Updated answer."
+                } else {
+                    "Initial answer. "
+                };
+                let frame = json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let url = |suffix: &str| format!("{}{suffix}", gateway.base);
+    let owner: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner = owner["access_token"].as_str().unwrap();
+    client.patch(url("/api/auth/settings")).bearer_auth(owner)
+        .json(&json!({"api_keys":{"OPENAI_BASE_URL":model_base,"OPENAI_API_KEY":"test-key"}, "selected_model":"test-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session = session["id"].as_str().unwrap();
+    let session_url = url(&format!("/api/sessions/{session}"));
+    let request = client
+        .post(url("/api/chat"))
+        .bearer_auth(owner)
+        .json(&json!({"sessionId":session,"content":"Start"}));
+    let chat = tokio::spawn(async move {
+        request
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    });
+
+    let first = timeout(Duration::from_secs(15), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        first["messages"].as_array().unwrap().last().unwrap(),
+        &json!({"role":"user","content":"Start"})
+    );
+    let stream_url = format!("{session_url}/stream");
+    let snapshot = read_owner_snapshot(&client, &stream_url, owner).await;
+    let turn = snapshot["turnId"].as_str().unwrap();
+    let image = json!({"name":"image.png","mimeType":"image/png","data":"eA=="});
+    let receipt: Value = client
+        .post(format!("{session_url}/steer"))
+        .bearer_auth(owner)
+        .json(&json!({
+            "message":"Update this", "displayContent":"Visible correction", "expectedTurnId":turn,
+            "queuedMessageId":"native-guidance", "attachments":[image.clone(),
+                {"name":"notes.txt","mimeType":"text/plain","data":"bm90ZXM="}],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        receipt,
+        json!({"ok":true,"steered":true,"deferred":true,"queuedMessageId":"native-guidance","turnId":turn})
+    );
+    release.add_permits(1);
+    let second = timeout(Duration::from_secs(15), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let messages = second["messages"].as_array().unwrap();
+    assert_eq!(messages[messages.len() - 2]["content"], "Initial answer. ");
+    assert_eq!(
+        messages.last().unwrap(),
+        &json!({"role":"user","content":[
+            {"type":"text","text":"Update this"},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,eA==","detail":"auto"}},
+            {"type":"text","text":"[File: notes.txt]\nnotes"},
+        ]})
+    );
+    let active = read_owner_snapshot(&client, &stream_url, owner).await;
+    assert_eq!(active["turnId"], turn);
+    assert_eq!(
+        active.to_string().matches("Visible correction").count(),
+        1,
+        "{active}"
+    );
+
+    release.add_permits(1);
+    let sse = chat.await.unwrap();
+    assert!(
+        sse.contains("Updated answer.") && sse.contains("\"type\":\"done\""),
+        "{sse}"
+    );
+    assert_eq!(sse.matches("native-guidance").count(), 1, "{sse}");
+    assert!(!sse.contains("notes.txt"), "{sse}");
+    let history: Value = client
+        .get(format!("{session_url}/messages"))
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = history["messages"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{history}");
+    assert_eq!(rows[1]["content"], "Initial answer. Updated answer.");
+    assert_eq!(
+        rows[1]["segments"],
+        json!([
+            {"type":"text","content":"Initial answer. "},
+            {"type":"steering","content":"Update this","displayContent":"Visible correction","attachments":[image]},
+            {"type":"text","content":"Updated answer."}
+        ])
+    );
+    let mut replay = client
+        .get(format!("{session_url}/events"))
+        .bearer_auth(owner)
+        .header("Last-Event-ID", "0")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = replay.chunk().await.unwrap() {
+        bytes.extend(chunk);
+        if String::from_utf8_lossy(&bytes).contains("\"type\":\"done\"") {
+            break;
+        }
+    }
+    let frames = String::from_utf8(bytes).unwrap();
+    assert_eq!(frames.matches("native-guidance").count(), 1, "{frames}");
+    assert!(frames.contains("\"replay\":true"), "{frames}");
+    model.abort();
+}
+
+async fn read_owner_snapshot(client: &reqwest::Client, url: &str, owner: &str) -> Value {
+    let mut response = client
+        .get(url)
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut frame = Vec::new();
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        frame.extend_from_slice(&chunk);
+        if let Some(end) = frame.windows(2).position(|bytes| bytes == b"\n\n") {
+            let data = frame[..end].strip_prefix(b"data: ").unwrap();
+            let snapshot: Value = serde_json::from_slice(data).unwrap();
+            assert_eq!(snapshot["type"], "snapshot");
+            return snapshot;
+        }
+    }
+    panic!("Owner stream closed without a snapshot");
 }

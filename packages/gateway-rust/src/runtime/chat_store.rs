@@ -625,8 +625,13 @@ impl SqliteTurnStore {
             }
             _ => None,
         };
+        let steering = match &event {
+            TurnEvent::Steering { receipt, .. } => Some(receipt.to_string()),
+            _ => None,
+        };
         if start
             .as_ref()
+            .or(steering.as_ref())
             .is_some_and(|data| data.len() > MAX_STREAM_EVENT_BYTES)
         {
             return Err("Stream event exceeds persistence limit".into());
@@ -676,8 +681,11 @@ impl SqliteTurnStore {
             // Allocate against every event type to preserve the shared append-only sequence.
             let next: i64 = tx.query_row("SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?", [&session], |row| row.get(0))?;
             let now = chrono::Utc::now();
-            tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session,next,EVENT_TYPE,payload,now.timestamp_millis()])?;
-            if let Some(data) = &start {
+            // A steering receipt and its model history entry share one transaction.
+            // Store the receipt first, so reconnect's stream tail starts after the projected segment.
+            let event_id = next + i64::from(steering.is_some());
+            tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session,event_id,EVENT_TYPE,payload,now.timestamp_millis()])?;
+            if start.is_some() {
                 if let Some(turn_id) = &turn_id {
                     ensure_lifecycle_schema(&tx)?;
                     tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id) VALUES(?,?,?,'started',?)", params![turn_id,session,owner,next+1])?;
@@ -687,6 +695,9 @@ impl SqliteTurnStore {
                             params![session,turn_id,selection,attempts])?;
                     }
                 }
+            }
+            let frame = start.map(|data| (next + 1, data)).or(steering.map(|data| (next, data)));
+            if let Some((id, data)) = &frame {
                 let (count, bytes): (i64, i64) = tx.query_row(
                     "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
                     params![session, STREAM_EVENT_TYPE], |row| Ok((row.get(0)?, row.get(1)?)),
@@ -694,7 +705,7 @@ impl SqliteTurnStore {
                 if count >= MAX_STREAM_EVENTS - 1 || bytes + data.len() as i64 > MAX_STREAM_BYTES - MAX_STREAM_EVENT_BYTES as i64 {
                     return Err("Stored stream exceeds persistence limits".into());
                 }
-                tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session,next+1,STREAM_EVENT_TYPE,data,now.timestamp_millis()])?;
+                tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session,id,STREAM_EVENT_TYPE,data,now.timestamp_millis()])?;
             }
             if let Some(client_id) = &client_id {
                 tx.execute_batch(super::chat_projection::CLIENT_IDS_SCHEMA)?;
@@ -712,7 +723,7 @@ impl SqliteTurnStore {
             if let Some(sink) = project_activity.as_ref() {
                 record_project_activity(db, &owner, &session, sink);
             }
-            if let Some(data) = start { let _ = events.publish_serialized(&session, next + 1, data); }
+            if let Some((id, data)) = frame { let _ = events.publish_serialized(&session, id, data); }
             Ok(())
         }).await.map_err(|_| "Turn event could not be persisted".into())
     }

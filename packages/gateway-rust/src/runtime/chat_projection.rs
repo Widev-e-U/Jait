@@ -12,7 +12,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 const EVENT_TYPE: &str = "rust.chat.message";
 const INLINE_RECEIPT: &str = "\"inline-terminal-receipt\"";
@@ -547,6 +547,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     let user_segments = has_user_segments(db)?;
     let mut projected: Vec<Projected> = vec![];
     let mut turns = Vec::new();
+    let mut native_receipts = HashSet::new();
     let mut assistant: Option<usize> = None;
     let mut user_log: Option<i64> = None;
     let mut bytes = 0;
@@ -666,6 +667,23 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     assistant_index: projected.len(),
                     created_at: now,
                 });
+            }
+            TurnEvent::Steering { receipt, .. } => {
+                let turn = user_log.ok_or("Steering has no user turn")?;
+                let index = if let Some(index) = assistant {
+                    index
+                } else {
+                    projected.push(Projected::new(
+                        format!("{}{turn}:assistant", prefix(session)),
+                        "assistant",
+                        next_stamp(now, &mut last_visible_stamp)?,
+                    ));
+                    let index = projected.len() - 1;
+                    assistant = Some(index);
+                    index
+                };
+                projected[index].segments.push(steering_segment(&receipt)?);
+                native_receipts.insert(log - 1);
             }
             TurnEvent::Assistant {
                 content,
@@ -787,7 +805,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 );
                 continue;
             }
-            if row.get::<_, i64>(3)? < last_model {
+            let log_id = row.get::<_, i64>(3)?;
+            if frame["type"] == "steering" && native_receipts.contains(&log_id) {
+                continue;
+            }
+            if log_id < last_model {
                 if frame["type"] == "terminal_notice" {
                     let notice = terminal_notice(&frame)?;
                     earlier_notices.push(notice.clone());

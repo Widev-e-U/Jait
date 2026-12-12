@@ -19,7 +19,7 @@ use crate::{
         chat_events::{EventBus, client_tool_frame},
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::{self, SqliteTurnStore},
-        chat_turn::{TurnConfig, TurnError, TurnProvider, TurnTools},
+        chat_turn::{NativeSteeringMessage, TurnConfig, TurnError, TurnProvider, TurnTools},
         execution_sessions::{MAX_RESTART_ATTEMPTS, RECOVERY_CONCURRENCY, RECOVERY_PROMPT},
     },
     security::{
@@ -159,12 +159,26 @@ impl ChatLimits {
             && self.send_timeout <= Duration::from_secs(5)
     }
 }
+enum SteeringSender {
+    Acp(mpsc::Sender<AcpSteeringMessage>),
+    Native(mpsc::Sender<NativeSteeringMessage>),
+}
+
+impl SteeringSender {
+    fn is_closed(&self) -> bool {
+        match self {
+            Self::Acp(sender) => sender.is_closed(),
+            Self::Native(sender) => sender.is_closed(),
+        }
+    }
+}
+
 struct ActiveTurn {
     owner: String,
     thread: bool,
     stream_turn_id: Option<String>,
     receipt_stream: Option<ReceiptStream>,
-    steering: Option<mpsc::Sender<AcpSteeringMessage>>,
+    steering: Option<SteeringSender>,
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
@@ -727,7 +741,7 @@ impl TurnLease {
         admission: Admission,
         turn_id: &str,
         receipt_stream: ReceiptStream,
-        steering: Option<mpsc::Sender<AcpSteeringMessage>>,
+        steering: Option<SteeringSender>,
     ) {
         let mut turns = self.routes.active.turns.lock().unwrap();
         let turn = turns.get_mut(&self.session).expect("admitted chat lease");
@@ -1393,7 +1407,16 @@ async fn start_turn(
     // cannot discard completion/error after cancellation.
     let (terminal_sender, terminal_receiver) = oneshot::channel();
     let serial = Arc::new(tokio::sync::Mutex::new(()));
-    let flags = StreamFlags::default();
+    let (steering, native_input) = if let Some(sender) = prepared.steering.take() {
+        (SteeringSender::Acp(sender), None)
+    } else {
+        let (sender, input) = mpsc::channel(16);
+        (SteeringSender::Native(sender), Some(input))
+    };
+    let flags = StreamFlags {
+        persists_steering_in_turn: native_input.is_some(),
+        ..StreamFlags::default()
+    };
     lease.start_streaming(
         admission,
         store.turn_id().expect("admitted durable chat turn"),
@@ -1402,7 +1425,7 @@ async fn start_turn(
             serial: serial.clone(),
             flags: flags.clone(),
         },
-        prepared.steering.take(),
+        Some(steering),
     );
     let sink = event_sink(
         sender.clone(),
@@ -1467,6 +1490,7 @@ async fn start_turn(
                     sink,
                 },
                 admitted,
+                native_input,
             )
             .await;
         let _serial = serial.lock().await;
@@ -3543,6 +3567,7 @@ impl Drop for StreamTaskFailure {
 /// Lifecycle flags shared by the sink and the turn task for one chat stream.
 #[derive(Clone, Default)]
 struct StreamFlags {
+    persists_steering_in_turn: bool,
     bytes: Arc<AtomicUsize>,
     closed: Arc<AtomicBool>,
     delivery_failed: Arc<AtomicBool>,
@@ -3658,7 +3683,8 @@ fn event_sink(
                     && event["message"]
                         .as_str()
                         .is_some_and(|message| message.contains("timed out"));
-                if store.append_stream_event(event).await.is_err() {
+                let already_persisted = flags.persists_steering_in_turn && event["type"] == "steering";
+                if !already_persisted && store.append_stream_event(event).await.is_err() {
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();
                     return Err("Chat stream could not be persisted".into());
@@ -3876,32 +3902,18 @@ async fn session_steer(
     if receipt.to_string().len() > max_frame {
         return response(413, json!({"error":"STEERING_FRAME_TOO_LARGE"}));
     }
-    let mut images = Vec::new();
-    let mut files = Vec::new();
-    for attachment in &attachments {
-        let mime = attachment["mimeType"].as_str().unwrap_or_default();
-        let data = attachment["data"].as_str().unwrap_or_default();
-        let data = if data.starts_with("data:") {
-            data.split_once(',').map_or("", |(_, data)| data)
-        } else {
-            data
-        };
-        if mime.starts_with("image/") {
-            images.push(json!({"type":"image","mimeType":mime,"data":data}));
-        } else {
-            files.push(steering_file_preview(attachment, data));
-        }
-    }
-    let mut text = message.to_owned();
-    if !files.is_empty() {
-        text.push_str("\n\nUploaded file attachments:\n\n");
-        text.push_str(&files.join("\n\n"));
-    }
-    match sender.try_send(AcpSteeringMessage {
-        text,
-        images,
-        receipt,
-    }) {
+    let sent = match sender {
+        SteeringSender::Acp(sender) => sender.try_reserve().map(|permit| {
+            permit.send(acp_steering_message(message, &attachments, receipt));
+        }),
+        SteeringSender::Native(sender) => sender.try_reserve().map(|permit| {
+            permit.send(NativeSteeringMessage {
+                content: native_steering_content(message, &attachments),
+                receipt,
+            });
+        }),
+    };
+    match sent {
         Ok(()) => response(
             200,
             json!({
@@ -3914,6 +3926,70 @@ async fn session_steer(
         Err(mpsc::error::TrySendError::Full(_)) => {
             response(503, json!({"error":"STEERING_QUEUE_FULL"}))
         }
+    }
+}
+
+fn acp_steering_message(
+    message: &str,
+    attachments: &[Value],
+    receipt: Value,
+) -> AcpSteeringMessage {
+    let mut images = Vec::new();
+    let mut files = Vec::new();
+    for attachment in attachments {
+        let mime = attachment["mimeType"].as_str().unwrap_or_default();
+        let data = steering_base64(attachment["data"].as_str().unwrap_or_default());
+        if mime.starts_with("image/") {
+            images.push(json!({"type":"image","mimeType":mime,"data":data}));
+        } else {
+            files.push(steering_file_preview(attachment, data));
+        }
+    }
+    let mut text = message.to_owned();
+    if !files.is_empty() {
+        text.push_str("\n\nUploaded file attachments:\n\n");
+        text.push_str(&files.join("\n\n"));
+    }
+    AcpSteeringMessage {
+        text,
+        images,
+        receipt,
+    }
+}
+
+fn native_steering_content(message: &str, attachments: &[Value]) -> Value {
+    if attachments.is_empty() {
+        return json!(message);
+    }
+    let mut parts = Vec::new();
+    if !crate::text::js_trim(message).is_empty() {
+        parts.push(json!({"type":"text","text":message}));
+    }
+    for attachment in attachments {
+        let mime = attachment["mimeType"].as_str().unwrap_or_default();
+        let data = attachment["data"].as_str().unwrap_or_default();
+        if mime.starts_with("image/") {
+            let url = if data.starts_with("data:") {
+                data.to_owned()
+            } else {
+                format!("data:{mime};base64,{data}")
+            };
+            parts.push(json!({"type":"image_url","image_url":{"url":url,"detail":"auto"}}));
+        } else {
+            let name = attachment["name"].as_str().unwrap_or_default();
+            let bytes = decode_steering_file(steering_base64(data));
+            let text = format!("[File: {name}]\n{}", String::from_utf8_lossy(&bytes));
+            parts.push(json!({"type":"text","text":text}));
+        }
+    }
+    json!(parts)
+}
+
+fn steering_base64(data: &str) -> &str {
+    if data.starts_with("data:") {
+        data.split_once(',').map_or("", |(_, data)| data)
+    } else {
+        data
     }
 }
 
@@ -3967,7 +4043,7 @@ fn steering_attachments(value: &Value) -> Vec<Value> {
     attachments
 }
 
-fn steering_file_preview(attachment: &Value, data: &str) -> String {
+fn decode_steering_file(data: &str) -> Vec<u8> {
     use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
     let data: String = data
         .chars()
@@ -3979,7 +4055,11 @@ fn steering_file_preview(attachment: &Value, data: &str) -> String {
             ch => ch,
         })
         .collect();
-    let bytes = STANDARD_NO_PAD.decode(&data).unwrap_or_default();
+    STANDARD_NO_PAD.decode(&data).unwrap_or_default()
+}
+
+fn steering_file_preview(attachment: &Value, data: &str) -> String {
+    let bytes = decode_steering_file(data);
     let mut preview = format!(
         "[File: {} ({}, {} bytes)]",
         attachment["name"],
