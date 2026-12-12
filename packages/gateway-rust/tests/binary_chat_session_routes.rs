@@ -165,6 +165,78 @@ async fn new_session(client: &reqwest::Client, base: &str, token: &str) -> Strin
 }
 
 #[tokio::test]
+async fn chat_stream_explains_provider_credential_errors_without_forwarding_provider_text() {
+    const PROVIDER_TEXT: &str = "private provider diagnostic";
+    let model = axum::Router::new().route(
+        "/{status}/v1/chat/completions",
+        axum::routing::post(
+            |axum::extract::Path(status): axum::extract::Path<u16>| async move {
+                (
+                    axum::http::StatusCode::from_u16(status).unwrap(),
+                    axum::Json(json!({"error":{"message":PROVIDER_TEXT}})),
+                )
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_address = listener.local_addr().unwrap();
+    let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = client();
+    let (owner, _) = owner_and_intruder(&client, &gateway.base).await;
+
+    for (status, message) in [
+        (
+            401,
+            "Your API key is invalid or expired. Please check your settings.",
+        ),
+        (
+            403,
+            "Access denied by the model provider. Please check your API key permissions.",
+        ),
+        (500, "Chat turn could not complete"),
+    ] {
+        let (settings_status, _) = call(
+            &client,
+            &gateway.base,
+            Some(&owner),
+            "PATCH",
+            "/api/auth/settings",
+            json!({
+                "api_keys":{
+                    "OPENAI_BASE_URL":format!("http://{model_address}/{status}/v1"),
+                    "OPENAI_API_KEY":"test-key",
+                },
+                "selected_model":"fixture-model",
+            }),
+        )
+        .await;
+        assert_eq!(settings_status, 200);
+        let session = new_session(&client, &gateway.base, &owner).await;
+        let response = client
+            .post(format!("{}/api/chat", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId":session,"content":"Test provider rejection"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let stream = response.text().await.unwrap();
+        assert!(!stream.contains(PROVIDER_TEXT));
+        let error = stream
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|payload| serde_json::from_str::<Value>(payload).unwrap())
+            .find(|event| event["type"] == "error");
+        assert_eq!(
+            error,
+            Some(json!({"type":"error","message":message,"status":status}))
+        );
+    }
+    model_task.abort();
+}
+
+#[tokio::test]
 async fn message_context_and_sub_agent_bodies_are_read_from_persisted_rows() {
     let gateway = Gateway::start();
     let (client, base) = (client(), gateway.base.clone());

@@ -205,6 +205,10 @@ pub enum TurnError {
     InvalidToolCalls,
     EventConsumer,
     Provider(String),
+    ProviderHttp {
+        status: u16,
+        message: String,
+    },
     /// The provider refused a setting the user chose. The text is fixed and safe to show.
     SettingRejected(&'static str),
     Persistence(String),
@@ -329,7 +333,7 @@ impl TurnCoordinator<'_> {
                         Err(error) => error,
                         Ok(Err(StreamFailure::Cancelled)) => TurnError::Cancelled,
                         Ok(Err(StreamFailure::Http { status, message })) => {
-                            TurnError::Provider(format!("HTTP {status}: {message}"))
+                            TurnError::ProviderHttp { status, message }
                         }
                         Ok(Err(StreamFailure::Other(message))) => TurnError::Provider(message),
                         Ok(Err(StreamFailure::SettingRejected(message))) => {

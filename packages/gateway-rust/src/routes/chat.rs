@@ -8,7 +8,7 @@ use super::chat_queue;
 use super::threads::{ThreadEventSink, thread_status_event};
 use crate::{
     execution::process_runner::ProcessCancellation,
-    providers::openai_stream::EventSink,
+    providers::openai_stream::{EventSink, credential_failure_message},
     runtime::{
         chat_events::{EventBus, client_tool_frame},
         chat_projection::MessageWindow,
@@ -1420,7 +1420,7 @@ async fn start_turn(
                     // The client uses this terminal frame to offer Continue.
                     json!({"type":"done","session_id":session_id,"hit_max_rounds":true,"prompt_count":null,"remaining_prompts":null,"has_timed_out_tools":has_timed_out_tools})
                 }
-                Err(error) => json!({"type":"error","message":public_error(error)}),
+                Err(error) => public_error_event(error),
             }
         };
         let persisted = store.append_stream_terminal(event.clone()).await.is_ok();
@@ -3352,7 +3352,7 @@ async fn admit_thread_turn(
                 None,
             ),
             Err(error) => (
-                json!({"type":"error","message":public_error(error)}),
+                public_error_event(error),
                 "error",
                 Some(public_error(error)),
             ),
@@ -3426,7 +3426,17 @@ async fn admit_thread_turn(
     }
     response(200, json!({"ok":true,"threadId":id,"status":"running"}))
 }
+fn public_error_event(error: &SessionTurnError) -> Value {
+    let message = public_error(error);
+    if let SessionTurnError::Turn(TurnError::ProviderHttp { status, .. }) = error {
+        json!({"type":"error","message":message,"status":status})
+    } else {
+        json!({"type":"error","message":message})
+    }
+}
+
 fn public_error(error: &SessionTurnError) -> &'static str {
+    const DEFAULT_MESSAGE: &str = "Chat turn could not complete";
     match error {
         SessionTurnError::SessionBusy => "A turn is already active",
         SessionTurnError::Capacity => "Chat capacity unavailable",
@@ -3436,7 +3446,10 @@ fn public_error(error: &SessionTurnError) -> &'static str {
         }
         SessionTurnError::Turn(TurnError::HistoryLimit) => "Chat history limit reached",
         SessionTurnError::Turn(TurnError::SettingRejected(message)) => message,
-        _ => "Chat turn could not complete",
+        SessionTurnError::Turn(TurnError::ProviderHttp { status, .. }) => {
+            credential_failure_message(*status).unwrap_or(DEFAULT_MESSAGE)
+        }
+        _ => DEFAULT_MESSAGE,
     }
 }
 // A panic in a detached stream operation must not be mistaken for a
