@@ -3135,11 +3135,13 @@ async fn admit_thread_turn(
     if let Some(handoff) = handoff {
         let external = selection.provider.is_some() || remote_node.is_some();
         let error = match action {
-            ThreadAction::Start | ThreadAction::Resume if external && handoff.has_tool_limits => {
+            ThreadAction::Start | ThreadAction::Resume
+                if external && handoff.allowed_tools.is_some() =>
+            {
                 "The provider cannot enforce this team handoff's tool limits."
             }
             ThreadAction::Start | ThreadAction::Resume
-                if external && handoff.requires_supervision =>
+                if external && handoff.requires_supervision() =>
             {
                 "The provider does not support the runtime mode required by this team handoff."
             }

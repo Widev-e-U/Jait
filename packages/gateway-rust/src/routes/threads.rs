@@ -1965,8 +1965,8 @@ async fn patch_thread(
         }
         if (external_provider || full_access)
             && let Some(handoff) = team_handoff_authority::for_thread(&tx, &user_id, &id)?
-            && ((external_provider && handoff.has_tool_limits)
-                || (full_access && handoff.requires_supervision))
+            && ((external_provider && handoff.allowed_tools.is_some())
+                || (full_access && handoff.requires_supervision()))
         {
             return Ok(Err("This thread is limited by the team handoff that started it. Start new work to use broader permissions."));
         }
