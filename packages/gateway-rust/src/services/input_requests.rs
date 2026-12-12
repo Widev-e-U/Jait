@@ -2,6 +2,7 @@
 //! Remove under the registry lock, then notify outside it so callbacks may reenter.
 use crate::{
     db::identifiers::uuidv7,
+    routes::chat::TurnSelection,
     text::js_trim,
     time::{Clock, default_clock, iso},
 };
@@ -162,6 +163,22 @@ pub struct QuestionInput {
     pub attention: Option<String>,
     pub questions: Vec<Value>,
 }
+/// Authority and selection captured by the gateway when an ACP provider opens a question.
+#[derive(Clone, Debug)]
+pub(crate) struct QuestionResume {
+    pub project_id: Option<String>,
+    pub project_root: String,
+    pub selection: TurnSelection,
+}
+
+pub(crate) struct DetachedQuestion {
+    pub request_id: String,
+    pub session_id: String,
+    pub owner_id: String,
+    pub submitted: bool,
+    pub resume: QuestionResume,
+}
+
 struct Resumable {
     request_id: String,
     session_id: String,
@@ -171,6 +188,7 @@ struct Resumable {
     yielded: bool,
     resolved: Option<InputRequest>,
     notified: bool,
+    resume: Option<QuestionResume>,
 }
 struct QuestionWaitGuard {
     entries: Arc<Mutex<Vec<Resumable>>>,
@@ -307,12 +325,22 @@ impl UserQuestionService {
     /// is registered before notifying observers so synchronous resolution is
     /// recorded, and is dropped only when a wait collects the answer.
     pub fn start_resumable(&self, input: QuestionInput) -> String {
+        self.start_resumable_with_scope(input, None)
+    }
+
+    pub(crate) fn start_resumable_with_scope(
+        &self,
+        input: QuestionInput,
+        resume: Option<QuestionResume>,
+    ) -> String {
         let request = self.request(input);
         let (answer_send, answer) = watch::channel(Answer::Waiting);
+        // Install resume state before a concurrent client can resolve the registry entry.
+        let mut entries = self.resumable.lock().unwrap();
         let handle = self
             .registry
             .insert_with(request.clone(), Some(answer_send));
-        self.resumable.lock().unwrap().push(Resumable {
+        entries.push(Resumable {
             request_id: request.id.clone(),
             session_id: request.session_id.clone(),
             user_id: request.user_id.clone(),
@@ -321,9 +349,37 @@ impl UserQuestionService {
             yielded: false,
             resolved: None,
             notified: false,
+            resume,
         });
+        drop(entries);
         (self.registry.on_request)(request);
         handle.id
+    }
+
+    pub(crate) fn next_detached_question(
+        &self,
+        busy: &std::collections::HashSet<String>,
+    ) -> Option<DetachedQuestion> {
+        self.resumable.lock().unwrap().iter_mut().find_map(|entry| {
+            if !entry.notified || entry.waiters != 0 || busy.contains(&entry.session_id) {
+                return None;
+            }
+            Some(DetachedQuestion {
+                request_id: entry.request_id.clone(),
+                session_id: entry.session_id.clone(),
+                owner_id: entry.user_id.clone()?,
+                submitted: entry.resolved.as_ref()?.status == "submitted",
+                resume: entry.resume.take()?,
+            })
+        })
+    }
+
+    pub(crate) fn has_uncollected_answer(&self, request_id: &str) -> bool {
+        self.resumable
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.request_id == request_id && entry.resolved.is_some())
     }
     /// Mirrors `Promise.race([result, 60 s timer])`. Lookup binds the exact
     /// session and owner, an expiry keeps the entry, every concurrent waiter

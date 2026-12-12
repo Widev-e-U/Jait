@@ -1,5 +1,7 @@
 //! Turn-scoped access to the gateway's question tools from a local ACP child.
-use crate::execution::process_runner::ProcessCancellation;
+use crate::{
+    execution::process_runner::ProcessCancellation, services::input_requests::QuestionResume,
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -26,8 +28,7 @@ struct GrantState {
 pub(crate) struct Grant {
     pub owner: String,
     pub session: String,
-    pub project_id: Option<String>,
-    pub root: String,
+    pub scope: QuestionResume,
     pub revoked: ProcessCancellation,
 }
 
@@ -53,8 +54,7 @@ impl Grants {
         &self,
         owner: String,
         session: String,
-        project_id: Option<String>,
-        root: String,
+        scope: QuestionResume,
     ) -> Option<Lease> {
         let endpoint = *self.0.endpoint.get()?;
         let token = format!("{TOKEN_PREFIX}{}", uuid::Uuid::new_v4());
@@ -64,8 +64,7 @@ impl Grants {
             Grant {
                 owner,
                 session,
-                project_id,
-                root,
+                scope,
                 revoked: revoked.clone(),
             },
         );

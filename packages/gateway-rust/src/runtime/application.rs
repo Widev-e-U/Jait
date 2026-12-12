@@ -2317,6 +2317,13 @@ impl Application {
                 scheduler_stop.clone(),
             )
         });
+        let question_dispatch = self.chat.as_ref().map(|chat| {
+            crate::routes::chat::question_dispatch::install(
+                &chat.0,
+                &self.questions,
+                scheduler_stop.clone(),
+            )
+        });
         let loop_worker = self
             .loop_wakeups
             .zip(self.chat.as_ref())
@@ -2645,6 +2652,9 @@ impl Application {
         }
         if let Some(terminal_dispatch) = terminal_dispatch {
             let _ = terminal_dispatch.await;
+        }
+        if let Some(question_dispatch) = question_dispatch {
+            let _ = question_dispatch.await;
         }
         let scheduler_result = match (&mut scheduler_owner.task).await {
             Ok(result) => result,

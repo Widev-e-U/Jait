@@ -1343,6 +1343,17 @@ async fn tool_discovery_respects_visibility_over_http_and_mcp() {
 #[tokio::test]
 #[cfg(unix)]
 async fn acp_question_grant_is_bound_to_the_turn_and_session() {
+    run_acp_question(false).await;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn detached_acp_question_resumes_on_the_interrupted_model() {
+    run_acp_question(true).await;
+}
+
+#[cfg(unix)]
+async fn run_acp_question(detached: bool) {
     // The test agent exposes its own test-only MCP references to the harness and
     // stays in the prompt until the harness verifies what they authorize.
     let gateway = Gateway::start_with(|command, directory| {
@@ -1358,12 +1369,22 @@ def respond(req, result):
 respond(request(), {"protocolVersion": 1})
 new = request()
 assert new["method"] == "session/new"
-pathlib.Path("mcp-refs.partial").write_text(json.dumps(new["params"]["mcpServers"]))
-pathlib.Path("mcp-refs.partial").rename("mcp-refs.json")
+turn = 2 if pathlib.Path("mcp-refs-1.json").exists() else 1
+if pathlib.Path("mcp-refs-2.json").exists():
+    pathlib.Path("duplicate-acp").touch()
+    sys.exit(1)
 respond(new, {"sessionId": "test-acp"})
+model = request()
+assert model["method"] == "session/set_config_option"
+assert model["params"]["configId"] == "model"
+respond(model, {})
 prompt = request()
 assert prompt["method"] == "session/prompt"
-while not pathlib.Path("finish-acp").exists():
+pathlib.Path("mcp-refs.partial").write_text(json.dumps({
+    "servers": new["params"]["mcpServers"], "model": model["params"]["value"], "prompt": prompt["params"]["prompt"],
+}))
+pathlib.Path("mcp-refs.partial").rename(f"mcp-refs-{turn}.json")
+while not pathlib.Path(f"finish-acp-{turn}").exists():
     time.sleep(0.02)
 respond(prompt, {"stopReason": "end_turn"})
 sys.stdin.readline()
@@ -1419,7 +1440,7 @@ sys.stdin.readline()
     let chat = client
         .post(url("/api/chat"))
         .bearer_auth(token)
-        .json(&json!({"sessionId":session["id"], "content":"Use the question tool"}));
+        .json(&json!({"sessionId":session["id"], "content":"Use the question tool", "model":"original-model"}));
     let turn = tokio::spawn(async move {
         chat.send()
             .await
@@ -1430,17 +1451,9 @@ sys.stdin.readline()
             .await
             .unwrap()
     });
-    let refs: Value = tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            if let Ok(data) = std::fs::read(gateway.directory.join("mcp-refs.json")) {
-                break serde_json::from_slice(&data).unwrap();
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("ACP agent did not receive MCP references");
-    let refs = refs.as_array().unwrap();
+    let first = read_acp_question_turn(&gateway, 1).await;
+    assert_eq!(first["model"], "original-model");
+    let refs = first["servers"].as_array().unwrap();
     assert_eq!(refs.len(), 2);
     let mut callable = None;
     for server in refs {
@@ -1553,24 +1566,113 @@ sys.stdin.readline()
     .await
     .expect("the ACP MCP call did not ask a question");
     assert_eq!(pending["sessionId"], session["id"]);
+    let request_id = pending["id"].as_str().unwrap();
+    let finish =
+        |turn| std::fs::write(gateway.directory.join(format!("finish-acp-{turn}")), []).unwrap();
+    let submit = |answer: Value| {
+        client
+            .post(url(&format!(
+                "/api/user-questions/requests/{request_id}/submit"
+            )))
+            .bearer_auth(token)
+            .json(&answer)
+    };
+    if !detached {
+        submit(json!({"answers":{"q1":{"selected":["a"]}}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert_eq!(question.await.unwrap()["result"]["isError"], false);
+        finish(1);
+        let transcript = turn.await.unwrap();
+        assert!(transcript.contains("\"type\":\"done\""), "{transcript}");
+        assert_eq!(
+            call("tools/list", json!({})).send().await.unwrap().status(),
+            401
+        );
+        return;
+    }
+
+    finish(1);
+    let transcript = turn.await.unwrap();
+    assert!(transcript.contains("\"type\":\"done\""), "{transcript}");
+    assert_ne!(question.await.unwrap()["result"]["isError"], false);
     client
-        .post(url(&format!(
-            "/api/user-questions/requests/{}/submit",
-            pending["id"].as_str().unwrap()
-        )))
+        .patch(url("/api/auth/settings"))
         .bearer_auth(token)
-        .json(&json!({"answers":{"q1":{"selected":["a"]}}}))
+        .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"jait"}}))
         .send()
         .await
         .unwrap()
         .error_for_status()
         .unwrap();
-    assert_eq!(question.await.unwrap()["result"]["isError"], false);
-    std::fs::write(gateway.directory.join("finish-acp"), []).unwrap();
-    let transcript = turn.await.unwrap();
-    assert!(transcript.contains("\"type\":\"done\""), "{transcript}");
-    assert_eq!(
-        call("tools/list", json!({})).send().await.unwrap().status(),
-        401
+
+    let answer = json!({"answers":{"q1":{"selected":["a"],"freeText":"private-question-answer"}}});
+    submit(answer.clone())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(submit(answer).send().await.unwrap().status(), 404);
+    let resumed = read_acp_question_turn(&gateway, 2).await;
+    assert_eq!(resumed["model"], "original-model");
+    let prompt = resumed["prompt"].to_string();
+    assert!(prompt.contains("pending question resolved"));
+    assert!(prompt.contains(request_id));
+    assert!(!prompt.contains("private-question-answer"));
+    assert!(!prompt.contains("Your answer was received"));
+    let new_ref = resumed["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|server| server["url"] == endpoint)
+        .unwrap();
+    let new_authorization = new_ref["headers"][0]["value"].as_str().unwrap();
+    assert_ne!(new_authorization, authorization);
+    let retrieve = |authorization: &str| {
+        client
+            .post(endpoint)
+            .header("Authorization", authorization)
+            .json(
+                &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                    "name":"user_ask","arguments":{"requestId":request_id}
+                }}),
+            )
+    };
+    assert_eq!(retrieve(authorization).send().await.unwrap().status(), 401);
+    let result: Value = retrieve(new_authorization)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["result"]["isError"], false);
+    assert!(
+        result["result"]["content"]
+            .to_string()
+            .contains("private-question-answer")
     );
+    finish(2);
+    assert!(!gateway.directory.join("duplicate-acp").exists());
+}
+
+#[cfg(unix)]
+async fn read_acp_question_turn(gateway: &Gateway, turn: u8) -> Value {
+    let path = gateway.directory.join(format!("mcp-refs-{turn}.json"));
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(data) = std::fs::read(&path) {
+                return serde_json::from_slice(&data).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("ACP agent did not start prompt {turn}"))
 }

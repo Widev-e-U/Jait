@@ -1397,8 +1397,8 @@ impl McpBearerAuth {
                     .as_deref()
                     .map(std::path::Path::new)
                     .unwrap_or(default_root.as_path());
-                Ok(session.project_id == scope.project_id
-                    && root == std::path::Path::new(&scope.root)
+                Ok(session.project_id == scope.scope.project_id
+                    && root == std::path::Path::new(&scope.scope.project_root)
                     && UserService::new(db).find_by_id(&scope.owner)?.is_some()
                     && projects::local_execution_allowed(
                         db,
@@ -1414,7 +1414,8 @@ impl McpBearerAuth {
         Ok(crate::routes::mcp_server::McpToolContext {
             user_id: Some(grant.owner),
             session_id: Some(grant.session),
-            project_root: Some(grant.root),
+            project_root: Some(grant.scope.project_root.clone()),
+            question_resume: Some(grant.scope),
             acp_revoked: Some(grant.revoked),
             ..Default::default()
         })
@@ -1668,6 +1669,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     calendar: Some(self.calendar.clone()),
                     terminals: self.chat_terminals.clone(),
                     questions: Some(self.questions.clone()),
+                    question_resume: ctx.question_resume,
                     ..Default::default()
                 },
             )?;

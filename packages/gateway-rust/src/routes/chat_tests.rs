@@ -1275,6 +1275,7 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             model: Some("configured-model".into()),
             reasoning_effort: Some("medium".into()),
             response_style: Some("caveman".into()),
+            operator_acp: false,
         }
     );
     // A retry of the delivered send is answered as consumed. No second turn starts.
@@ -2932,6 +2933,7 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             model: Some("other-configured-model".into()),
             reasoning_effort: None,
             response_style: None,
+            operator_acp: false,
         })
     );
     fixture.finish().await;

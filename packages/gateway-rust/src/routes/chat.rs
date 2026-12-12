@@ -2,6 +2,8 @@
 //! session admission and native persistence; it does not activate a provider.
 #[path = "chat_loop_dispatch.rs"]
 pub(crate) mod loops;
+#[path = "chat_question_dispatch.rs"]
+pub(crate) mod question_dispatch;
 #[path = "chat_terminal_dispatch.rs"]
 pub(crate) mod terminal_dispatch;
 #[path = "todo_execution.rs"]
@@ -86,6 +88,9 @@ pub struct TurnSelection {
     pub reasoning_effort: Option<String>,
     /// A non-default response style (`simple`, `caveman` or `caveman-ultra`). `None` is `normal`.
     pub response_style: Option<String>,
+    /// A synthetic turn can pin the operator's ACP provider independently of user defaults.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) operator_acp: bool,
 }
 /// Why a turn cannot start. `Refused` is a choice the server will not honor, and its status and
 /// code go back to the client unchanged. `Unavailable` is the generic configuration failure.
@@ -800,6 +805,8 @@ struct ChatBody {
     loop_revision: Option<Value>,
     #[serde(skip)]
     require_no_loop: bool,
+    #[serde(skip)]
+    question_scope: Option<crate::services::input_requests::QuestionResume>,
 }
 fn client_message_id(input: &ChatBody) -> Option<String> {
     let id = input.client_message_id.as_ref()?.as_str()?;
@@ -1030,6 +1037,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             model,
             reasoning_effort,
             response_style,
+            operator_acp: false,
         },
         display_segments,
         queued_message_id,
@@ -1241,6 +1249,12 @@ async fn start_turn(
         .unwrap_or_else(|| state.project_root.clone());
     if !project_root.is_absolute() {
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
+    }
+    if let Some(scope) = &input.question_scope
+        && (session.project_id != scope.project_id
+            || project_root.as_path() != std::path::Path::new(&scope.project_root))
+    {
+        return response(409, json!({"error":"SESSION_PROJECT_CHANGED"}));
     }
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
     if input.require_no_loop && loop_at_start.is_some() {
@@ -2417,6 +2431,7 @@ impl ChatRoutes {
                 system_notice: None,
                 loop_revision: None,
                 require_no_loop: false,
+                question_scope: None,
             },
             lease,
             Admission::Recovery { attempts },
@@ -3035,6 +3050,7 @@ async fn admit_thread_turn(
                 model: effective_model_value.clone(),
                 reasoning_effort: effective_effort.clone(),
                 response_style: None,
+                operator_acp: false,
             };
             let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
             let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {

@@ -40,7 +40,11 @@ pub struct AcpModel {
     /// The response style the user chose. Its block leads the prompt text, as Node's CLI path does.
     pub response_style: Option<String>,
     pub(crate) question_branch: bool,
-    pub(crate) mcp: Option<(super::acp_mcp::Grants, String, Option<String>)>,
+    pub(crate) mcp: Option<(
+        super::acp_mcp::Grants,
+        String,
+        crate::services::input_requests::QuestionResume,
+    )>,
 }
 
 /// Public text for a choice the agent refuses or does not offer. The turn shows it as its error, so
@@ -265,13 +269,8 @@ impl TurnProvider for AcpModel {
             let cwd = self.cwd.to_string_lossy().into_owned();
             let (mut transport, events, _) =
                 AcpTransport::spawn(&self.config, &cwd, &env).map_err(failure)?;
-            let mcp_lease = self.mcp.as_ref().and_then(|(grants, owner, project)| {
-                grants.issue(
-                    owner.clone(),
-                    self.session_id.clone(),
-                    project.clone(),
-                    cwd.clone(),
-                )
+            let mcp_lease = self.mcp.as_ref().and_then(|(grants, owner, scope)| {
+                grants.issue(owner.clone(), self.session_id.clone(), scope.clone())
             });
             let mcp_servers = mcp_lease
                 .as_ref()

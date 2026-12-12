@@ -560,6 +560,7 @@ pub fn project_tools_with_policy(
 #[derive(Default)]
 pub(crate) struct ProjectToolOptions<'a> {
     pub questions: Option<crate::services::input_requests::UserQuestionService>,
+    pub question_resume: Option<crate::services::input_requests::QuestionResume>,
     pub disabled_tools: HashSet<String>,
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
@@ -577,6 +578,7 @@ pub(crate) fn project_tools_with_terminals(
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
     let ProjectToolOptions {
         questions,
+        question_resume,
         mut disabled_tools,
         terminals,
         proposal_db,
@@ -634,6 +636,7 @@ pub(crate) fn project_tools_with_terminals(
         session_id: session_id.to_owned(),
         user_id: Some(user_id.to_owned()),
         requested_by: None,
+        resume: question_resume,
     };
     if questions.is_some() {
         turn_tools.push(turn_tool(crate::tools::user_ask::metadata(), "user.ask"));
@@ -834,12 +837,19 @@ pub(crate) fn project_tools_with_terminals(
                                 context.requested_by = Some("mcp-client".into());
                             }
                             let input = input.value();
+                            let cancellation = ctx.capabilities.execution().cancellation.clone();
                             Box::pin(async move {
                                 let out = match serde_json::from_value(input) {
-                                    Ok(input) => {
-                                        crate::tools::user_ask::execute(&questions, input, &context)
-                                            .await
-                                    }
+                                    // The registry keeps admitted effects alive for cleanup. Drop
+                                    // the wait on cancellation so a resumable request can wake
+                                    // its chat; a direct question removes itself on drop.
+                                    Ok(input) => tokio::select! {
+                                        biased;
+                                        _ = cancellation.wait_cancelled() => {
+                                            json!({"ok": false, "message": "The question wait was interrupted."})
+                                        }
+                                        result = crate::tools::user_ask::execute(&questions, input, &context) => result,
+                                    },
                                     Err(_) => {
                                         json!({"ok": false, "message": "Invalid user.ask input"})
                                     }

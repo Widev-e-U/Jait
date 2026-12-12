@@ -270,6 +270,7 @@ mod tests {
             model: Some("configured-model".into()),
             reasoning_effort: Some("medium".into()),
             response_style: Some("caveman".into()),
+            operator_acp: false,
         };
         let segments = json!([{"type": "text", "text": "again"}]);
         let entry = new_entry(Some("q-client"), "again", &selection, Some(&segments));

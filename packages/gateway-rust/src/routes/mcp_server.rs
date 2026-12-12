@@ -200,6 +200,7 @@ pub struct McpToolContext {
     pub action_id: String,
     pub progress: Option<ProgressSink>,
     pub(crate) acp_revoked: Option<crate::execution::process_runner::ProcessCancellation>,
+    pub(crate) question_resume: Option<crate::services::input_requests::QuestionResume>,
 }
 
 impl Default for McpToolContext {
@@ -217,6 +218,7 @@ impl Default for McpToolContext {
             action_id: uuid::Uuid::new_v4().to_string(),
             progress: None,
             acp_revoked: None,
+            question_resume: None,
         }
     }
 }
