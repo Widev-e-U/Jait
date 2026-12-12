@@ -22,15 +22,14 @@ Update to the 2026-12-02 note below: scheduled tool execution and the MCP projec
 
 ## Native coverage ledger reconciliation — 2026-12-11
 
-`native-coverage.json` was reconciled on 2026-12-11: the two provider sources `providers/provider-retry.ts` and `providers/provider-login-terminal.ts` received explicit native mappings, and 62 components whose TypeScript references changed in `a6fc7ac53` were reset from verified to partial and re-hashed. Preflight (`tooling/check-native.mjs --preflight`) does **not** pass on the committed snapshot; it exits 1. Measured numbers: 462 ledger components against 430 mapped reference paths and 464 live reference paths, 32 live gateway sources with no ledger component, 2 ledger paths flagged as missing a native component mapping, 34 gateway sources missing from the reference inventory, 62 drifted reference hashes and one denominator-mismatch note. Treat it as a review queue, not as evidence of parity. The live component status is 262 verified, 94 partial, 27 implemented but unverified and 79 absent; the reset rows are not verified against current sources until their contract targets pass. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.
+`native-coverage.json` was reconciled on 2026-12-11: the two provider sources `providers/provider-retry.ts` and `providers/provider-login-terminal.ts` received explicit native mappings, and 62 components whose TypeScript references changed in `a6fc7ac53` were reset from verified to partial and re-hashed. Preflight (`tooling/check-native.mjs --preflight`) does **not** pass on the current tree; it exits 1. Measured numbers: 462 ledger components against 430 mapped reference paths and 501 live reference paths, 35 unknown ledger mappings, 42 missing ledger mappings, 74 gateway sources missing from the reference inventory, 3 reference sources that are missing, 62 drifted reference hashes, 3 missing validation inputs and one denominator-mismatch note (220 issues total). Treat it as a review queue, not as evidence of parity. The live component status is 259 verified, 94 partial, 29 implemented but unverified and 80 absent; the reset rows are not verified against current sources until their contract targets pass. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.
 
-Floorplan follow-up on the same reconciliation: `native-coverage.json` currently carries 465 component records against
-an `inventory_total` of 462, and `tests/contract/coverage.json` does not list `routes/floorplan.ts`,
-`services/floorplan.ts` or `tools/floorplan-tools.ts`, so preflight reports those three ledgers as unknown mappings and
-reports the denominator mismatch. The three floorplan ledgers are deliberately left in the file with their honest
-statuses because the code exists; the missing reference-inventory rows and the count mismatch are unfixed work, not
-accepted parity. Route-level floorplan parity is tracked in `docs/api-inventory.json` (20 rows, `native-tested`; see the
-floorplan section below).
+Floorplan follow-up on the same reconciliation: `native-coverage.json` carries 462 component records against
+an `inventory_total` of 462, including honest ledger rows for `routes/floorplan.ts`,
+`services/floorplan.ts` and `tools/floorplan-tools.ts`. Preflight still reports those paths among its unknown
+mappings because `tests/contract/coverage.json` does not list them, and it still reports the denominator mismatch.
+Route-level floorplan parity is tracked in `docs/api-inventory.json` (20 rows, `native-tested`; see the
+floorplan section below); the missing contract/reference-inventory rows remain unfixed work, not accepted parity.
 
 ## Provider retry notices and the login terminal ledger correction — 2026-12-11
 
