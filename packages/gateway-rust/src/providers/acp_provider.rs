@@ -1422,6 +1422,7 @@ pub struct StartSessionOptions {
 #[derive(Default)]
 struct PendingState {
     closed: bool,
+    next_id: i64,
     waiters: HashMap<RpcId, oneshot::Sender<Result<Value, AcpRpcError>>>,
 }
 type Pending = Arc<Mutex<PendingState>>;
@@ -1478,6 +1479,50 @@ struct AcpWriter {
 }
 
 impl AcpWriter {
+    /// Send a request and await its response, aborting on cancellation.
+    async fn request(&self, method: &str, params: Value) -> Result<Value, TransportError> {
+        let (tx, rx) = oneshot::channel();
+        let id = {
+            let mut state = self.pending.lock().expect("pending map poisoned");
+            if state.closed {
+                return Err(TransportError::Io(
+                    "ACP connection closed before the response arrived".to_string(),
+                ));
+            }
+            state.next_id += 1;
+            let id = RpcId::Num(state.next_id);
+            state.waiters.insert(id.clone(), tx);
+            id
+        };
+        let _pending_request = PendingRequest {
+            pending: Arc::clone(&self.pending),
+            key: id.clone(),
+        };
+
+        self.write(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }))
+        .await?;
+
+        let cancel = self.cancel.clone();
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                Err(TransportError::Cancelled)
+            }
+            response = rx => match response {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) => Err(TransportError::Rpc(error)),
+                Err(_) => Err(TransportError::Io(
+                    "ACP connection closed before the response arrived".to_string(),
+                )),
+            },
+        }
+    }
+
     async fn write(&self, message: &Value) -> Result<(), TransportError> {
         let mut closed = self.closed.subscribe();
         let cancel = self.cancel.clone();
@@ -1793,7 +1838,6 @@ pub struct AcpTransport {
     writer: AcpWriter,
     pending: Pending,
     closed: watch::Sender<bool>,
-    next_id: i64,
     cancel: CancelToken,
     events: mpsc::Sender<AcpEvent>,
     callbacks: Option<mpsc::Receiver<AcpCallback>>,
@@ -2129,7 +2173,6 @@ impl AcpTransport {
                 writer,
                 pending,
                 closed,
-                next_id: 0,
                 cancel: cancel.clone(),
                 events: event_tx,
                 callbacks: Some(callback_rx),
@@ -2169,45 +2212,7 @@ impl AcpTransport {
 
     /// Send a request and await its response, aborting on cancellation.
     pub async fn request(&mut self, method: &str, params: Value) -> Result<Value, TransportError> {
-        self.next_id += 1;
-        let id = RpcId::Num(self.next_id);
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut state = self.pending.lock().expect("pending map poisoned");
-            if state.closed {
-                return Err(TransportError::Io(
-                    "ACP connection closed before the response arrived".to_string(),
-                ));
-            }
-            state.waiters.insert(id.clone(), tx);
-        }
-        let _pending_request = PendingRequest {
-            pending: Arc::clone(&self.pending),
-            key: id.clone(),
-        };
-
-        self.write(&json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }))
-        .await?;
-
-        let cancel = self.cancel.clone();
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => {
-                Err(TransportError::Cancelled)
-            }
-            response = rx => match response {
-                Ok(Ok(value)) => Ok(value),
-                Ok(Err(error)) => Err(TransportError::Rpc(error)),
-                Err(_) => Err(TransportError::Io(
-                    "ACP connection closed before the response arrived".to_string(),
-                )),
-            },
-        }
+        self.writer.request(method, params).await
     }
 
     /// Send a notification (no response expected).
@@ -3528,6 +3533,40 @@ mod tests {
         assert_eq!(notification["method"], "session/cancel");
         assert_eq!(notification["params"]["sessionId"], "agent");
         assert!(notification.get("id").is_none());
+        transport.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_requests_receive_their_own_replies_in_reverse_order() {
+        let script = r#"
+            IFS= read -r prompt
+            IFS= read -r steering
+            printf '{"jsonrpc":"2.0","id":2,"result":%s}\n' "$steering"
+            printf '{"jsonrpc":"2.0","id":1,"result":%s}\n' "$prompt"
+            IFS= read -r shutdown
+        "#;
+        let config = AcpProviderConfig {
+            id: "test".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            provider_type: "test".into(),
+            execution_node_id: None,
+        };
+        let (mut transport, _events, _cancel) =
+            AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
+        let writer = transport.writer.clone();
+        let (prompt, steering) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(
+                biased;
+                transport.request("session/prompt", json!({"sessionId":"agent"})),
+                writer.request("_session/steering", json!({"sessionId":"agent"})),
+            )
+        })
+        .await
+        .expect("the second request must reach the agent with the first still pending");
+        assert_eq!(prompt.unwrap()["method"], "session/prompt");
+        assert_eq!(steering.unwrap()["method"], "_session/steering");
+        assert!(transport.pending.lock().unwrap().waiters.is_empty());
         transport.shutdown().await;
     }
 
