@@ -1559,6 +1559,26 @@ impl<'a> ChatLoopService<'a> {
             self.save(id, state, user, LoopWrite::Pause)
         }
     }
+    pub(crate) fn stop_continuation(
+        &self,
+        id: &str,
+        owner: &str,
+        revision: f64,
+        message: &str,
+        error: bool,
+    ) -> Result<Option<ChatLoop>, String> {
+        let Some(mut state) = self.running_continuation(id, revision, owner)? else {
+            return Ok(None);
+        };
+        if error {
+            return self.finish_turn(id, Some(message), false, None, None, false);
+        }
+        state.status = "paused".into();
+        state.summary = message.into();
+        self.save(id, state, Some(owner), LoopWrite::Pause)
+            .map(Some)
+    }
+
     pub fn resume_after_answer(
         &self,
         id: &str,
@@ -2147,9 +2167,7 @@ impl<'a> ChatLoopService<'a> {
             let start = units.len().saturating_sub(4000);
             state.last_turn_summary = Some(Utf16Text(units[start..].to_vec()));
         }
-        if budget_spent
-            && let Some(max_turns) = state.max_turns
-        {
+        if budget_spent && let Some(max_turns) = state.max_turns {
             state.status = "paused".into();
             let text = format!(
                 "Turn budget spent ({}/{}). Last progress: {}",
@@ -2316,10 +2334,7 @@ pub fn chat_loop_instructions(state: Option<&ChatLoop>) -> Option<Utf16Text> {
         )),
     ];
     lines.extend(milestone_lines(s));
-    lines.push(Utf16Text::from(format!(
-        "Progress: {}",
-        wire(&s.summary)
-    )));
+    lines.push(Utf16Text::from(format!("Progress: {}", wire(&s.summary))));
     lines.push(Utf16Text::from(format!(
         "Gateway monitor: {}. System One reviews reported evidence when configured. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries.",
         wire(&s.monitor)
@@ -3592,20 +3607,27 @@ mod loop_budget_tests {
     /// (`packages/gateway/src/services/chat-loops.ts:544-562`); the steering block
     /// had drifted from it without any test noticing.
     fn line_index(text: &str, needle: &str) -> usize {
-        text.find(needle).unwrap_or_else(|| panic!("missing {needle:?} in {text}"))
+        text.find(needle)
+            .unwrap_or_else(|| panic!("missing {needle:?} in {text}"))
     }
 
     #[test]
     fn steering_text_matches_the_reference_instructions() {
         let text = steering(&fixture(None, Some("review")));
-        assert!(text.contains("Loop revision: 9; completed turns: 4."), "{text}");
+        assert!(
+            text.contains("Loop revision: 9; completed turns: 4."),
+            "{text}"
+        );
         assert!(
             text.contains(
                 "Milestones: [\"first\",\"second\"]. Completed milestones: 1 of 2. Current milestone: \"second\"."
             ),
             "{text}"
         );
-        assert!(text.contains("As soon as you verify a new milestone"), "{text}");
+        assert!(
+            text.contains("As soon as you verify a new milestone"),
+            "{text}"
+        );
         assert!(
             text.contains(
                 "Gateway monitor: null. System One reviews reported evidence when configured. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries."
@@ -3641,7 +3663,9 @@ mod loop_budget_tests {
         let monitor = line_index(&text, "Gateway monitor: ");
         let closing = line_index(&text, "Before ending this turn");
         assert!(
-            revision < milestones && milestones < progress && progress < monitor
+            revision < milestones
+                && milestones < progress
+                && progress < monitor
                 && monitor < closing,
             "{text}"
         );
@@ -3987,10 +4011,16 @@ mod loop_budget_tests {
     fn budget_pauses_the_loop_once_max_turns_are_used() {
         let db = budget_db(2.0);
         let service = ChatLoopService::new(&db, Default::default());
-        let first = service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap();
+        let first = service
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
         assert_eq!(first.status, "running");
         assert_eq!(first.iteration, 1.0);
-        let paused = service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap();
+        let paused = service
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
         assert_eq!(paused.status, "paused");
         assert_eq!(paused.iteration, 2.0);
         assert_eq!(
@@ -4004,10 +4034,17 @@ mod loop_budget_tests {
         let db = budget_db(2.0);
         let service = ChatLoopService::new(&db, Default::default());
         assert_eq!(
-            service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap().status,
+            service
+                .finish_turn("chat", None, false, None, None, false)
+                .unwrap()
+                .unwrap()
+                .status,
             "running"
         );
-        let paused = service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap();
+        let paused = service
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
         assert_eq!(paused.status, "paused");
         assert_eq!(paused.iteration, 2.0);
         let resumed = service.control("chat", "resume", Some("owner")).unwrap();
@@ -4015,7 +4052,10 @@ mod loop_budget_tests {
         assert_eq!(resumed.budget_start_iteration, Some(2.0));
         // Reference arithmetic: turns_used = iteration + 1 - budget_start, so the resumed
         // loop gets a fresh count of 1 and stays running with a two-turn budget.
-        let next = service.finish_turn("chat", None, false, None, None, false).unwrap().unwrap();
+        let next = service
+            .finish_turn("chat", None, false, None, None, false)
+            .unwrap()
+            .unwrap();
         assert_eq!(next.status, "running");
         assert_eq!(next.iteration, 3.0);
     }

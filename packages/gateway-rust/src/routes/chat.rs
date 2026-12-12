@@ -1,5 +1,7 @@
 //! Explicitly mounted candidate chat HTTP/SSE adapter. It shares authenticated
 //! session admission and native persistence; it does not activate a provider.
+#[path = "chat_loop_dispatch.rs"]
+pub(crate) mod loops;
 #[path = "todo_execution.rs"]
 mod todo_execution;
 
@@ -246,6 +248,7 @@ pub struct ChatRoutes {
     pub(crate) thread_completion: Option<crate::runtime::chat_completion::UserNotificationSink>,
     /// Replaces the completion notification for a goal-loop turn (`chat.ts:3094`).
     pub(crate) loop_attention: Option<crate::runtime::chat_completion::LoopAttentionSink>,
+    pub(crate) loop_wake: Option<loops::WakeSender>,
     /// Lets a loop turn end as `waiting` when a blocking question is open (`chat-loops.ts:480`).
     pub(crate) session_waits: Option<crate::runtime::session_waits_host::SessionWaits>,
     pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
@@ -253,6 +256,31 @@ pub struct ChatRoutes {
     pub(crate) ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
 }
 impl ChatRoutes {
+    pub(crate) fn wake_loop(&self, session: &str) {
+        if let Some(wake) = &self.loop_wake {
+            let _ = wake.send(session.to_owned());
+        }
+    }
+
+    fn loop_runtime(&self) -> crate::services::chat_loops::LoopRuntime {
+        use crate::services::chat_loops::{Broadcast, LoopRuntime, Wake};
+        LoopRuntime {
+            broadcast: self.user_events.clone().map(|sink| {
+                Arc::new(move |owner: &str, event: Value| {
+                    sink(owner, "chat.updated", event["payload"].clone());
+                    Ok(())
+                }) as Broadcast
+            }),
+            wake: self.loop_wake.clone().map(|wake| {
+                Arc::new(move |session: &str| {
+                    let _ = wake.send(session.to_owned());
+                    Ok(())
+                }) as Wake
+            }),
+            ..LoopRuntime::default()
+        }
+    }
+
     /// Resolve access before joining the event bus; the projection and delivery
     /// independently recheck authority after this initial admission check.
     pub(super) async fn shared_owner(
@@ -361,6 +389,7 @@ impl ChatRoutes {
             completion: None,
             thread_completion: None,
             loop_attention: None,
+            loop_wake: None,
             session_waits: None,
             consent: None,
             consent_claim: None,
@@ -1203,6 +1232,13 @@ async fn start_turn(
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
+    if let Some(revision) = input.loop_revision.as_ref()
+        && !loop_at_start.as_ref().is_some_and(|state| {
+            state.status == "running" && Some(state.revision) == revision.as_f64()
+        })
+    {
+        return response(202, json!({"ok": true, "skipped": "loop-changed"}));
+    }
     // Reference chat.ts:4497: a goal loop turn is timed from here so the loop can
     // record how long the turn took once it finishes.
     let loop_turn_started = std::time::Instant::now();
@@ -1457,13 +1493,13 @@ async fn start_turn(
         let loop_session = session_id.clone();
         let loop_owner = owner.clone();
         let before_turn = loop_at_start.clone();
+        let loop_runtime = drain.loop_runtime();
         // The loop is attached to the session. A goal set or replaced inside
         // this turn must advance too, and an unchanged paused goal stays paused.
         let loop_at_end = match drain
             .auth
             .with_database(move |db| {
-                let service =
-                    crate::services::chat_loops::ChatLoopService::new(db, Default::default());
+                let service = crate::services::chat_loops::ChatLoopService::new(db, loop_runtime);
                 let current = match service.get(&loop_session, Some(&loop_owner)) {
                     Ok(Some(current)) => current,
                     Ok(None) => return Ok(Ok(None)),
@@ -1552,6 +1588,7 @@ async fn start_turn(
             .await;
         }
         drain.drain_queued_soon(&owner, &session_id);
+        drain.wake_loop(&session_id);
     });
     let stream = ChatStream {
         receiver,
@@ -4174,14 +4211,7 @@ async fn session_loop_control(
         _ => None,
     };
     let owner = user.id.clone();
-    let broadcast: Option<crate::services::chat_loops::Broadcast> =
-        state.user_events.clone().map(|sink| {
-            Arc::new(move |user: &str, event: Value| {
-                let payload = event.get("payload").cloned().unwrap_or(Value::Null);
-                sink(user, "chat.updated", payload);
-                Ok(())
-            }) as crate::services::chat_loops::Broadcast
-        });
+    let runtime = state.loop_runtime();
     // Ownership is answered before validation, as in Node.
     let controlled = state
         .auth
@@ -4193,10 +4223,6 @@ async fn session_loop_control(
                 return Ok(None);
             }
             Ok(Some(action.map(|action| {
-                let runtime = crate::services::chat_loops::LoopRuntime {
-                    broadcast,
-                    ..Default::default()
-                };
                 crate::services::chat_loops::ChatLoopService::new(db, runtime).control(
                     &session,
                     &action,

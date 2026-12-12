@@ -180,6 +180,7 @@ impl SettingsChatFactory {
     pub(crate) fn with_saved_loops(
         mut self,
         events: crate::routes::repositories::RepositoryEventSink,
+        wake: crate::services::chat_loops::Wake,
         _state_dir: std::path::PathBuf,
         terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
     ) -> Self {
@@ -188,6 +189,7 @@ impl SettingsChatFactory {
                 database: self.auth.worker(),
                 terminal_monitor,
                 runtime: LoopRuntime {
+                    wake: Some(wake),
                     broadcast: Some(Arc::new(move |owner, event| {
                         events(owner, "chat.updated", event["payload"].clone());
                         Ok(())

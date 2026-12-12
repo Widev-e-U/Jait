@@ -1070,6 +1070,128 @@ async fn fake_model_calling(
 }
 
 #[tokio::test]
+async fn settings_chat_resumes_a_saved_loop_with_its_recorded_native_selection() {
+    use serde_json::{Value, json};
+
+    let (model_base, seen) = fake_model_calling("loop_status", json!({})).await;
+    let (base, stop, task, dir) = start().await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let token = token(&client, &base).await;
+    client
+        .patch(format!("{base}/api/auth/settings"))
+        .bearer_auth(&token)
+        .json(&json!({"api_keys": {
+            "JAIT_CHAT_PROVIDER": "acp",
+            "OPENAI_BASE_URL": model_base,
+            "OPENAI_API_KEY": "model-fixture-key"
+        }}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let session: Value = client
+        .post(format!("{base}/api/sessions"))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = session["id"].as_str().unwrap();
+    client
+        .patch(format!("{base}/api/sessions/{id}/state"))
+        .bearer_auth(&token)
+        .json(&json!({"chat.provider": "jait", "chat.cliModels": {"jait": "chat-model"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let metadata = json!({"loop": {
+        "id": "saved-goal", "goal": "Verify work", "criteria": ["Pass the check"],
+        "status": "paused", "iteration": 0, "revision": 1, "checkedIteration": -1,
+        "maxTurns": 1, "summary": "", "nextMessage": "Read the saved verification notes",
+        "evidence": [], "updatedAt": "2026-01-01T00:00:00.000Z"
+    }});
+    {
+        let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
+        assert_eq!(
+            db.execute(
+                "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+                rusqlite::params![metadata.to_string(), id],
+            )
+            .unwrap(),
+            1
+        );
+    }
+    let url = format!("{base}/api/sessions/{id}/loop");
+    let resumed: Value = client
+        .post(&url)
+        .bearer_auth(&token)
+        .json(&json!({"action": "resume"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resumed["loop"]["status"], "running", "{resumed}");
+    let finished = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let state: Value = client
+                .get(&url)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if state["loop"]["status"] != "running" {
+                break state;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the saved loop should finish its one-turn budget");
+    assert_eq!(finished["loop"]["status"], "paused", "{finished}");
+    assert_eq!(
+        finished["loop"]["iteration"].as_f64(),
+        Some(1.0),
+        "{finished}"
+    );
+    {
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls[0]["model"], "chat-model");
+        assert!(
+            calls[0]["messages"]
+                .to_string()
+                .contains("Read the saved verification notes")
+        );
+    }
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn settings_chat_dispatches_saved_loop_check_to_the_owners_monitor() {
     settings_chat_saved_loop_checkpoint("continue", 1).await;
 }
