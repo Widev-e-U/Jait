@@ -333,9 +333,7 @@ async fn store_flow(
                     && flow.get("steps").map(Value::is_array).unwrap_or(false)
             })
             .unwrap_or(false);
-        if complete
-            && let Some(flow) = flow.and_then(Value::as_object)
-        {
+        if complete && let Some(flow) = flow.and_then(Value::as_object) {
             let mut record = flow.clone();
             record.insert("createdAt".into(), json!(iso8601(SystemTime::now())));
             flows.push(Value::Object(record));
@@ -429,9 +427,7 @@ async fn store_dismissal(
         .into_iter()
         .filter(|entry| entry.get("id").and_then(Value::as_str) != Some(id))
         .collect();
-    if keep
-        && let Some(record) = body.as_object()
-    {
+    if keep && let Some(record) = body.as_object() {
         let mut record = record.clone();
         record.insert("at".into(), json!(iso8601(SystemTime::now())));
         dismissed.push(Value::Object(record));
