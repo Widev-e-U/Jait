@@ -2552,12 +2552,14 @@ impl Application {
         let shutdown_provider_updates = provider_updates.clone();
         let shutdown_provider_login_watches = self.provider_login_watches.clone();
         let shutdown_surfaces = self.terminals.registry().clone();
+        let shutdown_terminal_monitor = self.terminal_monitor.clone();
         let ws = self.ws_transport.clone();
         #[cfg(unix)]
         let preview_runtime = self.preview_runtime;
         let shutdown = async move {
             shutdown.await;
             shutdown_provider_login_watches.stop();
+            shutdown_terminal_monitor.close();
             // Match TypeScript shutdown: stop live terminal surfaces before cancelling
             // scheduled work so a killed shell cannot leave backgrounded descendants
             // running after the gateway has stopped.
@@ -2644,6 +2646,10 @@ impl Application {
             Some(task) => task.shutdown().await,
             None => Ok(()),
         };
+        let terminal_monitor_result = self
+            .terminal_monitor
+            .shutdown(std::time::Duration::from_secs(8))
+            .await;
         drop(chat);
         let session_recovery_result = match session_recovery {
             Some(task) => task.await,
@@ -2652,6 +2658,7 @@ impl Application {
         let recovered = scheduler.reconcile_interrupted_runs().await;
         let cleanup = self.auth.shutdown().await;
         result?;
+        terminal_monitor_result?;
         scheduler_result?;
         retention_result.map_err(|_| "Database retention task failed".to_owned())??;
         #[cfg(unix)]

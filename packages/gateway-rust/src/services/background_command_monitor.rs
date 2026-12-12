@@ -6,11 +6,11 @@ use crate::{
 };
 use futures_util::future::BoxFuture;
 use regex::Regex;
-use std::collections::HashMap;
 use std::sync::{
     Arc, LazyLock, Mutex, Weak,
     atomic::{AtomicU64, Ordering},
 };
+use std::{collections::HashMap, time::Duration};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
 
 pub const DEFAULT_MAX_WATCH_MS: f64 = 21_600_000.0;
@@ -457,12 +457,15 @@ impl BackgroundCommandMonitor {
         });
         *watcher.exit_listener.lock().unwrap() = Some(exit.clone());
         watcher.options.surface.add_exit_listener(exit);
-        self.core.active.lock().unwrap().push(Arc::new(Entry {
+        if !self.core.register(Entry {
             id,
             session: watcher.options.session_id.clone(),
             terminal: watcher.options.terminal_id.clone(),
             kind: EntryKind::Surface(watcher.clone()),
-        }));
+        }) {
+            watcher.shutdown();
+            return false;
+        }
         let weak = Arc::downgrade(&watcher);
         let cancel = (self.core.schedule)(
             delay,
@@ -524,12 +527,14 @@ impl BackgroundCommandMonitor {
             slot: Mutex::new(Some(permit)),
             task: Mutex::new(None),
         });
-        self.core.active.lock().unwrap().push(Arc::new(Entry {
+        if !self.core.register(Entry {
             id,
             session: watcher.options.session_id.clone(),
             terminal: watcher.options.terminal_id.clone(),
             kind: EntryKind::External(watcher.clone()),
-        }));
+        }) {
+            return false;
+        }
         let observed = watcher.clone();
         let task = watcher.runtime.spawn(async move {
             observed.resolve(future.await);
@@ -568,7 +573,7 @@ impl BackgroundCommandMonitor {
         self.core.history.lock().unwrap().clear();
         Ok(())
     }
-    /// Drain already queued sink calls; callers may add a shutdown deadline.
+    /// Drain already queued sink calls while the monitor remains open.
     pub async fn drain_notifications(&self) {
         loop {
             let tasks = std::mem::take(&mut *self.core.notifications.lock().unwrap());
@@ -580,8 +585,46 @@ impl BackgroundCommandMonitor {
             }
         }
     }
+
+    pub(crate) fn close(&self) {
+        self.core.slots.close();
+    }
+
+    /// Settle the remaining watchers and let their receipts reach the database.
+    pub(crate) async fn shutdown(&self, grace: Duration) -> Result<(), String> {
+        self.close();
+        let entries = self.core.active.lock().unwrap().clone();
+        let mut failure = None;
+        for entry in entries {
+            if let Err(error) = entry.cancel() {
+                entry.shutdown();
+                self.core.remove(entry.id);
+                failure.get_or_insert(error);
+            }
+        }
+        let deadline = tokio::time::Instant::now() + grace;
+        let mut tasks = std::mem::take(&mut *self.core.notifications.lock().unwrap());
+        for (index, task) in tasks.iter_mut().enumerate() {
+            if tokio::time::timeout_at(deadline, task).await.is_err() {
+                for pending in &tasks[index..] {
+                    pending.abort();
+                }
+                return Err("Background terminal receipt drain exceeded cleanup deadline".into());
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
 }
 impl Core {
+    fn register(&self, entry: Entry) -> bool {
+        let mut active = self.active.lock().unwrap();
+        if self.slots.is_closed() {
+            return false;
+        }
+        active.push(Arc::new(entry));
+        true
+    }
+
     fn remember(&self, session: &str, value: ExecutionSnapshot) {
         let mut h = self.history.lock().unwrap();
         h.retain(|(s, v)| {
@@ -616,18 +659,14 @@ impl Core {
             ));
             return;
         };
-        self.notify(&tokio::runtime::Handle::current(), async move {
-            let _ = handler(result).await;
-        });
-    }
-    fn notify(
-        &self,
-        runtime: &tokio::runtime::Handle,
-        future: impl Future<Output = ()> + Send + 'static,
-    ) {
         let mut tasks = self.notifications.lock().unwrap();
+        if self.slots.is_closed() {
+            return;
+        }
         tasks.retain(|task| !task.is_finished());
-        tasks.push(runtime.spawn(future));
+        tasks.push(tokio::spawn(async move {
+            let _ = handler(result).await;
+        }));
     }
 }
 impl Drop for Core {
@@ -948,7 +987,6 @@ impl ExternalWatch {
             );
         }
         core.remember(&self.options.session_id, snapshot);
-        core.detach(self.id);
         if let (Some(owner_id), Some(handler)) = (&self.owner_id, handler) {
             let settlement = TerminalSettlement {
                 owner_id: owner_id.clone(),
@@ -968,16 +1006,22 @@ impl ExternalWatch {
             let id = self.id;
             // Cancellation can arrive on a short-lived tool runtime. Deliver the
             // receipt and wakeup on the runtime that owns the watcher instead.
-            core.notify(&self.runtime, async move {
+            // Shutdown snapshots this list before draining. An owned watcher stays
+            // on it until the receipt task is registered, even if it just exited.
+            let mut active = core.active.lock().unwrap();
+            let mut tasks = core.notifications.lock().unwrap();
+            tasks.retain(|task| !task.is_finished());
+            tasks.push(self.runtime.spawn(async move {
                 let session = settlement.session_id.clone();
                 handler(settlement).await;
                 if let Some(core) = weak.upgrade() {
                     core.settling.lock().unwrap().remove(&id);
                     let _ = core.watcher_ends.send(session);
                 }
-            });
+            }));
+            active.retain(|entry| entry.id != self.id);
         } else {
-            let _ = core.watcher_ends.send(self.options.session_id.clone());
+            core.remove(self.id);
             if let Some(result) = result
                 && !self
                     .options
@@ -1086,6 +1130,64 @@ mod tests {
             assert!(receipts.try_recv().is_err());
             assert!(ended.try_recv().is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_active_watchers_and_drains_owned_receipts() {
+        let monitor = BackgroundCommandMonitor::new();
+        let (receipt_started, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+        let release = Arc::new(Semaphore::new(0));
+        let handler_release = release.clone();
+        monitor.set_settlement_handler(Arc::new(move |settlement| {
+            let receipt_started = receipt_started.clone();
+            let release = handler_release.clone();
+            Box::pin(async move {
+                receipt_started.send(settlement).unwrap();
+                release.acquire().await.unwrap().forget();
+            })
+        }));
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let options = || ExternalOptions {
+            session_id: "chat".into(),
+            terminal_id: "terminal".into(),
+            command: "test".into(),
+            started_at: 0.0,
+            should_notify: None,
+            on_cancel: Some({
+                let cancelled = cancelled.clone();
+                Arc::new(move || {
+                    cancelled.store(true, Ordering::Release);
+                    Ok(())
+                })
+            }),
+            execution_id: Some("shutdown-execution".into()),
+            get_output: None,
+        };
+        assert!(monitor.track_chat_external(
+            "user".into(),
+            options(),
+            Box::pin(std::future::pending()),
+        ));
+        let closing = monitor.clone();
+        let task = tokio::spawn(async move { closing.shutdown(Duration::from_secs(2)).await });
+        let receipt = tokio::time::timeout(Duration::from_secs(2), receipts.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.execution_id, "shutdown-execution");
+        assert!(matches!(receipt.outcome, TerminalOutcome::Closed));
+        assert!(cancelled.load(Ordering::Acquire));
+        assert_eq!(monitor.active_count(), 0);
+        assert!(!monitor.track_chat_external(
+            "user".into(),
+            options(),
+            Box::pin(std::future::pending()),
+        ));
+        assert!(!task.is_finished());
+        release.add_permits(1);
+        task.await.unwrap().unwrap();
+        assert!(!monitor.execution_blocks_loop("chat", "terminal", "shutdown-execution"));
+        assert!(receipts.try_recv().is_err());
     }
 
     #[tokio::test]
