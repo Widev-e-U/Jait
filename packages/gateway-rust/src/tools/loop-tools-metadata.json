@@ -71,6 +71,18 @@
             "minLength": 1,
             "maxLength": 2000
           }
+        },
+        "maxTurns": {
+          "type": "integer",
+          "description": "Optional turn budget, 1 to 1000. The loop pauses when it is spent; the user can resume it."
+        },
+        "steering": {
+          "type": "string",
+          "enum": [
+            "off",
+            "review"
+          ],
+          "description": "Default off: you choose your own process. review: a small model inserts follow/verify/reassess guidance after every turn. Use review only if the user asks for it."
         }
       },
       "required": [

@@ -49,6 +49,15 @@ pub struct LoopMonitor {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LoopContinuation {
+    pub iteration: f64,
+    pub decision: String,
+    pub reviewed_at: Utf16Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_until: Option<f64>,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatLoop {
     pub id: Utf16Text,
     pub goal: Utf16Text,
@@ -70,6 +79,12 @@ pub struct ChatLoop {
     pub execution_evidence: Option<Vec<ExecutionEvidence>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_start_iteration: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_turns: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steering: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<LoopContinuation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stalled_checks: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -294,6 +309,49 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
         },
         budget_start_iteration: match get("budgetStartIteration") {
             Some(id) => Some(integer(doc, id, 0.0)?),
+            None => None,
+        },
+        // A stored budget outside 1..=1000 makes the whole loop unreadable, the
+        // same way the reference schema rejects it instead of clamping.
+        max_turns: match get("maxTurns") {
+            Some(id) => Some(integer(doc, id, 1.0).filter(|value| *value <= 1000.0)?),
+            None => None,
+        },
+        steering: match get("steering") {
+            Some(id) => match &doc.nodes[id] {
+                JsonValue::String(value) => {
+                    let mode = String::from_utf16(&value.0).ok()?;
+                    if mode != "review" && mode != "off" {
+                        return None;
+                    }
+                    Some(mode)
+                }
+                _ => return None,
+            },
+            None => None,
+        },
+        continuation: match get("continuation") {
+            Some(id) => {
+                let inner = |key| field(doc, id, key);
+                let decision = match inner("decision").map(|node| &doc.nodes[node]) {
+                    Some(JsonValue::String(value)) => String::from_utf16(&value.0).ok()?,
+                    _ => return None,
+                };
+                if !["agent", "follow", "verify", "reassess", "wait", "fallback"]
+                    .contains(&decision.as_str())
+                {
+                    return None;
+                }
+                Some(LoopContinuation {
+                    iteration: integer(doc, inner("iteration")?, 0.0)?,
+                    decision,
+                    reviewed_at: text(doc, inner("reviewedAt")?, 1, 40, false)?,
+                    wait_until: match inner("waitUntil") {
+                        Some(node) => Some(integer(doc, node, 0.0)?),
+                        None => None,
+                    },
+                })
+            }
             None => None,
         },
         stalled_checks: match get("stalledChecks") {
@@ -1129,6 +1187,42 @@ impl<'a> ChatLoopService<'a> {
         project_root: Option<&std::path::Path>,
         execution_node_id: Option<&str>,
     ) -> Result<ChatLoop, String> {
+        self.goal_with_options(
+            id,
+            goal,
+            criteria,
+            user,
+            checks,
+            project_root,
+            execution_node_id,
+            None,
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn goal_with_options(
+        &self,
+        id: &str,
+        goal: Option<&Value>,
+        criteria: Option<&Value>,
+        user: Option<&str>,
+        checks: Option<&Value>,
+        project_root: Option<&std::path::Path>,
+        execution_node_id: Option<&str>,
+        max_turns: Option<f64>,
+        steering: Option<&str>,
+    ) -> Result<ChatLoop, String> {
+        if let Some(max_turns) = max_turns
+            && (max_turns.fract() != 0.0 || !(1.0..=1000.0).contains(&max_turns))
+        {
+            return Err("maxTurns must be an integer from 1 to 1000".into());
+        }
+        if let Some(steering) = steering
+            && steering != "review"
+            && steering != "off"
+        {
+            return Err("steering must be review or off".into());
+        }
         // Generate identity in the same order as the reference, including failures.
         let key = (self.runtime.ids)();
         let old = self.get(id, user)?;
@@ -1197,6 +1291,11 @@ impl<'a> ChatLoopService<'a> {
                 execution_criteria: Some(vec![]),
                 execution_evidence: None,
                 budget_start_iteration: None,
+                // The reference always writes a steering mode and starts new
+                // goals in free-process mode; an unset budget stays unbounded.
+                max_turns,
+                steering: Some(steering.unwrap_or("off").to_owned()),
+                continuation: None,
                 stalled_checks: None,
                 unchecked_turns: None,
                 monitor: None,
@@ -1286,6 +1385,7 @@ impl<'a> ChatLoopService<'a> {
             state.budget_start_iteration = Some(state.iteration);
             state.stalled_checks = Some(0.0);
             state.unchecked_turns = Some(0.0);
+            state.continuation = None;
             self.save(id, state, user, LoopWrite::Resume)
         } else {
             self.save(id, state, user, LoopWrite::Pause)
@@ -1792,9 +1892,16 @@ impl<'a> ChatLoopService<'a> {
                 && gate.passed
             {
                 format!(
-                    "{COMPLETION_NEXT_MESSAGE} Gateway checks passed on attempt {}, after {} turn(s).",
+                    "{COMPLETION_NEXT_MESSAGE} Gateway checks passed on attempt {}, after {} turn(s){}.",
                     ryu_js::Buffer::new().format(gate.attempt),
-                    ryu_js::Buffer::new().format(gate.turns_used)
+                    ryu_js::Buffer::new().format(gate.turns_used),
+                    match state.max_turns {
+                        Some(max_turns) => format!(
+                            " of a {}-turn budget",
+                            ryu_js::Buffer::new().format(max_turns)
+                        ),
+                        None => String::new(),
+                    }
                 )
             } else {
                 next.to_owned()
@@ -1819,6 +1926,14 @@ impl<'a> ChatLoopService<'a> {
             state.unchecked_turns.unwrap_or(0.0) + 1.0
         };
         state.unchecked_turns = Some(unchecked);
+        // The per-goal budget is measured from the last explicit resume and is
+        // evaluated before the error and cancellation overrides, so a failed
+        // turn still ends as an error rather than a budget pause.
+        let turns_used = state.iteration + 1.0 - state.budget_start_iteration.unwrap_or(0.0);
+        let budget_spent = state.status == "running"
+            && state
+                .max_turns
+                .is_some_and(|max_turns| turns_used >= max_turns);
         state.iteration += 1.0;
         if state.status == "running"
             && (state.iteration - state.budget_start_iteration.unwrap_or(0.0) >= 50.0
@@ -1838,6 +1953,18 @@ impl<'a> ChatLoopService<'a> {
                     .collect(),
             );
         }
+        if budget_spent
+            && let Some(max_turns) = state.max_turns
+        {
+            state.status = "paused".into();
+            let text = format!(
+                "Turn budget spent ({}/{}). Last progress: {}",
+                ryu_js::Buffer::new().format(turns_used),
+                ryu_js::Buffer::new().format(max_turns),
+                String::from_utf16_lossy(&state.summary.0)
+            );
+            state.summary = Utf16Text(text.encode_utf16().take(8000).collect());
+        }
         if let Some(error) = error.filter(|s| !s.is_empty()) {
             state.status = "error".into();
             state.summary = Utf16Text(error.encode_utf16().take(8000).collect());
@@ -1845,9 +1972,17 @@ impl<'a> ChatLoopService<'a> {
             state.status = "paused".into()
         }
         if !checked {
-            state.next_message = Utf16Text::from(
-                "Review progress against every acceptance criterion. Verify completed work before repeating actions. Decide the next concrete step and continue the goal.",
-            );
+            // `off` keeps the goal moving without a review step; anything else
+            // (including loops saved before steering existed) reviews first.
+            state.next_message = if state.steering.as_deref() == Some("off") {
+                Utf16Text::from(
+                    "Continue the goal. Earlier actions may already have run, so look at the current state first.",
+                )
+            } else {
+                Utf16Text::from(
+                    "Review progress against every acceptance criterion. Verify completed work before repeating actions. Decide the next concrete step and continue the goal.",
+                )
+            };
         }
         self.save(id, state, None, LoopWrite::Update).map(Some)
     }
@@ -1869,6 +2004,73 @@ impl<'a> ChatLoopService<'a> {
             })
             .collect())
     }
+}
+/// Fixed grading with free process: the goal, budget and permissions are fixed
+/// while the route to them is the agent's choice. Mirrors the reference's
+/// `freeProcessInstructions` wording for the parts this gateway supports.
+/// Reference `milestoneInstructions`: shared by both instruction renderers so the
+/// two blocks cannot drift apart.
+fn milestone_lines(s: &ChatLoop) -> Vec<Utf16Text> {
+    let milestones = s.milestones.as_deref().unwrap_or(&s.criteria);
+    let done = s.completed_milestones.unwrap_or(0).min(milestones.len());
+    vec![
+        Utf16Text::from(format!(
+            "Milestones: {}. Completed milestones: {} of {}.{}",
+            wire(&milestones),
+            done,
+            milestones.len(),
+            match milestones.get(done) {
+                Some(current) => format!(" Current milestone: {}.", wire(current)),
+                None => String::new(),
+            }
+        )),
+        Utf16Text::from(
+            "As soon as you verify a new milestone, call loop.check with outcome=continue and the updated completedMilestones count before starting the next milestone or waiting on a command, even in the middle of a turn. Include a short summary of what you verified and what comes next. Use the latest revision for each check; this updates the visible progress card and you can keep working in the same turn. Report the count of consecutive milestones finished from the start on every check. Finishing the last milestone requires an accepted outcome=complete check.",
+        ),
+    ]
+}
+fn free_process_instructions(s: &ChatLoop) -> Utf16Text {
+    let turns_used = s.iteration - s.budget_start_iteration.unwrap_or(0.0);
+    let mut lines = vec![
+        Utf16Text::from(
+            "An explicit user-authorized chat goal loop is active. Work towards this goal across turns.",
+        ),
+        Utf16Text::from(format!("Goal: {}", wire(&s.goal))),
+        Utf16Text::from(format!("Acceptance criteria: {}", wire(&s.criteria))),
+        Utf16Text::from(format!(
+            "Criteria requiring tracked execution evidence (zero-based indices): {}. At completion, give one evidence entry per criterion and cite tracked terminal executions with executionRefs.",
+            wire(&s.execution_criteria.as_deref().unwrap_or(&[]))
+        )),
+    ];
+    lines.extend(milestone_lines(s));
+    lines.push(Utf16Text::from(format!(
+        "Revision: {}; turns used: {}{}.{}",
+        ryu_js::Buffer::new().format(s.revision),
+        ryu_js::Buffer::new().format(turns_used),
+        match s.max_turns {
+            Some(max_turns) => format!(" of {}", ryu_js::Buffer::new().format(max_turns)),
+            None => String::new(),
+        },
+        if s.max_turns.is_some() {
+            " The loop pauses when the budget is spent; finishing early is fine."
+        } else {
+            ""
+        }
+    )));
+    lines.push(Utf16Text::from(format!("Progress: {}", wire(&s.summary))));
+    lines.push(Utf16Text::from(
+        "You decide how to work: whether to plan, split the work, use worktrees or plan runs (or subagents, where the user authorized them), and when to verify. None of these is required.",
+    ));
+    lines.push(Utf16Text::from(
+        "When the next step depends on a running tracked command and no independent work remains, use loop.check with outcome=continue and waitForExecution. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries.",
+    ));
+    lines.push(Utf16Text::from(
+        "Before ending each turn, call loop.check with the revision from loop.status: outcome=continue with a short summary and your own next message, outcome=complete when you believe the goal is done, or outcome=waiting only while a user.ask question is pending. A completed goal stays open: present the result and ask the user for the next instruction with user.ask. Report failed verification as a blocker. Existing consent, assessment scopes, exclusions and tool limits still apply; missing approval is never permission. Do not start additional agents unless the user authorized them.",
+    ));
+    join_lines(lines)
+}
+fn join_lines(lines: Vec<Utf16Text>) -> Utf16Text {
+    Utf16Text(lines.into_iter().map(|s| s.0).collect::<Vec<_>>().join(&10))
 }
 pub fn chat_loop_instructions(state: Option<&ChatLoop>) -> Option<Utf16Text> {
     let s = state.filter(|s| s.status != "completed")?;
@@ -1894,6 +2096,9 @@ pub fn chat_loop_instructions(state: Option<&ChatLoop>) -> Option<Utf16Text> {
             lines.into_iter().map(|s| s.0).collect::<Vec<_>>().join(&10),
         ));
     }
+    if s.steering.as_deref() == Some("off") {
+        return Some(free_process_instructions(s));
+    }
     let mut lines = vec![
         Utf16Text::from(
             "An explicit user-authorized chat goal loop is active. Work towards this goal across turns.",
@@ -1909,13 +2114,20 @@ pub fn chat_loop_instructions(state: Option<&ChatLoop>) -> Option<Utf16Text> {
             ryu_js::Buffer::new().format(s.revision),
             ryu_js::Buffer::new().format(s.iteration)
         )),
-        Utf16Text::from(format!("Progress: {}", wire(&s.summary))),
-        Utf16Text::from(format!(
-            "Gateway monitor: {}. At most 50 turns per explicit resume; three stalled checkpoints or unchecked turns pause continuation. System One reviews reported evidence when configured and can reject completion or pause on review failure.",
-            wire(&s.monitor)
-        )),
     ];
-    lines.push(Utf16Text::from("Before ending this turn, discover and call loop.check. Read loop.status for the current revision first. Report failed or incomplete verification as an explicit blocker and prioritize fixing it before relying on older passes. Cite tracked terminal executions using executionRefs when available; a successful exit alone does not establish a criterion or prove the current workspace is unchanged. Report concrete new progress and its evidence on continue checks, including integrated code, focused passing tests or resolved blockers; an unchanged overall completion count does not mean no progress. Distinguish provider or capacity failures from unresolved work, and do not present a plan or repeated claim as completed progress. Check every criterion against actual evidence; use outcome=complete only after all criteria have passed, supplying one verification evidence entry per criterion. Otherwise use outcome=continue and write the next concrete message to yourself. If a user answer is required, use user.ask; if the turn must end awaiting input, use outcome=waiting and describe the question. Never treat missing approval as permission. Existing consent, assessment scopes, exclusions and tool limits still apply. Do not start additional agents unless the user authorized them."));
+    lines.extend(milestone_lines(s));
+    lines.push(Utf16Text::from(format!(
+        "Progress: {}",
+        wire(&s.summary)
+    )));
+    lines.push(Utf16Text::from(format!(
+        "Gateway monitor: {}. System One reviews reported evidence when configured. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries.",
+        wire(&s.monitor)
+    )));
+    lines.push(Utf16Text::from(
+        "A tracked background terminal can run alongside independent work. If the next checkpoint depends on its result and no independent work remains, use loop.check with outcome=continue and waitForExecution set to its terminalId and executionId.",
+    ));
+    lines.push(Utf16Text::from("Before ending this turn, discover and call loop.check. Read loop.status for the current revision first. Report failed or incomplete verification as an explicit blocker and prioritize fixing it before relying on older passes. Cite tracked terminal executions using executionRefs when available; a successful exit alone does not establish a criterion or prove the current workspace is unchanged. Report concrete new progress and its evidence on continue checks, including integrated code, focused passing tests or resolved blockers; an unchanged overall completion count does not mean no progress. Distinguish provider or capacity failures from unresolved work, and do not present a plan or repeated claim as completed progress. Check every criterion against actual evidence; use outcome=complete only after all criteria have passed, supplying one verification evidence entry per criterion. This records verified progress and keeps the loop active: present the result and ask the user what to do next with user.ask. Do not invent work beyond the authorized goal. Otherwise use outcome=continue and write the next concrete message to yourself. If a user answer is required, use user.ask; only a pending user.ask Q&A request permits outcome=waiting. A text question alone cannot stop the loop. Never pause the loop merely because you want to stop. The user controls Stop/Pause in the UI; no model-facing pause tool is exposed. Never treat missing approval as permission. Existing consent, assessment scopes, exclusions and tool limits still apply. Do not start additional agents unless the user authorized them."));
     Some(Utf16Text(
         lines.into_iter().map(|s| s.0).collect::<Vec<_>>().join(&10),
     ))
@@ -3009,5 +3221,271 @@ mod gate_plan_tests {
         let saved = saved_loop(&db);
         assert_eq!(saved["guard"]["digest"], "abc123");
         assert_eq!(saved["guard"]["count"], 2);
+    }
+}
+
+#[cfg(test)]
+mod loop_budget_tests {
+    use super::*;
+
+    fn fixture(max_turns: Option<f64>, steering: Option<&str>) -> ChatLoop {
+        ChatLoop {
+            id: "loop-1".into(),
+            goal: "Ship parity".into(),
+            criteria: vec!["criterion one".into(), "criterion two".into()],
+            milestones: Some(vec!["first".into(), "second".into()]),
+            completed_milestones: Some(1),
+            status: "running".into(),
+            iteration: 4.0,
+            revision: 9.0,
+            checked_iteration: 3.0,
+            summary: "half done".into(),
+            next_message: "go".into(),
+            evidence: Vec::new(),
+            execution_criteria: Some(vec![0.0]),
+            execution_evidence: None,
+            budget_start_iteration: Some(2.0),
+            max_turns,
+            steering: steering.map(str::to_owned),
+            continuation: None,
+            stalled_checks: None,
+            unchecked_turns: None,
+            monitor: None,
+            updated_at: "now".into(),
+        }
+    }
+
+    fn free_process(loop_state: &ChatLoop) -> String {
+        String::from_utf16(&free_process_instructions(loop_state).0).expect("utf16")
+    }
+
+    #[test]
+    fn free_process_text_reports_budget_and_current_milestone() {
+        let text = free_process(&fixture(Some(5.0), Some("off")));
+        assert!(text.contains("turns used: 2 of 5."), "{text}");
+        assert!(
+            text.contains("The loop pauses when the budget is spent"),
+            "{text}"
+        );
+        assert!(text.contains("Current milestone: \"second\"."), "{text}");
+        assert!(
+            !text.contains("Review progress against every acceptance criterion"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn free_process_text_omits_budget_when_unbounded() {
+        let text = free_process(&fixture(None, None));
+        assert!(text.contains("turns used: 2."), "{text}");
+        assert!(!text.contains("turn budget"), "{text}");
+    }
+
+    fn steering(loop_state: &ChatLoop) -> String {
+        let text = chat_loop_instructions(Some(loop_state)).expect("instructions");
+        String::from_utf16(&text.0).expect("utf16")
+    }
+
+    /// Line-for-line against the reference `chatLoopInstructions`
+    /// (`packages/gateway/src/services/chat-loops.ts:544-562`); the steering block
+    /// had drifted from it without any test noticing.
+    fn line_index(text: &str, needle: &str) -> usize {
+        text.find(needle).unwrap_or_else(|| panic!("missing {needle:?} in {text}"))
+    }
+
+    #[test]
+    fn steering_text_matches_the_reference_instructions() {
+        let text = steering(&fixture(None, Some("review")));
+        assert!(text.contains("Loop revision: 9; completed turns: 4."), "{text}");
+        assert!(
+            text.contains(
+                "Milestones: [\"first\",\"second\"]. Completed milestones: 1 of 2. Current milestone: \"second\"."
+            ),
+            "{text}"
+        );
+        assert!(text.contains("As soon as you verify a new milestone"), "{text}");
+        assert!(
+            text.contains(
+                "Gateway monitor: null. System One reviews reported evidence when configured. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries."
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("At most 50 turns"), "{text}");
+        assert!(
+            text.contains("A tracked background terminal can run alongside independent work."),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "only a pending user.ask Q&A request permits outcome=waiting. A text question alone cannot stop the loop."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "The user controls Stop/Pause in the UI; no model-facing pause tool is exposed."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("This records verified progress and keeps the loop active"),
+            "{text}"
+        );
+        assert!(!text.contains("describe the question"), "{text}");
+        // Reference order: revision, milestones, progress, monitor, completion.
+        let milestones = line_index(&text, "Milestones: ");
+        let revision = line_index(&text, "Loop revision: ");
+        let progress = line_index(&text, "Progress: ");
+        let monitor = line_index(&text, "Gateway monitor: ");
+        let closing = line_index(&text, "Before ending this turn");
+        assert!(
+            revision < milestones && milestones < progress && progress < monitor
+                && monitor < closing,
+            "{text}"
+        );
+    }
+
+    fn service_db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('owner','owner','unused','now','now');
+             INSERT INTO sessions(id,user_id,name,project_path,created_at,last_active_at,status)
+             VALUES('chat','owner','test','/fixture','now','now','active');",
+        )
+        .unwrap();
+        db
+    }
+
+    fn budget_db(max_turns: f64) -> Connection {
+        let db = service_db();
+        ChatLoopService::new(&db, Default::default())
+            .goal_with_options(
+                "chat",
+                Some(&json!("Ship parity")),
+                Some(&json!(["Ship parity"])),
+                Some("owner"),
+                None,
+                None,
+                None,
+                Some(max_turns),
+                Some("off"),
+            )
+            .unwrap();
+        db
+    }
+
+    #[test]
+    fn budget_pauses_the_loop_once_max_turns_are_used() {
+        let db = budget_db(2.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        let first = service.finish_turn("chat", None, false).unwrap().unwrap();
+        assert_eq!(first.status, "running");
+        assert_eq!(first.iteration, 1.0);
+        let paused = service.finish_turn("chat", None, false).unwrap().unwrap();
+        assert_eq!(paused.status, "paused");
+        assert_eq!(paused.iteration, 2.0);
+        assert_eq!(
+            String::from_utf16(&paused.summary.0).unwrap(),
+            "Turn budget spent (2/2). Last progress: "
+        );
+    }
+
+    #[test]
+    fn resume_renews_the_turn_budget() {
+        let db = budget_db(2.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        assert_eq!(
+            service.finish_turn("chat", None, false).unwrap().unwrap().status,
+            "running"
+        );
+        let paused = service.finish_turn("chat", None, false).unwrap().unwrap();
+        assert_eq!(paused.status, "paused");
+        assert_eq!(paused.iteration, 2.0);
+        let resumed = service.control("chat", "resume", Some("owner")).unwrap();
+        assert_eq!(resumed.status, "running");
+        assert_eq!(resumed.budget_start_iteration, Some(2.0));
+        // Reference arithmetic: turns_used = iteration + 1 - budget_start, so the resumed
+        // loop gets a fresh count of 1 and stays running with a two-turn budget.
+        let next = service.finish_turn("chat", None, false).unwrap().unwrap();
+        assert_eq!(next.status, "running");
+        assert_eq!(next.iteration, 3.0);
+    }
+
+    #[test]
+    fn a_failed_turn_ends_as_an_error_even_when_the_budget_is_spent() {
+        let db = budget_db(1.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        let failed = service
+            .finish_turn("chat", Some("provider exploded"), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(failed.status, "error");
+        assert_eq!(
+            String::from_utf16(&failed.summary.0).unwrap(),
+            "provider exploded"
+        );
+    }
+
+    #[test]
+    fn reader_rejects_invalid_steering_and_budget_values() {
+        let db = service_db();
+        let service = ChatLoopService::new(&db, Default::default());
+        let err = service
+            .goal_with_options(
+                "chat",
+                Some(&json!("Ship parity")),
+                Some(&json!(["Ship parity"])),
+                Some("owner"),
+                None,
+                None,
+                None,
+                None,
+                Some("auto"),
+            )
+            .unwrap_err();
+        assert_eq!(err, "steering must be review or off");
+        let err = service
+            .goal_with_options(
+                "chat",
+                Some(&json!("Ship parity")),
+                Some(&json!(["Ship parity"])),
+                Some("owner"),
+                None,
+                None,
+                None,
+                Some(1.5),
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(err, "maxTurns must be an integer from 1 to 1000");
+        // A new goal always records its steering mode and starts unbounded.
+        service
+            .goal_with_options(
+                "chat",
+                Some(&json!("Ship parity")),
+                Some(&json!(["Ship parity"])),
+                Some("owner"),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let saved = serde_json::to_string(&service.get("chat", Some("owner")).unwrap().unwrap())
+            .expect("serialize");
+        assert!(saved.contains("\"steering\":\"off\""), "{saved}");
+        assert!(!saved.contains("maxTurns"), "{saved}");
+    }
+
+    #[test]
+    fn steering_and_budget_serialize_in_camel_case_and_are_omitted_when_unset() {
+        let bounded = serde_json::to_value(fixture(Some(7.0), Some("off"))).expect("serialize");
+        assert_eq!(bounded["maxTurns"], serde_json::json!(7.0));
+        assert_eq!(bounded["steering"], serde_json::json!("off"));
+        let unbounded = serde_json::to_value(fixture(None, None)).expect("serialize");
+        assert!(unbounded.get("maxTurns").is_none(), "{unbounded}");
+        assert!(unbounded.get("continuation").is_none(), "{unbounded}");
     }
 }

@@ -109,7 +109,7 @@ pub fn execute(
                     );
                 }
                 service
-                    .goal_with_checks(
+                    .goal_with_options(
                         id,
                         input.get("goal"),
                         input.get("criteria"),
@@ -117,6 +117,20 @@ pub fn execute(
                         input.get("checks"),
                         context.project_root.as_deref(),
                         context.execution_node_id.as_deref(),
+                        match input.get("maxTurns") {
+                            Some(value) => match value.as_f64() {
+                                Some(turns) => Some(turns),
+                                None => return Err("maxTurns must be a number".into()),
+                            },
+                            None => None,
+                        },
+                        match input.get("steering") {
+                            Some(value) => match value.as_str() {
+                                Some(mode) => Some(mode),
+                                None => return Err("steering must be review or off".into()),
+                            },
+                            None => None,
+                        },
                     )
                     .map(Some)
             }
