@@ -211,7 +211,7 @@ mod tests {
         );
         assert_eq!(
             guard.validate("docs/.aws-notes.md").unwrap(),
-            PathBuf::from("/srv/project/docs/.aws-notes.md")
+            Path::new("/srv/project/docs/.aws-notes.md")
         );
     }
 }
