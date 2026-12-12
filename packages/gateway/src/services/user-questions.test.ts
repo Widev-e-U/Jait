@@ -161,5 +161,21 @@ describe("detached question continuation", () => {
     expect(service.submit(request!.id, { answers: {} }, "owner-1")).toBe("submitted");
     expect(service.submit(request!.id, { answers: {} }, "owner-1")).toBe("answered");
     await expect(asked).resolves.toEqual({ answers: {} });
+
+    // #271 regression: a team member asks (userId = asker), the room owner
+    // answers. The room-owner rule alone decides — the generic userId check
+    // must not lock the owner out (403), and the asker must not answer.
+    const memberAsked = service.ask({
+      sessionId: "session-2", userId: "member-1", roomId: "room-1",
+      title: "Member choice",
+      questions: [{ id: "choice", header: "Choice", question: "Pick one?" }],
+    });
+    const [memberRequest] = service.listPendingForRoom("room-1");
+    expect(memberRequest?.userId).toBe("member-1");
+    expect(service.submit(memberRequest!.id, { answers: {} }, "member-1")).toBe("forbidden");
+    expect(service.cancel(memberRequest!.id, "member-1")).toBe("forbidden");
+    expect(service.submit(memberRequest!.id, { answers: {} }, "someone-else")).toBe("forbidden");
+    expect(service.submit(memberRequest!.id, { answers: {} }, "owner-1")).toBe("submitted");
+    await expect(memberAsked).resolves.toEqual({ answers: {} });
   });
 });

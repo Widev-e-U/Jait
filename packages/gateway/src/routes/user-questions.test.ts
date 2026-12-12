@@ -15,14 +15,17 @@ async function setup() {
   registerUserQuestionRoutes(app, testConfig as never, service);
   await app.ready();
   const owner = { authorization: `Bearer ${await signAuthToken({ id: "owner-1", username: "owner" }, testConfig.jwtSecret)}` };
+  const member = { authorization: `Bearer ${await signAuthToken({ id: "member-1", username: "member" }, testConfig.jwtSecret)}` };
   const intruder = { authorization: `Bearer ${await signAuthToken({ id: "intruder-1", username: "intruder" }, testConfig.jwtSecret)}` };
-  return { app, service, owner, intruder };
+  return { app, service, owner, member, intruder };
 }
 
 function askRoomQuestion(service: UserQuestionService) {
   void service.ask({
     sessionId: "session-1",
-    userId: "owner-1",
+    // #271 core path: a team member asks, the room owner answers. The
+    // fixture must keep asker != owner or the isForbidden ordering bug hides.
+    userId: "member-1",
     requestedBy: "user.ask",
     title: "Ship it?",
     roomId: "room-1",
@@ -52,8 +55,24 @@ describe("user-question routes (#271)", () => {
   });
 
   it("returns 403 when a non-owner submits or cancels a room question", async () => {
-    const { app, service, intruder } = await setup();
+    const { app, service, intruder, member } = await setup();
     const request = askRoomQuestion(service);
+    // #271 regression: the asker (member-1) is not the room owner — even
+    // though request.userId === member, only the owner may answer/cancel.
+    const memberSubmit = await app.inject({
+      method: "POST",
+      url: `/api/user-questions/requests/${request.id}/submit`,
+      headers: member,
+      payload: { answers: { ship: { selected: ["yes"], freeText: null, skipped: false } } },
+    });
+    const memberCancel = await app.inject({
+      method: "POST",
+      url: `/api/user-questions/requests/${request.id}/cancel`,
+      headers: member,
+    });
+    expect(memberSubmit.statusCode).toBe(403);
+    expect(memberCancel.statusCode).toBe(403);
+    expect(service.listPendingForRoom("room-1")).toHaveLength(1);
     const submit = await app.inject({
       method: "POST",
       url: `/api/user-questions/requests/${request.id}/submit`,
@@ -73,6 +92,7 @@ describe("user-question routes (#271)", () => {
 
   it("returns 200 for the owner, then 409 on a second resolution attempt", async () => {
     const { app, service, owner } = await setup();
+    // Asker is member-1 (see askRoomQuestion); owner-1 must get 200, not 403.
     const request = askRoomQuestion(service);
     const submit = await app.inject({
       method: "POST",
