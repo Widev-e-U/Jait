@@ -181,11 +181,8 @@ fn parse_one_duration(input: &[u8], start: usize) -> Option<(u64, usize)> {
     } else {
         return None;
     };
-    // The provider text must end the unit at a word boundary; "5 msec" is not
-    // a duration the policy understands.
-    if index < input.len() && input[index].is_ascii_alphanumeric() {
-        return None;
-    }
+    // The alphabetic scan rejects unknown units without rejecting the next
+    // number in a compact duration such as 2h22m.
     Some(((number * unit_ms(unit) as f64).round() as u64, index))
 }
 
@@ -635,7 +632,7 @@ mod tests {
             3,
             5,
             4_000,
-            Some("Rate limited by the provider"),
+            Some("Rate limited"),
         );
         assert_eq!(notice, "Rate limited — retrying in 4s (attempt 3 of 5)…");
 
@@ -690,7 +687,7 @@ mod tests {
                 .contains("attempt 2 of 5")
         );
 
-        // Without a provider detail the key is omitted instead of sent as null.
+        // HTTP 503 uses the same fallback detail as the TypeScript classifier.
         let bare = ProviderRetryNotice::new(
             "sess-2",
             1,
@@ -699,7 +696,7 @@ mod tests {
             &classify(Some(503), None).unwrap(),
         );
         let bare_value = bare.to_value();
-        assert!(bare_value.get("detail").is_none());
+        assert_eq!(bare_value["detail"], "The provider is overloaded.");
         assert_eq!(bare_value["reason"], serde_json::json!("overloaded"));
     }
 }

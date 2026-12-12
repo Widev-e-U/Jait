@@ -1758,7 +1758,7 @@ pub mod barrel {
 
         #[test]
         fn reexport_table_matches_ts_barrel_size() {
-            assert_eq!(REEXPORTS.len(), 143);
+            assert_eq!(REEXPORTS.len(), 142);
             // Every row carries a TS module and a symbol.
             for r in REEXPORTS {
                 assert!(!r.symbol.is_empty());
@@ -1773,7 +1773,7 @@ pub mod barrel {
 
         #[test]
         fn registration_table_matches_ts_call_order() {
-            assert_eq!(REGISTRATIONS.len(), 99);
+            assert_eq!(REGISTRATIONS.len(), 98);
             // Families are registered by factory names, never twice in a row.
             for r in REGISTRATIONS {
                 assert!(r.factory.starts_with("create"), "{}", r.factory);

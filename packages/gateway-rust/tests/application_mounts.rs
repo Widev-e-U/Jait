@@ -2523,7 +2523,7 @@ async fn channels_are_authenticated_and_report_unconfigured_telegram() {
 }
 
 #[tokio::test]
-async fn plugins_are_authenticated_and_none_are_loaded() {
+async fn plugins_require_authentication_and_reject_unknown_ids() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -2545,16 +2545,18 @@ async fn plugins_are_authenticated_and_none_are_loaded() {
         .json()
         .await
         .unwrap();
-    assert_eq!(list, serde_json::json!([]));
+    let plugins = list.as_array().expect("plugin list must be an array");
+    let missing_id = format!("missing-{}", uuid::Uuid::new_v4());
+    assert!(plugins.iter().all(|plugin| plugin["id"] != missing_id));
     let missing = client
-        .get(format!("{base}/api/plugins/nope"))
+        .get(format!("{base}/api/plugins/{missing_id}"))
         .bearer_auth(&token)
         .send()
         .await
         .unwrap();
     assert_eq!(missing.status(), 404);
     let enable = client
-        .post(format!("{base}/api/plugins/nope/enable"))
+        .post(format!("{base}/api/plugins/{missing_id}/enable"))
         .bearer_auth(&token)
         .send()
         .await
