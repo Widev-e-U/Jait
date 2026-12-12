@@ -149,13 +149,18 @@ fn mount_store(
         std::path::Path::new(&home),
         desktop_state.or(state_dir.as_deref()),
     )?;
-    std::fs::create_dir_all(&root)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
-    }
-    let root = root.canonicalize().unwrap_or(root);
+    #[cfg(not(windows))]
+    let root = {
+        std::fs::create_dir_all(&root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        }
+        root.canonicalize().unwrap_or(root)
+    };
+    #[cfg(windows)]
+    let store = SkillStore::provision(root.clone())?;
     let registry_env = std::env::var("CLAWHUB_REGISTRY").ok();
     let client = ClawHubClient::from_configured_registry(registry_env.as_deref())?;
     let registry_base = client.registry();
@@ -183,10 +188,12 @@ fn mount_store(
             }) as std::sync::Arc<dyn SkillAuthority>)
         })
     });
+    #[cfg(not(windows))]
+    let store = SkillStore::open(root)?;
     application.with_store(
         client,
         skills,
-        SkillStore::open(root)?,
+        store,
         std::num::NonZeroU16::new(2).ok_or("store parallelism")?,
         authority,
         std::sync::Arc::new(|| {

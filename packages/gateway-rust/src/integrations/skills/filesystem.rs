@@ -1,6 +1,5 @@
-//! Descriptor-relative skill storage. PathGuard remains the outer policy;
-//! O_NOFOLLOW at every component closes its documented ancestor-symlink gap.
-//! Non-Unix effects fail closed until a Windows reparse-point adapter exists.
+//! Descriptor-relative skill storage. PathGuard remains the outer policy.
+//! Native handles prevent following symlinks or reparse points during file operations.
 use std::{io, path::Path};
 #[cfg(unix)]
 mod native {
@@ -80,11 +79,13 @@ mod native {
             }
             Ok(dir)
         }
-        pub fn same_as(&self, other: &Self) -> io::Result<bool> {
+        pub fn identity(&self) -> io::Result<(u64, u64)> {
             use std::os::unix::fs::MetadataExt;
-            let a = self.0.metadata()?;
-            let b = other.0.metadata()?;
-            Ok(a.dev() == b.dev() && a.ino() == b.ino())
+            let metadata = self.0.metadata()?;
+            Ok((metadata.dev(), metadata.ino()))
+        }
+        pub fn same_as(&self, other: &Self) -> io::Result<bool> {
+            Ok(self.identity()? == other.identity()?)
         }
         pub fn ensure_owned(&self) -> io::Result<()> {
             self.check_owner(true)
@@ -515,9 +516,14 @@ mod native {
 }
 #[cfg(unix)]
 pub(crate) use native::Directory;
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[path = "filesystem_windows.rs"]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::Directory;
+#[cfg(not(any(unix, windows)))]
 pub(crate) struct Directory;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl Directory {
     fn unsupported<T>() -> io::Result<T> {
         Err(io::Error::new(
@@ -526,6 +532,9 @@ impl Directory {
         ))
     }
     pub fn open(_: &Path) -> io::Result<Self> {
+        Self::unsupported()
+    }
+    pub fn identity(&self) -> io::Result<(u64, u64)> {
         Self::unsupported()
     }
     pub fn same_as(&self, _: &Self) -> io::Result<bool> {

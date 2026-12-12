@@ -173,7 +173,7 @@ pub struct SkillStore {
 struct Stage<'a> {
     root: &'a Directory,
     name: String,
-    directory: Directory,
+    directory: Option<Directory>,
     published: bool,
 }
 struct TemporaryFile<'a> {
@@ -188,6 +188,7 @@ impl Drop for TemporaryFile<'_> {
 impl Drop for Stage<'_> {
     fn drop(&mut self) {
         if !self.published {
+            drop(self.directory.take());
             let _ = self.root.remove_tree(&self.name, &mut 20000, 0);
         }
     }
@@ -199,9 +200,22 @@ impl<'a> Stage<'a> {
         Ok(Self {
             root,
             name,
-            directory,
+            directory: Some(directory),
             published: false,
         })
+    }
+    fn directory(&self) -> &Directory {
+        self.directory.as_ref().expect("skill is still staged")
+    }
+
+    fn publish(&mut self, to: &str) -> SkillResult<()> {
+        // Windows holds directory entries in place until their handles are closed.
+        drop(self.directory.take());
+        self.root
+            .rename(&self.name, self.root, to, false)
+            .map_err(|error| error.to_string())?;
+        self.published = true;
+        Ok(())
     }
 }
 impl SkillStore {
@@ -212,6 +226,32 @@ impl SkillStore {
         directory.ensure_owned().map_err(|e| e.to_string())?;
         Ok(Self { root, directory })
     }
+    /// Provision the skill directory at startup under an already provisioned Windows state root.
+    #[cfg(windows)]
+    pub fn provision(root: PathBuf) -> SkillResult<Self> {
+        let parent = root.parent().ok_or("Skill root has no parent")?;
+        let name = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Invalid skill root name")?;
+        let parent = Directory::open(parent).map_err(|error| error.to_string())?;
+        let directory = parent
+            .child(name, true)
+            .map_err(|error| error.to_string())?;
+        directory
+            .ensure_owned()
+            .map_err(|error| error.to_string())?;
+        // Reopen for normal reads and writes after the create handle has relinquished DELETE.
+        drop(directory);
+        let directory = parent
+            .child(name, false)
+            .map_err(|error| error.to_string())?;
+        directory
+            .ensure_owned()
+            .map_err(|error| error.to_string())?;
+        Ok(Self { root, directory })
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -282,14 +322,14 @@ impl SkillStore {
                 nested = Some(
                     nested
                         .as_ref()
-                        .unwrap_or(&stage.directory)
+                        .unwrap_or(stage.directory())
                         .child(parent, true)
                         .map_err(|e| e.to_string())?,
                 );
             }
             nested
                 .as_ref()
-                .unwrap_or(&stage.directory)
+                .unwrap_or(stage.directory())
                 .write_new(leaf, &file.data)
                 .map_err(|e| e.to_string())?;
         }
@@ -302,7 +342,7 @@ impl SkillStore {
         };
         authorize_install()?;
         let meta = stage
-            .directory
+            .directory()
             .create_child(".clawhub")
             .map_err(|e| e.to_string())?;
         meta.write_new(
@@ -312,10 +352,8 @@ impl SkillStore {
         .map_err(|e| e.to_string())?;
         cancelled(cancel)?;
         authorize_install()?;
-        self.directory
-            .rename(&stage.name, &self.directory, &slug, false)
-            .map_err(|e| e.to_string())?;
-        stage.published = true;
+        drop(meta);
+        stage.publish(&slug)?;
         *registry = updated;
         // Cancellation after atomic publication cannot undo a completed install.
         Ok(InstalledSkillSummary {
@@ -384,6 +422,9 @@ impl SkillStore {
             slug,
         })?;
         cancelled(cancel)?;
+        let original = skill.identity().map_err(|error| error.to_string())?;
+        drop(meta);
+        drop(skill);
         let tombstone = format!(".jait-remove-{}", uuid::Uuid::new_v4());
         self.directory
             .rename(slug, &self.directory, &tombstone, false)
@@ -392,7 +433,9 @@ impl SkillStore {
             .directory
             .child(&tombstone, false)
             .map_err(|e| e.to_string())?;
-        if !skill.same_as(&moved).map_err(|e| e.to_string())? {
+        let moved_identity = moved.identity().map_err(|error| error.to_string())?;
+        drop(moved);
+        if moved_identity != original {
             let restore = self
                 .directory
                 .rename(&tombstone, &self.directory, slug, false);
@@ -483,15 +526,12 @@ impl SkillStore {
         } else {
             let mut stage = Stage::new(&self.directory)?;
             stage
-                .directory
+                .directory()
                 .write_new("SKILL.md", content.as_bytes())
                 .map_err(|e| e.to_string())?;
             cancelled(cancel)?;
             authorize_write()?;
-            self.directory
-                .rename(&stage.name, &self.directory, &id, false)
-                .map_err(|e| e.to_string())?;
-            stage.published = true;
+            stage.publish(&id)?;
             true
         };
         *registry = updated;
