@@ -102,7 +102,7 @@ describe("user.ask tool", () => {
     }
     // The answer arrives between MCP calls, well after the client's old deadline.
     const answers = { choice: { selected: ["yes"], freeText: null, skipped: false } };
-    expect(service.submit(request!.id, { answers }, "user-1")).toBe(true);
+    expect(service.submit(request!.id, { answers }, "user-1")).toBe("submitted");
     await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
     await expect(tool.execute({ requestId: request!.id }, mcpContext)).resolves.toMatchObject({ ok: true, data: { answers } });
     expect(service.listPending()).toEqual([]);
@@ -122,9 +122,30 @@ describe("user.ask tool", () => {
     await expect(tool.execute({ requestId: request!.id }, { ...mcpContext, userId: "other" })).resolves.toMatchObject({ ok: false });
     await expect(tool.execute({ requestId: request!.id }, { ...mcpContext, sessionId: "other" })).resolves.toMatchObject({ ok: false });
     const waiting = tool.execute({ requestId: request!.id }, mcpContext);
-    expect(service.cancel(request!.id, "user-1")).toBe(true);
+    expect(service.cancel(request!.id, "user-1")).toBe("submitted");
     await expect(waiting).resolves.toMatchObject({ ok: false, message: "The user cancelled the question request." });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+
+  it("derives the team room and rejects explicit non-member rooms", async () => {
+    const service = new UserQuestionService({ roomOwner: (r) => r === "room-1" ? "user-1" : null });
+    const resolver = {
+      roomIdForSession: (userId: string, sessionId: string) => userId === "user-1" && sessionId === "session-1" ? "room-1" : null,
+      isRoomMember: (userId: string, roomId: string) => userId === "user-1" && roomId === "room-1",
+    };
+    const tool = createUserAskTool(service, () => resolver);
+    // Explicit unknown/non-member room fails visibly, creates nothing.
+    const rejected = await tool.execute({ roomId: "room-nope", questions: [{ id: "c", header: "C", question: "Pick?" }] }, context());
+    expect(rejected).toMatchObject({ ok: false, message: "Asking user is not a member of this team room." });
+    expect(service.listPending()).toEqual([]);
+    // Derived room: question is room-linked and only the owner can answer it.
+    const waiting = tool.execute({ questions: [{ id: "c", header: "C", question: "Pick?" }] }, context());
+    const [request] = service.listPendingForRoom("room-1");
+    expect(request?.threadId).toBeNull();
+    expect(service.submit(request!.id, { answers: {} })).toBe("forbidden");
+    expect(service.submit(request!.id, { answers: {} }, "user-1")).toBe("submitted");
+    await expect(waiting).resolves.toMatchObject({ ok: true });
   });
 
 });

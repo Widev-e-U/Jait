@@ -18,7 +18,7 @@ import { SessionStateService } from "./services/session-state.js";
 import { ProjectStateService } from "./services/project-state.js";
 import { AuditWriter } from "./services/audit.js";
 import { SurfaceRegistry, TerminalSurfaceFactory, FileSystemSurfaceFactory, RemoteFileSystemSurfaceFactory, BrowserSurfaceFactory, BrowserSurface, RemoteTerminalSurface } from "./surfaces/index.js";
-import { attentionKey, getPersonalChatNodeId, mergeSavedProjectLayout, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
+import { attentionKey, getPersonalChatNodeId, jaitDestinationHref, mergeSavedProjectLayout, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
 import { threadCompletionNotificationId } from "./tools/user-notify-tool.js";
 import { shouldSyncProjectSurfaceUi } from "./surfaces/project-ui-sync.js";
 import { createToolRegistry, type ToolRegistryDeps } from "./tools/index.js";
@@ -630,7 +630,27 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     },
   });
   const userQuestionService = new UserQuestionService({
+    roomOwner: (roomId) => { try { return teamChat.owner(roomId); } catch { return null; } },
     onRequest: (request) => {
+      // Passive room post (design §3/§1): one kind:"question" message with no
+      // recipients, so it creates no delivery/routing/loop. Stored back as
+      // roomMessageId before broadcasts so snapshots anchor the card.
+      if (request.roomId && request.userId) {
+        try {
+          const sender = teamChat.sender(request.userId, request.sessionId, request.roomId);
+          const lines = [request.title, ...request.questions.map((q) => q.question)];
+          const posted = teamChat.postNoRouting(request.userId, request.roomId, {
+            content: lines.join("\n").slice(0, 20_000),
+            sender,
+            kind: "question",
+            clientKey: `question:${request.id}`,
+          });
+          request.roomMessageId = posted.id;
+          userQuestionService.setRoomMessageId(request.id, posted.id);
+        } catch (error) {
+          console.warn("Team room question post failed", request.id, error instanceof Error ? error.message : String(error));
+        }
+      }
       ws.broadcastAll({
         type: "user-question.requested",
         sessionId: request.sessionId,
@@ -653,12 +673,26 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         body: request.questions[0]?.question ?? "Jait needs your input to continue.",
         urgent: request.attention === "urgent",
         actions: attentionActionsForQuestion(request),
-        link: `/?session=${encodeURIComponent(request.sessionId)}&question=${encodeURIComponent(request.id)}`,
+        link: request.roomId ? `${jaitDestinationHref("agents.team", { teamRoom: request.roomId })}&question=${encodeURIComponent(request.id)}` : `/?session=${encodeURIComponent(request.sessionId)}&question=${encodeURIComponent(request.id)}`,
         detail: request as unknown as Record<string, unknown>,
         expiresAt: request.expiresAt,
       });
     },
     onResolved: (request) => {
+      if (request.roomId && request.userId) {
+        try {
+          const label = request.status === "cancelled" ? "cancelled" : "answered";
+          teamChat.postNoRouting(request.userId, request.roomId, {
+            content: `Question ${label}: ${request.title}`,
+            sender: { kind: "system", id: "system", name: "System", avatar: null, sourceSessionId: request.sessionId },
+            kind: "question",
+            clientKey: `question-answer:${request.id}`,
+            ...(request.roomMessageId ? { parentMessageId: request.roomMessageId } : {}),
+          });
+        } catch (error) {
+          console.warn("Team room question-answer post failed", request.id, error instanceof Error ? error.message : String(error));
+        }
+      }
       ws.broadcastAll({
         type: "user-question.resolved",
         sessionId: request.sessionId,
@@ -966,6 +1000,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       }),
     secretInputService,
     userQuestionService,
+    userAskRoomResolver: () => teamChat,
     userNotify: {
       destination(context, userId) {
         const thread = threadService.getById(context.threadId ?? context.sessionId);
@@ -1425,6 +1460,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     gitService,
     secretInputService,
     userQuestionService,
+    userAskRoomResolver: () => teamChat,
     userSecretService,
     emailService,
     calendarService,

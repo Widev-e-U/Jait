@@ -138,6 +138,7 @@ export interface ServerDeps {
   sqlite?: SqliteDatabase;
   sessionService?: SessionService;
   teamChat?: TeamChatService;
+  userAskRoomResolver?: () => import("./tools/user-question-tools.js").UserAskRoomResolver | undefined;
   userService?: UserService;
   audit?: AuditWriter;
   surfaceRegistry?: SurfaceRegistry;
@@ -494,7 +495,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       }
     };
     if (agentControl) teamChat.setHaltGuard(userId => agentControl.isHalted(userId));
-    registerTeamChatRoutes(app, config, teamChat, deps.db, deps.userService, deps.threadService!, agentControl);
+    registerTeamChatRoutes(app, config, teamChat, deps.db, deps.userService, deps.threadService!, agentControl, deps.userQuestionService ?? null);
     deps.toolRegistry?.register(createTeamChatTool(teamChat, deps.sessionService));
   }
   const hasPendingConsent = (sourceId: string) => (deps.consentManager?.listPending(sourceId).length ?? 0) > 0;

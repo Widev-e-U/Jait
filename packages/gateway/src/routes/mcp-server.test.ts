@@ -94,7 +94,7 @@ describe("mcp-server", () => {
       const [request] = service.listPending();
       expect(JSON.stringify(response)).toContain(request!.id);
       await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
-      expect(service.submit(request!.id, { answers: { choice: { selected: ["yes"], freeText: null, skipped: false } } }, "user-1")).toBe(true);
+      expect(service.submit(request!.id, { answers: { choice: { selected: ["yes"], freeText: null, skipped: false } } }, "user-1")).toBe("submitted");
       const answer = await call({ requestId: request!.id });
       expect(answer).toMatchObject({ result: { isError: false } });
       expect(JSON.stringify(answer)).toContain("yes");

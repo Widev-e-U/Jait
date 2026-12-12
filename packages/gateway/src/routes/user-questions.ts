@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { AppConfig } from "../config.js";
 import { requireAuth } from "../security/http-auth.js";
+import type { SubmitOutcome } from "../services/user-questions.js";
 import type { UserQuestionAnswer, UserQuestionService } from "../services/user-questions.js";
 
 function normalizeAnswers(value: unknown): Record<string, UserQuestionAnswer> | null {
@@ -44,8 +45,9 @@ export function registerUserQuestionRoutes(
     const body = (request.body ?? {}) as Record<string, unknown>;
     const answers = normalizeAnswers(body.answers);
     if (!answers) return reply.status(400).send({ error: "answers object is required" });
-    const ok = userQuestions.submit(id, { answers }, authUser.id);
-    if (!ok) return reply.status(404).send({ error: "Question request not found" });
+    const outcome: SubmitOutcome = userQuestions.submit(id, { answers }, authUser.id);
+    if (outcome === "forbidden") return reply.status(403).send({ error: "Question request belongs to another user" });
+    if (outcome === "answered") return reply.status(409).send({ error: "Question request already resolved" });
     return { ok: true };
   });
 
@@ -53,8 +55,9 @@ export function registerUserQuestionRoutes(
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
     const { id } = request.params as { id: string };
-    const ok = userQuestions.cancel(id, authUser.id);
-    if (!ok) return reply.status(404).send({ error: "Question request not found" });
+    const outcome: SubmitOutcome = userQuestions.cancel(id, authUser.id);
+    if (outcome === "forbidden") return reply.status(403).send({ error: "Question request belongs to another user" });
+    if (outcome === "answered") return reply.status(409).send({ error: "Question request already resolved" });
     return { ok: true };
   });
 }

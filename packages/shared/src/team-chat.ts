@@ -52,6 +52,8 @@ export interface TeamGoal {
 }
 export interface TeamRoom {
   id: string;
+  /** User who owns the room; only this user may answer room-linked questions (design §4). */
+  ownerUserId?: string;
   rootAgentId: string;
   /** Explicit membership for user-created chats; omitted on legacy hierarchy rooms. */
   memberIds?: string[];
@@ -129,4 +131,23 @@ export interface TeamWorkContext {
   agentId: string;
   deliveryId: string;
   messageId: string;
+}
+/** Pending user question linked to a team room, surfaced in the room snapshot (design §2). */
+export interface PendingTeamQuestion {
+  id: string;
+  title: string;
+  attention: "normal" | "urgent";
+  questions: Array<{
+    id: string; header: string; question: string;
+    multiSelect?: boolean; allowFreeformInput?: boolean;
+    options?: Array<{ label: string; description?: string; recommended?: boolean }>;
+  }>;
+  sessionId: string;
+  userId: string | null;
+  roomId?: string;
+  roomMessageId?: string;
+  threadId?: string | null;
+  requestedBy: string | null;
+  expiresAt: string | null;
+  createdAt: string;
 }

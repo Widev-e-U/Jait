@@ -1,4 +1,4 @@
-import type { PersonaAgentProfile, TeamDelivery, TeamRoom, TeamRoomMessage, TeamMessageKind } from '@jait/shared'
+import type { PersonaAgentProfile, PendingTeamQuestion, TeamDelivery, TeamRoom, TeamRoomMessage, TeamMessageKind } from '@jait/shared'
 import { getApiUrl } from './gateway-url'
 import { getAuthToken } from './auth-token'
 
@@ -7,6 +7,8 @@ export interface TeamRoomSnapshot {
   members: PersonaAgentProfile[]
   messages: TeamRoomMessage[]
   deliveries: TeamDelivery[]
+  /** Pending user questions linked to this room (design §2); absent on older gateways. */
+  questions?: PendingTeamQuestion[]
   /** Present in paged responses: older messages exist before the first returned one. */
   hasMore?: boolean
 }

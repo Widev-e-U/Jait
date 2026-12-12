@@ -221,7 +221,7 @@ import { createChatControlTool } from "./chat-control-tool.js";
 import { createProjectEditorOpenTool } from "./project-editor-tools.js";
 import { createJaitTodosTool } from "./repo-proposal-tools.js";
 import { createUserNotifyTool, type UserNotifyDeps } from "./user-notify-tool.js";
-import { createUserAskTool } from "./user-question-tools.js";
+import { createUserAskTool, type UserAskRoomResolver } from "./user-question-tools.js";
 import { createScreenShareTool, createScreenCaptureTool, createScreenRecordTool, createOsTool } from "./screen-share-tools.js";
 import {
   createBrowserOpenTool,
@@ -382,6 +382,8 @@ export interface ToolRegistryDeps {
   ) => Promise<import("./contracts.js").ToolResult>;
   secretInputService?: SecretInputService;
   userQuestionService?: UserQuestionService;
+  /** Late-bound team room resolver for user.ask; set after team chat exists. */
+  userAskRoomResolver?: () => UserAskRoomResolver | undefined;
   userNotify?: UserNotifyDeps;
   userSecretService?: UserSecretService;
   /** Per-agent GitHub App identities; enables agent.github and agent.github.token. */
@@ -569,7 +571,7 @@ export function createToolRegistry(
   }
 
   if (deps.userQuestionService) {
-    tools.register(createUserAskTool(deps.userQuestionService));
+    tools.register(createUserAskTool(deps.userQuestionService, () => deps.userAskRoomResolver?.()));
     if (deps.previewService) tools.register(createBrowserHandoffTool(deps.previewService, deps.userQuestionService));
   }
 
