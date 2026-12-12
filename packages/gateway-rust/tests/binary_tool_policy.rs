@@ -16,6 +16,10 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with(|_, _| {})
+    }
+
+    fn start_with(configure: impl FnOnce(&mut Command, &std::path::Path)) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-tool-policy-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -24,7 +28,8 @@ impl Gateway {
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
         let binary = std::env::var_os("SMOKE_GATEWAY_BIN")
             .unwrap_or_else(|| env!("CARGO_BIN_EXE_jait-gateway").into());
-        let mut child = Command::new(binary)
+        let mut command = Command::new(binary);
+        command
             .env_clear()
             .env("HOME", &directory)
             .env("JAIT_RUST_APPLICATION", "1")
@@ -33,9 +38,9 @@ impl Gateway {
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-tool-policy-test-secret")
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::inherit());
+        configure(&mut command, &directory);
+        let mut child = command.spawn().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1332,5 +1337,240 @@ async fn tool_discovery_respects_visibility_over_http_and_mcp() {
     assert!(
         matches.iter().all(|tool| tool["name"] != "file.read"),
         "{result}"
+    );
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn acp_question_grant_is_bound_to_the_turn_and_session() {
+    // The test agent exposes its own test-only MCP references to the harness and
+    // stays in the prompt until the harness verifies what they authorize.
+    let gateway = Gateway::start_with(|command, directory| {
+        let agent = r#"
+import json, pathlib, sys, time
+
+def request():
+    return json.loads(sys.stdin.readline())
+
+def respond(req, result):
+    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
+
+respond(request(), {"protocolVersion": 1})
+new = request()
+assert new["method"] == "session/new"
+pathlib.Path("mcp-refs.partial").write_text(json.dumps(new["params"]["mcpServers"]))
+pathlib.Path("mcp-refs.partial").rename("mcp-refs.json")
+respond(new, {"sessionId": "test-acp"})
+prompt = request()
+assert prompt["method"] == "session/prompt"
+while not pathlib.Path("finish-acp").exists():
+    time.sleep(0.02)
+respond(prompt, {"stopReason": "end_turn"})
+sys.stdin.readline()
+"#;
+        let script = directory.join("agent.py");
+        std::fs::write(&script, agent).unwrap();
+        command
+            .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
+            .env("JAIT_ACP_ARGS", json!([script]).to_string());
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let user: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"acp-tool-owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = user["access_token"].as_str().unwrap();
+    client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"acp"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let create_session = || async {
+        client
+            .post(url("/api/sessions"))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let session = create_session().await;
+    let sibling = create_session().await;
+    let chat = client
+        .post(url("/api/chat"))
+        .bearer_auth(token)
+        .json(&json!({"sessionId":session["id"], "content":"Use the question tool"}));
+    let turn = tokio::spawn(async move {
+        chat.send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    });
+    let refs: Value = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(data) = std::fs::read(gateway.directory.join("mcp-refs.json")) {
+                break serde_json::from_slice(&data).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("ACP agent did not receive MCP references");
+    let refs = refs.as_array().unwrap();
+    assert_eq!(refs.len(), 2);
+    let mut callable = None;
+    for server in refs {
+        assert_eq!(server["type"], "http");
+        let endpoint = server["url"].as_str().unwrap();
+        assert!(endpoint.starts_with(&url("/mcp?toolSet=")));
+        let authorization = server["headers"][0]["value"].as_str().unwrap();
+        let tools: Value = client
+            .post(endpoint)
+            .header("Authorization", authorization)
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        for tool in tools["result"]["tools"].as_array().unwrap() {
+            assert_eq!(tool["name"], "user_ask");
+            assert!(callable.replace((endpoint, authorization)).is_none());
+        }
+    }
+    let (endpoint, authorization) = callable.expect("ACP must be offered user.ask");
+    let call = |method: &str, params: Value| {
+        client
+            .post(endpoint)
+            .header("Authorization", authorization)
+            .json(&json!({"jsonrpc":"2.0","id":2,"method":method,"params":params}))
+    };
+    let wrong =
+        call("tools/list", json!({})).header("x-jait-session-id", sibling["id"].as_str().unwrap());
+    assert_eq!(wrong.send().await.unwrap().status(), 401);
+    let wrong_query = client
+        .post(format!(
+            "{endpoint}&sessionId={}",
+            sibling["id"].as_str().unwrap()
+        ))
+        .header("Authorization", authorization)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+    assert_eq!(wrong_query.send().await.unwrap().status(), 401);
+    assert_eq!(
+        client
+            .get(url("/api/sessions"))
+            .header("Authorization", authorization)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        client
+            .get(url("/mcp/sse"))
+            .header("Authorization", authorization)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let forbidden: Value = call(
+        "tools/call",
+        json!({"name":"file_read","arguments":{"path":"notes.txt"}}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert!(forbidden.get("error").is_some() || forbidden["result"]["isError"] == true);
+
+    let ask = call(
+        "tools/call",
+        json!({"name":"user_ask","arguments":{"questions":[{
+            "id":"q1","header":"Choice","question":"Which?","options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]
+        }]}}),
+    );
+    let question = tokio::spawn(async move {
+        ask.send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    });
+    let pending = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let response: Value = client
+                .get(url("/api/user-questions/requests"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(request) = response["requests"].as_array().unwrap().first() {
+                break request.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the ACP MCP call did not ask a question");
+    assert_eq!(pending["sessionId"], session["id"]);
+    client
+        .post(url(&format!(
+            "/api/user-questions/requests/{}/submit",
+            pending["id"].as_str().unwrap()
+        )))
+        .bearer_auth(token)
+        .json(&json!({"answers":{"q1":{"selected":["a"]}}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(question.await.unwrap()["result"]["isError"], false);
+    std::fs::write(gateway.directory.join("finish-acp"), []).unwrap();
+    let transcript = turn.await.unwrap();
+    assert!(transcript.contains("\"type\":\"done\""), "{transcript}");
+    assert_eq!(
+        call("tools/list", json!({})).send().await.unwrap().status(),
+        401
     );
 }

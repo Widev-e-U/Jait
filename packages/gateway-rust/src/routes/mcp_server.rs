@@ -199,6 +199,7 @@ pub struct McpToolContext {
     pub api_keys: Option<HashMap<String, String>>,
     pub action_id: String,
     pub progress: Option<ProgressSink>,
+    pub(crate) acp_revoked: Option<crate::execution::process_runner::ProcessCancellation>,
 }
 
 impl Default for McpToolContext {
@@ -215,6 +216,7 @@ impl Default for McpToolContext {
             api_keys: None,
             action_id: uuid::Uuid::new_v4().to_string(),
             progress: None,
+            acp_revoked: None,
         }
     }
 }
@@ -1005,6 +1007,7 @@ pub async fn get_mcp_sse(
 ) -> Response {
     let query = query_params(&uri);
     let owner = match state.authorize(&headers, &query).await {
+        Ok(context) if context.acp_revoked.is_some() => return crate::routes::auth::denied(),
         Ok(context) => context.user_id,
         Err(response) => return response,
     };
@@ -1064,6 +1067,9 @@ pub async fn post_mcp_messages(
         Ok(context) => context,
         Err(response) => return response,
     };
+    if context.acp_revoked.is_some() {
+        return crate::routes::auth::denied();
+    }
     if !state
         .sessions
         .owned_by(client_id, context.user_id.as_deref(), state.auth.is_none())

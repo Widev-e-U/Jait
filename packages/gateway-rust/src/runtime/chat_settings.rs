@@ -66,6 +66,7 @@ pub struct SettingsChatFactory {
     consent: ConsentManager,
     project_root: std::path::PathBuf,
     acp: Option<AcpProviderConfig>,
+    acp_mcp: Option<super::acp_mcp::Grants>,
     questions: Option<crate::services::input_requests::UserQuestionService>,
     providers: Option<ProviderRegistry>,
     acp_definitions: Vec<AcpDefinition>,
@@ -167,6 +168,7 @@ impl SettingsChatFactory {
             consent,
             project_root,
             acp: None,
+            acp_mcp: None,
             questions: None,
             providers: None,
             acp_definitions: Vec::new(),
@@ -175,6 +177,11 @@ impl SettingsChatFactory {
             calendar: None,
             loops: None,
         }
+    }
+
+    pub(crate) fn with_acp_mcp(mut self, grants: super::acp_mcp::Grants) -> Self {
+        self.acp_mcp = Some(grants);
+        self
     }
 
     pub(crate) fn with_saved_loops(
@@ -326,6 +333,10 @@ impl SettingsChatFactory {
                 reasoning_effort: selection.reasoning_effort.clone(),
                 response_style: selection.response_style.clone(),
                 question_branch,
+                mcp: self
+                    .acp_mcp
+                    .as_ref()
+                    .map(|grants| (grants.clone(), user.id.clone(), session.project_id.clone())),
             }),
             tools: executor,
         })
