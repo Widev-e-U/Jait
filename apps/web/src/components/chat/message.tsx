@@ -917,7 +917,13 @@ function MessageInner({
             <span className="font-semibold text-primary">{persona.name}</span>
             <PersonaProviderChip persona={persona} />
             {personaSource && <a className="text-primary underline-offset-2 hover:underline focus-visible:underline" href={personaSource.href} aria-label={`Open ${persona.name}’s ${personaSource.label.toLowerCase()}`}>{personaSource.label}</a>}
-            <MessageAgentActivity agent={{ id: persona.id, name: persona.name, avatar: persona.avatar }} />
+            {persona.sourceThreadId && (
+              <MessageAgentActivity
+                key={persona.sourceThreadId}
+                agent={{ id: persona.id, name: persona.name, avatar: persona.avatar }}
+                threadId={persona.sourceThreadId}
+              />
+            )}
           </div>
         </div>}
         <div data-persona-bubble={!isUser && persona ? '' : undefined} className={cn(!isUser && persona

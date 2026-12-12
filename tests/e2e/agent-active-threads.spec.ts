@@ -48,3 +48,37 @@ test('Recent spins the agent avatar while its thread runs', async ({ page }) => 
   await expect(sidebar.locator('.agent-creature-working')).toBeVisible()
   await sidebar.screenshot({ path: path.join(shots, 'recent-agent-running.png') })
 })
+
+test('chat replies only show the status of their own linked work thread', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.route(/\/api\/threads(?:[/?]|$)/, route => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/threads') {
+      return route.fulfill({ json: { threads: [
+        { id: 'failed-run', personaAgentId: 'release-agent', status: 'error' },
+        { id: 'verified-run', personaAgentId: 'release-agent', status: 'completed' },
+      ] } })
+    }
+    if (url.pathname.endsWith('/runtime')) {
+      return route.fulfill({ json: {
+        running: false,
+        state: url.pathname.includes('failed-run') ? 'failed' : 'completed',
+      } })
+    }
+    return route.fallback()
+  })
+  await page.goto('/src/e2e-fixtures/persona-message-bubble.html?threadStatus')
+
+  const answer = page.getByTestId('conversation-reply')
+  const verified = page.getByTestId('verified-reply')
+  const failed = page.getByTestId('failed-reply')
+  await expect(failed.getByText('Failed', { exact: true })).toBeVisible()
+  await expect(verified.getByText('Done', { exact: true })).toBeVisible()
+  await expect(answer.getByRole('link', { name: /conversation/i })).toBeVisible()
+  await expect(answer.getByText('Failed', { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: path.join(shots, 'message-thread-status.png') })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(failed.getByText('Failed', { exact: true })).toBeVisible()
+  await expect(answer.getByText('Failed', { exact: true })).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
