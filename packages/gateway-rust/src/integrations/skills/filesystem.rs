@@ -1,5 +1,6 @@
 //! Descriptor-relative skill storage. PathGuard remains the outer policy.
 //! Native handles prevent following symlinks or reparse points during file operations.
+#[cfg(not(windows))]
 use std::{io, path::Path};
 #[cfg(unix)]
 mod native {
