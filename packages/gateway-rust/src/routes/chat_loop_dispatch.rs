@@ -58,24 +58,26 @@ pub(super) async fn dispatch(
     };
     // Re-read after review and admission. A user can pause, change the goal, or
     // send a message while the decision provider is answering.
-    let (user, payload) = match continuation(routes, session_id, &owner, &state).await? {
-        Ok(ready) => ready,
-        Err(ContinuationError::SelectionRequired(message)) => {
-            stop(
-                routes,
-                session_id,
-                &owner,
-                state.revision,
-                Stop::Selection(&message),
-            )
-            .await;
-            return None;
-        }
-        Err(error) => {
-            eprintln!("Chat loop selection could not be loaded: {error}");
-            return None;
-        }
-    };
+    let terminal_references = monitor.execution_references(session_id);
+    let (user, payload) =
+        match continuation(routes, session_id, &owner, &state, terminal_references).await? {
+            Ok(ready) => ready,
+            Err(ContinuationError::SelectionRequired(message)) => {
+                stop(
+                    routes,
+                    session_id,
+                    &owner,
+                    state.revision,
+                    Stop::Selection(&message),
+                )
+                .await;
+                return None;
+            }
+            Err(error) => {
+                eprintln!("Chat loop selection could not be loaded: {error}");
+                return None;
+            }
+        };
     let input = match parse_chat_request(payload) {
         Ok(input) => input,
         Err(response) => {
@@ -221,6 +223,7 @@ async fn continuation(
     session: &str,
     owner: &str,
     state: &ChatLoop,
+    terminal_references: Vec<String>,
 ) -> Option<Result<(AuthUser, Value), ContinuationError>> {
     let session = session.to_owned();
     let owner = owner.to_owned();
@@ -261,10 +264,12 @@ async fn continuation(
             } else {
                 String::from_utf16_lossy(&state.next_message.0)
             };
-            let notification = format!(
-                "{instructions}\n\nNext message to yourself: {}",
-                json!(next)
-            );
+            let mut notification = instructions;
+            if !terminal_references.is_empty() {
+                notification.push_str("\n\nBackground executions for this loop. Continue with independent work and keep running commands' inputs stable. Use terminal.execution with the recorded terminal and execution IDs to inspect output and record evidence. Do not restart an execution that is already running.\n");
+                notification.push_str(&terminal_references.join("\n"));
+            }
+            notification.push_str(&format!("\n\nNext message to yourself: {}", json!(next)));
             let metadata = record.metadata.map(Value::String).unwrap_or_default();
             let payload = build_background_command_continuation_payload(ContinuationOptions {
                 session_id: &session,

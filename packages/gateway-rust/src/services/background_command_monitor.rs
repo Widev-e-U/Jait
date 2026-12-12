@@ -133,6 +133,13 @@ impl Entry {
             EntryKind::External(w) => w.cancel(),
         }
     }
+    fn execution_id(&self) -> &str {
+        let execution_id = match &self.kind {
+            EntryKind::Surface(watch) => &watch.options.execution_id,
+            EntryKind::External(watch) => &watch.options.execution_id,
+        };
+        execution_id.as_deref().unwrap_or(&self.terminal)
+    }
     fn snapshot(&self) -> ExecutionSnapshot {
         match &self.kind {
             EntryKind::Surface(w) => w.snapshot("running", None),
@@ -216,6 +223,13 @@ fn number_text(n: f64) -> String {
         ryu_js::Buffer::new().format(n).to_string()
     }
 }
+fn format_execution_reference(terminal: &str, execution: &str, status: &str) -> String {
+    format!(
+        "Background terminal {status} · terminal {}, execution {}",
+        serde_json::Value::from(terminal),
+        serde_json::Value::from(execution),
+    )
+}
 fn warning_parts(before: &str, command: &str, after: &str) -> Utf16Text {
     Utf16Text(
         before
@@ -257,6 +271,35 @@ impl BackgroundCommandMonitor {
     /// Observe the session whose watcher was removed, including cancellation and expiry.
     pub(crate) fn subscribe_watcher_ends(&self) -> broadcast::Receiver<String> {
         self.core.watcher_ends.subscribe()
+    }
+    pub(crate) fn execution_references(&self, session: &str) -> Vec<String> {
+        let active = self.core.active.lock().unwrap();
+        let mut references: Vec<_> = active
+            .iter()
+            .filter(|entry| entry.session == session)
+            .map(|entry| {
+                format_execution_reference(&entry.terminal, entry.execution_id(), "running")
+            })
+            .collect();
+        drop(active);
+        references.extend(
+            self.core
+                .history
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .filter(|(owner, _)| owner == session)
+                .take(8)
+                .map(|(_, entry)| {
+                    format_execution_reference(
+                        &entry.terminal_id,
+                        &entry.execution_id,
+                        &entry.status,
+                    )
+                }),
+        );
+        references
     }
     pub fn inspect_execution(
         &self,
@@ -870,6 +913,11 @@ mod tests {
                 .is_none()
         );
         assert!(ended.try_recv().is_err());
+        assert!(monitor.execution_references("foreign-session").is_empty());
+        assert_eq!(
+            monitor.execution_references("owner-session"),
+            [r#"Background terminal running · terminal "terminal", execution "execution""#],
+        );
         let cancelled = monitor
             .cancel_execution("owner-session", "terminal", "execution")
             .unwrap()
@@ -877,5 +925,10 @@ mod tests {
         assert_eq!(cancelled.status, "cancelled");
         assert_eq!(ended.try_recv().unwrap(), "owner-session");
         assert!(ended.try_recv().is_err());
+        assert!(monitor.execution_references("foreign-session").is_empty());
+        assert_eq!(
+            monitor.execution_references("owner-session"),
+            [r#"Background terminal cancelled · terminal "terminal", execution "execution""#],
+        );
     }
 }
