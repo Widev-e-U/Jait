@@ -32,6 +32,19 @@ pub(crate) enum OutlookFolderMutation<'a> {
     },
 }
 
+pub(crate) enum OutlookRuleOperation<'a> {
+    List { cursor: Option<&'a str> },
+    Create { rule: Value },
+    Update { id: &'a str, patch: Value },
+    Delete { id: &'a str },
+}
+
+impl OutlookRuleOperation<'_> {
+    pub(crate) fn mutates(&self) -> bool {
+        !matches!(self, Self::List { .. })
+    }
+}
+
 fn folder_path(id: &str) -> Result<String, String> {
     if matches!(id, "" | "." | "..") {
         return Err("Invalid Outlook identifier.".into());
@@ -202,6 +215,44 @@ impl OutlookClient {
     ) -> Result<Value, String> {
         transport::api(&self.http, "outlook", token, path, method, body, false).await
     }
+    pub(super) async fn inbox_rules(
+        &self,
+        token: &str,
+        operation: OutlookRuleOperation<'_>,
+    ) -> Result<Value, String> {
+        const COLLECTION: &str = "/me/mailFolders/inbox/messageRules";
+        let is_list = !operation.mutates();
+        let rule_path = |id| format!("{COLLECTION}/{}", enc(id));
+        let (path, method, body) = match operation {
+            OutlookRuleOperation::List { cursor } => (
+                match cursor {
+                    Some(cursor) => graph_page_path(COLLECTION, cursor)?,
+                    None => COLLECTION.to_owned(),
+                },
+                "GET",
+                None,
+            ),
+            OutlookRuleOperation::Create { rule } => (COLLECTION.to_owned(), "POST", Some(rule)),
+            OutlookRuleOperation::Update { id, patch } => (rule_path(id), "PATCH", Some(patch)),
+            OutlookRuleOperation::Delete { id } => (rule_path(id), "DELETE", None),
+        };
+        let response =
+            transport::api_response(&self.http, "outlook", token, &path, method, body, false)
+                .await?;
+        if response.status == 403 {
+            return Err("Microsoft Graph denied access to Outlook inbox rules. Reconnect Outlook from the Email page and grant MailboxSettings.ReadWrite. Your organization may require administrator consent.".into());
+        }
+        let response = transport::decode_api_response("outlook", response)?;
+        if !is_list {
+            return Ok(response);
+        }
+        let mut data = json!({"rules":array(&response, "value")?});
+        if let Some(cursor) = response["@odata.nextLink"].as_str() {
+            data["nextCursor"] = json!(cursor);
+        }
+        Ok(data)
+    }
+
     pub async fn list_messages(
         &self,
         token: &str,

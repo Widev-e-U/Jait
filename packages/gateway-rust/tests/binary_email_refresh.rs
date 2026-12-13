@@ -365,6 +365,23 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
                         assert_eq!(headers["authorization"], "Bearer test-access-token");
                         (StatusCode::OK, json!({"id":"pdf","name":"sample.pdf","size":3,"contentType":"application/pdf","@odata.type":"#microsoft.graph.fileAttachment"}))
                     }
+                    (Method::GET, "/graph.microsoft.com/v1.0/me/mailFolders/inbox/messageRules") => {
+                        assert_eq!(headers["authorization"], "Bearer test-access-token");
+                        (StatusCode::OK, json!({"value":[{"id":"created","displayName":"Categorize"}]}))
+                    }
+                    (Method::POST, "/graph.microsoft.com/v1.0/me/mailFolders/inbox/messageRules") => {
+                        assert_eq!(headers["authorization"], "Bearer test-access-token");
+                        let body: Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(body, json!({"displayName":"Categorize","sequence":1,"isEnabled":true,"conditions":{},"actions":{"assignCategories":["blue"]}}));
+                        (StatusCode::CREATED, json!({"id":"created","displayName":"Categorize","isEnabled":true}))
+                    }
+                    (Method::PATCH, "/graph.microsoft.com/v1.0/me/mailFolders/inbox/messageRules/created") => {
+                        let body: Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(body, json!({"isEnabled":false,"sequence":2}));
+                        (StatusCode::OK, json!({"id":"created","isEnabled":false,"sequence":2}))
+                    }
+                    (Method::DELETE, "/graph.microsoft.com/v1.0/me/mailFolders/inbox/messageRules/created") => (StatusCode::NO_CONTENT, json!({})),
+                    (Method::DELETE, "/graph.microsoft.com/v1.0/me/mailFolders/inbox/messageRules/denied") => (StatusCode::FORBIDDEN, json!({})),
                     (Method::DELETE, "/graph.microsoft.com/v1.0/me/mailFolders/obsolete") => {
                         assert_eq!(headers["authorization"], "Bearer test-access-token");
                         deletions.fetch_add(1, Ordering::SeqCst);
@@ -578,6 +595,65 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
     assert_eq!(
         std::fs::read(gw.directory.join("attachment.bin")).unwrap(),
         [0, 0x80, 0xff]
+    );
+
+    let run_rule = |tool: &str, details: Value, action: &str| {
+        let mut input = details;
+        input["accountId"] = json!(account_id);
+        run_tool(&owner, &session["id"], tool, input, action)
+    };
+    let listed = run_rule("email_rules", json!({}), "approve").await;
+    assert_eq!(listed["data"]["rules"][0]["id"], "created", "{listed}");
+    let invalid_cursor = run_rule(
+        "email_rules",
+        json!({"cursor":"https://graph.microsoft.com/v1.0/me/messages"}),
+        "approve",
+    )
+    .await;
+    assert!(
+        invalid_cursor["message"]
+            .as_str()
+            .unwrap()
+            .contains("Invalid Outlook pagination cursor"),
+        "{invalid_cursor}"
+    );
+    let rule = json!({"displayName":" Categorize ","sequence":1,"isEnabled":true,"conditions":{},"actions":{"assignCategories":[" blue "]}});
+    let rejected = run_rule("email_rule_create", json!({"rule":rule}), "reject").await;
+    assert_eq!(rejected["data"]["consentRejected"], true, "{rejected}");
+    let created = run_rule("email_rule_create", json!({"rule":rule}), "approve").await;
+    assert_eq!(created["data"]["id"], "created", "{created}");
+    let updated = run_rule(
+        "email_rule_update",
+        json!({"ruleId":"created","patch":{"isEnabled":false,"sequence":2}}),
+        "approve",
+    )
+    .await;
+    assert_eq!(updated["data"]["isEnabled"], false, "{updated}");
+    let invalid = run_rule(
+        "email_rule_update",
+        json!({"ruleId":"created","patch":{"actions":{"markAsRead":false}}}),
+        "approve",
+    )
+    .await;
+    assert!(
+        invalid["message"]
+            .as_str()
+            .unwrap()
+            .contains("Specify at least one action"),
+        "{invalid}"
+    );
+    let deleted_rule = run_rule("email_rule_delete", json!({"ruleId":"created"}), "approve").await;
+    assert_eq!(
+        deleted_rule["data"]["accountId"], account_id,
+        "{deleted_rule}"
+    );
+    let forbidden = run_rule("email_rule_delete", json!({"ruleId":"denied"}), "approve").await;
+    assert!(
+        forbidden["message"]
+            .as_str()
+            .unwrap()
+            .contains("MailboxSettings.ReadWrite"),
+        "{forbidden}"
     );
 
     let delete = |bearer: &str, session_id: &Value, action: &str| {

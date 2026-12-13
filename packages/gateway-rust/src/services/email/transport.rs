@@ -385,6 +385,19 @@ pub(crate) async fn api(
     body: Option<Value>,
     eventual: bool,
 ) -> Result<Value, String> {
+    let response = api_response(http, provider, token, path, method, body, eventual).await?;
+    decode_api_response(provider, response)
+}
+
+pub(super) async fn api_response(
+    http: &Transport,
+    provider: &str,
+    token: &str,
+    path: &str,
+    method: &str,
+    body: Option<Value>,
+    eventual: bool,
+) -> Result<Response, String> {
     let base = match provider {
         "gmail" => "https://gmail.googleapis.com/gmail/v1/users/me",
         "outlook" => "https://graph.microsoft.com/v1.0",
@@ -403,7 +416,7 @@ pub(crate) async fn api(
     if eventual {
         headers.insert("ConsistencyLevel".into(), json!("eventual"));
     }
-    let response = tokio::time::timeout(
+    tokio::time::timeout(
         Duration::from_secs(30),
         http(Request {
             url: format!("{base}{path}"),
@@ -413,7 +426,10 @@ pub(crate) async fn api(
         }),
     )
     .await
-    .map_err(|_| "Email request timed out")??;
+    .map_err(|_| "Email request timed out")?
+}
+
+pub(super) fn decode_api_response(provider: &str, response: Response) -> Result<Value, String> {
     let data = response.data?;
     if !(200..300).contains(&response.status) {
         let prefix = if provider == "gmail" {

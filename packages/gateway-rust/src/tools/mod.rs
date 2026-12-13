@@ -100,6 +100,7 @@ pub mod sandbox_background_terminal;
 
 pub mod email_body_format;
 pub mod email_tools;
+mod outlook_rules;
 
 pub mod channel_tools;
 

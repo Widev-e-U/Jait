@@ -4,7 +4,7 @@ use super::{
     gmail::GmailClient,
     imap::{ImapMailboxClient, MailProtocolHost},
     oauth::{self, EmailOAuthClient, OAuthClientCredentials},
-    outlook::{OutlookClient, OutlookFolderMutation},
+    outlook::{OutlookClient, OutlookFolderMutation, OutlookRuleOperation},
     remote_images::ImageResolver,
     transport::{OutlookAttachmentDownload, Transport},
 };
@@ -1006,6 +1006,26 @@ impl EmailService {
             data["nextCursor"] = json!(next);
         }
         Ok(data)
+    }
+
+    pub(crate) async fn outlook_inbox_rules(
+        &self,
+        user: Option<&str>,
+        id: Option<&str>,
+        operation: OutlookRuleOperation<'_>,
+    ) -> Result<(String, Value), Error> {
+        let _permit = self.operation_permit()?;
+        let account = self.resolve_account(user, id).await?;
+        if account.provider != EmailProvider::Outlook {
+            return Err("This operation requires a connected Outlook account.".into());
+        }
+        let (_, token) = self.prepare_mailbox(user, &account).await?;
+        let mutates = operation.mutates();
+        let result = self.outlook.inbox_rules(&token, operation).await;
+        if mutates {
+            self.invalidate_inbox(&account.id);
+        }
+        Ok((account.id, result?))
     }
 
     pub(crate) async fn list_outlook_attachment_page(

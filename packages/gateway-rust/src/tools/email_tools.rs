@@ -6,7 +6,7 @@ use crate::{
     services::email::{
         EmailService,
         contracts::ListMessagesOptions,
-        outlook::OutlookFolderMutation,
+        outlook::{OutlookFolderMutation, OutlookRuleOperation},
         service::{Error, OutlookMessageMutation},
     },
     surfaces::{
@@ -17,6 +17,7 @@ use crate::{
     tools::email_body_format::{assert_email_body_formatting, email_body_guidance},
     tools::filesystem_resolver::{FileSystemContext, FileSystemResolver},
     tools::list_preview::{ellipsize_text, format_ellipsed_list},
+    tools::outlook_rules,
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -223,6 +224,7 @@ fn require_only_fields(input: &Value, allowed: &[&str]) -> Result<(), String> {
 
 pub fn metadata(has_ui: bool) -> Value {
     let identifier = json!({"type":"string","minLength":1,"maxLength":2048});
+    let cursor = json!({"type":"string","minLength":1,"maxLength":8192});
     let transfer_action = json!({"type":"string","enum":["move","copy"]});
     let display_name = json!({"type":"string","minLength":1,"maxLength":255});
     let mut result = Vec::new();
@@ -354,6 +356,34 @@ pub fn metadata(has_ui: bool) -> Value {
             vec!["id", "path"],
         ),
         (
+            "email_rules",
+            "low",
+            "List Outlook inbox rules, their order, enabled state, conditions, exceptions and actions.",
+            json!({"accountId":identifier,"cursor":cursor}),
+            vec![],
+        ),
+        (
+            "email_rule_create",
+            "high",
+            "Create a server-side Outlook rule for future inbox mail. Specify sequence, enabled state, conditions and actions. Conditions {} match all incoming messages.",
+            json!({"accountId":identifier,"rule":outlook_rules::schema(false)}),
+            vec!["rule"],
+        ),
+        (
+            "email_rule_update",
+            "high",
+            "Update an Outlook inbox rule. Enable or disable it with isEnabled, reorder it with sequence, or replace its conditions, exceptions or actions. Omitted fields stay as they are.",
+            json!({"accountId":identifier,"ruleId":identifier,"patch":outlook_rules::schema(true)}),
+            vec!["ruleId", "patch"],
+        ),
+        (
+            "email_rule_delete",
+            "high",
+            "Delete an Outlook inbox rule permanently.",
+            json!({"accountId":identifier,"ruleId":identifier}),
+            vec!["ruleId"],
+        ),
+        (
             "email_attachment_save",
             "medium",
             "Save an Outlook attachment up to 25 MiB to a new file in the gateway-local active project.",
@@ -408,6 +438,8 @@ pub fn metadata(has_ui: bool) -> Value {
             "email_folders" | "email_attachments" | "email_attachment_save"
         ) || name.starts_with("email_folder_")
             || name.starts_with("email_message_")
+            || name == "email_rules"
+            || name.starts_with("email_rule_")
         {
             params["additionalProperties"] = json!(false);
         }
@@ -415,7 +447,8 @@ pub fn metadata(has_ui: bool) -> Value {
         if matches!(
             name,
             "email_folder_delete" | "email_draft_attachment_add" | "email_draft_send"
-        ) {
+        ) || name.starts_with("email_rule_")
+        {
             definition["defaultConsentLevel"] = json!("always");
         }
         result.push(definition);
@@ -459,6 +492,10 @@ impl EmailTools {
             "email_draft_send",
             "email_attachments",
             "email_attachment_save",
+            "email_rules",
+            "email_rule_create",
+            "email_rule_update",
+            "email_rule_delete",
             "email_draft_attachment_remove",
             "email_draft_attachment_add",
             "email_tag",
@@ -489,6 +526,67 @@ impl EmailTools {
             result=tokio::time::timeout(Duration::from_secs(60),work)=>match result {Ok(Ok(v))=>v,Ok(Err(e))=>failure(e),Err(_)=>failure("Email operation timed out; any in-flight send may have completed")}
         }
     }
+    async fn dispatch_rules(
+        &self,
+        name: &str,
+        input: &Value,
+        context: &EmailToolContext,
+    ) -> Result<Value, Error> {
+        let allowed: &[&str] = match name {
+            "email_rules" => &["accountId", "cursor"],
+            "email_rule_create" => &["accountId", "rule"],
+            "email_rule_update" => &["accountId", "ruleId", "patch"],
+            "email_rule_delete" => &["accountId", "ruleId"],
+            _ => return Err("Unknown Outlook inbox rule tool".into()),
+        };
+        require_only_fields(input, allowed)?;
+        let account = optional_string_field(input, "accountId", outlook_identifier)?;
+        let rule_id = || {
+            optional_string_field(input, "ruleId", outlook_identifier)?
+                .ok_or_else(|| "ruleId: Required".to_owned())
+        };
+        let (operation, message) = match name {
+            "email_rules" => (
+                OutlookRuleOperation::List {
+                    cursor: optional_string_field(input, "cursor", |value| {
+                        !value.is_empty() && value.encode_utf16().count() <= 8192
+                    })?,
+                },
+                "Outlook inbox rules listed.",
+            ),
+            "email_rule_create" => (
+                OutlookRuleOperation::Create {
+                    rule: outlook_rules::normalize(&input["rule"], false)?,
+                },
+                "Outlook inbox rule created.",
+            ),
+            "email_rule_update" => (
+                OutlookRuleOperation::Update {
+                    id: rule_id()?,
+                    patch: outlook_rules::normalize(&input["patch"], true)?,
+                },
+                "Outlook inbox rule updated.",
+            ),
+            "email_rule_delete" => (
+                OutlookRuleOperation::Delete { id: rule_id()? },
+                "Outlook inbox rule deleted.",
+            ),
+            _ => unreachable!("unknown inbox rule tool"),
+        };
+        let mutates = operation.mutates();
+        let (account, mut data) = self
+            .email
+            .outlook_inbox_rules(context.user_id.as_deref(), account, operation)
+            .await?;
+        if mutates {
+            let _ = self
+                .control(context, json!({"action":"refresh","accountId":account}))
+                .await;
+        }
+        data["accountId"] = json!(account);
+        Ok(json!({"ok":true,"message":message,"data":data}))
+    }
+
     async fn dispatch_folders(
         &self,
         name: &str,
@@ -717,6 +815,9 @@ impl EmailTools {
         let user = context.user_id.as_deref();
         let account = string(input, "accountId");
         match name {
+            "email_rules" | "email_rule_create" | "email_rule_update" | "email_rule_delete" => {
+                self.dispatch_rules(name, input, context).await
+            }
             "email_folders"
             | "email_folder_create"
             | "email_folder_rename"
