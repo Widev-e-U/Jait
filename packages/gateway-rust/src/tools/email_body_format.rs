@@ -1,10 +1,8 @@
 //! Email body formatting guard, mirroring `packages/gateway/src/tools/email-body-format.ts`.
 //!
-//! The TypeScript reference uses `htmlparser2`; without adding a parser
-//! dependency this module implements the same observable line extraction:
-//! `<br>` and block tags start a new line, closing block tags end one, text
-//! whitespace runs collapse to a single space, and `head`/`script`/`style`/
-//! `template` subtrees are ignored.
+//! Count lines from the HTML events used by the TypeScript `htmlparser2` callback.
+//! Breaks and block tags delimit lines, text whitespace collapses, and
+//! `head`, `script`, `style`, and `template` subtrees are ignored.
 
 use crate::{services::html_entities::decode_entities, text::js_whitespace};
 
@@ -48,10 +46,17 @@ fn is_ignored_tag(name: &str) -> bool {
 }
 
 /// Collapse each whitespace run to a single space (`.replace(/\s+/g, " ")`).
-fn collapse_whitespace(text: &str) -> String {
+fn collapse_whitespace(text: &str, entities: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_run = false;
-    for ch in decode_entities(text, false).chars() {
+    let decoded;
+    let text = if entities {
+        decoded = decode_entities(text, false);
+        decoded.as_str()
+    } else {
+        text
+    };
+    for ch in text.chars() {
         if js_whitespace(ch) {
             if !in_run {
                 out.push(' ');
@@ -65,108 +70,281 @@ fn collapse_whitespace(text: &str) -> String {
     out
 }
 
-/// Extract line text from HTML with the same semantics as the TS
-/// `htmlBodyLines` helper over htmlparser2.
-fn html_body_lines(body: &str) -> String {
-    let mut parts = String::new();
-    let mut ignored_depth: i32 = 0;
-    let bytes = body.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if let Some(comment) = body[i..].strip_prefix("<!--") {
-            i = comment
-                .find("-->")
-                .map_or(bytes.len(), |end| i + 4 + end + 3);
-        } else if bytes[i] == b'<'
-            && bytes.get(i + 1).is_some_and(|byte| {
-                matches!(byte, b'!' | b'?' | b'/') || byte.is_ascii_alphabetic()
-            })
-        {
-            // Find the end of this tag, respecting quoted attribute values.
-            let start = i + 1;
-            let mut j = start;
-            let mut quote: Option<u8> = None;
-            while j < bytes.len() {
-                let c = bytes[j];
-                match quote {
-                    Some(q) => {
-                        if c == q {
-                            quote = None;
-                        }
-                    }
-                    None => {
-                        if c == b'"' || c == b'\'' {
-                            quote = Some(c);
-                        } else if c == b'>' {
-                            break;
-                        }
-                    }
-                }
-                j += 1;
-            }
-            let raw = &body[start..j.min(body.len())];
-            let raw_trimmed = raw.trim();
-            let (closing, name_part) = match raw_trimmed.strip_prefix('/') {
-                Some(rest) => (true, rest),
-                None => (false, raw_trimmed),
-            };
-            let name: String = name_part
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-                .collect::<String>()
-                .to_ascii_lowercase();
-            if !closing && matches!(name.as_str(), "script" | "style") {
-                // Raw text may contain `<script>` or other tag-looking text. Only a
-                // matching closing tag returns the tokenizer to its HTML state.
-                let content = body.get(j + 1..).unwrap_or_default();
-                let closing = content.match_indices("</").find_map(|(offset, _)| {
-                    let candidate = &content.as_bytes()[offset + 2..];
-                    let (tag, rest) = candidate.split_at_checked(name.len())?;
-                    if tag.eq_ignore_ascii_case(name.as_bytes())
-                        && rest.first().is_some_and(|byte| {
-                            byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>')
-                        })
-                    {
-                        return rest
-                            .iter()
-                            .position(|byte| *byte == b'>')
-                            .map(|end| offset + 2 + tag.len() + end + 1);
-                    }
-                    None
-                });
-                i = closing.map_or(bytes.len(), |len| j + 1 + len);
-                continue;
-            }
-            if !name.is_empty() {
-                if closing {
-                    if is_ignored_tag(&name) && ignored_depth > 0 {
-                        ignored_depth -= 1;
-                    }
-                    if ignored_depth == 0 && is_block_tag(&name) {
-                        parts.push('\n');
-                    }
-                } else {
-                    if is_ignored_tag(&name) {
-                        ignored_depth += 1;
-                    }
-                    if ignored_depth == 0 && (name == "br" || is_block_tag(&name)) {
-                        parts.push('\n');
-                    }
-                }
-            }
-            i = if j < bytes.len() { j + 1 } else { bytes.len() };
-        } else {
-            let start = i;
-            i += 1;
-            while i < bytes.len() && bytes[i] != b'<' {
-                i += 1;
-            }
-            if ignored_depth == 0 {
-                parts.push_str(&collapse_whitespace(&body[start..i]));
+/// Start tags that implicitly close the top of the reference parser's stack.
+fn closes_open_tag(new: &str, open: &str) -> bool {
+    match new {
+        "tr" => matches!(open, "tr" | "th" | "td"),
+        "th" => open == "th",
+        "td" => matches!(open, "thead" | "th" | "td"),
+        "body" => matches!(open, "head" | "link" | "script"),
+        "a" | "li" | "option" => open == new,
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            matches!(open, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p")
+        }
+        "select" | "input" | "output" | "button" | "datalist" | "textarea" => {
+            matches!(
+                open,
+                "input" | "option" | "optgroup" | "select" | "button" | "datalist" | "textarea"
+            )
+        }
+        "optgroup" => matches!(open, "optgroup" | "option"),
+        "dd" | "dt" => matches!(open, "dd" | "dt"),
+        "p" | "address" | "article" | "aside" | "blockquote" | "details" | "div" | "dl"
+        | "fieldset" | "figcaption" | "figure" | "footer" | "form" | "header" | "hr" | "main"
+        | "nav" | "ol" | "pre" | "section" | "table" | "ul" => open == "p",
+        "rt" | "rp" => matches!(open, "rt" | "rp"),
+        "tbody" | "tfoot" => matches!(open, "thead" | "tbody"),
+        _ => false,
+    }
+}
+
+fn is_void_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "area"
+            | "base"
+            | "basefont"
+            | "br"
+            | "col"
+            | "command"
+            | "embed"
+            | "frame"
+            | "hr"
+            | "img"
+            | "input"
+            | "isindex"
+            | "keygen"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
+struct OpenTag {
+    name: String,
+    foreign: bool,
+}
+
+#[derive(Default)]
+struct BodyLines {
+    text: String,
+    tags: Vec<OpenTag>,
+    ignored: usize,
+}
+
+impl BodyLines {
+    fn foreign(&self) -> bool {
+        self.tags.last().is_some_and(|tag| tag.foreign)
+    }
+
+    fn append_text(&mut self, text: &str, entities: bool) {
+        if self.ignored == 0 {
+            self.text.push_str(&collapse_whitespace(text, entities));
+        }
+    }
+
+    fn pop_tag(&mut self) {
+        if let Some(tag) = self.tags.pop() {
+            self.ignored -= usize::from(is_ignored_tag(&tag.name));
+            if self.ignored == 0 && is_block_tag(&tag.name) {
+                self.text.push('\n');
             }
         }
     }
-    parts
+
+    fn close_tag(&mut self, name: &str) {
+        if let Some(index) = self.tags.iter().rposition(|tag| tag.name == name) {
+            while self.tags.len() > index {
+                self.pop_tag();
+            }
+        } else if self.ignored == 0 && matches!(name, "p" | "br") {
+            // In HTML mode these closing tags synthesize an opening tag.
+            self.text.push('\n');
+        }
+    }
+
+    fn open_tag(&mut self, name: &str, self_closing: bool) {
+        if name == "form" && self.tags.iter().any(|tag| tag.name == "form") {
+            return;
+        }
+        while self
+            .tags
+            .last()
+            .is_some_and(|tag| closes_open_tag(name, &tag.name))
+        {
+            self.pop_tag();
+        }
+        if self.ignored == 0 && (name == "br" || is_block_tag(name)) {
+            self.text.push('\n');
+        }
+        if is_void_tag(name) {
+            return;
+        }
+        let foreign = match name {
+            "svg" | "math" => true,
+            "mi" | "mo" | "mn" | "ms" | "mtext" | "annotation-xml" | "foreignobject" | "desc"
+            | "title" => false,
+            _ => self.foreign(),
+        };
+        self.ignored += usize::from(is_ignored_tag(name));
+        self.tags.push(OpenTag {
+            name: name.into(),
+            foreign,
+        });
+        if self_closing && foreign {
+            self.pop_tag();
+        }
+    }
+}
+
+fn tag_delimiter(byte: u8) -> bool {
+    byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>')
+}
+
+fn open_tag_end(attributes: &str) -> Option<(&str, bool)> {
+    let mut remaining = attributes;
+    loop {
+        remaining = remaining.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        match *remaining.as_bytes().first()? {
+            b'>' => return Some((&remaining[1..], false)),
+            b'/' => {
+                remaining = remaining[1..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+                if let Some(tail) = remaining.strip_prefix('>') {
+                    return Some((tail, true));
+                }
+            }
+            _ => {
+                // The first character already belongs to the attribute name.
+                let offset = remaining.char_indices().nth(1)?.0;
+                let name_end = remaining[offset..]
+                    .bytes()
+                    .position(|b| tag_delimiter(b) || b == b'=')?;
+                remaining = remaining[offset + name_end..]
+                    .trim_start_matches(|c: char| c.is_ascii_whitespace());
+                if let Some(value) = remaining.strip_prefix('=') {
+                    let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+                    remaining = match *value.as_bytes().first()? {
+                        quote @ (b'"' | b'\'') => value[1..].split_once(char::from(quote))?.1,
+                        _ => {
+                            let end = value
+                                .bytes()
+                                .position(|b| b.is_ascii_whitespace() || b == b'>')?;
+                            &value[end..]
+                        }
+                    };
+                }
+            }
+        }
+    }
+}
+
+fn raw_text_end(text: &str, name: &str) -> Option<usize> {
+    text.match_indices("</").find_map(|(offset, _)| {
+        let (candidate, rest) = text.as_bytes()[offset + 2..].split_at_checked(name.len())?;
+        (candidate.eq_ignore_ascii_case(name.as_bytes())
+            && rest.first().is_some_and(|byte| tag_delimiter(*byte)))
+        .then_some(offset)
+    })
+}
+
+fn skip_comment(text: &str) -> &str {
+    text.strip_prefix('>')
+        .or_else(|| text.strip_prefix("->"))
+        .or_else(|| {
+            text.match_indices('>').find_map(|(offset, _)| {
+                let prefix = &text[..offset];
+                (prefix.ends_with("--") || prefix.ends_with("--!")).then(|| &text[offset + 1..])
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// Count visible lines using the HTML events that affect the draft formatting contract.
+fn html_body_lines(mut body: &str) -> String {
+    let mut lines = BodyLines::default();
+    while !body.is_empty() {
+        if let Some(comment) = body.strip_prefix("<!--") {
+            body = skip_comment(comment);
+            continue;
+        }
+        if let Some(cdata) = body.strip_prefix("<![CDATA[") {
+            let (literal, tail) = cdata.split_once("]]>").unwrap_or((cdata, ""));
+            if lines.foreign() {
+                lines.append_text(literal, false);
+            }
+            body = tail;
+            continue;
+        }
+        if body.starts_with('<')
+            && body
+                .as_bytes()
+                .get(1)
+                .is_some_and(|byte| matches!(byte, b'!' | b'?'))
+        {
+            body = body.split_once('>').map_or("", |(_, tail)| tail);
+            continue;
+        }
+        let closing = body.starts_with("</");
+        let tag = if closing {
+            body.strip_prefix("</")
+        } else {
+            body.strip_prefix('<')
+        };
+        let Some(tag) = tag else {
+            let end = body.find('<').unwrap_or(body.len());
+            lines.append_text(&body[..end], true);
+            body = &body[end..];
+            continue;
+        };
+        if !tag.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+            if closing {
+                body = tag.split_once('>').map_or("", |(_, tail)| tail);
+            } else {
+                lines.append_text("<", false);
+                body = tag;
+            }
+            continue;
+        }
+        let Some(name_end) = tag.bytes().position(tag_delimiter) else {
+            break;
+        };
+        let mut name = tag[..name_end].to_ascii_lowercase();
+        let attributes = &tag[name_end..];
+        let foreign = lines.foreign();
+        if name == "image" && !foreign {
+            name = "img".into();
+        }
+        if closing {
+            lines.close_tag(&name);
+            body = attributes.split_once('>').map_or("", |(_, tail)| tail);
+            continue;
+        }
+        let Some((tail, self_closing)) = open_tag_end(attributes) else {
+            break;
+        };
+        lines.open_tag(&name, self_closing);
+        body = tail;
+        if foreign {
+            continue;
+        }
+        match name.as_str() {
+            "plaintext" => {
+                lines.append_text(body, false);
+                break;
+            }
+            "script" | "style" | "title" | "textarea" | "xmp" | "iframe" | "noembed"
+            | "noframes" => {
+                let end = raw_text_end(body, &name).unwrap_or(body.len());
+                lines.append_text(&body[..end], matches!(name.as_str(), "title" | "textarea"));
+                body = &body[end..];
+            }
+            _ => {}
+        }
+    }
+    lines.text
 }
 
 fn content_line_count(text: &str) -> usize {
