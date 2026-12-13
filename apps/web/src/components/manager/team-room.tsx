@@ -2,7 +2,7 @@ import { jaitDestinationHref } from '@jait/shared'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { MessageText } from '@/components/ui/message-text'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { teamMessageDeliveryState, type AgentRuntimeState, type TeamDelivery, type TeamRoomMessage } from '@jait/shared'
+import { teamMessageDeliveryState, type AgentRuntimeState, type PendingTeamQuestion, type TeamDelivery, type TeamRoomMessage } from '@jait/shared'
 import { DeliveryIndicator } from '@/components/chat/delivery-indicator'
 import { ChevronDown, ExternalLink, Paperclip } from 'lucide-react'
 import { teamChatApi, type TeamRoomSnapshot } from '@/lib/team-chat-api'
@@ -30,7 +30,33 @@ import { LoopGoalCard } from '@/components/chat/loop-goal-card'
 import { SessionChatIcon } from '@/components/chat/session-chat-icon'
 import { formatAgo } from '@/lib/relative-time'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useAuth } from '@/hooks/useAuth'
+import {
+  UserQuestionForm, blankUserQuestionAnswers,
+  type UserQuestionAnswer, type UserQuestionRequest,
+} from '@/components/prompts/input-prompts'
+import { getApiUrl } from '@/lib/gateway-url'
+import { toast } from 'sonner'
 import type { ChatLoop } from '@jait/shared'
+
+const TEAM_QUESTION_API_URL = getApiUrl()
+
+/** Map a snapshot pending question onto the shared prompt form's request shape. */
+export function pendingTeamQuestionAsUserQuestion(question: PendingTeamQuestion): UserQuestionRequest {
+  return {
+    id: question.id,
+    sessionId: question.sessionId,
+    requestedBy: question.requestedBy,
+    title: question.title,
+    attention: question.attention,
+    questions: question.questions,
+    expiresAt: question.expiresAt,
+    status: 'pending',
+    // Room questions always carry their room so the thread prompt skips them.
+    roomId: question.roomId ?? question.roomMessageId ?? undefined,
+    roomMessageId: question.roomMessageId,
+  }
+}
 
 function deliveryRuntimeState(delivery: TeamDelivery): AgentRuntimeState {
   if (delivery.status === 'cancelled') return 'interrupted'
@@ -173,6 +199,88 @@ export function TeamWorkingAgentsCard({ members, memberStates, messages = [], de
   </section>
 }
 
+/**
+ * Pending `user.ask` question linked to this room (design §§2–4). Only the
+ * room owner may answer; non-owners see a passive notice. Submit/cancel call
+ * the same user-question endpoints as the thread prompt.
+ */
+export function TeamRoomQuestionCard({ question, isOwner, onDone }: {
+  question: PendingTeamQuestion
+  isOwner: boolean
+  onDone?: () => void
+}) {
+  const { token } = useAuth()
+  const request = useMemo(() => pendingTeamQuestionAsUserQuestion(question), [question])
+  const [answers, setAnswers] = useState<Record<string, UserQuestionAnswer>>(
+    () => blankUserQuestionAnswers(request.questions),
+  )
+  const [submitting, setSubmitting] = useState(false)
+  useEffect(() => { setAnswers(blankUserQuestionAnswers(request.questions)) }, [request.id, request.questions])
+
+  const setAnswer = (questionId: string, update: Partial<UserQuestionAnswer>) => {
+    setAnswers(prev => ({
+      ...prev,
+      [questionId]: { ...(prev[questionId] ?? { selected: [], freeText: null, skipped: false }), ...update },
+    }))
+  }
+
+  const authHeaders = (contentType = false) => {
+    const headers: Record<string, string> = {}
+    if (token) headers.Authorization = `Bearer ${token}`
+    if (contentType) headers['Content-Type'] = 'application/json'
+    return headers
+  }
+
+  const submit = async () => {
+    setSubmitting(true)
+    try {
+      const res = await fetch(`${TEAM_QUESTION_API_URL}/api/user-questions/requests/${request.id}/submit`, {
+        method: 'POST',
+        headers: authHeaders(true),
+        credentials: 'include',
+        body: JSON.stringify({ answers }),
+      })
+      if (!res.ok) throw new Error('Failed to submit answers')
+      onDone?.()
+    } catch {
+      toast.error('Could not submit your answer. Please try again.')
+    } finally { setSubmitting(false) }
+  }
+
+  const cancel = async () => {
+    setSubmitting(true)
+    try {
+      const res = await fetch(`${TEAM_QUESTION_API_URL}/api/user-questions/requests/${request.id}/cancel`, {
+        method: 'POST',
+        headers: authHeaders(),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error('Failed to cancel question')
+      onDone?.()
+    } catch {
+      toast.error('Could not cancel this question. Please try again.')
+    } finally { setSubmitting(false) }
+  }
+
+  if (!isOwner) {
+    return <div data-testid="team-room-question-notice" className="mx-2 mb-3 rounded-xl border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+      <span className="font-medium text-foreground">{request.title}</span> — waiting for the room owner to answer.
+    </div>
+  }
+
+  return <div data-testid="team-room-question-card" className="mx-2 mb-3 overflow-hidden rounded-xl border border-border bg-background shadow-sm">
+    <div className="border-b border-border/60 px-3 py-2 text-sm font-medium">{request.title}</div>
+    <UserQuestionForm
+      request={request}
+      answers={answers}
+      submitting={submitting}
+      onAnswerChange={setAnswer}
+      onSubmit={submit}
+      onCancel={cancel}
+    />
+  </div>
+}
+
 export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false, initialInput = '', onInputChange, onRuntimeChange, backLabel = 'Back to agents', showBack = true }: {
   roomId: string
   initialIdentity?: { id: string; name: string; members: readonly TeamAvatarMember[] }
@@ -195,6 +303,13 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
   const [sending, setSending] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const messages = snapshot?.messages
+  const { user: currentUser } = useAuth()
+  const roomQuestions = useMemo(
+    () => [...(snapshot?.questions ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    [snapshot?.questions],
+  )
+  // Owner check for the question card: the signed-in user owns the room.
+  const isRoomOwner = Boolean(currentUser?.id && snapshot?.room.ownerUserId === currentUser.id)
   const messageContents = useMemo(() => messages?.map(message => message.content), [messages])
   const messageById = useMemo(() => new Map(messages?.map(message => [message.id, message])), [messages])
   const deliveriesByMessage = useMemo(() => {
@@ -219,6 +334,12 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
     id: message.id, body: message.content, timestamp: Date.parse(message.createdAt), own: message.sender.kind === 'user',
   })) ?? [], [messages])
   const takeArrival = useMessageArrival(roomId, arrivalInputs)
+  const refreshQuestions = async () => {
+    try {
+      const next = await teamChatApi.get(roomId, { limit: TEAM_PAGE_SIZE })
+      setSnapshot(prev => mergeLatestPage(prev, next))
+    } catch { /* The next poll reconciles; the just-resolved question also clears server-side. */ }
+  }
   const retryKey = useRef<{ content: string; signature: string; key: string } | null>(null)
 
   useEffect(() => {
@@ -401,8 +522,10 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
               {delivery.error && <span className="text-destructive">{delivery.error}</span>}
             </div>)}
             </ConversationBubble>
+            {roomQuestions.filter(question => question.roomMessageId === message.id).map(question => <TeamRoomQuestionCard key={question.id} question={question} isOwner={isRoomOwner} onDone={() => void refreshQuestions()} />)}
           </div>
         })}
+        {roomQuestions.filter(question => !question.roomMessageId || !messageById.has(question.roomMessageId)).map(question => <TeamRoomQuestionCard key={question.id} question={question} isOwner={isRoomOwner} onDone={() => void refreshQuestions()} />)}
       </Conversation>
     </div>
     <Dialog open={!!decisionMessage} onOpenChange={open => { if (!open) setDecisionMessage(null) }}>

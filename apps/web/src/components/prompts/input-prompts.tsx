@@ -434,12 +434,30 @@ interface UserQuestionRequest {
   questions: UserQuestionItem[]
   expiresAt: string | null
   status: 'pending' | 'submitted' | 'cancelled' | 'timeout'
+  /** Team room this question belongs to; room-scoped questions render in the room, never the thread prompt. */
+  roomId?: string
+  roomMessageId?: string
 }
 
 interface UserQuestionAnswer {
   selected: string[]
   freeText: string | null
   skipped: boolean
+}
+
+export type { UserQuestionAnswer, UserQuestionRequest }
+
+/** Blank answer state for every question in a request (reused by the room card). */
+export function blankUserQuestionAnswers(questions: UserQuestionItem[]): Record<string, UserQuestionAnswer> {
+  return Object.fromEntries(questions.map((question) => [
+    question.id,
+    { selected: [], freeText: null, skipped: false },
+  ]))
+}
+
+/** True when a request must be answered in its team room instead of the thread prompt. */
+export function isRoomScopedUserQuestion(request: { roomId?: string | null }): boolean {
+  return Boolean(request.roomId)
 }
 
 function hasAndroidUserQuestionPresenter() {
@@ -457,12 +475,13 @@ export function shouldPresentNativeUserQuestion({
   return hasAndroidPresenter
 }
 
-export function getActiveUserQuestion<T extends { sessionId: string }>(
+export function getActiveUserQuestion<T extends { sessionId: string; roomId?: string | null }>(
   requests: T[],
   sessionId: string | null,
 ): T | null {
   if (!sessionId) return null
-  return requests.find((request) => request.sessionId === sessionId) ?? null
+  // Room-scoped questions are answered in the team room, not the thread prompt.
+  return requests.find((request) => request.sessionId === sessionId && !request.roomId) ?? null
 }
 
 export function shouldNotifyForUserQuestion({
@@ -475,6 +494,27 @@ export function shouldNotifyForUserQuestion({
   appIsBackgrounded: boolean
 }) {
   return requestSessionId !== activeSessionId || appIsBackgrounded
+}
+
+/** Submit answers for a question request (shared by chat overlay and team-room card). */
+export async function submitUserQuestionAnswers(requestId: string, answers: Record<string, UserQuestionAnswer>, token: string | null): Promise<boolean> {
+  const headers: Record<string, string> = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  headers['Content-Type'] = 'application/json'
+  const res = await fetch(`${API_URL}/api/user-questions/requests/${encodeURIComponent(requestId)}/submit`, {
+    method: 'POST', headers, credentials: 'include', body: JSON.stringify({ answers }),
+  })
+  return res.ok
+}
+
+/** Cancel a question request (shared by chat overlay and team-room card). */
+export async function cancelUserQuestionRequest(requestId: string, token: string | null): Promise<boolean> {
+  const headers: Record<string, string> = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  const res = await fetch(`${API_URL}/api/user-questions/requests/${encodeURIComponent(requestId)}/cancel`, {
+    method: 'POST', headers, credentials: 'include',
+  })
+  return res.ok
 }
 
 export function useUserQuestionPrompt({
@@ -490,7 +530,7 @@ export function useUserQuestionPrompt({
   const nativeQuestionStatesRef = useRef(new Map<string, 'presenting' | 'resolved'>())
   const activeRequest = getActiveUserQuestion(requests, sessionId)
   // Browser handoffs stay inline so a native question modal cannot cover the browser.
-  const nativeRequest = requests.find(request => request.requestedBy !== 'browser.handoff') ?? null
+  const nativeRequest = requests.find(request => request.requestedBy !== 'browser.handoff' && !request.roomId) ?? null
 
   const authHeaders = useCallback((contentType = false) => {
     const headers: Record<string, string> = {}
@@ -541,7 +581,6 @@ export function useUserQuestionPrompt({
     request: UserQuestionRequest,
     requestAnswers: Record<string, UserQuestionAnswer>,
   ) => {
-    setSubmitting(true)
     try {
       const res = await fetch(`${API_URL}/api/user-questions/requests/${request.id}/submit`, {
         method: 'POST',
@@ -688,10 +727,7 @@ export function useUserQuestionPrompt({
       setAnswers({})
       return
     }
-    setAnswers(Object.fromEntries(activeRequest.questions.map((question) => [
-      question.id,
-      { selected: [], freeText: null, skipped: false },
-    ])))
+    setAnswers(blankUserQuestionAnswers(activeRequest.questions))
   }, [activeRequest])
 
   const submitAnswers = useCallback(async () => {

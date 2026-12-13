@@ -41,7 +41,7 @@ describe("UserQuestionService", () => {
       answers: {
         target: { selected: ["staging"], freeText: null, skipped: false },
       },
-    }, "user-1")).toBe(true);
+    }, "user-1")).toBe("submitted");
 
     await expect(resultPromise).resolves.toEqual({
       answers: {
@@ -65,16 +65,25 @@ describe("UserQuestionService", () => {
     });
     const [request] = service.listPending("session-1", "user-1");
 
-    expect(service.cancel(request!.id, "user-2")).toBe(false);
-    expect(service.submit(request!.id, { answers: {} })).toBe(false);
-    expect(service.listPending("session-1", "user-1")).toHaveLength(1);
+    expect(service.cancel(request!.id, "user-2")).toBe("forbidden");
+    // Internal callers without a user id still resolve non-room requests.
+    expect(service.submit(request!.id, { answers: {} })).toBe("submitted");
+    expect(service.listPending("session-1", "user-1")).toHaveLength(0);
+    await expect(resultPromise).resolves.toEqual({ answers: {} });
 
+    const second = service.ask({
+      sessionId: "session-1",
+      userId: "user-1",
+      title: "Second choice",
+      questions: [{ id: "runtime", header: "Runtime", question: "Which runtime?" }],
+    });
+    const [fresh] = service.listPending("session-1", "user-1");
     vi.advanceTimersByTime(24 * 60 * 60 * 1000);
     expect(vi.getTimerCount()).toBe(0);
     expect(service.listPending("session-1", "user-1")).toHaveLength(1);
-    expect(request!.expiresAt).toBeNull();
-    expect(service.cancel(request!.id, "user-1")).toBe(true);
-    await expect(resultPromise).resolves.toBeNull();
+    expect(fresh!.expiresAt).toBeNull();
+    expect(service.cancel(fresh!.id, "user-1")).toBe("submitted");
+    await expect(second).resolves.toBeNull();
     expect(service.listPending("session-1", "user-1")).toHaveLength(0);
   });
   it("accepts an answer after the former five-minute deadline", async () => {
@@ -86,7 +95,7 @@ describe("UserQuestionService", () => {
     const [request] = service.listPending("session-1", "user-1");
     expect(request).toBeDefined();
     const answers = { choice: { selected: ["yes"], freeText: null, skipped: false } };
-    expect(service.submit(request!.id, { answers }, "user-1")).toBe(true);
+    expect(service.submit(request!.id, { answers }, "user-1")).toBe("submitted");
     await expect(promise).resolves.toEqual({ answers });
     expect(service.listPending()).toEqual([]);
   });
@@ -106,13 +115,13 @@ describe("detached question continuation", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await wait).toEqual({ status: "pending" });
     expect(wake).not.toHaveBeenCalled();
-    expect(service.submit(id, { answers: {} }, "other")).toBe(false);
+    expect(service.submit(id, { answers: {} }, "other")).toBe("forbidden");
     expect(wake).not.toHaveBeenCalled();
     const result = { answers: { browser: { selected: ["Done"], freeText: null, skipped: false } } };
-    expect(service.submit(id, result, "owner")).toBe(true);
+    expect(service.submit(id, result, "owner")).toBe("submitted");
     expect(wake).toHaveBeenCalledTimes(1);
     expect(wake.mock.calls[0]![0]).toMatchObject({ id, sessionId: "chat", requestedBy: tool, status: "submitted" });
-    expect(service.submit(id, result, "owner")).toBe(false);
+    expect(service.submit(id, result, "owner")).toBe("answered");
     expect(await service.waitForAnswer(id, "other-chat", "owner")).toEqual({ status: "missing" });
     expect(await service.waitForAnswer(id, "chat", "owner")).toEqual({ status: "answered", result });
     expect(wake).toHaveBeenCalledTimes(1);
@@ -131,5 +140,26 @@ describe("detached question continuation", () => {
     service.cancel(id);
     expect(await attached).toEqual({ status: "answered", result: null });
     expect(wake).not.toHaveBeenCalled();
+  });
+
+  it("room-linked requests require the room owner and list per room", async () => {
+    const service = new UserQuestionService({ roomOwner: (roomId) => roomId === "room-1" ? "owner-1" : null });
+    const asked = service.ask({
+      sessionId: "session-1", userId: "owner-1", roomId: "room-1",
+      title: "Room choice",
+      questions: [{ id: "choice", header: "Choice", question: "Pick one?" }],
+    });
+    const [request] = service.listPendingForRoom("room-1");
+    expect(request?.id).toBeDefined();
+    expect(request?.roomId).toBe("room-1");
+    service.setRoomMessageId(request!.id, "msg-1");
+    expect(service.listPendingForRoom("room-1")[0]!.roomMessageId).toBe("msg-1");
+    expect(service.listPendingForRoom("room-other")).toEqual([]);
+    expect(service.submit(request!.id, { answers: {} }, "someone-else")).toBe("forbidden");
+    // No user id can never be verified as the room owner.
+    expect(service.submit(request!.id, { answers: {} })).toBe("forbidden");
+    expect(service.submit(request!.id, { answers: {} }, "owner-1")).toBe("submitted");
+    expect(service.submit(request!.id, { answers: {} }, "owner-1")).toBe("answered");
+    await expect(asked).resolves.toEqual({ answers: {} });
   });
 });

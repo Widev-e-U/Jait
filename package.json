@@ -70,6 +70,7 @@
     "bench:browser": "JAIT_BROWSER_BENCH=1 vitest run packages/gateway/src/surfaces/browser-bench/browser-flow.bench.test.ts"
   },
   "devDependencies": {
+    "@sinonjs/fake-timers": "15.4.0",
     "@vitest/coverage-istanbul": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
     "react": "19.2.8",

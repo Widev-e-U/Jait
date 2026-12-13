@@ -36,6 +36,73 @@ describe("pruneToolSchemaDepth", () => {
     expect(optionProperties.label).toEqual({ type: "string", description: "Choice label." });
     expect(optionProperties.description).toEqual({ type: "string", description: "Optional choice description." });
     expect(optionProperties.recommended).toEqual({ type: "boolean", description: "Whether this choice is recommended." });
+    const questionsItems = pruned.properties.questions.items as never as { required?: unknown };
+    const optionsItems = pruned.properties.questions.items.properties.options.items as never as { required?: unknown };
+    expect(questionsItems.required).toEqual(["id", "header", "question"]);
+    expect(optionsItems.required).toEqual(["label"]);
+    for (const required of [questionsItems.required, optionsItems.required]) {
+      expect(Array.isArray(required)).toBe(true);
+      expect((required as unknown[]).every(entry => typeof entry === "string")).toBe(true);
+    }
+    const serialized = JSON.stringify(pruned);
+    expect(serialized).not.toContain('"type":{}');
+    expect(serialized).not.toContain('"description":{}');
+    expect(serialized).not.toContain('"required":{}');
+  });
+
+  it("preserves scalar type/description for nested user.ask options items", () => {
+    // Mirrors the real createUserAskTool shape: root -> questions items -> options items -> leaves.
+    const schema = {
+      type: "object",
+      required: ["questions"],
+      properties: {
+        questions: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              question: { type: "string", description: "Question text." },
+              options: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string", description: "Choice label." },
+                    description: { type: "string", description: "Optional choice description." },
+                    recommended: { type: "boolean", description: "Whether this choice is recommended." },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const walk = (value: unknown, keys: string[]): Record<string, Record<string, unknown>> => {
+      let current: unknown = value;
+      for (const key of keys) current = (current as Record<string, unknown>)[key];
+      return current as Record<string, Record<string, unknown>>;
+    };
+    const leaves = walk(pruneToolSchemaDepth(schema), ["properties", "questions", "items", "properties", "options", "items", "properties"]);
+    expect(leaves.label).toEqual({ type: "string", description: "Choice label." });
+    expect(leaves.description).toEqual({ type: "string", description: "Optional choice description." });
+    expect(leaves.recommended).toEqual({ type: "boolean", description: "Whether this choice is recommended." });
+  });
+
+  it("preserves type and description on a subtree that collapses past the cap", () => {
+    let deep: unknown = { type: "string", description: "deep leaf", properties: { nested: { type: "number" } } };
+    for (let i = 0; i < MAX_TOOL_SCHEMA_DEPTH + 1; i++) deep = { child: deep };
+    let node: unknown = pruneToolSchemaDepth(deep);
+    for (let i = 0; i < MAX_TOOL_SCHEMA_DEPTH + 1; i++) node = (node as Record<string, unknown>)["child"];
+    expect(node).toEqual({ type: "string", description: "deep leaf" });
+  });
+
+  it("keeps scalar arrays past the cap valid instead of collapsing them to {}", () => {
+    let deep: unknown = { type: "string", enum: ["a", "b"] };
+    for (let i = 0; i < MAX_TOOL_SCHEMA_DEPTH; i++) deep = { child: deep };
+    let node: unknown = pruneToolSchemaDepth(deep);
+    for (let i = 0; i < MAX_TOOL_SCHEMA_DEPTH; i++) node = (node as Record<string, unknown>)["child"];
+    expect(node).toEqual({ type: "string", enum: ["a", "b"] });
   });
 
   it("keeps descriptions on collapsed subtrees", () => {

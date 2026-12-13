@@ -22,7 +22,7 @@ const postSchema = z.object({
   targetSessionId: z.string().optional(),
   kind: z.enum(["discussion", "assignment", "question", "review", "result", "verification", "blocked", "relay"]).optional(),
 });
-export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, service: TeamChatService, db: JaitDB, users: UserService, threads: ThreadService, agentControl?: AgentControlService) {
+export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, service: TeamChatService, db: JaitDB, users: UserService, threads: ThreadService, agentControl?: AgentControlService, userQuestions?: { listPendingForRoom(roomId: string): unknown } | null) {
   service.setDecisionKeys(userId => users.getSettings(userId).apiKeys);
   // Direct messages to a single agent start a turn in the agent's own profile
   // chat — talking to one agent never creates a team room.
@@ -243,9 +243,10 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
       if (limit > 0) {
         const page = service.historyPage(user.id, room.id, Math.min(limit, 100), request.query.before || undefined);
         return { room, members: service.roomMembers(user.id, room.id), messages: page.messages, hasMore: page.hasMore,
+          questions: userQuestions?.listPendingForRoom(room.id) ?? [],
           deliveries: service.deliveriesFor(user.id, room.id, new Set(page.messages.map(message => message.id))) };
       }
-      return { room, members: service.roomMembers(user.id, room.id), messages: service.history(user.id, room.id), deliveries: service.deliveries(user.id, room.id) };
+      return { room, members: service.roomMembers(user.id, room.id), messages: service.history(user.id, room.id), questions: userQuestions?.listPendingForRoom(room.id) ?? [], deliveries: service.deliveries(user.id, room.id) };
     } catch { return reply.status(404).send({ error: "Team room not found." }); }
   });
   app.delete<{ Params: { id: string } }>("/api/team-rooms/:id", async (request, reply) => {

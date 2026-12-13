@@ -25,6 +25,21 @@ export interface UserQuestionRequest {
   id: string;
   sessionId: string;
   userId: string | null;
+  /**
+   * Session whose thread is running the ask. For team-room work items this
+   * identifies the owning thread so the room snapshot can surface the
+   * question without a nested linkage object (design §1).
+   */
+  threadId?: string | null;
+  /**
+   * Flat team-room linkage, present only for room questions. Explicit
+   * values are caller-asserted and validated against the team service
+   * before the question is created; derived values come from the asker's
+   * thread delivery. Ordinary chat questions omit this field.
+   */
+  roomId?: string;
+  /** Id of the passive room message posted for this question, when posted. */
+  roomMessageId?: string;
   requestedBy: string | null;
   title: string;
   attention: "normal" | "urgent";
@@ -46,6 +61,8 @@ interface PendingUserQuestion {
 export interface UserQuestionServiceOptions {
   onRequest?: (request: UserQuestionRequest) => void;
   onResolved?: (request: UserQuestionRequest) => void;
+  /** Room owner lookup for room-linked requests (design §4 defense in depth). */
+  roomOwner?: (roomId: string) => string | null;
 }
 
 export type UserQuestionWaitResult =
@@ -53,9 +70,14 @@ export type UserQuestionWaitResult =
   | { status: "missing" }
   | { status: "answered"; result: UserQuestionResult | null };
 
+/** Outcome of an answer attempt: resolved, wrong owner, or already resolved. */
+export type SubmitOutcome = "submitted" | "forbidden" | "answered";
+
 type UserQuestionInput = {
   sessionId: string;
   userId?: string | null;
+  threadId?: string | null;
+  roomId?: string;
   requestedBy?: string | null;
   title?: string;
   attention?: "normal" | "urgent";
@@ -75,6 +97,7 @@ export class UserQuestionService {
   private readonly pending = new Map<string, PendingUserQuestion>();
   private readonly onRequest?: (request: UserQuestionRequest) => void;
   private readonly onResolved?: (request: UserQuestionRequest) => void;
+  private readonly roomOwner?: (roomId: string) => string | null;
 
   // Only detached MCP waits need a new turn; an attached tool resumes itself.
   onDetachedResolved?: (request: UserQuestionRequest) => void;
@@ -82,6 +105,7 @@ export class UserQuestionService {
   constructor(options: UserQuestionServiceOptions = {}) {
     this.onRequest = options.onRequest;
     this.onResolved = options.onResolved;
+    this.roomOwner = options.roomOwner;
   }
 
   ask(input: UserQuestionInput): Promise<UserQuestionResult | null> {
@@ -130,6 +154,8 @@ export class UserQuestionService {
       id: uuidv7(),
       sessionId: input.sessionId,
       userId: input.userId ?? null,
+      threadId: input.threadId ?? null,
+      ...(input.roomId ? { roomId: input.roomId } : {}),
       requestedBy: input.requestedBy ?? null,
       title: input.title?.trim() || "Input requested",
       attention: input.attention === "urgent" ? "urgent" : "normal",
@@ -156,20 +182,46 @@ export class UserQuestionService {
       });
   }
 
-  submit(requestId: string, result: UserQuestionResult, userId?: string | null): boolean {
-    const entry = this.pending.get(requestId);
-    if (!entry) return false;
-    if (entry.request.userId && entry.request.userId !== (userId ?? null)) return false;
-    this.resolveRequest(requestId, result, "submitted");
-    return true;
+  private isForbidden(entry: PendingUserQuestion, userId?: string | null): boolean {
+    // Internal callers without a user id (browser handoff, channel manager)
+    // must still resolve; only an explicit owner mismatch is forbidden —
+    // except room-linked requests, where the room owner is the approver and a
+    // missing user id can never be verified as the owner (design §4).
+    if (entry.request.userId && userId && entry.request.userId !== userId) return true;
+    if (entry.request.roomId) {
+      if (!userId || !this.roomOwner) return true;
+      try { if (this.roomOwner(entry.request.roomId) !== userId) return true; } catch { return true; }
+    }
+    return false;
   }
 
-  cancel(requestId: string, userId?: string | null): boolean {
+  submit(requestId: string, result: UserQuestionResult, userId?: string | null): SubmitOutcome {
     const entry = this.pending.get(requestId);
-    if (!entry) return false;
-    if (entry.request.userId && entry.request.userId !== (userId ?? null)) return false;
+    if (!entry) return "answered";
+    if (this.isForbidden(entry, userId)) return "forbidden";
+    this.resolveRequest(requestId, result, "submitted");
+    return "submitted";
+  }
+
+  /** Pending requests linked to a team room, for the room snapshot. */
+  listPendingForRoom(roomId: string): UserQuestionRequest[] {
+    return this.listPending()
+      .filter((request) => request.roomId === roomId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  /** Link the passive room message created for this request after it was raised. */
+  setRoomMessageId(requestId: string, roomMessageId: string): void {
+    const entry = this.pending.get(requestId);
+    if (entry) entry.request.roomMessageId = roomMessageId;
+  }
+
+  cancel(requestId: string, userId?: string | null): SubmitOutcome {
+    const entry = this.pending.get(requestId);
+    if (!entry) return "answered";
+    if (this.isForbidden(entry, userId)) return "forbidden";
     this.resolveRequest(requestId, null, "cancelled");
-    return true;
+    return "submitted";
   }
 
   private resolveRequest(

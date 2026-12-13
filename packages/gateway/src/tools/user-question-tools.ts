@@ -3,6 +3,7 @@ import type { ToolDefinition } from "./contracts.js";
 import { ToolName } from "./tool-names.js";
 
 interface UserAskInput {
+  roomId?: string;
   title?: string;
   attention?: "normal" | "urgent";
   requestId?: string;
@@ -39,7 +40,16 @@ function normalizeQuestions(input: UserAskInput): UserQuestion[] {
   }));
 }
 
-export function createUserAskTool(userQuestions: UserQuestionService): ToolDefinition<UserAskInput> {
+/** Resolves and authorizes the team room for a room-scoped ask. */
+export interface UserAskRoomResolver {
+  roomIdForSession(userId: string, sessionId: string, threadId?: string | null): string | null;
+  isRoomMember(userId: string, roomId: string): boolean;
+}
+
+export function createUserAskTool(
+  userQuestions: UserQuestionService,
+  roomResolver?: () => UserAskRoomResolver | undefined,
+): ToolDefinition<UserAskInput> {
   return {
     name: ToolName.UserAsk,
     description: "Ask the user one or more structured questions and wait until they answer or cancel, without a timeout. MCP calls may return pending with a requestId: keep calling user.ask with only that requestId until answered or cancelled; do not create another question or proceed without the answer. Questions are surfaced on every connected Jait client; attention only controls notification emphasis.",
@@ -47,6 +57,7 @@ export function createUserAskTool(userQuestions: UserQuestionService): ToolDefin
       type: "object",
       properties: {
         requestId: { type: "string", description: "Resume waiting for a pending request. Supply only this field; use the exact returned requestId." },
+        roomId: { type: "string", description: "Optional team room to surface this question in. Omit to derive the room from the asking thread/session; ignored when resuming with requestId." },
         title: { type: "string", description: "Short title shown above the questions." },
         attention: {
           type: "string",
@@ -122,9 +133,26 @@ export function createUserAskTool(userQuestions: UserQuestionService): ToolDefin
         return { ok: false, message: `Duplicate question id(s): ${[...duplicateIds].join(", ")}` };
       }
 
+      // Room linkage: explicit ids are validated against membership; omitted
+      // ids derive from the asker thread/session. Non-member or unknown-room
+      // asks fail visibly instead of silently falling back to a direct chat.
+      let roomId: string | undefined;
+      const resolver = roomResolver?.();
+      if (input.roomId || resolver) {
+        const derived = resolver?.roomIdForSession(context.userId ?? "", context.sessionId, context.threadId);
+        roomId = input.roomId ?? derived ?? undefined;
+        if (input.roomId && resolver && !resolver.isRoomMember(context.userId ?? "", input.roomId)) {
+          return { ok: false, message: "Asking user is not a member of this team room." };
+        }
+        if (roomId && (!context.userId || !resolver?.isRoomMember(context.userId, roomId))) {
+          return { ok: false, message: "Asking user is not a member of this team room." };
+        }
+      }
       const request = {
         sessionId: context.sessionId,
         userId: context.userId ?? null,
+        threadId: context.threadId ?? null,
+        ...(roomId ? { roomId } : {}),
         requestedBy: ToolName.UserAsk,
         title: input.title,
         attention: input.attention,

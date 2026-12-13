@@ -19,7 +19,7 @@ function fixture() {
   const tool = createBrowserHandoffTool(preview as unknown as PreviewService, questions);
   const submit = (choice: string) => {
     const [request] = questions.listPending("chat", "owner");
-    expect(questions.submit(request.id, { answers: { browser: { selected: [choice], freeText: null, skipped: false } } }, "owner")).toBe(true);
+    expect(questions.submit(request.id, { answers: { browser: { selected: [choice], freeText: null, skipped: false } } }, "owner")).toBe("submitted");
   };
   return { browser, preview, questions, tool, submit };
 }
@@ -37,7 +37,7 @@ describe("browser.handoff", () => {
     void execution.then(() => { completed = true; });
     await Promise.resolve();
     expect(completed).toBe(false);
-    expect(questions.submit(request.id, { answers: {} }, "intruder")).toBe(false);
+    expect(questions.submit(request.id, { answers: {} }, "intruder")).toBe("forbidden");
     submit("Done");
     expect(await execution).toMatchObject({ ok: true, data: { status: "done", browserId: "browser-chat" } });
     expect(browser.sharedWithAgent).toBe(true);

@@ -379,7 +379,8 @@ export class TeamChatService {
     const row = this.db.select().from(teamRooms).where(and(eq(teamRooms.id, roomId), eq(teamRooms.userId, userId))).get();
     if (!row) throw new Error("Team room not found.");
     const room = JSON.parse(row.data) as TeamRoom;
-    return room.goal ? { ...room, goal: normalizeTeamGoal(room.goal, room.rootAgentId) } : room;
+    const owned = { ...room, ownerUserId: row.userId };
+    return owned.goal ? { ...owned, goal: normalizeTeamGoal(owned.goal, owned.rootAgentId) } : owned;
   }
   history(userId: string, roomId: string): TeamRoomMessage[] {
     this.get(userId, roomId);
@@ -416,6 +417,44 @@ export class TeamChatService {
       const thread = this.threadById(userId, row.sessionId);
       return { ...row, ...(thread ? { threadId: thread.id, threadStatus: thread.status } : {}) } as TeamDelivery;
     });
+  }
+  /**
+   * Room a session/thread is working in (latest team delivery, or the session
+   * metadata fallback in workForSession). Null when the session is not doing
+   * team work — ordinary chats have no room.
+   */
+  roomIdForSession(userId: string, sessionId: string, threadId?: string | null): string | null {
+    if (!userId || !sessionId) return null;
+    try {
+      const byThread = threadId ? this.workForSession(userId, threadId) : null;
+      if (byThread) return byThread.roomId;
+      const bySession = this.workForSession(userId, sessionId);
+      if (bySession) return bySession.roomId;
+      // A delivery thread id equals its sessionId in this store; also let a
+      // session that is a delivery thread resolve via the deliveries table.
+      const delivery = this.db.select().from(teamDeliveries).where(eq(teamDeliveries.sessionId, sessionId)).orderBy(sql`${teamDeliveries}.rowid DESC`).get();
+      if (delivery && this.owner(delivery.roomId) === userId) return delivery.roomId;
+      return null;
+    } catch { return null; }
+  }
+  /** Whether userId owns/ belongs to the room and may ask in it. Null-safe. */
+  isRoomMember(userId: string, roomId: string): boolean {
+    if (!userId || !roomId) return false;
+    try {
+      if (this.owner(roomId) !== userId) return false;
+      this.get(userId, roomId);
+      return true;
+    } catch { return false; }
+  }
+  /**
+   * Passive room post (design §3): asker's sender, no recipients, so
+   * persistMessage creates no deliveries and runs no agent turn. clientKey
+   * dedup makes re-posts idempotent.
+   */
+  postNoRouting(userId: string, roomId: string, input: {
+    content: string; sender: TeamSender; kind?: TeamMessageKind; clientKey: string; parentMessageId?: string;
+  }): TeamRoomMessage {
+    return this.post(userId, roomId, { ...input, recipientIds: [] });
   }
   workForSession(userId: string, sessionId: string): TeamWorkContext | null {
     const thread = this.profiles.getById(sessionId);
