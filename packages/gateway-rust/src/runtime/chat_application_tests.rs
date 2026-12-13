@@ -213,7 +213,7 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
     assert_eq!(frames.last().unwrap()["type"], "done");
 
     let mut replay = client
-        .get(format!("{base}/api/sessions/{id}/stream"))
+        .get(format!("{base}/api/sessions/{id}/events"))
         .header("Last-Event-ID", "0")
         .bearer_auth(token)
         .send()
@@ -751,8 +751,25 @@ async fn configured_http_chat_restarts_with_ui_rows_and_shutdown_preserves_live_
         .json()
         .await
         .unwrap();
-    assert_eq!(restored["total"], 6);
-    assert_eq!(restored["messages"][5]["content"], "partial");
+    // Recovery may append another turn after startup. The saved conversation
+    // must keep its original prefix regardless of when recovery completes.
+    let recovered = restored["messages"].as_array().unwrap();
+    let persisted_contents: Vec<_> = recovered
+        .iter()
+        .take(6)
+        .map(|message| message["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        persisted_contents,
+        [
+            "hello",
+            "Hello from configured model",
+            "again",
+            "Resumed from history",
+            "hold",
+            "partial"
+        ]
+    );
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), app)
         .await

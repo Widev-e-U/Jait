@@ -415,14 +415,9 @@ impl GatewayFilesystemNodes {
 }
 /// The gateway's own hostname, as the filesystem and node routes advertise it.
 fn gateway_hostname() -> String {
-    let mut buffer = [0u8; 256];
-    // SAFETY: the buffer is valid for its length and gethostname NUL-terminates within it.
-    unsafe {
-        libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len() - 1);
-        std::ffi::CStr::from_ptr(buffer.as_ptr().cast())
-            .to_string_lossy()
-            .into_owned()
-    }
+    hostname::get()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// The gateway's node platform, mapped the way the filesystem routes map it.
@@ -2616,7 +2611,9 @@ impl Application {
                 *error_slot.lock().unwrap() = Some(error);
             }
         };
-        let gateway = self.gateway.with_browser_cors(self.auth.cors_origin.clone());
+        let gateway = self
+            .gateway
+            .with_browser_cors(self.auth.cors_origin.clone());
         let result = if let Some(supervisor) = self.store_supervisor {
             gateway.serve_with_store(shutdown, &supervisor.0).await
         } else {

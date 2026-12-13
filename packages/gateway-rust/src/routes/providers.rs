@@ -1865,7 +1865,14 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), ROUTE_TABLE.len(), "duplicate method+path pair");
-        assert_eq!(seen.len(), 20);
+        // The reference registers GET, POST and DELETE for the same login terminal URL.
+        assert_eq!(seen.len(), 23);
+        for method in ["GET", "POST", "DELETE"] {
+            assert!(ROUTE_TABLE.contains(&(
+                method,
+                "/api/providers/{id}/auth/login/terminal/{terminalId}"
+            )));
+        }
         assert!(ROUTE_TABLE.contains(&(
             "POST",
             "/api/provider-usage/codex/{account_id}/reset-credit"

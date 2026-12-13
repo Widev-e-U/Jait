@@ -416,9 +416,9 @@ pub fn team_goal_milestones(goal: &Value, root_agent_id: &str) -> Vec<Value> {
         .iter()
         .enumerate()
         .map(|(index, criterion)| {
-            let existing = stored
-                .iter()
-                .find(|milestone| milestone.get("criterion").and_then(Value::as_u64) == Some(index as u64));
+            let existing = stored.iter().find(|milestone| {
+                milestone.get("criterion").and_then(Value::as_u64) == Some(index as u64)
+            });
             let legacy = legacy_evidence
                 .get(index)
                 .and_then(Value::as_str)
@@ -467,7 +467,10 @@ pub fn team_goal_milestones(goal: &Value, root_agent_id: &str) -> Vec<Value> {
                 "evidence": evidence,
             });
             for key in ["assignedBy", "blockedReason", "updatedAt", "updatedBy"] {
-                if let Some(value) = existing.and_then(|stored| stored.get(key)).filter(|value| !value.is_null()) {
+                if let Some(value) = existing
+                    .and_then(|stored| stored.get(key))
+                    .filter(|value| !value.is_null())
+                {
                     milestone[key] = value.clone();
                 }
             }
@@ -515,7 +518,10 @@ pub fn normalize_team_goal(goal: &Value, root_agent_id: &str) -> Value {
 }
 
 /// Reporting chain from the root coordinator to the agent, inclusive.
-pub fn team_reporting_chain(agent_id: &str, agents: &[PersonaAgentProfile]) -> Vec<PersonaAgentProfile> {
+pub fn team_reporting_chain(
+    agent_id: &str,
+    agents: &[PersonaAgentProfile],
+) -> Vec<PersonaAgentProfile> {
     let mut chain: Vec<PersonaAgentProfile> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut current = agents.iter().find(|agent| agent.id == agent_id).cloned();
@@ -1207,7 +1213,10 @@ impl<'a> TeamChatService<'a> {
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| room.root_agent_id.clone());
-        let owner_id = input.owner_id.clone().unwrap_or_else(|| assigned_owner.clone());
+        let owner_id = input
+            .owner_id
+            .clone()
+            .unwrap_or_else(|| assigned_owner.clone());
         if !members.iter().any(|member| member.id == owner_id) {
             return Err(TeamChatError::MilestoneOwnerMissing);
         }
@@ -1215,10 +1224,12 @@ impl<'a> TeamChatService<'a> {
             || actor
                 .as_ref()
                 .is_some_and(|agent| agent.id == room.root_agent_id);
-        let is_owner = actor.as_ref().is_some_and(|agent| agent.id == assigned_owner);
-        let is_ancestor = actor.as_ref().is_some_and(|agent| {
-            is_manager_above(&agent.id, &assigned_owner, &agents)
-        });
+        let is_owner = actor
+            .as_ref()
+            .is_some_and(|agent| agent.id == assigned_owner);
+        let is_ancestor = actor
+            .as_ref()
+            .is_some_and(|agent| is_manager_above(&agent.id, &assigned_owner, &agents));
         if let Some(requested) = input.owner_id.as_deref()
             && requested != assigned_owner
         {
@@ -1349,7 +1360,10 @@ impl<'a> TeamChatService<'a> {
             .and_then(Value::as_str)
             .map(str::trim)
             .unwrap_or("");
-        let status = milestone.get("status").and_then(Value::as_str).unwrap_or("");
+        let status = milestone
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let blocked_reason = milestone.get("blockedReason").and_then(Value::as_str);
         let mut details: Vec<String> = Vec::new();
         if status == "blocked"

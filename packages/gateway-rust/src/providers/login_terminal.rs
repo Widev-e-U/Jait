@@ -603,8 +603,9 @@ mod tests {
         assert_eq!(screen.cursor, OUTPUT_LIMIT + 4);
         let tail = screen.update(Some(OUTPUT_LIMIT));
         assert_eq!(tail.output, "tail");
-        // A cursor from before the trim still returns everything retained.
-        assert_eq!(screen.update(Some(10)).output.len(), OUTPUT_LIMIT);
+        // Four bytes were discarded. Older cursors clamp to the retained start.
+        assert_eq!(screen.update(Some(3)).output.len(), OUTPUT_LIMIT);
+        assert_eq!(screen.update(Some(10)).output.len(), OUTPUT_LIMIT - 6);
     }
 
     #[test]

@@ -333,9 +333,7 @@ async fn store_flow(
                     && flow.get("steps").map(Value::is_array).unwrap_or(false)
             })
             .unwrap_or(false);
-        if complete
-            && let Some(flow) = flow.and_then(Value::as_object)
-        {
+        if complete && let Some(flow) = flow.and_then(Value::as_object) {
             let mut record = flow.clone();
             record.insert("createdAt".into(), json!(iso8601(SystemTime::now())));
             flows.push(Value::Object(record));
@@ -429,9 +427,7 @@ async fn store_dismissal(
         .into_iter()
         .filter(|entry| entry.get("id").and_then(Value::as_str) != Some(id))
         .collect();
-    if keep
-        && let Some(record) = body.as_object()
-    {
+    if keep && let Some(record) = body.as_object() {
         let mut record = record.clone();
         record.insert("at".into(), json!(iso8601(SystemTime::now())));
         dismissed.push(Value::Object(record));
@@ -1009,21 +1005,22 @@ fn answer_strings(object: Option<&serde_json::Map<String, Value>>, key: &str) ->
 /// Models sometimes wrap their JSON in a fence, with or without a newline.
 fn strip_code_fence(value: &str) -> String {
     let value = value.trim();
-    let Some(rest) = value.strip_prefix("```") else {
-        return value.to_string();
-    };
-    let rest = match rest.split_once('\n') {
-        Some((language, body))
-            if language.trim().eq_ignore_ascii_case("json") || language.trim().is_empty() =>
+    let value = match value.strip_prefix("```") {
+        Some(rest)
+            if rest
+                .get(..4)
+                .is_some_and(|tag| tag.eq_ignore_ascii_case("json")) =>
         {
-            body
+            &rest[4..]
         }
-        Some((_, body)) => body,
-        None => rest,
+        Some(rest) => rest,
+        None => value,
     };
-    let rest = rest.trim_end();
-    let rest = rest.strip_suffix("```").unwrap_or(rest);
-    rest.trim().to_string()
+    value
+        .strip_suffix("```")
+        .unwrap_or(value)
+        .trim()
+        .to_string()
 }
 
 #[cfg(test)]

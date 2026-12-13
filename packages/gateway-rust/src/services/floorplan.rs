@@ -1174,12 +1174,15 @@ mod tests {
 
     #[test]
     fn inline_scripts_normalise_lone_carriage_returns() {
-        // Node normalises both \r\n and lone \r, so the hash must match its output.
+        // The browser normalises line endings before hashing, while export retains the HTML.
         let crlf = with_export_policy("<html><body><script>a\r\nb</script></body></html>");
         let cr = with_export_policy("<html><body><script>a\rb</script></body></html>");
         let lf = with_export_policy("<html><body><script>a\nb</script></body></html>");
-        assert_eq!(cr, lf);
-        assert_eq!(crlf, lf);
+        let policy = lf.lines().next().unwrap();
+        assert!(cr.starts_with(policy));
+        assert!(crlf.starts_with(policy));
+        assert!(cr.ends_with("<script>a\rb</script></body></html>"));
+        assert!(crlf.ends_with("<script>a\r\nb</script></body></html>"));
     }
 
     #[test]
