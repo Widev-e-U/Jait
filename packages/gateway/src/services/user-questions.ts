@@ -183,15 +183,22 @@ export class UserQuestionService {
   }
 
   private isForbidden(entry: PendingUserQuestion, userId?: string | null): boolean {
-    // Internal callers without a user id (browser handoff, channel manager)
-    // must still resolve; only an explicit owner mismatch is forbidden —
-    // except room-linked requests, where the room owner is the approver and a
-    // missing user id can never be verified as the owner (design §4).
-    if (entry.request.userId && userId && entry.request.userId !== userId) return true;
+    // Room-linked requests (design §4): only the room owner may answer or
+    // cancel — decided solely by roomOwner(roomId) === responder, fail-closed.
+    // A missing roomOwner resolver, an unresolvable room, or a thrown lookup
+    // can never verify the responder as owner, so every attempt is forbidden.
+    // The generic request.userId check must not run first here: a team member
+    // (request.userId = asker) asking in the room would otherwise lock the
+    // owner out with 403 even though the owner is the designated approver.
     if (entry.request.roomId) {
       if (!userId || !this.roomOwner) return true;
-      try { if (this.roomOwner(entry.request.roomId) !== userId) return true; } catch { return true; }
+      let owner: string | null;
+      try { owner = this.roomOwner(entry.request.roomId); } catch { return true; }
+      return owner !== userId;
     }
+    // Non-room requests: internal callers without a user id (browser handoff,
+    // channel manager) must still resolve; only an explicit mismatch is forbidden.
+    if (entry.request.userId && userId && entry.request.userId !== userId) return true;
     return false;
   }
 
