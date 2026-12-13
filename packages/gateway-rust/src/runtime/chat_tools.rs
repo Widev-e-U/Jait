@@ -574,6 +574,10 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
     pub allowed_tools: Option<&'a HashSet<String>>,
+    /// Origin session of a stored team handoff: consent prompts and approve-all
+    /// lookups are keyed to it, and supervised handoffs suppress approve-all.
+    pub consent_session_id: Option<String>,
+    pub supervised_team_handoff: bool,
 }
 
 async fn run_decision(
@@ -616,6 +620,8 @@ pub(crate) fn project_tools_with_terminals(
         messenger,
         calendar,
         allowed_tools,
+        consent_session_id,
+        supervised_team_handoff,
     } = options;
     let read_definition = metadata("read")
         .ok_or("file.read definition missing")?
@@ -1137,7 +1143,9 @@ pub(crate) fn project_tools_with_terminals(
         delegate,
     )
     .with_disabled_tools(disabled_tools)
-    .with_allowed_tools(allowed_tools.cloned());
+    .with_allowed_tools(allowed_tools.cloned())
+    .with_consent_session(consent_session_id.clone())
+    .with_supervised_team_handoff(supervised_team_handoff);
     Ok((turn_tools, Arc::new(executor)))
 }
 

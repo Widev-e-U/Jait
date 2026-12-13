@@ -271,6 +271,7 @@ mod tests {
             reasoning_effort: Some("medium".into()),
             response_style: Some("caveman".into()),
             operator_acp: false,
+            handoff: None,
         };
         let segments = json!([{"type": "text", "text": "again"}]);
         let entry = new_entry(Some("q-client"), "again", &selection, Some(&segments));
