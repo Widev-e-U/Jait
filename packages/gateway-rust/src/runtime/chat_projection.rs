@@ -4,7 +4,7 @@ use super::chat_turn::TurnEvent;
 use crate::{
     routes::auth::{AuthState, Error},
     security::consent_manager::ConsentManager,
-    services::sessions::LiveSnapshot,
+    services::{history_tool_summary::summarize_tool_call, sessions::LiveSnapshot},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -12,6 +12,16 @@ use serde_json::{Value, json};
 const EVENT_TYPE: &str = "rust.chat.message";
 const MAX_EVENTS: usize = 512;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
+const SUMMARY_PAGE_BYTES: usize = 1024 * 1024 - 1024;
+const HISTORY_ACCESS: &str = "SELECT s.last_active_at, s.user_id=?2 FROM sessions s
+     WHERE s.id=?1 AND s.status='active' AND (s.user_id=?2 OR
+        (?3 AND s.shared_with_project=1 AND EXISTS (
+            SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND
+                (p.user_id=?2 OR EXISTS (
+                    SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?2
+                ))
+        ))
+     )";
 fn prefix(session: &str) -> String {
     format!("rust-chat:{session}:")
 }
@@ -942,6 +952,43 @@ pub(crate) async fn project_messages_for_reader(
     allow_shared: bool,
     consent: Option<ConsentManager>,
 ) -> Result<Option<Value>, String> {
+    project_message_window(
+        auth,
+        reader,
+        session,
+        MessageWindow {
+            limit,
+            before,
+            ..MessageWindow::default()
+        },
+        allow_shared,
+        consent,
+    )
+    .await
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct MessageWindow {
+    pub limit: Option<usize>,
+    pub before: Option<String>,
+    pub start: Option<usize>,
+    pub summarize_tools: bool,
+}
+
+pub(crate) async fn project_message_window(
+    auth: AuthState,
+    reader: String,
+    session: String,
+    window: MessageWindow,
+    allow_shared: bool,
+    consent: Option<ConsentManager>,
+) -> Result<Option<Value>, String> {
+    let MessageWindow {
+        limit,
+        before,
+        start: from,
+        summarize_tools,
+    } = window;
     let limit = limit.unwrap_or(50);
     if !(1..=100).contains(&limit) {
         return Err("Invalid message limit".into());
@@ -959,54 +1006,96 @@ pub(crate) async fn project_messages_for_reader(
     auth.with_database(move|db|{
         let tx=db.unchecked_transaction()?;
         let access:Option<(String, bool)>=tx.query_row(
-            "SELECT s.last_active_at, s.user_id=?2 FROM sessions s WHERE s.id=?1 AND s.status='active' AND (s.user_id=?2 OR (?3 AND s.shared_with_project=1 AND EXISTS (SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.status='active' AND (p.user_id=?2 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?2)))))",
+            HISTORY_ACCESS,
             params![session,reader,allow_shared], |row| Ok((row.get(0)?,row.get(1)?))
         ).optional()?;
         let Some((active,is_owner))=access else { return Ok(None); };
-        let has_log:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM session_events WHERE session_id=? AND type=?)",params![session,EVENT_TYPE],|row|row.get(0))?;
-        // Repair logs written before materialization existed; all writes are atomic.
-        if has_log {project_log(&tx,&session)?;}
-        let (partial_content, partial_thinking, partial_segments, partial_calls)=stream_tail(&tx,&session,consent.as_ref().filter(|_| is_owner))?;
-        let has_partial=!partial_segments.is_empty();
-        let last_role:Option<String>=tx.query_row("SELECT role FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at DESC,id DESC LIMIT 1",[&session],|row|row.get(0)).optional()?;
-        let synthetic=has_partial && last_role.as_deref()!=Some("assistant");
-        let total:i64=tx.query_row("SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool'",[&session],|row|row.get(0))?;
-        let total=usize::try_from(total).map_err(|_| "Invalid message count")? + usize::from(synthetic);
-        let end=before.filter(|before|*before<total).unwrap_or(total);
-        let start=end.saturating_sub(limit);
-        let db_end=end.min(total-usize::from(synthetic));
-        let db_start=start.min(db_end);
-        let mut sizes=tx.prepare("SELECT length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)+COALESCE(length(CAST(segments AS BLOB)),0)+COALESCE(length(CAST(thinking AS BLOB)),0)+COALESCE(length(CAST(author_user_id AS BLOB)),0) FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
-        let mut page_bytes=0usize;
-        for size in sizes.query_map(params![session,(db_end-db_start) as i64,db_start as i64],|row|row.get::<_,i64>(0))? {
-            let size=usize::try_from(size?).map_err(|_|"Invalid stored message length")?;
-            page_bytes=page_bytes.checked_add(size).ok_or("Message size overflow")?;
-            if page_bytes>MAX_BYTES{return Err("Message page exceeds output limits".into());}
+        repair_materialized_history(&tx, &session)?;
+        let may_include_tail = from.is_none();
+        let (partial_content, partial_thinking, partial_segments, partial_calls) =
+            if may_include_tail {
+                stream_tail(&tx, &session, consent.as_ref().filter(|_| is_owner))?
+            } else {
+                (String::new(), String::new(), Vec::new(), None)
+            };
+        let has_partial = !partial_segments.is_empty();
+        let last_role: Option<String> = tx.query_row(
+            "SELECT role FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at DESC,id DESC LIMIT 1",
+            [&session], |row| row.get(0),
+        ).optional()?;
+        let synthetic = has_partial && last_role.as_deref() != Some("assistant");
+        let db_total: i64 = tx.query_row(
+            "SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool'",
+            [&session], |row| row.get(0),
+        )?;
+        let db_total = usize::try_from(db_total).map_err(|_| "Invalid message count")?;
+        let total = db_total + usize::from(synthetic);
+        let (start, end) = if let Some(from) = from {
+            (from.min(total), from.saturating_add(limit).min(total))
+        } else {
+            let end = before.filter(|&before| before < total).unwrap_or(total);
+            (end.saturating_sub(limit), end)
+        };
+        let db_end = end.min(db_total);
+        let db_start = start.min(db_end);
+        let include_tail = may_include_tail && end == total;
+        let summarize = is_owner && summarize_tools;
+        let from_tail = summarize && from.is_none();
+        let (order, offset) = if from_tail {
+            ("created_at DESC, id DESC", db_total - db_end)
+        } else {
+            ("created_at, id", db_start)
+        };
+        let mut statement = tx.prepare(&format!(
+            "SELECT role,content,tool_calls,segments,thinking,id,author_user_id,
+                  length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)
+                    +COALESCE(length(CAST(segments AS BLOB)),0)
+                    +COALESCE(length(CAST(thinking AS BLOB)),0)
+                    +COALESCE(length(CAST(author_user_id AS BLOB)),0)
+              FROM messages WHERE session_id=? AND role<>'tool'
+              ORDER BY {order} LIMIT ? OFFSET ?"
+        ))?;
+        let mut rows = statement.query(params![session, (db_end - db_start) as i64, offset as i64])?;
+        let mut messages = Vec::new();
+        let mut raw_bytes = 0usize;
+        let mut projected_bytes = 2usize;
+        while let Some(row) = rows.next()? {
+            let size = usize::try_from(row.get::<_, i64>(7)?).map_err(|_| "Invalid stored message length")?;
+            raw_bytes = raw_bytes.checked_add(size).ok_or("Message size overflow")?;
+            if (from_tail && size > MAX_BYTES) || (!from_tail && raw_bytes > MAX_BYTES) {
+                if from_tail && !messages.is_empty() {
+                    break;
+                }
+                return Err("Message page exceeds output limits".into());
+            }
+            let index = if from_tail { db_end - 1 - messages.len() } else { db_start + messages.len() };
+            // A live tool tail replaces this row's persisted calls, so it
+            // cannot be advertised as deferred details belonging to the row.
+            let overridden = include_tail && index + 1 == total && partial_calls.is_some();
+            let message = display_history_row(row, &session, index, summarize && !overridden)?;
+            if from_tail {
+                let mut encoded_size = JsonBudget(0);
+                let measured = serde_json::to_writer(&mut encoded_size, &message);
+                if measured.is_err() && messages.is_empty() {
+                    return Err("Serialized message page exceeds output limits".into());
+                }
+                projected_bytes += encoded_size.0 + usize::from(!messages.is_empty());
+                if !messages.is_empty() && (measured.is_err() || projected_bytes > SUMMARY_PAGE_BYTES) {
+                    break;
+                }
+            }
+            messages.push(message);
+            if from_tail && projected_bytes >= SUMMARY_PAGE_BYTES {
+                break;
+            }
         }
-        drop(sizes);
-        let mut statement=tx.prepare("SELECT role,content,tool_calls,segments,thinking,id,author_user_id FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
-        let messages=statement.query_map(params![session,(db_end-db_start) as i64,db_start as i64],|row|{
-            let role:String=row.get(0)?;
-            let mut value=json!({"role":role,"content":row.get::<_,String>(1)?});
-            if role=="system"{value["systemNotice"]=json!(true);}
-            let persisted_id: String = row.get(5)?;
-            if role == "user" {
-                if persisted_id.starts_with("user-") {
-                    value["clientMessageId"] = json!(persisted_id);
-                }
-                if let Some(author) = row.get::<_, Option<String>>(6)?.filter(|author| !author.is_empty()) {
-                    value["authorUserId"] = json!(author);
-                }
-            }
-            for (index,key) in [(2,"toolCalls"),(3,"segments")] {
-                if let Some(raw)=row.get::<_,Option<String>>(index)? && let Ok(data)=serde_json::from_str::<Value>(&raw){value[key]=data;}
-            }
-            if let Some(thinking)=row.get::<_,Option<String>>(4)?.filter(|v|!v.is_empty()){value["thinking"]=json!(thinking);}
-            Ok(value)
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(rows);
         drop(statement);
-        let mut messages:Vec<Value>=messages.into_iter().enumerate().map(|(offset,mut value)|{value["id"]=json!(format!("{session}-{}",db_start+offset));value}).collect();
-        if has_partial && end == total {
+        let first_retained = if from_tail { db_end - messages.len() } else { start };
+        if from_tail {
+            messages.reverse();
+        }
+        if has_partial && include_tail {
             if synthetic { messages.push(json!({"id":format!("{session}-{}",total-1),"role":"assistant","content":""})); }
             if let Some(last)=messages.last_mut() {
                 let existing=last["content"].as_str().unwrap_or("").to_owned();
@@ -1020,7 +1109,7 @@ pub(crate) async fn project_messages_for_reader(
                 }
             }
         }
-        if end == total && let Some(calls) = partial_calls {
+        if include_tail && let Some(calls) = partial_calls {
             let last = messages.last_mut().ok_or("Tool start has no assistant message")?;
             if last["role"] != "assistant" { return Err("Tool start has no assistant message".into()); }
             last["toolCalls"] = json!(calls);
@@ -1040,10 +1129,129 @@ pub(crate) async fn project_messages_for_reader(
         let seq:i64=tx.query_row("SELECT COALESCE(MAX(log_id),0) FROM session_events WHERE session_id=?",[&session],|row|row.get(0))?;
         tx.commit()?;
         // Only the runtime route can establish live ownership; persisted frames cannot.
-        let result=json!({"sessionId":session,"streaming":false,"seq":seq,"lastActiveAt":active,"total":total,"hasMore":start>0,"limit":limit,"messages":messages});
+        let mut result=json!({"sessionId":session,"streaming":false,"seq":seq,"lastActiveAt":active,"total":total,"hasMore":first_retained>0,"limit":limit,"messages":messages});
+        if from.is_some() {
+            result["start"] = json!(start);
+            result["end"] = json!(end);
+        }
         if serde_json::to_writer(JsonBudget(0),&result).is_err(){return Err("Serialized message page exceeds output limits".into());}
         Ok(Some(result))
     }).await.map_err(|_|"Messages could not be loaded".into())
+}
+
+fn repair_materialized_history(db: &Connection, session: &str) -> Result<(), Error> {
+    let has_log: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_events WHERE session_id=? AND type=?)",
+        params![session, EVENT_TYPE],
+        |row| row.get(0),
+    )?;
+    // Repair logs written before materialization existed; all writes are atomic.
+    if has_log {
+        project_log(db, session)?;
+    }
+    Ok(())
+}
+
+fn display_history_row(
+    row: &rusqlite::Row<'_>,
+    session: &str,
+    index: usize,
+    summarize: bool,
+) -> rusqlite::Result<Value> {
+    let role: String = row.get(0)?;
+    let persisted_id: String = row.get(5)?;
+    let mut value = json!({
+        "id": format!("{session}-{index}"),
+        "role": role,
+        "content": row.get::<_, String>(1)?,
+    });
+    if role == "system" {
+        value["systemNotice"] = json!(true);
+    }
+    if role == "user" {
+        if persisted_id.starts_with("user-") {
+            value["clientMessageId"] = json!(persisted_id);
+        }
+        if let Some(author) = row
+            .get::<_, Option<String>>(6)?
+            .filter(|author| !author.is_empty())
+        {
+            value["authorUserId"] = json!(author);
+        }
+    }
+    for (column, key) in [(2, "toolCalls"), (3, "segments")] {
+        if let Some(raw) = row.get::<_, Option<String>>(column)?
+            && let Ok(data) = serde_json::from_str::<Value>(&raw)
+        {
+            value[key] = data;
+        }
+    }
+    if let Some(thinking) = row
+        .get::<_, Option<String>>(4)?
+        .filter(|text| !text.is_empty())
+    {
+        value["thinking"] = json!(thinking);
+    }
+    if summarize
+        && role == "assistant"
+        && let Some(calls) = value["toolCalls"].as_array_mut()
+    {
+        let mut deferred = false;
+        for call in calls {
+            deferred |= summarize_tool_call(call);
+        }
+        if deferred {
+            value["historyRowId"] = json!(persisted_id);
+        }
+    }
+    Ok(value)
+}
+
+pub(crate) async fn project_prompt_index(
+    auth: AuthState,
+    reader: String,
+    session: String,
+) -> Result<Option<Value>, Error> {
+    auth.with_database(move |db| {
+        let tx = db.unchecked_transaction()?;
+        if tx
+            .query_row(HISTORY_ACCESS, params![session, reader, true], |_| Ok(()))
+            .optional()?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        repair_materialized_history(&tx, &session)?;
+        let mut stmt = tx.prepare(
+            "WITH ranked AS (
+                SELECT id, role, row_number() OVER (ORDER BY created_at,id) - 1 AS position
+                FROM messages WHERE session_id=? AND role<>'tool'
+             )
+             SELECT ranked.id, position, substr(messages.content,1,321)
+             FROM ranked JOIN messages ON messages.id=ranked.id
+             WHERE ranked.role='user' ORDER BY position",
+        )?;
+        let prompts = stmt
+            .query_map([&session], |row| {
+                let row_id: String = row.get(0)?;
+                let index: i64 = row.get(1)?;
+                let preview: String = row.get(2)?;
+                let mut value = json!({
+                    "id": format!("{session}-{index}"),
+                    "index": index,
+                    "preview": preview,
+                });
+                if row_id.starts_with("user-") {
+                    value["clientMessageId"] = json!(row_id);
+                }
+                Ok(value)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        tx.commit()?;
+        Ok(Some(json!({"prompts": prompts})))
+    })
+    .await
 }
 
 struct JsonBudget(usize);

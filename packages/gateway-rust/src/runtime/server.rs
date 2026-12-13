@@ -117,6 +117,39 @@ impl Gateway {
         self.router = std::mem::take(&mut self.router).merge(routes);
     }
 
+    pub(super) fn with_browser_cors(mut self, configured_origins: String) -> Self {
+        use axum::http::{Method, header};
+        use tower_http::cors::{AllowHeaders, AllowOrigin, CorsLayer};
+
+        let origin = AllowOrigin::predicate(move |origin, request| {
+            origin.to_str().is_ok_and(|origin| {
+                !origin.is_empty()
+                    && crate::security::request_origin::is_allowed_request_origin(
+                        Some(origin),
+                        request
+                            .headers
+                            .get(header::HOST)
+                            .and_then(|host| host.to_str().ok()),
+                        &configured_origins,
+                    )
+            })
+        });
+        let cors = CorsLayer::new()
+            .allow_origin(origin)
+            .allow_credentials(true)
+            .allow_headers(AllowHeaders::mirror_request())
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ]);
+        self.router = self.router.layer(cors);
+        self
+    }
+
     pub fn with_websocket(mut self, transport: crate::runtime::ws_transport::WsTransport) -> Self {
         self.mount_websocket(transport);
         self

@@ -8,9 +8,10 @@ use super::chat_queue;
 use super::threads::{ThreadEventSink, thread_status_event};
 use crate::{
     execution::process_runner::ProcessCancellation,
-    providers::openai_stream::EventSink,
+    providers::openai_stream::{EventSink, credential_failure_message},
     runtime::{
         chat_events::{EventBus, client_tool_frame},
+        chat_projection::MessageWindow,
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::{self, SqliteTurnStore},
         chat_turn::{TurnConfig, TurnError, TurnProvider, TurnTools},
@@ -160,7 +161,7 @@ struct ActiveTurn {
 struct ActiveState {
     closed: AtomicBool,
     // Entries exist only while at least one snapshot for that session is in flight.
-    database_owner: Option<Arc<std::fs::File>>,
+    database_owner: Option<Arc<dyn Send + Sync>>,
     snapshots: Mutex<HashMap<String, Weak<AtomicU64>>>,
     turns: Mutex<HashMap<String, ActiveTurn>>,
     device_changes: Mutex<HashSet<String>>,
@@ -403,7 +404,7 @@ impl ChatRoutes {
         self.user_events = Some(sink);
         self
     }
-    pub(crate) fn with_database_owner(mut self, owner: Arc<std::fs::File>) -> Self {
+    pub(crate) fn with_database_owner(mut self, owner: Arc<dyn Send + Sync>) -> Self {
         // This is called before the routes are cloned or accept requests. TurnLease
         // retains ActiveState even if shutdown times out or the router is dropped.
         Arc::get_mut(&mut self.active)
@@ -432,6 +433,10 @@ impl ChatRoutes {
             .route("/api/chat/cancel", post(cancel))
             .route("/api/sessions/{id}/cancel", post(cancel_path))
             .route("/api/sessions/{id}/messages", get(messages))
+            .route(
+                "/api/sessions/{id}/messages/{row_id}/tool-call",
+                get(message_tool_call),
+            )
             .route(
                 "/api/sessions/{id}/changes/{change_id}",
                 get(session_change),
@@ -1415,7 +1420,7 @@ async fn start_turn(
                     // The client uses this terminal frame to offer Continue.
                     json!({"type":"done","session_id":session_id,"hit_max_rounds":true,"prompt_count":null,"remaining_prompts":null,"has_timed_out_tools":has_timed_out_tools})
                 }
-                Err(error) => json!({"type":"error","message":public_error(error)}),
+                Err(error) => public_error_event(error),
             }
         };
         let persisted = store.append_stream_terminal(event.clone()).await.is_ok();
@@ -3347,7 +3352,7 @@ async fn admit_thread_turn(
                 None,
             ),
             Err(error) => (
-                json!({"type":"error","message":public_error(error)}),
+                public_error_event(error),
                 "error",
                 Some(public_error(error)),
             ),
@@ -3421,7 +3426,17 @@ async fn admit_thread_turn(
     }
     response(200, json!({"ok":true,"threadId":id,"status":"running"}))
 }
+fn public_error_event(error: &SessionTurnError) -> Value {
+    let message = public_error(error);
+    if let SessionTurnError::Turn(TurnError::ProviderHttp { status, .. }) = error {
+        json!({"type":"error","message":message,"status":status})
+    } else {
+        json!({"type":"error","message":message})
+    }
+}
+
 fn public_error(error: &SessionTurnError) -> &'static str {
+    const DEFAULT_MESSAGE: &str = "Chat turn could not complete";
     match error {
         SessionTurnError::SessionBusy => "A turn is already active",
         SessionTurnError::Capacity => "Chat capacity unavailable",
@@ -3431,7 +3446,10 @@ fn public_error(error: &SessionTurnError) -> &'static str {
         }
         SessionTurnError::Turn(TurnError::HistoryLimit) => "Chat history limit reached",
         SessionTurnError::Turn(TurnError::SettingRejected(message)) => message,
-        _ => "Chat turn could not complete",
+        SessionTurnError::Turn(TurnError::ProviderHttp { status, .. }) => {
+            credential_failure_message(*status).unwrap_or(DEFAULT_MESSAGE)
+        }
+        _ => DEFAULT_MESSAGE,
     }
 }
 // A panic in a detached stream operation must not be mistaken for a
@@ -4851,34 +4869,68 @@ async fn messages(
         Ok(None) => return response(404, json!({"error":"SESSION_NOT_FOUND"})),
         Err(_) => return auth::internal_error(),
     };
-    let mut limit = None;
-    let mut before = None;
+    let mut window = MessageWindow::default();
+    let mut prompt_index = false;
     for (key, value) in url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
     {
         match key.as_ref() {
-            "limit" if limit.is_none() => match value.parse::<usize>() {
-                Ok(value) if (1..=100).contains(&value) => limit = Some(value),
+            "limit" if window.limit.is_none() => match value.parse::<usize>() {
+                Ok(value) if (1..=100).contains(&value) => window.limit = Some(value),
                 _ => return response(400, json!({"error":"INVALID_QUERY"})),
             },
             "before"
-                if before.is_none()
+                if window.before.is_none()
                     && !value.is_empty()
                     && value.len() <= 20
                     && value.bytes().all(|byte| byte.is_ascii_digit())
                     && value.parse::<usize>().is_ok() =>
             {
-                before = Some(value.into_owned())
+                window.before = Some(value.into_owned());
             }
+            "start"
+                if window.start.is_none() && value.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                match value.parse::<usize>() {
+                    Ok(value) => window.start = Some(value),
+                    Err(_) => return response(400, json!({"error":"INVALID_QUERY"})),
+                }
+            }
+            "view" if !prompt_index && value == "prompt-index" => prompt_index = true,
             _ => return response(400, json!({"error":"INVALID_QUERY"})),
         }
     }
+    if prompt_index {
+        return match crate::runtime::chat_projection::project_prompt_index(
+            state.auth.clone(),
+            user.id,
+            session,
+        )
+        .await
+        {
+            Ok(Some(value)) => private_history_response(value),
+            Ok(None) => response(404, json!({"error":"SESSION_NOT_FOUND"})),
+            Err(_) => auth::internal_error(),
+        };
+    }
+    const SUMMARY_MEDIA_TYPE: &str = "application/vnd.jait.chat-history-summary+json";
+    window.summarize_tools = request
+        .headers()
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|header| header.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|value| {
+            value
+                .split(';')
+                .next()
+                .is_some_and(|media_type| media_type.trim() == SUMMARY_MEDIA_TYPE)
+        });
     match consistent_snapshot(&state.active, &owner, &session, || async {
-        crate::runtime::chat_projection::project_messages_for_reader(
+        crate::runtime::chat_projection::project_message_window(
             state.auth.clone(),
             user.id.clone(),
             session.clone(),
-            limit,
-            before.clone(),
+            window.clone(),
             true,
             state.consent.clone(),
         )
@@ -4888,8 +4940,65 @@ async fn messages(
     .await
     {
         Ok(Some(Value::Null)) => response(404, json!({"error":"SESSION_NOT_FOUND"})),
-        Ok(Some(value)) => response(200, value),
+        Ok(Some(value)) => private_history_response(value),
         Ok(None) => response(503, json!({"error":"CHAT_SNAPSHOT_BUSY"})),
+        Err(_) => auth::internal_error(),
+    }
+}
+
+fn private_history_response(body: Value) -> Response {
+    (
+        [(header::CACHE_CONTROL, "private, no-store")],
+        axum::Json(body),
+    )
+        .into_response()
+}
+
+async fn message_tool_call(
+    Path((session_id, row_id)): Path<(String, String)>,
+    State(state): State<ChatRoutes>,
+    request: Request,
+) -> Response {
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let mut ids = url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
+        .filter_map(|(key, value)| (key == "callId").then_some(value));
+    let Some(call_id) = ids
+        .next()
+        .filter(|id| !id.is_empty() && ids.next().is_none())
+    else {
+        return response(404, json!({"error": "NOT_FOUND"}));
+    };
+    let call_id = call_id.into_owned();
+    let result = state
+        .auth
+        .with_database(move |db| {
+            use rusqlite::OptionalExtension;
+            let raw: Option<String> = db
+                .query_row(
+                    "SELECT m.tool_calls FROM messages m JOIN sessions s ON s.id=m.session_id
+             WHERE m.id=?1 AND m.session_id=?2 AND m.role='assistant'
+               AND s.user_id=?3 AND s.status<>'deleted'",
+                    rusqlite::params![row_id, session_id, user.id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten();
+            let value = raw
+                .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
+                .and_then(|calls| {
+                    calls
+                        .into_iter()
+                        .find(|call| call["callId"].as_str() == Some(call_id.as_str()))
+                });
+            Ok(value)
+        })
+        .await;
+    match result {
+        Ok(Some(call)) => private_history_response(json!({"toolCall": call})),
+        Ok(None) => response(404, json!({"error": "NOT_FOUND"})),
         Err(_) => auth::internal_error(),
     }
 }

@@ -543,13 +543,22 @@ impl SseDecoder {
     }
 }
 
+pub(crate) fn credential_failure_message(status: u16) -> Option<&'static str> {
+    match status {
+        401 => Some("Your API key is invalid or expired. Please check your settings."),
+        403 => Some("Access denied by the model provider. Please check your API key permissions."),
+        _ => None,
+    }
+}
+
 pub fn format_llm_error(status: u16, text: &str) -> String {
+    if let Some(message) = credential_failure_message(status) {
+        return message.into();
+    }
     let parsed: Value = serde_json::from_str(text).unwrap_or(Value::Null);
     let error = &parsed["error"];
     let message = error.as_str().or_else(|| error["message"].as_str());
     match status {
-        401 => "Your API key is invalid or expired. Please check your settings.".into(),
-        403 => "Access denied by the model provider. Please check your API key permissions.".into(),
         429 if error["code"] == "insufficient_quota"
             || message.is_some_and(|m| m.contains("quota")) =>
         {

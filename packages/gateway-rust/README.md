@@ -1,5 +1,12 @@
 # Native Rust gateway
 
+## Chat and thread transcript detail
+
+The chat history summary media type and the thread transcript view page through
+stored activity. The gateway previews large tool responses and serves the full
+stored calls by row ID to the owning account. The existing history response
+still returns full tool bodies for callers that use it.
+
 ## Outbound primary link
 
 Set `JAIT_PRIMARY_GATEWAY` to start the link alongside the HTTP gateway. Enable
@@ -19,6 +26,13 @@ grant checks, shutdown, and reconnect using the saved credential.
 ## Session terminals shared with scheduler and MCP — 2026-12-11
 
 Update to the 2026-12-02 note below: scheduled tool execution and the MCP project tools now receive the same `ChatTerminals` registry as chat turns and `/api/tools/execute` (`runtime/application.rs` passes it to `scheduled_tool_executor` and the channels mount; on Unix it is `Some(ChatTerminals::new(terminals, ws_hub))`). `terminal.run` in those paths therefore runs in a session PTY terminal instead of the one-shot runner the earlier note described for scheduled jobs. Browser smoke against the Rust binary alone covers login, projects, chat, threads, terminals, files and settings (`tests/e2e/rust-gateway-smoke.spec.ts`, 17/17).
+
+## Native Linux desktop host
+
+The opt-in desktop build starts the Rust binary with the desktop state
+and parent pipe. It shares the regular gateway's application, settings and
+WebSocket setup. See [desktop gateway hosting](../../docs/desktop-gateway-hosting.md#native-linux-development-build)
+for packaging and lifecycle checks. The native desktop build currently requires Linux.
 
 ## Native coverage ledger reconciliation — 2026-12-11
 

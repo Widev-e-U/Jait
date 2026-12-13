@@ -5,13 +5,13 @@ use crate::{
     db,
     health::{HealthConfig, HealthSnapshot, HealthState},
     routes::{
-        floorplan::FloorplanRoutes,
         assistant_profiles::AssistantProfileRoutes,
         auth::{AuthState, OidcSettings},
         calendar::CalendarRoutes,
         chat::{ChatFactory, ChatRoutes},
         environment::EnvironmentRoutes,
         filesystem::{BrowseEnvironment, FilesystemRoutes},
+        floorplan::FloorplanRoutes,
         git::GitRoutes,
         plans::PlanRoutes,
         project::ProjectRoutes,
@@ -140,7 +140,17 @@ fn required_path(
 // flock is independent of SQLite's byte-range locks and is released on process death.
 // All participating gateways must honor this advisory lock; never unlink the database
 // while a gateway is running. Other platforms fail closed until their locking is reviewed.
-fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<File>, ApplicationError> {
+struct DatabaseOwner(File);
+
+impl Drop for DatabaseOwner {
+    fn drop(&mut self) {
+        // A fork can briefly inherit the descriptor before exec. Releasing the
+        // lock here lets the next gateway bind as soon as the last owner drops.
+        let _ = self.0.unlock();
+    }
+}
+
+fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<DatabaseOwner>, ApplicationError> {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = path;
@@ -162,7 +172,7 @@ fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<File>, Applicati
         }
         file.try_lock()
             .map_err(|_| "Gateway database is already owned or cannot be locked")?;
-        Ok(Arc::new(file))
+        Ok(Arc::new(DatabaseOwner(file)))
     }
 }
 
@@ -201,7 +211,7 @@ fn ensure_node_orchestration_stopped(database: &std::path::Path) -> Result<(), A
 // when an application future is cancelled while a blocking job is running.
 struct OwnedDatabase {
     connection: rusqlite::Connection,
-    _owner: Arc<File>,
+    _owner: Arc<DatabaseOwner>,
 }
 impl db::worker::ConnectionOwner for OwnedDatabase {
     fn connection_mut(&mut self) -> &mut rusqlite::Connection {
@@ -492,7 +502,7 @@ pub struct Application {
     gateway: Gateway,
     auth: AuthState,
     chat: Option<ChatOwner>,
-    _database_owner: Arc<File>,
+    _database_owner: Arc<DatabaseOwner>,
     _database_admission: DatabaseAdmission,
     store_supervisor: Option<StoreOwner>,
     ws_transport: Option<crate::runtime::ws_transport::WsTransport>,
@@ -885,38 +895,56 @@ impl Application {
         listener: GatewayConfig,
         config: ApplicationConfig,
     ) -> Result<Self, ApplicationError> {
-        Self::bind_inner(listener, config, None, false).await
+        Self::bind_inner(listener, config, None, false, None).await
     }
     /// Production entry: chat runs on the authenticated user's own saved provider settings.
     pub async fn bind_with_settings_chat(
         listener: GatewayConfig,
         config: ApplicationConfig,
     ) -> Result<Self, ApplicationError> {
-        Self::bind_inner(listener, config, None, true).await
+        Self::bind_inner(listener, config, None, true, None).await
     }
     pub async fn bind_with_chat(
         listener: GatewayConfig,
         config: ApplicationConfig,
         factory: Option<Arc<dyn ChatFactory>>,
     ) -> Result<Self, ApplicationError> {
-        Self::bind_inner(listener, config, factory, false).await
+        Self::bind_inner(listener, config, factory, false, None).await
     }
+    /// The desktop sidecar provides the state directory and existing hook key
+    /// after acquiring the desktop host lock and reading its private secrets.
+    pub async fn bind_desktop_host(
+        listener: GatewayConfig,
+        config: ApplicationConfig,
+        state_dir: PathBuf,
+        hook_secret: String,
+    ) -> Result<Self, ApplicationError> {
+        Self::bind_inner(listener, config, None, true, Some((state_dir, hook_secret))).await
+    }
+
     async fn bind_inner(
         listener: GatewayConfig,
         config: ApplicationConfig,
         factory: Option<Arc<dyn ChatFactory>>,
         settings_chat: bool,
+        desktop_state: Option<(PathBuf, String)>,
     ) -> Result<Self, ApplicationError> {
         config.validate()?;
         // Refuse a non-loopback bind before opening or migrating a database.
         if !listener.address.ip().is_loopback() && !listener.allow_non_loopback {
             return Err("migration gateway requires loopback".into());
         }
-        let state_dir = config
-            .database_path
-            .parent()
-            .map(std::path::Path::to_path_buf)
-            .ok_or("database path must have a parent directory")?;
+        let (state_dir, desktop_hook) = match desktop_state {
+            Some((state_dir, hook_secret)) => (state_dir, Some(hook_secret)),
+            None => (
+                config
+                    .database_path
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+                    .ok_or("database path must have a parent directory")?,
+                None,
+            ),
+        };
         let database_path = config.database_path;
         let jwt_secret = config.jwt_secret;
         let secrets_key = jwt_secret.clone();
@@ -1822,8 +1850,13 @@ impl Application {
                 .router(),
             )
             .merge(
-                super::channels_mount::hook_routes(&auth, scheduler.clone(), &config.project_root)
-                    .router(),
+                super::channels_mount::hook_routes(
+                    &auth,
+                    scheduler.clone(),
+                    &config.project_root,
+                    desktop_hook,
+                )
+                .router(),
             )
             .merge(email_routes.router());
         #[cfg(unix)]
@@ -2583,10 +2616,11 @@ impl Application {
                 *error_slot.lock().unwrap() = Some(error);
             }
         };
+        let gateway = self.gateway.with_browser_cors(self.auth.cors_origin.clone());
         let result = if let Some(supervisor) = self.store_supervisor {
-            self.gateway.serve_with_store(shutdown, &supervisor.0).await
+            gateway.serve_with_store(shutdown, &supervisor.0).await
         } else {
-            self.gateway.serve(shutdown).await
+            gateway.serve(shutdown).await
         };
         self.provider_login_watches.stop();
         scheduler_owner.stopped.cancel();
@@ -4196,6 +4230,22 @@ mod ownership_tests {
             .unwrap();
         assert_eq!(state, "interrupted");
         restarted.auth.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn last_database_owner_unlocks_even_with_an_inherited_descriptor() {
+        let path = fixture();
+        let owner = acquire_database_owner(&path).unwrap();
+        let worker_owner = Arc::clone(&owner);
+        let inherited_descriptor = owner.0.try_clone().unwrap();
+
+        drop(owner);
+        assert!(acquire_database_owner(&path).is_err());
+        drop(worker_owner);
+        assert!(acquire_database_owner(&path).is_ok());
+
+        drop(inherited_descriptor);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

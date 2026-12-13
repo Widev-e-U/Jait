@@ -2,12 +2,16 @@
 //! Require validated policy/consent before effects; bound output and reap descendants.
 //! Generic execution does not grant assessment scope. Execution remains unported.
 
-// Candidate lifecycle only; no runtime or effect authority is registered here.
+// The gateway binary uses the host configuration and lifetime guards below.
 #[allow(dead_code)]
 pub(crate) mod desktop_host_config;
-// Candidate desktop lifecycle remains unconnected until runtime composition.
 #[allow(dead_code)]
 pub(crate) mod desktop_parent_pipe;
+
+pub use desktop_host_config::{DesktopHostConfig, DesktopNetwork};
+pub use desktop_parent_pipe::{
+    DesktopHostSession, DesktopParentPipe, STOP_BACKSTOP, database_path,
+};
 
 pub mod command_timeout;
 pub mod command_wait;

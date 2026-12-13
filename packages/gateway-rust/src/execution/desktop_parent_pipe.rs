@@ -1,13 +1,11 @@
-//! Candidate desktop parent-pipe lifecycle. This module is deliberately not wired
-//! into a production entrypoint. The owner must be retained until `run` returns.
+//! Desktop parent-pipe lifecycle. The owner must be retained until `run` returns.
 //!
 //! Startup and completion must supervise and join their own work, observe stop,
 //! and finish only after cleanup. No task is spawned here. Dropping a `run`
 //! future preserves all state; dropping the owner abandons that responsibility.
 //! A shutdown deadline is reported once, without dropping either future. The caller
 //! must retain and drive the owner or deliberately decide how to handle a stuck
-//! process. This differs from Node's forced exit and is not host integration or
-//! full Node parity; the host's own kill deadline and launch behavior still apply.
+//! process. The desktop supervisor retains its own process-tree shutdown deadline.
 use std::{future::Future, io, pin::Pin, time::Duration};
 use tokio::{
     io::{AsyncRead, ReadBuf},

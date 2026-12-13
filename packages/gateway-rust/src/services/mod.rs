@@ -25,6 +25,7 @@ pub(crate) mod storage;
 pub mod node_permissions;
 pub mod thread_defaults;
 
+pub(crate) mod history_tool_summary;
 pub mod thread_history;
 
 pub(crate) mod team_handoff_authority;

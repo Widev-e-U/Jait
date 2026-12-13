@@ -1118,3 +1118,200 @@ read keep"#;
     .await
     .expect("resumed thread did not start a new ACP turn");
 }
+
+#[tokio::test]
+async fn thread_transcript_pages_and_owner_tool_details_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let register = |name: &'static str, invitation: Option<Value>| {
+        let client = client.clone();
+        let target = format!("{}/api/auth/register", gateway.base);
+        async move {
+            let mut body = json!({"username":name, "password":"transcript-password-123"});
+            if let Some(invitation) = invitation {
+                body["invitation"] = invitation;
+            }
+            client
+                .post(target)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()["access_token"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let owner = register("transcript-owner", None).await;
+    let invitation = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other = register("transcript-other", Some(invitation["invitation"].clone())).await;
+    let thread = client
+        .post(format!("{}/api/threads", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"title":"Transcript", "providerId":"jait"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let thread_id = thread["id"].as_str().unwrap();
+    let full_output = "α".repeat(12_000);
+    let inline_output = "frame".repeat(1_000);
+    {
+        let mut database =
+            rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let tx = database.transaction().unwrap();
+        let insert = |id: &str, kind: &str, summary: &str, payload: Value| {
+            tx.execute(
+                "INSERT INTO agent_thread_activities (id, thread_id, kind, summary, payload, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, '2026-01-02T03:04:05.000Z')",
+                rusqlite::params![id, thread_id, kind, summary, payload.to_string()],
+            ).unwrap();
+        };
+        for index in 0..65 {
+            let role = if index == 10 { "user" } else { "assistant" };
+            insert(
+                &format!("row-{index:02}"),
+                "message",
+                "Line",
+                json!({"role":role}),
+            );
+        }
+        insert(
+            "terminal-result",
+            "tool.result",
+            &full_output,
+            json!({
+                "tool":"functions.mcp__jait_core__terminal_run",
+                "output":full_output,
+                "data":{"executionId":"saved-receipt", "stdout":full_output, "body":full_output},
+            }),
+        );
+        insert(
+            "inline-result",
+            "tool.error",
+            "Image output",
+            json!({
+                "tool":"file.read", "output":inline_output, "args":{"path":"snapshot.webp"},
+            }),
+        );
+        insert("todo-row", "todo", "Checklist", json!({"items":[]}));
+        insert(
+            "checkpoint-row",
+            "execution.checkpoint",
+            "Recovery",
+            json!({"private":true}),
+        );
+        tx.commit().unwrap();
+    }
+
+    let activities = format!("{}/api/threads/{thread_id}/activities", gateway.base);
+    let transcript = format!("{activities}?view=transcript");
+    let page = client
+        .get(&transcript)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(page.headers()["cache-control"], "private, no-store");
+    let page: Value = page.json().await.unwrap();
+    let rows = page["activities"].as_array().unwrap();
+    assert_eq!(page["latestTodo"]["id"], "todo-row");
+    assert_eq!(rows.len(), 57);
+    assert_eq!(rows[0]["id"], "row-10");
+    let preview = &rows[55];
+    assert_eq!(preview["id"], "terminal-result");
+    assert_eq!(preview["detailsDeferred"], true);
+    assert!(preview["summary"].as_str().unwrap().len() <= 1_024);
+    assert!(preview["payload"]["output"].as_str().unwrap().len() <= 2_048);
+    assert_eq!(preview["payload"]["data"]["executionId"], "saved-receipt");
+    assert!(preview["payload"]["data"].get("body").is_none());
+    assert_eq!(rows[56]["payload"]["output"], inline_output);
+    assert!(rows[56].get("detailsDeferred").is_none());
+
+    let cursor = page["olderCursor"].as_str().unwrap();
+    let older: Value = client
+        .get(format!("{transcript}&before={cursor}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(older["activities"].as_array().unwrap().len(), 10);
+    assert_eq!(older["activities"][0]["id"], "row-00");
+    assert_eq!(older["activities"][9]["id"], "row-09");
+    assert!(older["olderCursor"].is_null());
+    assert!(older.get("latestTodo").is_none());
+
+    let detail_url = format!("{activities}/terminal-result/tool-details");
+    let detail = client
+        .get(&detail_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(detail.headers()["cache-control"], "private, no-store");
+    let detail: Value = detail.json().await.unwrap();
+    assert_eq!(detail["activity"]["payload"]["output"], full_output);
+    assert_eq!(detail["activity"]["payload"]["data"]["body"], full_output);
+    assert!(detail["activity"].get("detailsDeferred").is_none());
+
+    let old_view: Value = client
+        .get(format!("{activities}?limit=3"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(old_view["activities"][0]["id"], "checkpoint-row");
+    assert_eq!(
+        old_view["activities"][2]["payload"]["output"],
+        inline_output
+    );
+    assert!(old_view.get("olderCursor").is_none());
+
+    let invalid_cursor = format!("{transcript}&before=invalid%21");
+    for (url, token, status) in [
+        (detail_url, &other, 404),
+        (format!("{activities}/row-10/tool-details"), &owner, 404),
+        (invalid_cursor.clone(), &other, 404),
+        (invalid_cursor, &owner, 400),
+    ] {
+        let response = client.get(url).bearer_auth(token).send().await.unwrap();
+        assert_eq!(response.status(), status);
+    }
+}

@@ -260,7 +260,7 @@ pub struct SqliteTurnStore {
     events: Arc<EventBus>,
     turn_id: Option<String>,
     recovery: Option<(String, i64)>,
-    database_owner: Option<Arc<std::fs::File>>,
+    database_owner: Option<Arc<dyn Send + Sync>>,
     client_message_id: Option<String>,
     display_segments: Option<String>,
     thread_activity: Option<ThreadActivity>,
@@ -313,7 +313,7 @@ impl SqliteTurnStore {
         self
     }
 
-    pub(crate) fn with_database_owner(mut self, owner: Option<Arc<std::fs::File>>) -> Self {
+    pub(crate) fn with_database_owner(mut self, owner: Option<Arc<dyn Send + Sync>>) -> Self {
         self.database_owner = owner;
         self
     }
@@ -926,13 +926,13 @@ async fn reconcile_startup(auth: &AuthState) -> Result<(), crate::routes::auth::
 }
 pub(crate) async fn reconcile_startup_owned(
     auth: &AuthState,
-    owner: Arc<std::fs::File>,
+    owner: Arc<dyn Send + Sync>,
 ) -> Result<(), crate::routes::auth::Error> {
     reconcile_startup_inner(auth, Some(owner)).await
 }
 async fn reconcile_startup_inner(
     auth: &AuthState,
-    owner: Option<Arc<std::fs::File>>,
+    owner: Option<Arc<dyn Send + Sync>>,
 ) -> Result<(), crate::routes::auth::Error> {
     const BATCH: usize = 128;
     const MAX_BATCHES: usize = 32;

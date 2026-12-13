@@ -11,6 +11,7 @@
 //!   DELETE /api/threads/{id}
 //!   GET    /api/threads/{id}/runtime
 //!   GET    /api/threads/{id}/activities
+//!   GET    /api/threads/{id}/activities/{activity_id}/tool-details
 //!
 //! DEFERRED (see module docs at the bottom of this file for reasons):
 //!   provider turn-execution / streaming / attachment / PR handlers
@@ -24,9 +25,10 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::extract::{Path, Request, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{
     Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
@@ -35,6 +37,7 @@ use serde_json::{Map, Value, json};
 
 use crate::routes::auth::{self, AuthState};
 use crate::security::consent_manager::ConsentManager;
+use crate::services::history_tool_summary::summarize_tool_result;
 use crate::services::team_handoff_authority;
 use crate::services::thread_activity::ThreadText;
 use crate::services::thread_recovery::get_recovery;
@@ -53,6 +56,8 @@ execution_node_id, execution_node_name, routing_plan, change_files, change_inser
 change_deletions, created_at, updated_at, completed_at";
 
 const ACTIVITY_COLUMNS: &str = "id, thread_id, kind, summary, payload, created_at";
+const TRANSCRIPT_PAGE_SIZE: usize = 60;
+const TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
 /// Provider availability hook. The TypeScript gateway resolves this through
 /// `providerRegistry.getForUser()` and the websocket fs-node provider list;
@@ -187,6 +192,10 @@ impl ThreadRoutes {
             .route("/api/threads/{id}/create-pr", post(create_thread_pr))
             .route("/api/threads/{id}/runtime", get(thread_runtime))
             .route("/api/threads/{id}/activities", get(thread_activities))
+            .route(
+                "/api/threads/{id}/activities/{activity_id}/tool-details",
+                get(thread_activity_tool_details),
+            )
             .with_state(self)
     }
 }
@@ -444,14 +453,29 @@ fn thread_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub(super) fn activity_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
-    Ok(json!({
+    read_activity_json(row, true)
+}
+
+fn transcript_activity_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    read_activity_json(row, false)
+}
+
+fn read_activity_json(
+    row: &rusqlite::Row<'_>,
+    include_null_payload: bool,
+) -> rusqlite::Result<Value> {
+    let payload = row.get::<_, Option<ThreadText>>(4)?.map(|text| text.0);
+    let mut activity = json!({
         "id": row.get::<_, ThreadText>(0)?.0,
         "threadId": row.get::<_, ThreadText>(1)?.0,
         "kind": row.get::<_, ThreadText>(2)?.0,
         "summary": row.get::<_, ThreadText>(3)?.0,
-        "payload": parse_json_text(row.get::<_, Option<ThreadText>>(4)?.map(|text| text.0)),
         "createdAt": row.get::<_, ThreadText>(5)?.0,
-    }))
+    });
+    if include_null_payload || payload.as_ref().is_some_and(|value| !value.is_empty()) {
+        activity["payload"] = parse_json_text(payload);
+    }
+    Ok(activity)
 }
 
 fn persona_agent_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
@@ -2382,6 +2406,22 @@ async fn thread_activities(
         Ok(user) => user,
         Err(response) => return *response,
     };
+    let query = request.uri().query().unwrap_or("");
+    let mut views = url::form_urlencoded::parse(query.as_bytes())
+        .filter_map(|(key, value)| (key == "view").then_some(value));
+    if views.next().as_deref() == Some("transcript") && views.next().is_none() {
+        let mut cursors = url::form_urlencoded::parse(query.as_bytes())
+            .filter_map(|(key, value)| (key == "before").then_some(value));
+        let before = match cursors.next() {
+            None => Ok(None),
+            Some(raw) => ThreadActivityCursor::parse(&raw)
+                .filter(|_| cursors.next().is_none())
+                .map(Some)
+                .ok_or(()),
+        };
+        return thread_activity_transcript(state, id, user.id, before).await;
+    }
+
     // Fastify represents repeated values as arrays. parseInt coerces that array
     // to a comma-separated string, so the first value supplies its digit prefix.
     let limit = request
@@ -2424,6 +2464,213 @@ async fn thread_activities(
 
     match result {
         Ok(Some(activities)) => json_response(200, json!({ "activities": activities })),
+        Ok(None) => error_response(404, "Thread not found"),
+        Err(response) => *response,
+    }
+}
+
+struct ThreadActivityCursor {
+    created_at: String,
+    row_id: i64,
+}
+
+impl ThreadActivityCursor {
+    fn parse(value: &str) -> Option<Self> {
+        if value.is_empty() || value.len() > 128 {
+            return None;
+        }
+        let decoded = String::from_utf8(URL_SAFE_NO_PAD.decode(value).ok()?).ok()?;
+        let (created_at, row_id) = decoded.split_once('|')?;
+        let row_id = row_id.parse::<i64>().ok()?;
+        if !(1..=9_007_199_254_740_991).contains(&row_id)
+            || (chrono::DateTime::parse_from_rfc3339(created_at).is_err()
+                && chrono::NaiveDate::parse_from_str(created_at, "%Y-%m-%d").is_err())
+        {
+            return None;
+        }
+        Some(Self {
+            created_at: created_at.to_owned(),
+            row_id,
+        })
+    }
+
+    fn encode(created_at: &str, row_id: i64) -> String {
+        URL_SAFE_NO_PAD.encode(format!("{created_at}|{row_id}"))
+    }
+}
+
+fn private_activity_response(body: Value) -> Response {
+    (
+        [(header::CACHE_CONTROL, "private, no-store")],
+        axum::Json(body),
+    )
+        .into_response()
+}
+
+fn activity_page(
+    conn: &Connection,
+    id: &str,
+    before: Option<ThreadActivityCursor>,
+) -> rusqlite::Result<Value> {
+    let first_page = before.is_none();
+    let latest_todo = if first_page {
+        conn.query_row(
+            &format!(
+                "SELECT {ACTIVITY_COLUMNS} FROM agent_thread_activities
+                      WHERE thread_id = ?1 AND kind = 'todo'
+                      ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            ),
+            [id],
+            transcript_activity_json,
+        )
+        .optional()?
+    } else {
+        None
+    };
+    let mut bytes = serialized_activity_bytes(&latest_todo)? + 128;
+    let mut params = vec![SqlValue::from(id.to_owned())];
+    let mut sql = format!(
+        "SELECT {ACTIVITY_COLUMNS}, rowid FROM agent_thread_activities
+                           WHERE thread_id = ?1 AND kind NOT IN ('execution.checkpoint', 'todo')"
+    );
+    if let Some(cursor) = before {
+        sql.push_str(" AND (created_at, rowid) < (?2, ?3)");
+        params.extend([
+            SqlValue::from(cursor.created_at),
+            SqlValue::from(cursor.row_id),
+        ]);
+    }
+    sql.push_str(" ORDER BY created_at DESC, rowid DESC");
+    let mut statement = conn.prepare(&sql)?;
+    let mut rows = statement.query(params_from_iter(params))?;
+    let mut newest_first = Vec::new();
+    let mut has_more = false;
+    while let Some(row) = rows.next()? {
+        if newest_first.len() == TRANSCRIPT_PAGE_SIZE {
+            has_more = true;
+            break;
+        }
+        let mut activity = transcript_activity_json(row)?;
+        if matches!(
+            activity["kind"].as_str(),
+            Some("tool.result" | "tool.error")
+        ) && activity["payload"]
+            .as_object_mut()
+            .is_some_and(summarize_tool_result)
+        {
+            activity["summary"] = json!(crate::contracts::bounded_json::limit_utf8(
+                activity["summary"].as_str().unwrap_or_default(),
+                1_024,
+                None
+            ));
+            activity["detailsDeferred"] = json!(true);
+        }
+        bytes += serialized_activity_bytes(&activity)? + 1;
+        if bytes > TRANSCRIPT_PAGE_BYTES && !newest_first.is_empty() {
+            has_more = true;
+            break;
+        }
+        newest_first.push((activity, row.get::<_, i64>(6)?));
+    }
+    if has_more {
+        // Keep a user turn together when there is a turn boundary near the
+        // bottom of the page, while still allowing very large turns to span pages.
+        let min_boundary = newest_first.len() / 2;
+        if let Some(index) = newest_first
+            .iter()
+            .rposition(|(activity, _)| {
+                activity["kind"] == "message" && activity["payload"]["role"] == "user"
+            })
+            .filter(|&index| index >= min_boundary)
+        {
+            newest_first.truncate(index + 1);
+        }
+    }
+    let older_cursor = newest_first
+        .last()
+        .filter(|_| has_more)
+        .map(|(activity, row_id)| {
+            ThreadActivityCursor::encode(
+                activity["createdAt"].as_str().unwrap_or_default(),
+                *row_id,
+            )
+        });
+    let activities = newest_first
+        .into_iter()
+        .rev()
+        .map(|(activity, _)| activity)
+        .collect::<Vec<_>>();
+    let mut page = json!({ "activities": activities, "olderCursor": older_cursor });
+    if first_page {
+        page["latestTodo"] = json!(latest_todo);
+    }
+    Ok(page)
+}
+
+fn serialized_activity_bytes(value: &impl serde::Serialize) -> rusqlite::Result<usize> {
+    serde_json::to_vec(value)
+        .map(|encoded| encoded.len())
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+}
+
+async fn thread_activity_transcript(
+    state: ThreadRoutes,
+    id: String,
+    user_id: String,
+    before: Result<Option<ThreadActivityCursor>, ()>,
+) -> Response {
+    let result = run(&state, move |conn| {
+        let tx = conn.unchecked_transaction()?;
+        if select_owned_thread(&tx, &id, &user_id)?.is_none() {
+            return Ok(None);
+        }
+        let page = match before {
+            Ok(before) => Ok(activity_page(&tx, &id, before)?),
+            Err(()) => Err(()),
+        };
+        tx.commit()?;
+        Ok(Some(page))
+    })
+    .await;
+    match result {
+        Ok(Some(Ok(page))) => private_activity_response(page),
+        Ok(Some(Err(()))) => error_response(400, "Invalid activity cursor"),
+        Ok(None) => error_response(404, "Thread not found"),
+        Err(response) => *response,
+    }
+}
+
+async fn thread_activity_tool_details(
+    Path((id, activity_id)): Path<(String, String)>,
+    State(state): State<ThreadRoutes>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let result = run(&state, move |conn| {
+        let tx = conn.unchecked_transaction()?;
+        if select_owned_thread(&tx, &id, &user.id)?.is_none() {
+            return Ok(None);
+        }
+        let activity = tx
+            .query_row(
+                &format!(
+                    "SELECT {ACTIVITY_COLUMNS} FROM agent_thread_activities
+                      WHERE thread_id = ?1 AND id = ?2 AND kind IN ('tool.result', 'tool.error')"
+                ),
+                params![id, activity_id],
+                transcript_activity_json,
+            )
+            .optional()?;
+        tx.commit()?;
+        Ok(Some(activity))
+    })
+    .await;
+    match result {
+        Ok(Some(Some(activity))) => private_activity_response(json!({ "activity": activity })),
+        Ok(Some(None)) => error_response(404, "Tool details not found"),
         Ok(None) => error_response(404, "Thread not found"),
         Err(response) => *response,
     }
