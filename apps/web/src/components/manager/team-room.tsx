@@ -32,14 +32,11 @@ import { formatAgo } from '@/lib/relative-time'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useAuth } from '@/hooks/useAuth'
 import {
-  UserQuestionForm, blankUserQuestionAnswers,
+  UserQuestionForm, blankUserQuestionAnswers, cancelUserQuestionRequest, submitUserQuestionAnswers,
   type UserQuestionAnswer, type UserQuestionRequest,
 } from '@/components/prompts/input-prompts'
-import { getApiUrl } from '@/lib/gateway-url'
 import { toast } from 'sonner'
 import type { ChatLoop } from '@jait/shared'
-
-const TEAM_QUESTION_API_URL = getApiUrl()
 
 /** Map a snapshot pending question onto the shared prompt form's request shape. */
 export function pendingTeamQuestionAsUserQuestion(question: PendingTeamQuestion): UserQuestionRequest {
@@ -224,23 +221,10 @@ export function TeamRoomQuestionCard({ question, isOwner, onDone }: {
     }))
   }
 
-  const authHeaders = (contentType = false) => {
-    const headers: Record<string, string> = {}
-    if (token) headers.Authorization = `Bearer ${token}`
-    if (contentType) headers['Content-Type'] = 'application/json'
-    return headers
-  }
-
   const submit = async () => {
     setSubmitting(true)
     try {
-      const res = await fetch(`${TEAM_QUESTION_API_URL}/api/user-questions/requests/${request.id}/submit`, {
-        method: 'POST',
-        headers: authHeaders(true),
-        credentials: 'include',
-        body: JSON.stringify({ answers }),
-      })
-      if (!res.ok) throw new Error('Failed to submit answers')
+      if (!(await submitUserQuestionAnswers(request.id, answers, token))) throw new Error('Failed to submit answers')
       onDone?.()
     } catch {
       toast.error('Could not submit your answer. Please try again.')
@@ -250,12 +234,7 @@ export function TeamRoomQuestionCard({ question, isOwner, onDone }: {
   const cancel = async () => {
     setSubmitting(true)
     try {
-      const res = await fetch(`${TEAM_QUESTION_API_URL}/api/user-questions/requests/${request.id}/cancel`, {
-        method: 'POST',
-        headers: authHeaders(),
-        credentials: 'include',
-      })
-      if (!res.ok) throw new Error('Failed to cancel question')
+      if (!(await cancelUserQuestionRequest(request.id, token))) throw new Error('Failed to cancel question')
       onDone?.()
     } catch {
       toast.error('Could not cancel this question. Please try again.')

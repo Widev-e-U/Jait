@@ -145,7 +145,7 @@ describe("user.ask tool", () => {
     const [request] = service.listPendingForRoom("room-1");
     expect(request?.threadId).toBeNull();
     expect(service.submit(request!.id, { answers: {} })).toBe("forbidden");
-    // Asker (user-1) cannot answer their own room question; owner-1 can.
+    // Asker (user-1) cannot answer or cancel their own room question; owner-1 can.
     expect(service.submit(request!.id, { answers: {} }, "user-1")).toBe("forbidden");
     expect(service.cancel(request!.id, "user-1")).toBe("forbidden");
     expect(service.submit(request!.id, { answers: {} }, "owner-1")).toBe("submitted");

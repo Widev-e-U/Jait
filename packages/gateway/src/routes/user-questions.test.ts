@@ -19,9 +19,9 @@ async function setup(
   registerUserQuestionRoutes(app, testConfig as never, service);
   await app.ready();
   const owner = { authorization: `Bearer ${await signAuthToken({ id: "owner-1", username: "owner" }, testConfig.jwtSecret)}` };
-  // asker-1 is request.userId (the member who asked) but NOT the room owner --
+  // member-1 is request.userId (the member who asked) but NOT the room owner --
   // #271 regression: the owner must still get 200, the asker must get 403.
-  const member = { authorization: `Bearer ${await signAuthToken({ id: "asker-1", username: "asker" }, testConfig.jwtSecret)}` };
+  const member = { authorization: `Bearer ${await signAuthToken({ id: "member-1", username: "member" }, testConfig.jwtSecret)}` };
   const intruder = { authorization: `Bearer ${await signAuthToken({ id: "intruder-1", username: "intruder" }, testConfig.jwtSecret)}` };
   return { app, service, owner, member, intruder };
 }
@@ -29,7 +29,9 @@ async function setup(
 function askRoomQuestion(service: UserQuestionService) {
   void service.ask({
     sessionId: "session-1",
-    userId: "owner-1",
+    // #271 core path: a team member asks, the room owner answers. The
+    // fixture must keep asker != owner or the isForbidden ordering bug hides.
+    userId: "member-1",
     requestedBy: "user.ask",
     title: "Ship it?",
     roomId: "room-1",
@@ -61,7 +63,9 @@ describe("user-question routes (#271)", () => {
   it("returns 403 when a non-owner submits or cancels a room question", async () => {
     const { app, service, member, intruder } = await setup();
     const request = askRoomQuestion(service);
-    expect(request.userId).toBe("asker-1");
+    // #271 regression: the asker (member-1) is not the room owner — even
+    // though request.userId === member, only the owner may answer/cancel.
+    expect(request.userId).toBe("member-1");
     const submit = await app.inject({
       method: "POST",
       url: `/api/user-questions/requests/${request.id}/submit`,
@@ -96,8 +100,8 @@ describe("user-question routes (#271)", () => {
   it("returns 200 when the room owner cancels a member-asked question (asker != owner)", async () => {
     const { app, service, owner, member } = await setup();
     const request = askRoomQuestion(service);
-    expect(request.userId).toBe("asker-1");
-    // Asker gets 403 on cancel; owner gets 200 even though owner-1 != asker-1 (#271).
+    expect(request.userId).toBe("member-1");
+    // Asker gets 403 on cancel; owner gets 200 even though owner-1 != member-1 (#271).
     const askerCancel = await app.inject({
       method: "POST",
       url: `/api/user-questions/requests/${request.id}/cancel`,
@@ -179,6 +183,7 @@ describe("user-question routes (#271)", () => {
 
   it("returns 200 for the owner, then 409 on a second resolution attempt", async () => {
     const { app, service, owner } = await setup();
+    // Asker is member-1 (see askRoomQuestion); owner-1 must get 200, not 403.
     const request = askRoomQuestion(service);
     const submit = await app.inject({
       method: "POST",
