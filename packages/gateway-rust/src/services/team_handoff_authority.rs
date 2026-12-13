@@ -10,7 +10,7 @@ enum RuntimeMode {
     FullAccess,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ThreadHandoff {
     runtime_mode: RuntimeMode,
@@ -18,9 +18,30 @@ pub(crate) struct ThreadHandoff {
     pub(crate) consent_session_id: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoredRuntimeMode {
+    Supervised,
+    FullAccess,
+}
+
 impl ThreadHandoff {
     pub(crate) fn requires_supervision(&self) -> bool {
         matches!(self.runtime_mode, RuntimeMode::Supervised)
+    }
+
+    pub(crate) fn runtime_mode(&self) -> StoredRuntimeMode {
+        match self.runtime_mode {
+            RuntimeMode::Supervised => StoredRuntimeMode::Supervised,
+            RuntimeMode::FullAccess => StoredRuntimeMode::FullAccess,
+        }
+    }
+
+    /// The executor runtime mode for this stored grant.
+    pub(crate) fn executor_runtime_mode(&self) -> crate::security::consent_executor::RuntimeMode {
+        match self.runtime_mode {
+            RuntimeMode::Supervised => crate::security::consent_executor::RuntimeMode::Supervised,
+            RuntimeMode::FullAccess => crate::security::consent_executor::RuntimeMode::FullAccess,
+        }
     }
 
     fn restrict_with(&mut self, older: Self) {

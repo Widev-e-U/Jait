@@ -62,6 +62,10 @@ pub enum RuntimeMode {
     #[default]
     Guarded,
     FullAccess,
+    /// A team handoff running under the origin session's stored authority. Like
+    /// `Guarded`, nothing is inherited: approve-all and prior session approvals
+    /// never apply, and consent prompts route to the origin session.
+    Supervised,
 }
 /// Internal context, deliberately not deserializable from model/tool arguments.
 #[derive(Clone)]
@@ -137,6 +141,10 @@ pub struct ConsentAwareExecutor {
     permits: Arc<Semaphore>,
     disabled_tools: HashSet<String>,
     allowed_tools: Option<HashSet<String>>,
+    /// Origin session of a team handoff: consent prompts and approve-all lookups
+    /// are keyed to it instead of the executing thread session, as in the reference.
+    consent_session_id: Option<String>,
+    supervised_team_handoff: bool,
 }
 impl ConsentAwareExecutor {
     pub fn new(
@@ -157,6 +165,8 @@ impl ConsentAwareExecutor {
             permits,
             disabled_tools: HashSet::new(),
             allowed_tools: None,
+            consent_session_id: None,
+            supervised_team_handoff: false,
         }
     }
     pub fn with_disabled_tools(mut self, disabled_tools: HashSet<String>) -> Self {
@@ -166,6 +176,23 @@ impl ConsentAwareExecutor {
     pub(crate) fn with_allowed_tools(mut self, allowed_tools: Option<HashSet<String>>) -> Self {
         self.allowed_tools = allowed_tools;
         self
+    }
+    /// Routes consent to the handoff's origin session. Set once at construction
+    /// by the turn preparation path from the stored grant; never from tool input.
+    pub(crate) fn with_consent_session(mut self, consent_session_id: Option<String>) -> Self {
+        self.consent_session_id = consent_session_id;
+        self
+    }
+    /// Supervised handoffs inherit no trust: approve-all is ignored and
+    /// approvals granted during the turn are not recorded for later calls.
+    pub(crate) fn with_supervised_team_handoff(mut self, supervised: bool) -> Self {
+        self.supervised_team_handoff = supervised;
+        self
+    }
+    fn consent_session_id(&self, context: &ToolExecutionContext) -> String {
+        self.consent_session_id
+            .clone()
+            .unwrap_or_else(|| context.session_id.clone())
     }
 
     pub(crate) fn tool_policy_denial(&self, name: &str) -> Option<&'static str> {
@@ -361,9 +388,13 @@ impl ConsentAwareExecutor {
                 .await;
         }
         let needs_consent = requires || irreversible.is_some();
-        let approve_all = self
-            .consent
-            .is_approve_all_enabled_for_session(&context.session_id);
+        // Consent belongs to the handoff's origin session, not the executing thread.
+        // Supervised handoffs never inherit approve-all (TS consent-executor.ts:217).
+        let consent_session_id = self.consent_session_id(context);
+        let approve_all = !self.supervised_team_handoff
+            && self
+                .consent
+                .is_approve_all_enabled_for_session(&consent_session_id);
         if context.runtime_mode == RuntimeMode::FullAccess
             || !needs_consent
             || (irreversible.is_none() && approve_all)
@@ -403,7 +434,7 @@ impl ConsentAwareExecutor {
                 known_tool: permission.known_tool,
                 source: permission.source,
             },
-            session_id: context.session_id.clone(),
+            session_id: consent_session_id.clone(),
             timeout_ms: options.consent_timeout_ms,
         })?;
         // Hold admission until a dropped wait has removed its pending approval too.
@@ -438,7 +469,12 @@ impl ConsentAwareExecutor {
             .await?;
         if result.ok {
             self.trust.record_approval(name).await?;
-            if permission.permission.consent_level == ConsentLevel::Once {
+            // Supervised handoffs do not record approvals for later calls (TS :275-277
+            // is unreachable for them because the reference gives the executor an empty
+            // approval set); the in-memory set here is per-turn, so suppress insertion.
+            if permission.permission.consent_level == ConsentLevel::Once
+                && !self.supervised_team_handoff
+            {
                 self.approvals.lock().unwrap().insert(name.into());
             }
         }
