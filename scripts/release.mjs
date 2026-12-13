@@ -140,10 +140,13 @@ function parseArgs(argv) {
   if (!['patch', 'minor', 'major'].includes(options.bump)) {
     fail(`--bump must be patch, minor, or major (got "${options.bump}")`)
   }
-  for (const name of options.also) {
-    if (!(name in RELEASE_PACKAGES)) {
+  for (const entry of options.also) {
+    const [name, version] = entry.split('=')
+    if (!Object.hasOwn(RELEASE_PACKAGES, name)) {
       fail(`--also got unknown package "${name}" (known: ${Object.keys(RELEASE_PACKAGES).join(', ')})`)
     }
+    if (version !== undefined) parseSemver(version, `--also ${name} version`)
+    if (entry !== name && entry !== `${name}=${version}`) fail(`invalid --also entry: ${entry}`)
     if (name === SOURCE_OF_TRUTH) fail(`--also cannot include "${SOURCE_OF_TRUTH}" (always bumped)`)
   }
   return options
@@ -157,6 +160,7 @@ Parameters
   --bump <kind>     patch | minor | major for the gateway (default: patch)
   --also <list>     Comma-separated sub-packages to bump too:
                     shared, web, screen-share, mobile
+                    Use name=version to select an exact sub-package version.
   --set <version>   Exact version for the gateway instead of --bump
   --notes <text>    Prose paragraph for the changelog entry
   --message <text>  Override the commit subject
@@ -352,11 +356,12 @@ function plan(options) {
   }
 
   const changes = [{ name: SOURCE_OF_TRUTH, from, to: target }]
-  for (const name of options.also) {
+  for (const entry of options.also) {
+    const [name, version] = entry.split('=')
     const current = currentVersion(name)
-    const next = options.set ? current : bumpSemver(current, options.bump)
+    const next = version ?? bumpSemver(current, options.bump)
     if (compareVersions(next, current) <= 0) {
-      fail(`${name} would not advance (${current} -> ${next}); use --set or drop --also`)
+      fail(`${name} would not advance (${current} -> ${next}); choose a higher sub-package version or drop --also`)
     }
     if (compareVersions(next, target) > 0) {
       fail(

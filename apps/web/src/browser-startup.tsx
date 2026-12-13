@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import { AuthGate } from '@/components/auth/auth-overlays'
 import { GatewayUnavailable } from '@/components/gateway-unavailable'
-import { useConfiguredTheme } from '@/hooks/use-configured-theme'
+import { readStartupThemeMode, useConfiguredTheme } from '@/hooks/use-configured-theme'
 import { useAuth } from '@/hooks/useAuth'
 import { useAuthForm } from '@/hooks/useAuthForm'
 import { useGatewayConnection } from '@/hooks/useGatewayConnection'
@@ -19,7 +19,7 @@ function BrowserSignIn() {
   const gateway = useGatewayConnection({ isStandaloneApp: false })
   const { gatewayReachable, serverHasUsers, retry } = useGatewayReachable()
   const { setAuthTab } = authForm
-  useConfiguredTheme('system')
+  useConfiguredTheme(readStartupThemeMode())
 
   useEffect(() => {
     if (serverHasUsers === false) setAuthTab('register')
