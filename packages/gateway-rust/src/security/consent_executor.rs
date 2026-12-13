@@ -136,6 +136,7 @@ pub struct ConsentAwareExecutor {
     authority: Option<EffectAuthority>,
     permits: Arc<Semaphore>,
     disabled_tools: HashSet<String>,
+    allowed_tools: Option<HashSet<String>>,
 }
 impl ConsentAwareExecutor {
     pub fn new(
@@ -155,12 +156,28 @@ impl ConsentAwareExecutor {
             authority: None,
             permits,
             disabled_tools: HashSet::new(),
+            allowed_tools: None,
         }
     }
     pub fn with_disabled_tools(mut self, disabled_tools: HashSet<String>) -> Self {
         self.disabled_tools = disabled_tools;
         self
     }
+    pub(crate) fn with_allowed_tools(mut self, allowed_tools: Option<HashSet<String>>) -> Self {
+        self.allowed_tools = allowed_tools;
+        self
+    }
+
+    pub(crate) fn tool_policy_denial(&self, name: &str) -> Option<&'static str> {
+        if crate::tools::tool_names::is_tool_disabled(name, &self.disabled_tools) {
+            return Some("Tool is disabled in user settings");
+        }
+        self.allowed_tools
+            .as_ref()
+            .filter(|allowed| !allowed.contains(name))
+            .map(|_| "Tool is outside this session's allowed tool scope")
+    }
+
     pub fn set_effect_authority(&mut self, authority: EffectAuthority) {
         self.authority = Some(authority);
     }
@@ -198,11 +215,8 @@ impl ConsentAwareExecutor {
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
         }
-        if crate::tools::tool_names::is_tool_disabled(name, &self.disabled_tools) {
-            return Ok(ToolResult::message(
-                false,
-                "Tool is disabled in user settings",
-            ));
+        if let Some(reason) = self.tool_policy_denial(name) {
+            return Ok(ToolResult::message(false, reason));
         }
         if name == super::project_tool_batch::NAME && self.options.permissions.contains_key(name) {
             if context.origin == ExecutionOrigin::Scheduler {
@@ -236,14 +250,13 @@ impl ConsentAwareExecutor {
             }
             let mut action = context.clone();
             action.action_id = uuid::Uuid::new_v4().to_string();
-            let result =
-                if crate::tools::tool_names::is_tool_disabled(&step.tool, &self.disabled_tools) {
-                    ToolResult::message(false, "Tool is disabled in user settings")
-                } else {
-                    self.execute_single(&step.tool, &step.input, &action, options, &self.delegate)
-                        .await
-                        .unwrap_or_else(|_| ToolResult::message(false, "Step execution failed"))
-                };
+            let result = if let Some(reason) = self.tool_policy_denial(&step.tool) {
+                ToolResult::message(false, reason)
+            } else {
+                self.execute_single(&step.tool, &step.input, &action, options, &self.delegate)
+                    .await
+                    .unwrap_or_else(|_| ToolResult::message(false, "Step execution failed"))
+            };
             ok = result.ok;
             results.push(step.report(index, result));
             if !ok {
@@ -631,6 +644,61 @@ mod tests {
         fn record_approval<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), String>> {
             Box::pin(async { Ok(()) })
         }
+    }
+
+    #[tokio::test]
+    async fn exact_tool_scope_blocks_unlisted_calls_and_batch_steps() {
+        let consent = ConsentManager::default();
+        let executor = ConsentAwareExecutor::new(
+            ConsentExecutorOptions {
+                user_id: "owner".into(),
+                session_id: "session".into(),
+                permissions: HashMap::from([(
+                    "file.batch".into(),
+                    tool_permissions::resolve_tool_permission("file.batch", &HashMap::new())
+                        .permission,
+                )]),
+                session_approvals: HashSet::new(),
+                profile_name: None,
+                max_concurrent: NonZeroU16::MIN,
+            },
+            consent.clone(),
+            Arc::new(Untrusted),
+            Arc::new(|_, _, _, _| panic!("an unlisted tool cannot reach the delegate")),
+        )
+        .with_allowed_tools(Some(HashSet::from(["file.batch".into()])));
+        let context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            action_id: "tool-call".into(),
+            project_root: PathBuf::from("/project"),
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::FullAccess,
+            cancellation: ProcessCancellation::default(),
+            on_output: None,
+        };
+        let reason = "Tool is outside this session's allowed tool scope";
+        let direct = executor
+            .execute("file.write", &json!({}), &context, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(direct, ToolResult::message(false, reason));
+
+        let batch = executor
+            .execute(
+                "file.batch",
+                &json!({"steps":[{"tool":"file.write","input":{}}]}),
+                &context,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert!(!batch.ok);
+        assert_eq!(
+            batch.data.unwrap()["results"][0]["result"]["message"],
+            reason
+        );
+        assert_eq!(consent.pending_count(), 0);
     }
 
     #[tokio::test]

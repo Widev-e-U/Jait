@@ -108,6 +108,9 @@ impl TurnTools for SavedLoopTools {
             return TurnTools::execute(self.project.as_ref(), name, input, context);
         }
         Box::pin(async move {
+            if let Some(reason) = self.project.tool_policy_denial(name) {
+                return Ok(ToolResult::message(false, reason));
+            }
             if name == "loop.check"
                 && input["outcome"] == "waiting"
                 && !self.questions.as_ref().is_some_and(|questions| {

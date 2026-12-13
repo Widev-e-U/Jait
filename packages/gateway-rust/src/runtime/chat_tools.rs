@@ -1136,7 +1136,8 @@ pub(crate) fn project_tools_with_terminals(
         Arc::new(NoTrust),
         delegate,
     )
-    .with_disabled_tools(disabled_tools);
+    .with_disabled_tools(disabled_tools)
+    .with_allowed_tools(allowed_tools.cloned());
     Ok((turn_tools, Arc::new(executor)))
 }
 
