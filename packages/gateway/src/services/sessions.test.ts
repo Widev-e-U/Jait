@@ -44,7 +44,7 @@ describe("SessionService", () => {
     ].map(message => ({ ...message, sessionId: direct.id, createdAt: direct.createdAt }))).run();
 
     expect(sessions.listAgentChats(userId)).toEqual([{
-      id: direct.id, createdAt: direct.createdAt, lastActiveAt: direct.lastActiveAt,
+      id: direct.id, projectId: direct.projectId, createdAt: direct.createdAt, lastActiveAt: direct.lastActiveAt,
       viewedAt: direct.viewedAt, metadata: direct.metadata, preview: "Reply ".repeat(40),
     }]);
   });

@@ -9,7 +9,7 @@ type Agent = Parameters<typeof AgentChatList>[0]['agents'][number]
 const agent = (id: string, name: string, chatSessionId?: string): Agent => ({ id, name, avatar: '', chatSessionId })
 
 const summary = (id: string, lastActiveAt: string, createdAt = lastActiveAt): AgentChatSummary => ({
-  id, createdAt, lastActiveAt, viewedAt: lastActiveAt, metadata: null, preview: null,
+  id, projectId: null, createdAt, lastActiveAt, viewedAt: lastActiveAt, metadata: null, preview: null,
 })
 
 const agents: Agent[] = [
@@ -100,6 +100,13 @@ describe('AgentChatList ordering and drag', () => {
     expect(markup).toContain('lucide-grip-vertical')
     expect(markup).toContain('draggable="true"')
     expect(markup).toContain('data-dnd-key="agent:new"')
+  })
+
+  it('marks rows that are still opening with a spinner and aria-busy', () => {
+    const markup = renderList({ openingAgentIds: new Set(['new']) })
+    expect(markup).toContain('data-testid="session-row-opening"')
+    expect(markup).toContain('aria-busy="true"')
+    expect(markup).toContain('aria-label="Opening chat"')
   })
 
   it('gives the mobile grip a Drag label and disables HTML5 dragging', () => {

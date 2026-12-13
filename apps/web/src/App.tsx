@@ -3285,13 +3285,21 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     // `getOrCreateProfileChat` is itself a no-op for an existing active
     // session, so skipping it here loses nothing; the profile refresh below
     // keeps `chatSessionId` fresh.
-    if (knownSessionId && agentChatIndex?.token === token && agentChatIndex.sessions.has(knownSessionId)) {
+    const knownSummary = knownSessionId && agentChatIndex?.token === token
+      ? agentChatIndex.sessions.get(knownSessionId)
+      : undefined
+    if (knownSessionId && knownSummary) {
       setTeamRoom('')
       setChatPanel('')
       setOpenedAgentChat({ token, sessionId: knownSessionId, agentId })
       setAgentChatRevision(revision => revision + 1)
       handleMobileChatClick()
-      await handleSelectPersonalSession(knownSessionId, () => request === agentChatRequest.current)
+      // An agent chat later moved into a project has projectId set: route it
+      // through the project handler (which hydrates the project surface).
+      // handleSelectPersonalSession refuses project sessions, so sending a
+      // project chat there would silently do nothing.
+      if (knownSummary.projectId) await handleSelectProjectSession(knownSummary.projectId, knownSessionId)
+      else await handleSelectPersonalSession(knownSessionId, () => request === agentChatRequest.current)
       return
     }
     setOpeningAgentIds(current => new Set(current).add(agentId))

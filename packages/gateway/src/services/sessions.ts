@@ -216,6 +216,7 @@ export class SessionService {
 
     return this.db.select({
       id: sessions.id,
+      projectId: sessions.projectId,
       createdAt: sessions.createdAt,
       lastActiveAt: sessions.lastActiveAt,
       viewedAt: sessions.viewedAt,

@@ -13,6 +13,8 @@ export interface SessionInfo {
 
 export interface AgentChatSummary {
   id: string;
+  /** Null for a personal agent chat; set if the chat was later moved into a project. */
+  projectId: string | null;
   createdAt: string;
   lastActiveAt: string;
   viewedAt: string | null;
