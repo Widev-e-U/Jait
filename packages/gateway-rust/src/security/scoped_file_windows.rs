@@ -2,24 +2,19 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{File, Metadata},
     io::{self, Read, Write},
-    os::windows::{ffi::OsStringExt, io::AsRawHandle},
-    path::{Component, Path, Prefix},
+    os::windows::ffi::OsStringExt,
+    path::{Component, Path},
 };
-use windows_sys::Win32::{
-    Foundation::ERROR_NO_MORE_FILES,
-    Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_FULL_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
-        FILE_WRITE_DATA, FileFullDirectoryInfo, FileFullDirectoryRestartInfo,
-        GetFileInformationByHandle, GetFileInformationByHandleEx,
-    },
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_WRITE_DATA,
 };
 
 use crate::security::{
     path_guard::PathGuard,
     windows_file::{
-        ChildCreation, ChildKind, directory_path, literal_name, mark_for_deletion, open_child,
-        open_directory_path, require_persistent_acl, user_descriptor,
+        ChildCreation, ChildKind, directory_path, file_information, literal_name,
+        mark_for_deletion, open_child, open_directory_chain, require_persistent_acl,
+        user_descriptor, visit_directory_entries,
     },
 };
 
@@ -34,24 +29,7 @@ pub struct ScopedFileRoot {
 impl ScopedFileRoot {
     pub fn open(root: &Path) -> io::Result<Self> {
         let root = std::path::absolute(root)?;
-        let mut components = root.components();
-        let Some(Component::Prefix(prefix)) = components.next() else {
-            return Err(invalid_path());
-        };
-        if !matches!(
-            prefix.kind(),
-            Prefix::Disk(_)
-                | Prefix::VerbatimDisk(_)
-                | Prefix::UNC(_, _)
-                | Prefix::VerbatimUNC(_, _)
-        ) || components.next() != Some(Component::RootDir)
-        {
-            return Err(invalid_path());
-        }
-        let mut volume = prefix.as_os_str().to_os_string();
-        volume.push("\\");
-        let mut directories = vec![open_directory_path(Path::new(&volume))?];
-        open_directories(&mut directories, components, false)?;
+        let directories = open_directory_chain(&root, DIRECTORY_ACCESS)?;
 
         let actual_root = directory_path(directories.last().expect("volume is open"))?;
         let guard = PathGuard::new(&actual_root, &[], false)?;
@@ -89,11 +67,7 @@ impl ScopedFileRoot {
             ChildKind::File,
             ChildCreation::Existing,
         )?;
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        // SAFETY: the handle and writable metadata record are valid for the call.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        let info = file_information(&file)?;
         if info.nNumberOfLinks != 1 || !file.metadata()?.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -117,7 +91,19 @@ impl ScopedFileRoot {
         if !is_root(path) {
             open_directories(&mut directories, path.components(), false)?;
         }
-        directory_entries(directories.last().expect("scope is open"))
+        let mut entries = Vec::new();
+        visit_directory_entries(
+            directories.last().expect("scope is open"),
+            |name, directory| {
+                entries.push((
+                    OsString::from_wide(name).to_string_lossy().into_owned(),
+                    directory,
+                ));
+                Ok(())
+            },
+        )?;
+        entries.sort();
+        Ok(entries)
     }
 
     pub fn write_existing(&self, _path: &Path, _data: &[u8]) -> io::Result<()> {
@@ -220,78 +206,6 @@ fn open_directories(
         directories.push(directory);
     }
     Ok(())
-}
-
-fn directory_entries(directory: &File) -> io::Result<Vec<(String, bool)>> {
-    let mut entries = Vec::new();
-    // Directory records contain 64-bit fields and start at aligned offsets.
-    let mut buffer = vec![0u64; 4096];
-    let mut class = FileFullDirectoryRestartInfo;
-    loop {
-        // SAFETY: the handle is live and buffer has room for the declared output size.
-        let found = unsafe {
-            GetFileInformationByHandleEx(
-                directory.as_raw_handle(),
-                class,
-                buffer.as_mut_ptr().cast(),
-                size_of_val(buffer.as_slice()) as u32,
-            )
-        };
-        if found == 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-                break;
-            }
-            return Err(error);
-        }
-        // SAFETY: all bytes of the buffer were initialized and remain live for parsing.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), size_of_val(buffer.as_slice()))
-        };
-        parse_directory_entries(bytes, &mut entries)?;
-        class = FileFullDirectoryInfo;
-    }
-    entries.sort();
-    Ok(entries)
-}
-
-fn parse_directory_entries(mut bytes: &[u8], entries: &mut Vec<(String, bool)>) -> io::Result<()> {
-    const NAME: usize = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileName);
-    const NEXT: usize = std::mem::offset_of!(FILE_FULL_DIR_INFO, NextEntryOffset);
-    const ATTRIBUTES: usize = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileAttributes);
-    const NAME_LENGTH: usize = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileNameLength);
-    let malformed = || io::Error::new(io::ErrorKind::InvalidData, "invalid directory record");
-    loop {
-        if bytes.len() < NAME {
-            return Err(malformed());
-        }
-        let field = |offset| u32::from_ne_bytes(bytes[offset..offset + 4].try_into().unwrap());
-        let name_length = field(NAME_LENGTH) as usize;
-        let end = NAME.checked_add(name_length).ok_or_else(malformed)?;
-        if name_length == 0 || name_length % 2 != 0 {
-            return Err(malformed());
-        }
-        let name = bytes.get(NAME..end).ok_or_else(malformed)?;
-        let units: Vec<u16> = name
-            .chunks_exact(2)
-            .map(|p| u16::from_ne_bytes([p[0], p[1]]))
-            .collect();
-        let name = OsString::from_wide(&units).to_string_lossy().into_owned();
-        if name != "." && name != ".." {
-            let flags = field(ATTRIBUTES);
-            let directory = flags & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)
-                == FILE_ATTRIBUTE_DIRECTORY;
-            entries.push((name, directory));
-        }
-        let next = field(NEXT) as usize;
-        if next == 0 {
-            return Ok(());
-        }
-        if next < end {
-            return Err(malformed());
-        }
-        bytes = bytes.get(next..).ok_or_else(malformed)?;
-    }
 }
 
 #[cfg(test)]

@@ -136,42 +136,49 @@ fn required_path(
     Ok(path)
 }
 
-// Lock the database inode before opening SQLite or running migrations/recovery. Linux
-// flock is independent of SQLite's byte-range locks and is released on process death.
-// All participating gateways must honor this advisory lock; never unlink the database
-// while a gateway is running. Other platforms fail closed until their locking is reviewed.
+// Lock the database file before opening SQLite or running migrations and recovery.
+// Linux flock and the Windows ownership byte both leave SQLite's locks usable.
+// All participating gateways must honor the ownership lock. Keep the database
+// file in place while a gateway is running.
 struct DatabaseOwner(File);
 
 impl Drop for DatabaseOwner {
     fn drop(&mut self) {
         // A fork can briefly inherit the descriptor before exec. Releasing the
         // lock here lets the next gateway bind as soon as the last owner drops.
+        #[cfg(not(windows))]
         let _ = self.0.unlock();
+        #[cfg(windows)]
+        super::windows_database_ownership::unlock(&self.0);
     }
 }
 
 fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<DatabaseOwner>, ApplicationError> {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = path;
-        return Err("Rust gateway database ownership is supported only on Linux".into());
+        return Err(
+            "Rust gateway database ownership is supported only on Linux and Windows".into(),
+        );
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(windows)]
+        super::windows_database_ownership::prevent_delete(&mut options);
+        let file = options.open(path)?;
         if !file.metadata()?.is_file() {
             return Err("Gateway database must be a regular file".into());
         }
-        file.try_lock()
-            .map_err(|_| "Gateway database is already owned or cannot be locked")?;
+        #[cfg(target_os = "linux")]
+        let result = file.try_lock();
+        #[cfg(windows)]
+        let result = super::windows_database_ownership::try_lock(&file);
+        result.map_err(|_| "Gateway database is already owned or cannot be locked")?;
         Ok(Arc::new(DatabaseOwner(file)))
     }
 }
@@ -179,11 +186,11 @@ fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<DatabaseOwner>, 
 // The Node gateway uses a separate plan-worker lease. This protects the handoff
 // before Rust migrations and recovery under the database lock. Running both
 // gateways against the same database remains unsupported.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn ensure_node_orchestration_stopped(database: &std::path::Path) -> Result<(), ApplicationError> {
     #[derive(serde::Deserialize)]
     struct Lease {
-        pid: libc::pid_t,
+        pid: i32,
     }
 
     let lease_path = database.with_file_name("orchestration.lease.json");
@@ -197,10 +204,15 @@ fn ensure_node_orchestration_stopped(database: &std::path::Path) -> Result<(), A
     if lease.pid <= 0 {
         return Err("Cannot establish ownership of the Node plan orchestration lease".into());
     }
-    // SAFETY: a positive PID targets one process and signal 0 only checks its existence.
-    if unsafe { libc::kill(lease.pid, 0) } != 0
-        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-    {
+    #[cfg(target_os = "linux")]
+    let exited = {
+        // SAFETY: a positive PID targets one process and signal 0 only checks its existence.
+        let missing = unsafe { libc::kill(lease.pid, 0) } != 0;
+        missing && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    };
+    #[cfg(windows)]
+    let exited = super::windows_database_ownership::process_has_exited(lease.pid as u32);
+    if exited {
         return Ok(());
     }
     Err("The Node plan orchestration lease belongs to a live process".into())
@@ -985,7 +997,7 @@ impl Application {
             };
             #[cfg(not(unix))]
             let managed_preview = ();
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             ensure_node_orchestration_stopped(&database_path)?;
             let mut database = db::open_database(&database_path)?;
             db::migrate_database(&database)?;

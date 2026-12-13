@@ -1,4 +1,9 @@
 //! Handle-relative filesystem operations and private staging on Windows.
+mod access;
+mod entries;
+pub(crate) use access::ensure_private_writes;
+pub(crate) use entries::visit_directory_entries;
+
 use std::{
     ffi::{OsStr, OsString, c_void},
     fs::{File, OpenOptions},
@@ -8,7 +13,7 @@ use std::{
         fs::{MetadataExt, OpenOptionsExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     ptr::{null, null_mut},
 };
 use windows_sys::{
@@ -16,7 +21,8 @@ use windows_sys::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
             FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
-            FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+            FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, FileRenameInformation,
+            NtCreateFile, NtSetInformationFile,
         },
     },
     Win32::{
@@ -33,11 +39,13 @@ use windows_sys::{
             GetTokenInformation, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
         },
         Storage::FileSystem::{
-            DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
-            FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            FileDispositionInfo, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
-            SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS,
+            BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_NORMAL,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED,
+            FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_RENAME_INFO_0, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, FileDispositionInfo, GetFileInformationByHandle,
+            GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, SYNCHRONIZE,
+            SetFileInformationByHandle, VOLUME_NAME_DOS,
         },
         System::{
             IO::IO_STATUS_BLOCK,
@@ -90,7 +98,7 @@ impl Drop for PrivateDirectory {
     }
 }
 
-pub(super) fn require_persistent_acl(directory: &File) -> io::Result<()> {
+pub(crate) fn require_persistent_acl(directory: &File) -> io::Result<()> {
     let mut flags = 0;
     // SAFETY: the directory handle and output pointer are live. All unused outputs are null.
     let success = unsafe {
@@ -126,11 +134,13 @@ impl Drop for LocalAllocation {
     }
 }
 
-pub(super) struct PrivateDescriptor {
+pub(crate) struct PrivateDescriptor {
     allocation: LocalAllocation,
 }
 
-pub(super) fn user_descriptor() -> io::Result<PrivateDescriptor> {
+fn with_user_sid<T>(
+    read: impl FnOnce(windows_sys::Win32::Security::PSID) -> io::Result<T>,
+) -> io::Result<T> {
     let mut token = null_mut();
     // SAFETY: the pseudo handle refers to the current process and token is writable.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
@@ -157,9 +167,17 @@ pub(super) fn user_descriptor() -> io::Result<PrivateDescriptor> {
     }
     // SAFETY: GetTokenInformation filled the buffer with TOKEN_USER and its SID.
     let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+    read(user.User.Sid)
+}
+
+pub(crate) fn user_descriptor() -> io::Result<PrivateDescriptor> {
+    with_user_sid(private_descriptor)
+}
+
+fn private_descriptor(user: windows_sys::Win32::Security::PSID) -> io::Result<PrivateDescriptor> {
     let mut sid = null_mut();
     // SAFETY: the token SID is live and sid is a writable output pointer.
-    if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut sid) } == 0 {
+    if unsafe { ConvertSidToStringSidW(user, &mut sid) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let _sid_allocation = LocalAllocation(sid.cast());
@@ -190,20 +208,26 @@ pub(super) fn user_descriptor() -> io::Result<PrivateDescriptor> {
     })
 }
 
-pub(super) enum ChildKind {
+pub(crate) enum ChildKind {
     Any,
     Directory,
     File,
 }
 
-pub(super) enum ChildCreation<'a> {
+pub(crate) enum ChildCreation<'a> {
     Existing,
     New(Option<&'a PrivateDescriptor>),
 }
 
 pub(super) fn open_directory_path(path: &Path) -> io::Result<File> {
+    open_directory_with_access(path, DIRECTORY_ACCESS)
+}
+
+const DIRECTORY_ACCESS: u32 = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES;
+
+fn open_directory_with_access(path: &Path, access: u32) -> io::Result<File> {
     let file = OpenOptions::new()
-        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+        .access_mode(access)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
@@ -217,9 +241,60 @@ pub(super) fn open_directory_path(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Open each ancestor without delete sharing. Retain the returned chain for the operation.
+pub(crate) fn open_directory_chain(path: &Path, leaf_access: u32) -> io::Result<Vec<File>> {
+    let invalid_path = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected an absolute directory path",
+        )
+    };
+    let mut components = path.components().peekable();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Err(invalid_path());
+    };
+    if !matches!(
+        prefix.kind(),
+        Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _)
+    ) || components.next() != Some(Component::RootDir)
+    {
+        return Err(invalid_path());
+    }
+    let mut volume = prefix.as_os_str().to_os_string();
+    volume.push("\\");
+    let volume_access = if components.peek().is_none() {
+        leaf_access
+    } else {
+        DIRECTORY_ACCESS
+    };
+    let mut directories = vec![open_directory_with_access(
+        Path::new(&volume),
+        volume_access,
+    )?];
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return Err(invalid_path());
+        };
+        let access = if components.peek().is_none() {
+            leaf_access
+        } else {
+            DIRECTORY_ACCESS
+        };
+        let directory = open_child(
+            directories.last().expect("volume is open"),
+            name,
+            access,
+            ChildKind::Directory,
+            ChildCreation::Existing,
+        )?;
+        directories.push(directory);
+    }
+    Ok(directories)
+}
+
 /// One directory handle and one literal component. The kernel never resolves an ancestor supplied
 /// by the request. Existing entries are checked against the normalized path to reject short names.
-pub(super) fn open_child(
+pub(crate) fn open_child(
     directory: &File,
     name: &OsStr,
     access: u32,
@@ -295,7 +370,7 @@ pub(super) fn open_child(
     Ok(file)
 }
 
-pub(super) fn literal_name(name: &OsStr) -> io::Result<Vec<u16>> {
+pub(crate) fn literal_name(name: &OsStr) -> io::Result<Vec<u16>> {
     let units: Vec<_> = name.encode_wide().collect();
     if units.is_empty()
         || matches!(units.last(), Some(0x20 | 0x2e))
@@ -337,7 +412,7 @@ fn same_windows_path(requested: &Path, actual: &Path) -> bool {
     comparison == CSTR_EQUAL
 }
 
-pub(super) fn directory_path(directory: &File) -> io::Result<PathBuf> {
+pub(crate) fn directory_path(directory: &File) -> io::Result<PathBuf> {
     // The maximum extended Windows path length is 32,767 UTF-16 units.
     let mut path = vec![0u16; 32_768];
     // SAFETY: the handle and writable path buffer are live for the call.
@@ -361,15 +436,71 @@ pub(super) fn directory_path(directory: &File) -> io::Result<PathBuf> {
     Ok(OsString::from_wide(&path[..written]).into())
 }
 
-pub(super) fn mark_for_deletion(directory: &File) {
+pub(crate) fn file_information(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the live file handle and writable metadata record are valid for the call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info)
+}
+
+pub(crate) fn rename_new(file: &File, destination: &File, name: &OsStr) -> io::Result<()> {
+    let name = literal_name(name)?;
+    let name_bytes = size_of_val(name.as_slice());
+    let bytes = size_of::<FILE_RENAME_INFO>() + name_bytes;
+    let mut buffer = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    let mut status = IO_STATUS_BLOCK::default();
+    // SAFETY: the aligned buffer holds the header and UTF-16 name. Both handles stay live.
+    let result = unsafe {
+        info.write(FILE_RENAME_INFO {
+            Anonymous: FILE_RENAME_INFO_0 {
+                ReplaceIfExists: false,
+            },
+            RootDirectory: destination.as_raw_handle(),
+            FileNameLength: name_bytes as u32,
+            FileName: [0; 1],
+        });
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            (&raw mut (*info).FileName).cast(),
+            name.len(),
+        );
+        NtSetInformationFile(
+            file.as_raw_handle(),
+            &mut status,
+            info.cast(),
+            bytes as u32,
+            FileRenameInformation,
+        )
+    };
+    if result < 0 {
+        // SAFETY: result is an NTSTATUS returned by NtSetInformationFile.
+        return Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(result) } as i32,
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn mark_for_deletion(file: &File) {
+    let _ = delete_on_close(file);
+}
+
+pub(crate) fn delete_on_close(file: &File) -> io::Result<()> {
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     // SAFETY: the handle was opened with DELETE access. The disposition lives for the call.
-    unsafe {
+    let success = unsafe {
         SetFileInformationByHandle(
-            directory.as_raw_handle(),
+            file.as_raw_handle(),
             FileDispositionInfo,
             (&disposition as *const FILE_DISPOSITION_INFO).cast(),
             size_of::<FILE_DISPOSITION_INFO>() as u32,
-        );
+        )
+    };
+    if success == 0 {
+        return Err(io::Error::last_os_error());
     }
+    Ok(())
 }
