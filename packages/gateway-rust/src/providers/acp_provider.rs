@@ -2282,7 +2282,6 @@ pub struct AcpSessionOwner {
 pub struct AcpTurnSettlement {
     pub turn_id: String,
     pub result: Result<Value, String>,
-    pub(crate) connection_lost: bool,
 }
 
 #[derive(Debug)]
@@ -2496,13 +2495,6 @@ enum OwnerControl {
     },
 }
 
-fn fences_prompt_retry(event: &AcpEvent) -> bool {
-    // These updates report session state. They neither answer the prompt nor
-    // tell the user that an action took place.
-    !matches!(event, AcpEvent::Provider(ProviderEvent::Activity { kind, .. }) if matches!(kind.as_str(),
-        "available_commands_update" | "usage_update" | "session_info_update" | "current_mode_update" | "config_option_update"))
-}
-
 impl AcpSessionOwner {
     /// Start one prompt on an initialized transport and established ACP session.
     /// Event consumers must keep up; overflow terminates the turn and child.
@@ -2579,9 +2571,6 @@ impl AcpSessionOwner {
             let mut mapper = SessionUpdateMapper::for_provider(&transport.provider_type);
             mapper.mcp_names = transport.mcp_names.take();
             let mut retry_attempt: u32 = 0;
-            let mut connection_lost = false;
-            let mut callbacks_closed = false;
-            let closed = transport.closed.subscribe();
             let result = 'attempts: loop {
                 let mut forwarded_events: usize = 0;
                 let mut steering_started = false;
@@ -2763,11 +2752,7 @@ impl AcpSessionOwner {
             let _ = tokio::time::timeout(Duration::from_secs(1), approvals.cancel_all()).await;
             drop(approvals);
             transport.shutdown().await;
-            AcpTurnSettlement {
-                turn_id,
-                result,
-                connection_lost,
-            }
+            AcpTurnSettlement { turn_id, result }
         });
         Ok((
             Self {

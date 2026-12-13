@@ -1539,7 +1539,6 @@ async fn start_turn(
         // Reference chat.ts:6446 (guarded by isGoalLoopTurn): the loop records the
         // finished turn — iteration, duration, summary, budget pause, error or pause —
         // before the completion notification reads the updated loop.
-        let mut loop_at_end = None;
         if loop_at_start.is_some() {
             let loop_error = match &result {
                 Ok(_) | Err(SessionTurnError::Turn(TurnError::Cancelled)) => None,
@@ -1580,7 +1579,7 @@ async fn start_turn(
             // this turn must advance too, and an unchanged paused goal stays paused.
             // The read is owner-scoped, so a goal cannot advance under a
             // different owner than the one that started this turn.
-            loop_at_end = match drain
+            let finished_loop_state = match drain
                 .auth
                 .with_database(move |db| {
                     let service =
@@ -1621,7 +1620,7 @@ async fn start_turn(
             // Reference chat.ts:6453-6462: a goal-loop turn sends an attention
             // notification instead of the completion notification.
             if let (Some(state), Some(attention)) =
-                (loop_at_end.as_ref(), drain.loop_attention.as_ref())
+                (finished_loop_state.as_ref(), drain.loop_attention.as_ref())
             {
                 let summary = String::from_utf16_lossy(&state.summary.0);
                 let title = match state.status.as_str() {

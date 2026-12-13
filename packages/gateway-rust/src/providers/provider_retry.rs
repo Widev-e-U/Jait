@@ -116,23 +116,6 @@ const OVERLOADED_PATTERNS: &[&str] = &[
 
 // Expand ECMAScript whitespace explicitly. Unicode `\s` includes NEL and omits BOM.
 const RETRY_WHITESPACE: &str = r"\x09-\x0D\x20\x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}";
-const DURATION_UNITS: [&str; 14] = [
-    "seconds",
-    "second",
-    "secs",
-    "sec",
-    "milliseconds",
-    "millisecond",
-    "minutes",
-    "minute",
-    "mins",
-    "min",
-    "hours",
-    "hour",
-    "ms",
-    "h",
-];
-
 const DURATION_NUMBER: &str = r"[0-9]+(?:\.[0-9]+)?";
 
 static STATED_WAIT: LazyLock<Regex> = LazyLock::new(|| {
@@ -146,57 +129,6 @@ static WAIT_PART: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .expect("valid retry duration part pattern")
 });
-
-fn unit_ms(unit: &str) -> u64 {
-    if unit == "ms" || unit.starts_with("millisecond") {
-        1
-    } else if unit == "s" || unit.starts_with("sec") {
-        1_000
-    } else if unit == "m" || unit.starts_with("min") {
-        60_000
-    } else {
-        3_600_000
-    }
-}
-
-/// Parse one `"<number> <unit>"` duration starting at `input[start..]`,
-/// returning the milliseconds and the index just past it.
-fn parse_one_duration(input: &[u8], start: usize) -> Option<(u64, usize)> {
-    let mut index = start;
-    while index < input.len() && input[index].is_ascii_whitespace() {
-        index += 1;
-    }
-    let number_start = index;
-    while index < input.len() && (input[index].is_ascii_digit() || input[index] == b'.') {
-        index += 1;
-    }
-    if index == number_start {
-        return None;
-    }
-    let number: f64 = std::str::from_utf8(&input[number_start..index])
-        .ok()?
-        .parse()
-        .ok()?;
-    while index < input.len() && input[index].is_ascii_whitespace() {
-        index += 1;
-    }
-    let unit_start = index;
-    while index < input.len() && input[index].is_ascii_alphabetic() {
-        index += 1;
-    }
-    let unit = std::str::from_utf8(&input[unit_start..index])
-        .ok()?
-        .to_ascii_lowercase();
-    let word = unit.as_str();
-    let unit = if word == "s" || word == "m" || DURATION_UNITS.contains(&word) {
-        word
-    } else {
-        return None;
-    };
-    // The alphabetic scan rejects unknown units without rejecting the next
-    // number in a compact duration such as 2h22m.
-    Some(((number * unit_ms(unit) as f64).round() as u64, index))
-}
 
 /// A wait stated in prose — `"try again in 20s"`, `"resets in 2h22m25s"` — in
 /// milliseconds, or `None` when the provider gave no duration. Compound
