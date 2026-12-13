@@ -99,6 +99,11 @@ pub struct TurnSelection {
     /// A synthetic turn can pin the operator's ACP provider independently of user defaults.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) operator_acp: bool,
+    /// Stored team-handoff authority for a native thread turn, resolved from the
+    /// owning room's grants at admission. Server-owned only; never deserialized
+    /// from a request body, so an inherited handoff cannot widen its own tools.
+    #[serde(skip)]
+    pub(crate) handoff: Option<crate::services::team_handoff_authority::ThreadHandoff>,
 }
 /// Why a turn cannot start. `Refused` is a choice the server will not honor, and its status and
 /// code go back to the client unchanged. `Unavailable` is the generic configuration failure.
@@ -1073,6 +1078,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             reasoning_effort,
             response_style,
             operator_acp: false,
+            handoff: None,
         },
         display_segments,
         queued_message_id,
@@ -1356,7 +1362,11 @@ async fn start_turn(
         action_id: uuid::Uuid::new_v4().to_string(),
         project_root,
         origin: ExecutionOrigin::Agent,
-        runtime_mode: RuntimeMode::Guarded,
+        runtime_mode: if let Some(grant) = &input.selection.handoff {
+            grant.executor_runtime_mode()
+        } else {
+            RuntimeMode::Guarded
+        },
         cancellation: cancellation.clone(),
         on_output: None,
     };
@@ -3100,14 +3110,15 @@ async fn admit_thread_turn(
                 provider_changed,
                 &closure_selection,
             );
+            let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
             let selection = TurnSelection {
                 provider: turn_provider_key(effective_provider.as_deref()).map(str::to_owned),
                 model: effective_model_value.clone(),
                 reasoning_effort: effective_effort.clone(),
                 response_style: None,
                 operator_acp: false,
+                handoff: handoff.clone(),
             };
-            let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
             let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {
                 (Some(_), Some(directory)) => thread_repository_device(db, &owner, directory)?,
                 _ => None,
@@ -3152,23 +3163,43 @@ async fn admit_thread_turn(
     let remote_node = execution_node
         .as_deref()
         .filter(|node| !node.is_empty() && *node != "gateway");
-    if let Some(handoff) = handoff {
-        let external = selection.provider.is_some() || remote_node.is_some();
-        let error = match action {
-            ThreadAction::Start | ThreadAction::Resume
-                if external && handoff.allowed_tools.is_some() =>
-            {
-                "The provider cannot enforce this team handoff's tool limits."
-            }
-            ThreadAction::Start | ThreadAction::Resume
-                if external && handoff.requires_supervision() =>
-            {
-                "The provider does not support the runtime mode required by this team handoff."
-            }
-            _ => "The active thread cannot enforce this team handoff's permissions.",
+    if let Some(handoff) = &handoff {
+        // The native path enforces the stored scope in turn preparation (mode +
+        // exact tool list + origin-session consent). Remote nodes, repository
+        // devices, and resumed external-provider sessions cannot enforce it;
+        // non-start/resume actions keep the refusal too.
+        let native_provider = selection
+            .provider
+            .as_deref()
+            .is_none_or(|provider| provider == "jait");
+        let native_start = matches!(action, ThreadAction::Start | ThreadAction::Resume)
+            && native_provider
+            && remote_node.is_none()
+            && repository_device.is_none();
+        let error = if handoff.allowed_tools.is_some() {
+            "The provider cannot enforce this team handoff's tool limits."
+        } else if handoff.requires_supervision() {
+            "The provider does not support the runtime mode required by this team handoff."
+        } else {
+            "The active thread cannot enforce this team handoff's permissions."
         };
-        // Both provider paths still need the source handoff's isolated consent scope.
-        return response(403, json!({"error": error}));
+        if !native_start {
+            return response(403, json!({"error": error}));
+        }
+        // Executor mode is also stamped on the thread row so every later native
+        // turn (including the post-turn continuation) keeps the stored mode.
+        let mode = match handoff.runtime_mode() {
+            crate::services::team_handoff_authority::StoredRuntimeMode::Supervised => "supervised",
+            crate::services::team_handoff_authority::StoredRuntimeMode::FullAccess => "full-access",
+        };
+        let thread_id = id.clone();
+        let _ = state.auth.worker().run(move |db| {
+            db.execute(
+                "UPDATE agent_threads SET runtime_mode = ?2 WHERE id = ?1",
+                rusqlite::params![thread_id.as_str(), mode],
+            )?;
+            Ok::<_, DbError>(())
+        });
     }
     let status = status.unwrap_or_default();
     if action == ThreadAction::Resume {

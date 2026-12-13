@@ -318,6 +318,8 @@ impl SettingsChatFactory {
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
                 allowed_tools: None,
+                consent_session_id: None,
+                supervised_team_handoff: false,
                 question_resume: None,
             },
         )?;
@@ -583,6 +585,32 @@ impl ChatFactory for SettingsChatFactory {
             } else {
                 todo_allowed_tools
             };
+            // A stored team handoff narrows the turn's tools to its exact list
+            // (reference index.ts intersections handoff tools with the turn's).
+            let handoff = selection.handoff.clone();
+            let allowed_tools = match (&handoff, &allowed_tools) {
+                (Some(grant), Some(turn_tools)) if grant.allowed_tools.is_some() => Some(
+                    grant
+                        .allowed_tools
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .filter(|tool| turn_tools.contains(*tool))
+                        .cloned()
+                        .collect(),
+                ),
+                (Some(grant), None) => grant
+                    .allowed_tools
+                    .clone()
+                    .map(|tools| tools.into_iter().collect()),
+                _ => allowed_tools,
+            };
+            let consent_session_id = handoff
+                .as_ref()
+                .map(|grant| grant.consent_session_id.clone());
+            let supervised_team_handoff = handoff
+                .as_ref()
+                .is_some_and(|grant| grant.requires_supervision());
             // A model the user picked for this turn replaces the saved one, and is refused when this
             // owner's backend cannot serve it.
             let resolved = resolve_jait_llm_config(ResolveJaitLlmOptions {
@@ -630,6 +658,8 @@ impl ChatFactory for SettingsChatFactory {
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
                     allowed_tools: allowed_tools.as_ref(),
+                    consent_session_id,
+                    supervised_team_handoff,
                     question_resume: None,
                 },
             )?;
