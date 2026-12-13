@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   PullRequestConflictFile,
@@ -226,7 +227,14 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
   const [activeTab, setActiveTab] = useState('conversation')
   const [listLoading, setListLoading] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [listFailure, setListFailure] = useState<{ scope: string; message: string } | null>(null)
+  const [detailFailure, setDetailFailure] = useState<{ scope: string; message: string } | null>(null)
+  const listRequest = useRef<AbortController | null>(null)
+  const detailRequest = useRef<AbortController | null>(null)
+  const listScope = JSON.stringify([repositoryId, listState])
+  const detailScope = JSON.stringify([repositoryId, selectedNumber])
+  const listError = listFailure?.scope === listScope ? listFailure.message : null
+  const detailError = detailFailure?.scope === detailScope ? detailFailure.message : null
   const [action, setAction] = useState<string | null>(null)
   const [commentBody, setCommentBody] = useState('')
   const [reviewBody, setReviewBody] = useState('')
@@ -262,15 +270,20 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
   }, [deepLink, githubRepositories, orderedRepositories, repositoryId])
 
   const refreshList = useCallback(async () => {
+    listRequest.current?.abort()
     if (!repositoryId) {
+      setListLoading(false)
       setPullRequests([])
       setSelectedNumber(null)
       return
     }
+    const controller = new AbortController()
+    listRequest.current = controller
     setListLoading(true)
-    setError(null)
     try {
-      const result = await pullRequestsApi.list(repositoryId, listState)
+      const result = await pullRequestsApi.list(repositoryId, listState, undefined, controller.signal)
+      if (controller.signal.aborted) return
+      setListFailure(null)
       setPullRequests(result)
       setSelectedNumber((current) => (
         current && result.some((pullRequest) => pullRequest.number === current)
@@ -278,36 +291,44 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
           : result[0]?.number ?? null
       ))
     } catch (requestError) {
+      if (controller.signal.aborted) return
       setPullRequests([])
       setSelectedNumber(null)
-      setError(requestError instanceof Error ? requestError.message : 'Failed to load pull requests')
+      setListFailure({ scope: listScope, message: requestError instanceof Error ? requestError.message : 'Couldn’t load pull requests.' })
     } finally {
-      setListLoading(false)
+      if (!controller.signal.aborted) setListLoading(false)
     }
-  }, [listState, repositoryId])
+  }, [listScope, listState, repositoryId])
 
   const refreshDetail = useCallback(async () => {
+    detailRequest.current?.abort()
     if (!repositoryId || !selectedNumber) {
+      setDetailLoading(false)
       setDetail(null)
       return
     }
+    const controller = new AbortController()
+    detailRequest.current = controller
     setDetailLoading(true)
-    setError(null)
     try {
-      const result = await pullRequestsApi.get(repositoryId, selectedNumber)
+      const result = await pullRequestsApi.get(repositoryId, selectedNumber, controller.signal)
+      if (controller.signal.aborted) return
+      setDetailFailure(null)
       setDetail(result)
       setEditTitle(result.title)
       setEditBody(result.body)
     } catch (requestError) {
+      if (controller.signal.aborted) return
       setDetail(null)
-      setError(requestError instanceof Error ? requestError.message : 'Failed to load pull request')
+      setDetailFailure({ scope: detailScope, message: requestError instanceof Error ? requestError.message : 'Couldn’t load pull request.' })
     } finally {
-      setDetailLoading(false)
+      if (!controller.signal.aborted) setDetailLoading(false)
     }
-  }, [repositoryId, selectedNumber])
+  }, [detailScope, repositoryId, selectedNumber])
 
   useEffect(() => {
     void refreshList()
+    return () => listRequest.current?.abort()
   }, [refreshList])
 
   useEffect(() => {
@@ -318,6 +339,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
     setResolutions({})
     setPreviewPath(null)
     void refreshDetail()
+    return () => detailRequest.current?.abort()
   }, [refreshDetail])
 
   useEffect(() => {
@@ -499,6 +521,9 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
     )
   }
 
+  const githubAuthError = [!listLoading && listError, !detailLoading && detailError]
+    .some((message) => typeof message === 'string' && isGitHubAuthenticationError(message))
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <div className={cn('ui-workspace-header px-4 py-2 sm:px-6', mobileDetailOpen && 'hidden lg:block')}>
@@ -560,31 +585,25 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
         </div>
       </div>
 
-      {error && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-sm text-red-700 dark:text-red-300">
-          <span>{error}</span>
-          {isGitHubAuthenticationError(error) && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 border-red-500/30 bg-background/80 text-foreground hover:bg-background"
-              onClick={() => setForgeSetupOpen(true)}
-            >
-              <GitPullRequest className="mr-1.5 h-4 w-4" />
-              Sign in to GitHub
-            </Button>
-          )}
+      {githubAuthError && (
+        <div className="flex shrink-0 border-b border-destructive/20 bg-destructive/10 px-4 py-2">
+          <Button variant="outline" size="sm" onClick={() => setForgeSetupOpen(true)}>
+            <GitPullRequest aria-hidden="true" />
+            Sign in to GitHub
+          </Button>
         </div>
       )}
 
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col overflow-hidden border-x bg-background lg:flex-row">
         <aside ref={listPaneRef} data-desktop-side-panel className={cn('flex min-h-0 flex-1 lg:w-[360px] lg:flex-none lg:border-r lg:border-border/60', mobileDetailOpen && 'hidden lg:flex')}>
           <SidePanel label="Pull requests">
-            {listLoading && !pullRequests.length ? (
-              <div role="status" className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
-                <Loader2 aria-hidden="true" className="size-icon-md animate-spin" />
-                Loading pull requests
-              </div>
+            {listError || (listLoading && !pullRequests.length) ? (
+              <LoadingState
+                label="Loading pull requests…"
+                error={listError}
+                retrying={listLoading && Boolean(listError)}
+                onRetry={() => { void refreshList() }}
+              />
             ) : pullRequests.length ? (
               pullRequests.map((pullRequest) => (
                 <PullRequestListItem
@@ -623,11 +642,14 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
               Pull requests
             </Button>
           </div>
-          {detailLoading && !detail ? (
-            <div role="status" className="flex min-h-72 items-center justify-center gap-2 text-sm text-muted-foreground">
-              <Loader2 aria-hidden="true" className="size-icon-md animate-spin" />
-              Loading pull request
-            </div>
+          {detailError || (detailLoading && !detail) ? (
+            <LoadingState
+              label="Loading pull request…"
+              variant="page"
+              error={detailError}
+              retrying={detailLoading && Boolean(detailError)}
+              onRetry={() => { void refreshDetail() }}
+            />
           ) : !detail ? (
             <EmptyDetail />
           ) : (
@@ -956,18 +978,14 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
                       </div>
                     ))}
                   </div>
-                  {!patch ? (
-                    <div role="status" className="flex items-center justify-center gap-2 rounded-xl border p-8 text-sm text-muted-foreground">
-                      <Loader2 aria-hidden="true" className="size-icon-md animate-spin" />
-                      Loading patch
-                    </div>
-                  ) : !diff ? (
-                    <div className="ui-inset-surface flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
-                      <p role="status">Could not load the patch.</p>
-                      <Button variant="outline" size="sm" className="[@media(pointer:coarse)]:min-h-11" onClick={() => setPatchResponse(null)}>
-                        Retry patch
-                      </Button>
-                    </div>
+                  {!diff ? (
+                    <LoadingState
+                      label="Loading patch…"
+                      className="rounded-xl border"
+                      error={patch ? 'Could not load the patch.' : null}
+                      retryLabel="Retry patch"
+                      onRetry={() => setPatchResponse(null)}
+                    />
                   ) : diff.truncated ? (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-300">
                       This patch is larger than Jait's 2 MB display limit. The file summary remains available above.

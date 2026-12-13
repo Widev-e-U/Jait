@@ -10,7 +10,10 @@ use crate::{
     app_config::AppConfig,
     routes::auth::AuthState,
     security::http_auth::{current_timestamp, verify_auth_token_claims_at},
-    services::{sessions::SessionService, users::UserService},
+    services::{
+        sessions::{SessionRecord, SessionService},
+        users::UserService,
+    },
     voice::VoiceFuture,
     voice_assistant::{
         TranscriptMessage,
@@ -273,7 +276,21 @@ struct TranscriptWriter<'a> {
 }
 
 impl TranscriptWriter<'_> {
-    async fn save(&mut self, message: TranscriptMessage) -> Result<(), String> {
+    async fn open(&mut self) -> Result<String, String> {
+        if let Some(id) = &self.chat_id {
+            return Ok(id.clone());
+        }
+        let owner = self.owner.clone();
+        let session = self
+            .host
+            .auth
+            .with_database(move |db| Ok(SessionService::new(db).create_voice_chat(&owner)?))
+            .await
+            .map_err(|_| "Could not open the call chat.".to_owned())?;
+        Ok(self.publish_session(session, false))
+    }
+
+    async fn save(&mut self, message: TranscriptMessage) -> Result<Option<String>, String> {
         let owner = self.owner.clone();
         let chat_id = self.chat_id.clone();
         let session = self
@@ -288,21 +305,23 @@ impl TranscriptWriter<'_> {
             })
             .await
             .map_err(|_| "GPT Live message persistence failed".to_owned())?;
-        if let Some(session) = session {
-            let kind = if self.chat_id.is_none() {
-                "chat.created"
-            } else {
-                "chat.updated"
-            };
-            self.chat_id = Some(session.id.clone());
-            self.host.hub.broadcast_user_event(&self.owner, json!({
-                "type": kind,
-                "sessionId": session.id,
-                "timestamp": session.last_active_at,
-                "payload": {"session": session, "projectId": session.project_id, "transcriptUpdated": true},
-            }));
-        }
-        Ok(())
+        Ok(session.map(|session| self.publish_session(session, true)))
+    }
+
+    fn publish_session(&mut self, session: SessionRecord, transcript_updated: bool) -> String {
+        let kind = if self.chat_id.is_none() {
+            "chat.created"
+        } else {
+            "chat.updated"
+        };
+        self.chat_id = Some(session.id.clone());
+        self.host.hub.broadcast_user_event(&self.owner, json!({
+            "type": kind,
+            "sessionId": session.id,
+            "timestamp": session.last_active_at,
+            "payload": {"session": session, "projectId": session.project_id, "transcriptUpdated": transcript_updated},
+        }));
+        session.id
     }
 }
 
@@ -330,7 +349,11 @@ fn frame(message: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>
 }
 
 impl<C: AsyncRead + AsyncWrite + Unpin + Send> RelayIo for Io<'_, C> {
-    fn save_transcript(&mut self, message: TranscriptMessage) -> VoiceFuture<'_, ()> {
+    fn open_chat(&mut self) -> VoiceFuture<'_, String> {
+        Box::pin(self.transcript.open())
+    }
+
+    fn save_transcript(&mut self, message: TranscriptMessage) -> VoiceFuture<'_, Option<String>> {
         Box::pin(self.transcript.save(message))
     }
 

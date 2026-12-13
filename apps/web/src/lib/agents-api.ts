@@ -354,9 +354,12 @@ export class AgentsApi {
     }
     this._providersCachedAt = now
     const request = (async () => {
+      // A fresh request re-probes provider CLIs on the gateway (probe window is
+      // 20s server-side), so the client must wait longer than that or it aborts
+      // mid-probe and surfaces an error instead of the result.
       const res = await fetch(`${API_URL}/api/providers${force ? '?fresh=1' : ''}`, {
         headers: this.getHeaders(),
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(force ? 45_000 : 15_000),
       })
       if (!res.ok) throw new Error(`Failed to list providers: ${res.statusText}`)
       const data = await res.json() as { providers: ProviderInfo[]; remoteProviders?: RemoteProviderInfo[] }

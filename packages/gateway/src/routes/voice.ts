@@ -92,6 +92,13 @@ export function registerVoiceRoutes(
       return reply.status(400).send({ error: "VALIDATION_ERROR", details: "audioBase64 is required" });
     }
 
+    if (reply.raw.destroyed) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    reply.raw.once("close", () => {
+      if (!reply.raw.writableFinished) controller.abort();
+    });
+
     const settings = users.getSettings(authUser.id);
     const sttProvider = typeof body["provider"] === "string" ? body["provider"] : settings.sttProvider;
     const meeting = body["chatDictation"] === true && secrets && users.isOwner(authUser.id)
@@ -109,7 +116,8 @@ export function registerVoiceRoutes(
       dictatingWithParakeet = true;
       try {
         const audio = Buffer.from(audioBase64, "base64");
-        const { segments, embedding } = await new MeetingEndpoints(meeting).dictation(audio);
+        const { segments, embedding } = await new MeetingEndpoints(meeting, signal).dictation(audio);
+        if (signal.aborted) return;
         if (segments.length && embedding && meeting.voiceProfile && secrets) {
           try {
             // Re-read after the network request so disabling or replacing the profile wins.
@@ -124,6 +132,7 @@ export function registerVoiceRoutes(
         }
         return { text: segments.map(({ text }) => text).join(" ") };
       } catch {
+        if (signal.aborted) return;
         return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: "Parakeet could not transcribe this dictation" });
       } finally {
         dictatingWithParakeet = false;
@@ -142,7 +151,8 @@ export function registerVoiceRoutes(
       }
 
       try {
-        const text = await voice.transcribeViaWhisper({ audioBase64, whisperUrl, prompt: settings.apiKeys["STT_PROMPT"]?.trim() || config.sttPrompt });
+        const text = await voice.transcribeViaWhisper({ audioBase64, whisperUrl, prompt: settings.apiKeys["STT_PROMPT"]?.trim() || config.sttPrompt, signal });
+        if (signal.aborted) return;
         if (!text) {
           return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: "No text returned from Faster Whisper" });
         }
@@ -150,6 +160,7 @@ export function registerVoiceRoutes(
         voice.transcribe({ sessionId, transcript: text });
         return { text };
       } catch (err) {
+        if (signal.aborted) return;
         const msg = err instanceof Error ? err.message : "Unknown error";
         return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: msg });
       }
@@ -168,7 +179,8 @@ export function registerVoiceRoutes(
       }
 
       try {
-        const text = await voice.transcribeViaGpt({ audioBase64, apiKey, baseUrl, model, prompt: settings.apiKeys["STT_PROMPT"]?.trim() || config.sttPrompt });
+        const text = await voice.transcribeViaGpt({ audioBase64, apiKey, baseUrl, model, prompt: settings.apiKeys["STT_PROMPT"]?.trim() || config.sttPrompt, signal });
+        if (signal.aborted) return;
         if (!text) {
           return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: "No text returned from GPT transcription" });
         }
@@ -176,6 +188,7 @@ export function registerVoiceRoutes(
         voice.transcribe({ sessionId, transcript: text });
         return { text };
       } catch (err) {
+        if (signal.aborted) return;
         const msg = err instanceof Error ? err.message : "Unknown error";
         return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: msg });
       }
@@ -195,7 +208,8 @@ export function registerVoiceRoutes(
       }
 
       try {
-        const text = await voice.transcribeViaElevenLabs({ audioBase64, apiKey, model, languageCode, endpoint });
+        const text = await voice.transcribeViaElevenLabs({ audioBase64, apiKey, model, languageCode, endpoint, signal });
+        if (signal.aborted) return;
         if (!text) {
           return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: "No text returned from ElevenLabs STT" });
         }
@@ -203,6 +217,7 @@ export function registerVoiceRoutes(
         voice.transcribe({ sessionId, transcript: text });
         return { text };
       } catch (err) {
+        if (signal.aborted) return;
         const msg = err instanceof Error ? err.message : "Unknown error";
         return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: msg });
       }
@@ -225,7 +240,8 @@ export function registerVoiceRoutes(
     }
 
     try {
-      const text = await voice.transcribeViaWyoming({ audioBase64, haUrl, haToken, sttEntity });
+      const text = await voice.transcribeViaWyoming({ audioBase64, haUrl, haToken, sttEntity, signal });
+      if (signal.aborted) return;
       if (!text) {
         return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: "No text returned from Wyoming STT" });
       }
@@ -233,6 +249,7 @@ export function registerVoiceRoutes(
       voice.transcribe({ sessionId, transcript: text });
       return { text };
     } catch (err) {
+      if (signal.aborted) return;
       const msg = err instanceof Error ? err.message : "Unknown error";
       return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: msg });
     }

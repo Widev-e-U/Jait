@@ -17,6 +17,42 @@ function wireframeWidth(wireframe: Locator) {
   })
 }
 
+test('voice controls play one sound per mute, unmute, and hang-up', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => {
+    const finishedSounds: boolean[] = []
+    Object.assign(window, { finishedSounds })
+    const createOscillator = AudioContext.prototype.createOscillator
+    AudioContext.prototype.createOscillator = function () {
+      const oscillator = createOscillator.call(this)
+      const index = finishedSounds.push(false) - 1
+      oscillator.addEventListener('ended', () => { finishedSounds[index] = true })
+      return oscillator
+    }
+  })
+  const finishedSounds = () => page.evaluate(() =>
+    (window as Window & { finishedSounds: boolean[] }).finishedSounds)
+
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/voice-controls.tsx'))
+  await page.getByRole('button', { name: 'Start voice conversation' }).click()
+  const panel = page.getByRole('group', { name: 'Voice conversation controls' })
+  await expect(panel.getByRole('status')).toHaveText('Listening')
+  expect(await finishedSounds()).toEqual([])
+
+  await panel.getByRole('button', { name: 'Mute microphone', exact: true }).press('Space')
+  await expect(panel.getByRole('status')).toHaveText('Mic muted')
+  await expect.poll(finishedSounds).toEqual([true])
+
+  await panel.getByRole('button', { name: 'Unmute microphone' }).click()
+  await expect(panel.getByRole('status')).toHaveText('Listening')
+  await expect.poll(finishedSounds).toEqual([true, true])
+
+  await panel.getByRole('button', { name: 'End voice conversation' }).click()
+  await expect(panel).toBeHidden()
+  await expect.poll(finishedSounds).toEqual([true, true, true])
+})
+
 for (const width of [1280, 320]) {
   test(`voice controls are usable at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })
@@ -49,8 +85,7 @@ for (const width of [1280, 320]) {
     expect(hangUpBox.x).toBeGreaterThan(orbBox.x + orbBox.width)
     await expect.poll(() => wireframeWidth(wireframe)).toBeGreaterThan(70)
     const quietWidth = await wireframeWidth(wireframe)
-    await page.getByRole('button', { name: 'Simulate microphone audio' }).click()
-    await expect.poll(() => wireframeWidth(wireframe)).toBeGreaterThan(quietWidth + 10)
+    await expect(panel.getByRole('button', { name: 'Open call chat' })).toBeVisible()
     await panel.getByRole('button', { name: 'Mute microphone' }).click()
     await expect(status).toContainText('Mic muted')
     await expect(wireframe).toHaveAttribute('data-voice-orb-state', 'idle')
@@ -85,7 +120,7 @@ test.describe('mobile live call', () => {
     await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/voice-call-mobile.png') })
     await panel.getByRole('button', { name: 'Mute microphone' }).tap()
     await panel.getByRole('button', { name: 'Minimize voice conversation controls' }).tap()
-    const globe = page.getByRole('button', { name: 'Restore voice conversation controls' })
+    const globe = page.getByRole('button', { name: 'Open call chat and restore voice controls' })
     await expect(globe).toBeFocused()
     await expect(globe.getByRole('status')).toHaveText('Mic muted')
     const start = (await globe.boundingBox())!

@@ -30,6 +30,7 @@ import {
   saveProjectReasoningEffortSelection,
 } from '@/lib/project-model-cache'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { LoadingIndicator, LoadingState } from '@/components/ui/loading-state'
 import {
   loadModelFavorites,
   normalizeModelFavorites,
@@ -56,6 +57,13 @@ interface ModelDef {
     description?: string
   }>
 }
+
+const EMPTY_MODELS: ModelDef[] = []
+
+type ModelCatalogResult = {
+  scope: string
+  version: number
+} & ({ models: ModelDef[]; error?: never } | { error: string })
 
 function effortIcon(value: string | null | undefined) {
   switch (value) {
@@ -388,8 +396,8 @@ export function ProviderModelSelector({
   const [modelReloadVersion, setModelReloadVersion] = useState(0)
   const [providerActionBusy, setProviderActionBusy] = useState<{ provider: ProviderId; action: 'refresh' | 'logout' | 'update' } | null>(null)
   const providerActionRef = useRef(false)
-  const [models, setModels] = useState<ModelDef[]>([])
-  const [loadedModelScopeKey, setLoadedModelScopeKey] = useState<string | null>(null)
+  const [modelCatalog, setModelCatalog] = useState<ModelCatalogResult | null>(null)
+  const [currentBackend, setCurrentBackend] = useState<string | null>(null)
   const [favorites, setFavorites] = useState<ModelFavorite[]>([])
   const [recents, setRecents] = useState<ModelRecent[]>([])
   // Collapsed group sections, by row key (`favorites` / `recent` / `section:<key>`).
@@ -404,9 +412,6 @@ export function ProviderModelSelector({
       return next
     })
   }, [])
-  const [loadingModels, setLoadingModels] = useState(false)
-  const [modelError, setModelError] = useState<string | null>(null)
-  const [currentBackend, setCurrentBackend] = useState<string | null>(null)
   const [authBusyProvider, setAuthBusyProvider] = useState<ProviderId | null>(null)
   const [terminalLogin, setTerminalLogin] = useState<ProviderLoginDialogState | null>(null)
   const [loginDialog, setLoginDialog] = useState<{
@@ -626,37 +631,30 @@ export function ProviderModelSelector({
   const providerScopeResolved = providersLoaded || Boolean(providersError)
   const activeModelScopeKey = `${provider}:${activeProviderNodeId ?? ''}`
 
+  const catalogScope = `${activeModelScopeKey}:${activeProviderAuthenticated}`
+  const catalogForScope = modelCatalog?.scope === catalogScope ? modelCatalog : null
+  const catalog = catalogForScope?.version === modelReloadVersion ? catalogForScope : null
+  const loadingModels = providerScopeResolved && !isProviderLoading && !catalog
+  const models = catalog && 'models' in catalog ? catalog.models : EMPTY_MODELS
+  const loadedModelScopeKey = catalog && 'models' in catalog ? activeModelScopeKey : null
+  const modelError = catalogForScope?.error ?? null
+
   useEffect(() => {
     if (!providerScopeResolved || isProviderLoading) return
-    setModels([])
-    setLoadedModelScopeKey(null)
-    setModelError(null)
-
     let cancelled = false
-    setLoadingModels(true)
-    agentsApi.listProviderModels(provider, activeProviderNodeId)
-      .then((result) => {
+    const request = { scope: catalogScope, version: modelReloadVersion }
+    agentsApi.listProviderModels(provider, activeProviderNodeId).then(
+      (result) => {
         if (cancelled) return
-        setModelError(null)
-        setModels(result.models)
-        setLoadedModelScopeKey(activeModelScopeKey)
-        if (result.currentBackend) {
-          setCurrentBackend(result.currentBackend)
-        }
-      })
-      .catch((error) => {
-        if (cancelled) return
-        setModels([])
-        setModelError(error instanceof Error ? error.message : 'Failed to load models')
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingModels(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [activeModelScopeKey, provider, activeProviderNodeId, activeProviderAuthenticated, providerScopeResolved, isProviderLoading, modelReloadVersion])
+        setModelCatalog({ ...request, models: result.models })
+        if (result.currentBackend) setCurrentBackend(result.currentBackend)
+      },
+      (error: unknown) => {
+        if (!cancelled) setModelCatalog({ ...request, error: error instanceof Error ? error.message : 'Failed to load models' })
+      },
+    )
+    return () => { cancelled = true }
+  }, [catalogScope, provider, activeProviderNodeId, providerScopeResolved, isProviderLoading, modelReloadVersion])
 
   useEffect(() => {
     if (!reconcileSelection || isProviderLoading) return
@@ -711,9 +709,9 @@ export function ProviderModelSelector({
   const currentProvider = providerEntries.find((item) => item.value === provider) ?? providerEntries[0]!
   const CurrentIcon = currentProvider.icon
   const currentModel = model ? models.find((entry) => entry.id === model) : null
-  const displayModelLabel = loadingModels
-      ? 'Loading'
-      : (currentModel?.name || model ? formatModelDisplayLabel(currentModel?.name ?? model!) : 'Default')
+  const displayModelLabel = currentModel?.name || model
+    ? formatModelDisplayLabel(currentModel?.name ?? model!)
+    : 'Default'
   const locationLabel = currentProvider.nodeLabel
     ?? scopeNodeLabel
     ?? (sessionInfo?.isRemote ? sessionInfo.remoteNode?.nodeName : undefined)
@@ -1227,6 +1225,7 @@ export function ProviderModelSelector({
         'disabled:pointer-events-none disabled:opacity-50',
         className,
       )}
+      aria-busy={loadingModels || undefined}
       aria-label={triggerLabel ?? `Provider ${currentProvider.label}, model ${displayModelLabel}${reasoningLabel && !separateEffortControl ? `, reasoning ${reasoningLabel}` : ''}`}
     >
       {currentProvider.iconUrl
@@ -1245,7 +1244,7 @@ export function ProviderModelSelector({
           <span className="truncate">{reasoningLabel}</span>
         </span>
       )}
-      {loadingModels && <Loader2 className="size-icon-xs shrink-0 animate-spin opacity-70" />}
+      {loadingModels && <LoadingIndicator />}
       <ChevronDown className="size-icon-xs shrink-0 opacity-60" />
     </button>
     </TooltipHint>
@@ -1291,16 +1290,10 @@ export function ProviderModelSelector({
         )}
       </div>
       {isProvidersReprobing && (
-        <div className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground" role="status" aria-live="polite">
-          <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />
-          Checking providers…
-        </div>
+        <LoadingState label="Checking providers…" variant="inline" className="shrink-0 border-b px-3 py-2" />
       )}
       {repoRuntime?.loading && (
-        <div className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          Connecting to device…
-        </div>
+        <LoadingState label="Connecting to device…" variant="inline" className="shrink-0 border-b px-3 py-2" />
       )}
       {!repoRuntime?.loading && scopeNodeOffline && (
         <div className="shrink-0 border-b px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
@@ -1308,12 +1301,15 @@ export function ProviderModelSelector({
         </div>
       )}
       {providersError && (
-        <div className="space-y-1 border-b p-2 text-xs text-muted-foreground" role="status">
-          <p>Couldn’t load providers.</p>
-          <Button size="sm" variant="outline" disabled={providersLoading} onClick={() => { void refreshProviders({ fresh: true, force: true }) }}>
-            {providersLoading ? 'Retrying…' : 'Retry'}
-          </Button>
-        </div>
+        <LoadingState
+          label="Loading providers…"
+          error="Couldn’t load providers."
+          variant="inline"
+          className="shrink-0 border-b px-3 py-2"
+          retrying={providersLoading}
+          retryLabel="Retry providers"
+          onRetry={() => { void refreshProviders({ fresh: true, force: true }) }}
+        />
       )}
       <div role="listbox" aria-labelledby="provider-selector-heading" className="min-h-0 flex-1 overflow-y-auto p-1">
         {providerEntries.map((entry) => {
@@ -1459,7 +1455,7 @@ export function ProviderModelSelector({
             type="text"
             role="combobox"
             aria-label="Search models"
-            aria-expanded="true"
+            aria-expanded={!loadingModels && !modelErrorMessage}
             aria-controls="model-selector-listbox"
             aria-autocomplete="list"
             value={search}
@@ -1481,7 +1477,7 @@ export function ProviderModelSelector({
           id="model-selector-listbox"
           role="listbox"
           aria-labelledby="model-selector-heading"
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto p-1"
+          className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto p-1', (loadingModels || modelErrorMessage) && 'hidden')}
           onKeyDown={(event) => {
             if (event.defaultPrevented) return
             if (['f', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape'].includes(event.key)) {
@@ -1489,18 +1485,6 @@ export function ProviderModelSelector({
             }
           }}
         >
-          {!loadingModels && modelErrorMessage && (
-            <div className="flex items-start gap-2 px-3 py-3 text-xs text-amber-700 dark:text-amber-300">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span role="alert">{modelErrorMessage}</span>
-            </div>
-          )}
-          {loadingModels && (
-            <div role="status" className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Loading models…
-            </div>
-          )}
           {!loadingModels && !modelErrorMessage && modelRows.length > 0 && (
             <div className="relative min-h-0 flex-1" style={{ height: modelVirtualizer.getTotalSize() }}>
               {modelVirtualizer.getVirtualItems().map((virtualRow) => {
@@ -1570,7 +1554,18 @@ export function ProviderModelSelector({
             </div>
           )}
         </div>
-        {!isMobile && <ModelPickerRail sections={railSections} activeRowIndex={highlightedIndex} onJump={handleRailJump} />}
+        {(loadingModels || modelErrorMessage) && (
+          <LoadingState
+            label="Loading models…"
+            variant="inline"
+            className="min-h-0 flex-1 content-start self-stretch overflow-y-auto px-3 py-3"
+            error={modelErrorMessage}
+            retrying={loadingModels && Boolean(modelErrorMessage)}
+            retryLabel="Retry models"
+            onRetry={() => setModelReloadVersion((version) => version + 1)}
+          />
+        )}
+        {!isMobile && !loadingModels && !modelErrorMessage && <ModelPickerRail sections={railSections} activeRowIndex={highlightedIndex} onJump={handleRailJump} />}
       </div>
 
       {modelSupportsReasoning && !loadingModels && !separateEffortControl && (
@@ -1630,7 +1625,7 @@ export function ProviderModelSelector({
           className,
         )}
       >
-        <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" />
+        <LoadingIndicator />
       </button>
     </TooltipHint>
   )

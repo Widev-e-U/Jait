@@ -9,6 +9,7 @@ export interface UseVoiceSessionOptions {
   token: string | null
   workspace: VoiceWorkspaceContext
   onNavigate: (page: JaitPageId) => void
+  onOpenChat: (sessionId: string) => void
 }
 
 export interface UseVoiceSessionResult {
@@ -25,7 +26,7 @@ export interface UseVoiceSessionResult {
  * overlay open state, the underlying `useVoiceAssistant` connection, and the
  * spoken thread-completion announcements.
  */
-export function useVoiceSession({ token, workspace, onNavigate }: UseVoiceSessionOptions): UseVoiceSessionResult {
+export function useVoiceSession({ token, workspace, onNavigate, onOpenChat }: UseVoiceSessionOptions): UseVoiceSessionResult {
   const [voiceOverlayOpen, setVoiceOverlayOpen] = useState(false)
   const voiceAssistantRef = useRef<ReturnType<typeof useVoiceAssistant> | null>(null)
   const voiceOverlayOpenRef = useRef(false)
@@ -34,6 +35,7 @@ export function useVoiceSession({ token, workspace, onNavigate }: UseVoiceSessio
     authToken: token,
     workspace,
     onNavigate,
+    onOpenChat,
     onError: (err) => {
       console.warn('[voice] error:', err)
     },

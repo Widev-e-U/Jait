@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle, Brain, ChevronLeft, ChevronRight, Copy, KeyRound, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -102,9 +103,8 @@ export function MemoryPage() {
     const controller = new AbortController()
     const { signal } = controller
     setSnapshotLoading(true)
-    setSnapshotFailed(false)
     void agentsApi.getRemindersSnapshot({ status: statusFilter, limit: 200 }, signal)
-      .then(data => { if (!signal.aborted) setSnapshot(data) })
+      .then(data => { if (!signal.aborted) { setSnapshot(data); setSnapshotFailed(false) } })
       .catch(() => { if (!signal.aborted) setSnapshotFailed(true) })
       .finally(() => { if (!signal.aborted) setSnapshotLoading(false) })
     return () => controller.abort()
@@ -115,9 +115,8 @@ export function MemoryPage() {
     const controller = new AbortController()
     const { signal } = controller
     setSecretsLoading(true)
-    setSecretsFailed(false)
     void agentsApi.listUserSecrets({}, signal)
-      .then(data => { if (!signal.aborted) setSecrets(data) })
+      .then(data => { if (!signal.aborted) { setSecrets(data); setSecretsFailed(false) } })
       .catch(() => { if (!signal.aborted) setSecretsFailed(true) })
       .finally(() => { if (!signal.aborted) setSecretsLoading(false) })
     return () => controller.abort()
@@ -290,11 +289,14 @@ export function MemoryPage() {
       </header>
       <div className="mx-auto w-full max-w-5xl px-4 pb-6 sm:px-6 sm:pb-8">
         {loadFailed && (
-          <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-            <AlertCircle aria-hidden="true" className="size-icon-md shrink-0" />
-            <span className="min-w-0 flex-1">{showsSecrets ? 'Could not load saved secrets.' : 'Could not load memory data.'}</span>
-            <Button variant="outline" onClick={refreshSection}>Retry</Button>
-          </div>
+          <LoadingState
+            label={showsSecrets ? 'Loading saved secrets…' : 'Loading memory data…'}
+            variant="inline"
+            className="mt-3 rounded-lg border p-3"
+            error={showsSecrets ? 'Could not load saved secrets.' : 'Could not load memory data.'}
+            retrying={refreshing}
+            onRetry={refreshSection}
+          />
         )}
         {actionError && (
           <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
@@ -316,7 +318,7 @@ export function MemoryPage() {
             <Button onClick={() => void handleAdd()} disabled={isSaving || !newContent.trim()}>{isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save memory</Button>
           </CardContent></Card>}
           <div className="flex flex-col gap-2 sm:flex-row"><Input aria-label="Search memories" placeholder="Search memories…" value={search} onChange={(event) => setSearch(event.target.value)} className="sm:flex-1" /><Select value={projectFilter} onValueChange={setProjectFilter}><SelectTrigger aria-label="Filter by project" className="sm:w-48"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All projects</SelectItem>{projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.title || project.rootPath || 'Untitled project'}</SelectItem>)}</SelectContent></Select><Select value={statusFilter} onValueChange={(next) => setStatusFilter(next as ReminderStatusFilter)}><SelectTrigger aria-label="Filter by status" className="sm:w-36"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="active">Active</SelectItem><SelectItem value="archived">Archived</SelectItem><SelectItem value="all">All statuses</SelectItem></SelectContent></Select></div>
-          {snapshotLoading && reminders.length === 0 ? <p role="status" className="py-12 text-center text-sm text-muted-foreground">Loading memories…</p> : !snapshot || (snapshotFailed && reminders.length === 0) ? null : reminders.length === 0 ? <div className="rounded-xl border border-dashed px-4 py-16 text-center"><Brain className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h3 className="font-medium">No memories found</h3><p className="mt-1 text-sm text-muted-foreground">Try another filter or add a memory.</p></div> : <div><div className="divide-y rounded-xl border">{pagedReminders.map((reminder) => {
+          {snapshotLoading && !snapshotFailed && reminders.length === 0 ? <LoadingState label="Loading memories…" /> : !snapshot || (snapshotFailed && reminders.length === 0) ? null : reminders.length === 0 ? <div className="rounded-xl border border-dashed px-4 py-16 text-center"><Brain className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h3 className="font-medium">No memories found</h3><p className="mt-1 text-sm text-muted-foreground">Try another filter or add a memory.</p></div> : <div><div className="divide-y rounded-xl border">{pagedReminders.map((reminder) => {
             const isEngineMemory = reminder.kind === 'engine'
             const project = reminder.projectId ? projectById.get(reminder.projectId) : null
             const session = reminder.sessionId ? sessionsById.get(reminder.sessionId) : null
@@ -364,7 +366,7 @@ export function MemoryPage() {
                       </CardContent>
                     </Card>
                   ))}
-                  {projects.length === 0 && snapshotLoading && <p role="status" className="p-6 text-center text-sm text-muted-foreground">Loading projects and chats…</p>}
+                  {projects.length === 0 && snapshotLoading && !snapshotFailed && <LoadingState label="Loading projects and chats…" />}
                   {projects.length === 0 && !snapshotLoading && !snapshotFailed && (
                     <Card className="border-2 border-dashed shadow-none">
                       <CardContent className="p-6 text-center text-sm text-muted-foreground">No projects yet</CardContent>
@@ -390,7 +392,7 @@ export function MemoryPage() {
                       </CardContent>
                     </Card>
                   ))}
-                  {threads.length === 0 && snapshotLoading && <p role="status" className="p-6 text-center text-sm text-muted-foreground">Loading threads…</p>}
+                  {threads.length === 0 && snapshotLoading && !snapshotFailed && <LoadingState label="Loading threads…" />}
                   {threads.length === 0 && !snapshotLoading && !snapshotFailed && (
                     <Card className="border-2 border-dashed shadow-none">
                       <CardContent className="p-6 text-center text-sm text-muted-foreground">No past threads yet</CardContent>
@@ -452,7 +454,7 @@ export function MemoryPage() {
                           </CardContent>
                         </Card>
                       ))}
-                      {secrets.length === 0 && secretsLoading && <p role="status" className="p-6 text-center text-sm text-muted-foreground">Loading saved secrets…</p>}
+                      {secrets.length === 0 && secretsLoading && !secretsFailed && <LoadingState label="Loading saved secrets…" />}
                       {secrets.length === 0 && !secretsLoading && !secretsFailed && (
                         <Card className="border-2 border-dashed shadow-none">
                           <CardContent className="p-6 text-center text-sm text-muted-foreground">No saved secrets</CardContent>

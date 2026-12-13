@@ -94,6 +94,11 @@ export class BackgroundTaskManager {
   }
 }
 
+export interface VoiceAgentSelection {
+  providerId: ProviderId;
+  model?: string;
+}
+
 export interface VoiceToolDeps {
   config: AppConfig;
   userId?: string;
@@ -122,6 +127,7 @@ export interface VoiceToolDeps {
   /** Called when a background task finishes (completed/error/cancelled). */
   onBackgroundTaskComplete?: (task: BackgroundTask) => void;
   getVoiceChatId?: () => string | undefined;
+  onAgentHandoffStarted?: (selection: VoiceAgentSelection) => void;
   recordHandoff?: (text: string, providerId?: ProviderId) => void;
   workspace?: VoiceWorkspaceContext;
   workspaceNodeId?: string;
@@ -733,6 +739,7 @@ const askAgentAboutRequest: VoiceTool = {
       });
       sessionId = session.id;
       deps.threadService.markRunning(thread.id, session.id);
+      deps.onAgentHandoffStarted?.({ providerId: resolvedProviderId, model });
       deps.threadService.addActivity(thread.id, "message", question.slice(0, 500), {
         role: "user",
         content: question,

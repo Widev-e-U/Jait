@@ -127,7 +127,7 @@ test('locks the provider selector with a spinner until the opened chat provider 
   await expect(loadingButton).toBeVisible({ timeout: 15_000 })
   await expect(loadingButton).toBeDisabled()
   await expect(loadingButton).toHaveAttribute('aria-busy', 'true')
-  await expect(loadingButton.locator('svg')).toHaveClass(/animate-spin/)
+  await expect(loadingButton.locator('.loading-indicator')).toBeVisible()
 
   // The stale default provider must not be shown or selectable while loading.
   await expect(page.getByRole('button', { name: /^Provider / })).toHaveCount(0)

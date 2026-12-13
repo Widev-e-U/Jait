@@ -233,8 +233,9 @@ export type {
   VoiceAssistantState,
   VoiceClientMessage,
   VoiceServerMessage,
+  VoiceTranscriptIdentity,
   VoiceWorkspaceContext,
 } from "./voice-assistant.js";
-export { DEFAULT_REALTIME_MODEL, DEFAULT_REALTIME_VOICE, VOICE_ASSISTANT_INITIAL_STATE } from "./voice-assistant.js";
+export { DEFAULT_REALTIME_MODEL, DEFAULT_REALTIME_VOICE, VOICE_ASSISTANT_INITIAL_STATE, VOICE_TRANSCRIPT_MESSAGE_PREFIX } from "./voice-assistant.js";
 
 export type { TrajectoryStreamEvent } from "./streaming.js";

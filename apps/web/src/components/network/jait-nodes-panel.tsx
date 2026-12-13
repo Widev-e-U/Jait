@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2, RefreshCw, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -43,10 +44,12 @@ interface JaitNodesPanelProps {
   devices?: Array<{ id: string; name: string; online: boolean }>
   token?: string | null
   loadError?: string | null
+  loading?: boolean
+  onRetry?: () => void
   onClose: () => void
 }
 
-export function JaitNodesPanel({ gateway, meshNodes, devices = [], token, loadError, onClose }: JaitNodesPanelProps) {
+export function JaitNodesPanel({ gateway, meshNodes, devices = [], token, loadError, loading, onRetry, onClose }: JaitNodesPanelProps) {
   const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [checking, setChecking] = useState(false)
   const [applying, setApplying] = useState(false)
@@ -141,7 +144,15 @@ export function JaitNodesPanel({ gateway, meshNodes, devices = [], token, loadEr
         <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close Jait nodes"><X className="h-4 w-4" /></Button>
       </div>
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
-        {!gateway && <p className="text-sm text-muted-foreground">{loadError ? `Could not load nodes: ${loadError}` : 'Loading nodes…'}</p>}
+        {!gateway && (loading || loadError) && (
+          <LoadingState
+            label="Loading nodes…"
+            error={loadError ? `Could not load nodes: ${loadError}` : null}
+            retrying={Boolean(loadError && loading)}
+            onRetry={onRetry}
+          />
+        )}
+        {!gateway && !loading && !loadError && <p className="text-sm text-muted-foreground">No gateway information available.</p>}
         {gateway && <section className="space-y-2 rounded-md border p-3">
           <div className="flex items-center justify-between gap-2"><h4 className="truncate text-sm font-medium">{gateway.name}</h4><span className="text-xs text-muted-foreground">Gateway</span></div>
           <p className="text-xs text-muted-foreground">Version {gateway.version ? `v${gateway.version.replace(/^v/, '')}` : 'unknown'} · {gateway.online ? 'Online' : 'Offline'}</p>

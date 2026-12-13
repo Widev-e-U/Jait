@@ -220,6 +220,7 @@ function Harness() {
     onSendQueuedAfterInterruptedExit: noop,
     onApproveAll: noop,
     onStopRecording: noop,
+    onVoiceCancel: noop,
     onSubmit: noop,
     onToggleHoldQueueItem: noop,
     onUpdateQueueItem: (id, content, attachments, displaySegments) => setItems(items => items.map(item => item.id === id ? { ...item, content, attachments, displaySegments } : item)),

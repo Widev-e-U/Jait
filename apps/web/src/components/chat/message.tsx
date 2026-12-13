@@ -158,6 +158,7 @@ interface MessageProps {
     voiceLevels?: number[]
     voiceTranscribing?: boolean
     onVoiceStop?: () => void
+    onVoiceCancel?: () => void
     mode?: ChatMode
     onModeChange?: (mode: ChatMode) => void
     sendTarget?: SendTarget
@@ -1045,6 +1046,7 @@ function MessageInner({
                           voiceLevels={editComposer?.voiceLevels}
                           voiceTranscribing={editComposer?.voiceTranscribing}
                           onVoiceStop={editComposer?.onVoiceStop}
+                          onVoiceCancel={editComposer?.onVoiceCancel}
                           mode={editComposer?.mode}
                           onModeChange={editComposer?.onModeChange}
                           sendTarget={editComposer?.sendTarget}

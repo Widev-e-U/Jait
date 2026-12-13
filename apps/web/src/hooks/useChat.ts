@@ -453,8 +453,9 @@ export interface LlmContextFlow {
 }
 
 export interface ChatMessage {
-  /** Durable ID used to fetch a tool body omitted from windowed history. */
+  /** Durable ID used for deferred tool details and live transcript reconciliation. */
   historyRowId?: string
+  createdAt?: string
   authorUserId?: string
   clientMessageId?: string
   persona?: ChatPersona
@@ -507,6 +508,7 @@ export interface ChatMessage {
 
 type RawSnapshotMessage = {
   historyRowId?: string
+  createdAt?: string
   authorUserId?: string | null
   clientMessageId?: string
   persona?: ChatPersona
@@ -555,6 +557,10 @@ export function mapSnapshotMessages(rawMsgs: RawSnapshotMessage[], snapshotStrea
       return { id: m.id, role: 'user', kind: 'system-notice', content: safeContent }
     }
     const msg: ChatMessage = { id: m.id, role: m.role, content: safeContent, thinking: m.thinking, persona: parseChatPersona(m.persona), ...(m.historyRowId ? { historyRowId: m.historyRowId } : {}), ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}), ...(m.authorUserId ? { authorUserId: m.authorUserId } : {}) }
+    if (m.createdAt && m.historyRowId) {
+      msg.createdAt = m.createdAt
+      msg.renderId = m.historyRowId
+    }
     if (m.role === 'user') msg.sendState = 'sent'
     if (m.hasContextFlow) msg.hasContextFlow = true
     if (m.hasMemoryProvenance) msg.hasMemoryProvenance = true

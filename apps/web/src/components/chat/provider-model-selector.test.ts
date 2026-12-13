@@ -133,7 +133,7 @@ describe('provider selector icons', () => {
 })
 
 describe('provider selector loading state', () => {
-  it('replaces the provider trigger with a disabled spinner while the chat provider loads', () => {
+  it('replaces the provider trigger with a disabled loading indicator while the chat provider loads', () => {
     const html = renderToStaticMarkup(
       createElement(
         AuthProvider,
@@ -155,7 +155,7 @@ describe('provider selector loading state', () => {
     expect(html).toContain('aria-label="Loading provider"')
     expect(html).toContain('aria-busy="true"')
     expect(html).toContain('disabled=""')
-    expect(html).toContain('animate-spin')
+    expect(html).toContain('loading-indicator')
     expect(html).not.toContain('aria-label="Provider ')
     expect(html).not.toContain('>Jait<')
   })

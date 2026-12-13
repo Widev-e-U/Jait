@@ -17,6 +17,8 @@ interface ErrorBoundaryProps {
   resetKeys?: readonly unknown[]
   /** Optional cleanup after the user presses Try again. */
   onReset?: () => void
+  /** Supply a local fallback for errors the caller can recover from. */
+  renderError?: (error: Error) => React.ReactNode
 }
 
 function resetKeysChanged(prev: readonly unknown[] | undefined, next: readonly unknown[] | undefined) {
@@ -107,6 +109,8 @@ export class ErrorBoundary extends React.Component<
   render() {
     const { error, errorInfo } = this.state
     if (!error) return this.props.children
+    const fallback = this.props.renderError?.(error)
+    if (fallback != null) return fallback
 
     const variant = this.props.variant ?? 'root'
     const title = variant === 'root'

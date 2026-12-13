@@ -100,6 +100,7 @@ export class VoiceService {
     audioBase64: string;
     whisperUrl: string;
     prompt?: string;
+    signal?: AbortSignal;
   }): Promise<string | null> {
     const baseUrl = input.whisperUrl.replace(/\/+$/, "");
     const url = `${baseUrl}/transcribe`;
@@ -109,6 +110,7 @@ export class VoiceService {
     const res = prompt
       ? await fetch(url, {
           method: "POST",
+          signal: input.signal,
           body: (() => {
             const form = new FormData();
             form.append("audio", new Blob([audioBuffer], { type: "audio/wav" }), "audio.wav");
@@ -118,6 +120,7 @@ export class VoiceService {
         })
       : await fetch(url, {
           method: "POST",
+          signal: input.signal,
           headers: { "Content-Type": "audio/wav" },
           body: audioBuffer,
         });
@@ -133,6 +136,7 @@ export class VoiceService {
     baseUrl: string;
     model: string;
     prompt?: string;
+    signal?: AbortSignal;
   }): Promise<string | null> {
     const url = `${input.baseUrl.replace(/\/+$/, "")}/audio/transcriptions`;
     const form = new FormData();
@@ -143,6 +147,7 @@ export class VoiceService {
 
     const res = await fetch(url, {
       method: "POST",
+      signal: input.signal,
       headers: { Authorization: `Bearer ${input.apiKey}` },
       body: form,
     });
@@ -158,6 +163,7 @@ export class VoiceService {
     model: string;
     languageCode?: string;
     endpoint?: string;
+    signal?: AbortSignal;
   }): Promise<string | null> {
     const url = (input.endpoint || "https://api.elevenlabs.io/v1/speech-to-text").replace(/\/+$/, "");
     const form = new FormData();
@@ -168,6 +174,7 @@ export class VoiceService {
 
     const res = await fetch(url, {
       method: "POST",
+      signal: input.signal,
       headers: { "xi-api-key": input.apiKey },
       body: form,
     });
@@ -186,6 +193,7 @@ export class VoiceService {
     haUrl: string;
     haToken: string;
     sttEntity?: string;
+    signal?: AbortSignal;
   }): Promise<string | null> {
     const entity = input.sttEntity || "stt.faster_whisper";
     const url = `${input.haUrl.replace(/\/+$/, "")}/api/stt/${entity}`;
@@ -193,6 +201,7 @@ export class VoiceService {
 
     const res = await fetch(url, {
       method: "POST",
+      signal: input.signal,
       headers: {
         Authorization: `Bearer ${input.haToken}`,
         "Content-Type": "audio/wav",

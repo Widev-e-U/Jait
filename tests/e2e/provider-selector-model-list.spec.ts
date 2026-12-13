@@ -384,3 +384,56 @@ test('opens an interactive OpenCode login from the provider picker', async ({ pa
   await expect(dialog).toHaveCount(0)
   await expect.poll(() => closed).toBe(true)
 })
+
+test('a failed model catalogue can be retried from the picker without losing the search', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  let releaseFirst!: () => void
+  let releaseRetry!: () => void
+  const firstResponse = new Promise<void>(resolve => { releaseFirst = resolve })
+  const retryResponse = new Promise<void>(resolve => { releaseRetry = resolve })
+  let requests = 0
+
+  await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: { providers, remoteProviders: [] } }))
+  await page.route('**/api/providers/jait/models*', async route => {
+    if (++requests === 1) {
+      await firstResponse
+      await route.fulfill({ status: 503, json: { error: 'Could not load models.' } })
+    } else {
+      await retryResponse
+      await route.fulfill({ json: { models, currentBackend: 'ollama' } })
+    }
+  })
+  await page.route(url => url.pathname === '/', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: (await response.text()).replace('/src/main.tsx', '/src/e2e-fixtures/provider-selector-models-layout.tsx') })
+  })
+  await page.route('**/api/auth/**', route => route.fulfill({ json: {
+    id: 'fixture', username: 'fixture', access_token: 'layout-fixture-token',
+  } }))
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Provider Jait \(Built-in\), model/ }).click()
+  const picker = page.getByRole('dialog', { name: 'Provider and model' })
+  const search = picker.getByRole('combobox', { name: 'Search models' })
+  const pending = picker.getByRole('status').filter({ hasText: 'Loading models…' })
+  await expect(pending).toBeVisible()
+  await expect(pending.locator('.loading-indicator > span').first()).toHaveCSS('animation-name', 'none')
+  await search.fill('gemma4:26b')
+  releaseFirst()
+
+  await expect(picker.getByRole('alert')).toHaveText('Could not load models.')
+  const retry = picker.getByRole('button', { name: 'Retry models' })
+  await retry.focus()
+  await page.keyboard.press('Enter')
+  await expect(retry).toBeDisabled()
+  await expect(retry).toBeFocused()
+  await expect(picker.getByText('Retrying…')).toBeVisible()
+  await expect.poll(() => requests).toBe(2)
+  await page.keyboard.press('Enter')
+  releaseRetry()
+
+  await expect(picker.getByRole('option', { name: /gemma4:26b/ })).toBeVisible()
+  await expect(search).toHaveValue('gemma4:26b')
+  await expect(retry).toHaveCount(0)
+  expect(requests).toBe(2)
+})

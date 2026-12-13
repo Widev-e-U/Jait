@@ -328,6 +328,15 @@ impl<'a> SessionService<'a> {
             .into_iter()
             .next())
     }
+    pub(crate) fn create_voice_chat(&self, owner: &str) -> rusqlite::Result<SessionRecord> {
+        self.create(CreateSession {
+            user_id: Some(owner.to_owned()),
+            name: Some("GPT Live".into()),
+            metadata: Some(Map::from_iter([("source".into(), json!("gpt-live"))])),
+            ..Default::default()
+        })
+    }
+
     /// Save a voice turn with its speech timestamp while keeping ownership and
     /// status checks in the same transaction as the write.
     pub(crate) fn append_voice_transcript(
@@ -350,21 +359,13 @@ impl<'a> SessionService<'a> {
                 };
                 session
             }
-            None => self.create(CreateSession {
-                user_id: Some(owner.to_owned()),
-                name: Some("GPT Live".into()),
-                metadata: Some(Map::from_iter([("source".into(), json!("gpt-live"))])),
-                ..Default::default()
-            })?,
+            None => self.create_voice_chat(owner)?,
         };
-        let (role, author) = match message.role {
-            TranscriptRole::User => ("user", Some(owner)),
-            TranscriptRole::Assistant => ("assistant", None),
-        };
+        let author = (message.role == TranscriptRole::User).then_some(owner);
         tx.execute(
             "INSERT INTO messages(id,session_id,role,content,created_at,author_user_id) VALUES(?,?,?,?,?,?)",
-            params![crate::db::identifiers::uuidv7().to_string(), session.id, role,
-                message.content, self.iso(message.created_at_ms)?, author],
+            params![message.identity.id, session.id, message.role.as_str(),
+                message.content, message.identity.created_at, author],
         )?;
         self.touch(&session.id)?;
         let updated = self.get(&session.id, Some(owner))?;

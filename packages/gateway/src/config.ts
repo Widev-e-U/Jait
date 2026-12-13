@@ -103,6 +103,8 @@ export interface AppConfig {
    * "Jait" being transcribed as "Jade". Override with env JAIT_STT_PROMPT.
    */
   sttPrompt: string;
+  /** Optional recognition hint for the continuously open Realtime mic. */
+  realtimeSttPrompt?: string;
   /**
    * URL of an upstream/primary gateway to link to as a filesystem node.
    * When set, this gateway opens an outbound WS to the primary, registers
@@ -176,6 +178,7 @@ export function loadConfig(): AppConfig {
     ? rawContextWindow
     : undefined;
   const primaryGateway = process.env["JAIT_PRIMARY_GATEWAY"]?.trim() ?? "";
+  const sttPrompt = process.env["JAIT_STT_PROMPT"]?.trim();
   const nodeOnlyRaw = process.env["JAIT_NODE_ONLY"]?.trim().toLowerCase();
   const nodeOnly = nodeOnlyRaw
     ? ["1", "true", "yes", "on"].includes(nodeOnlyRaw)
@@ -225,9 +228,10 @@ export function loadConfig(): AppConfig {
       parseInt(process.env["JAIT_VOICE_ESCALATION_ASYNC_MS"] ?? "0", 10) || 12_000,
     voiceEscalationFillerMs:
       parseInt(process.env["JAIT_VOICE_ESCALATION_FILLER_MS"] ?? "0", 10) || 2_500,
-    sttPrompt:
-      process.env["JAIT_STT_PROMPT"]?.trim() ??
-      "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+    sttPrompt: sttPrompt ?? "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+    // A built-in hint can turn ambient audio into the hinted phrase. Only
+    // send a Realtime prompt when the operator or user configures one.
+    realtimeSttPrompt: sttPrompt || undefined,
     primaryGateway,
     primaryToken: process.env["JAIT_PRIMARY_TOKEN"]?.trim() ?? "",
     nodeName: process.env["JAIT_NODE_NAME"]?.trim() ?? "",

@@ -45,6 +45,7 @@ import type { DefaultStreamingAction } from '@/lib/prompt-submit-routing'
 import { haveRenderInputsChanged } from '@/lib/message-element-cache'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { getProjectRepositoryId } from '@/lib/project-repositories'
+import { mergeVoiceTranscript, type VoiceTranscriptEntry } from '@/lib/voice-transcript'
 
 const loadTranscript = () => import('./developer-chat-transcript')
 const DeveloperChatTranscript = lazy(() => loadTranscript().then(({ DeveloperChatTranscript }) => ({ default: DeveloperChatTranscript })))
@@ -119,6 +120,7 @@ interface DeveloperChatWorkspaceProps {
   messageContents: string[]
   messageQueue: any[]
   messages: any[]
+  voiceTranscript?: readonly VoiceTranscriptEntry[]
   pendingPlan: any
   previewOpen: boolean
   promptBeforeProcessingQueuedMessage: boolean
@@ -192,6 +194,7 @@ interface DeveloperChatWorkspaceProps {
   onSteerQueuedMessage?: (id: string) => void
   onStopAndSteerQueuedMessage?: (id: string) => void
   onStopRecording: () => void
+  onVoiceCancel: () => void
   onVoiceSend?: (onTranscript: (text: string) => void) => void
   onSubmit: () => void
   onToggleHoldQueueItem: (id: string) => void
@@ -258,6 +261,7 @@ export function DeveloperChatWorkspace({
   messageContents: liveMessageContents,
   messageQueue,
   messages: liveMessages,
+  voiceTranscript,
   pendingPlan,
   previewOpen,
   promptBeforeProcessingQueuedMessage,
@@ -327,6 +331,7 @@ export function DeveloperChatWorkspace({
   onSteerQueuedMessage,
   onStopAndSteerQueuedMessage,
   onStopRecording,
+  onVoiceCancel,
   onVoiceSend,
   onSubmit,
   onToggleHoldQueueItem,
@@ -357,12 +362,18 @@ export function DeveloperChatWorkspace({
     ready: !isLoadingHistory && !isMobile, streaming: isLoading,
     summarizeTools: Boolean(loadHistoryToolDetails && !readOnly),
   })
-  const { messages, historyWindow, load } = history
-  const messageContents = useMemo(() => historyWindow ? messages.map(message => message.content) : liveMessageContents,
-    [historyWindow, liveMessageContents, messages])
+  const { messages: savedMessages, historyWindow, load } = history
+  const messages = useMemo(() => voiceTranscript?.length && (!historyWindow || history.reachesLive)
+    ? mergeVoiceTranscript(savedMessages, voiceTranscript) : savedMessages,
+    [voiceTranscript, historyWindow, history.reachesLive, savedMessages])
+  const messageContents = useMemo(() => historyWindow || messages !== savedMessages
+    ? messages.map(message => message.content) : liveMessageContents,
+    [historyWindow, liveMessageContents, messages, savedMessages])
   const loadEarlierHistory = useCallback(() => void load('earlier'), [load])
   const loadLaterHistory = useCallback(() => void load('later'), [load])
-  const latestMessage = messages.at(-1)
+  const savedPositions = useMemo(() => messages === savedMessages ? null
+    : new Map(savedMessages.map((message, index) => [message.id, index])), [messages, savedMessages])
+  const latestMessage = savedMessages.at(-1)
   const latestMessageHasError = latestMessage?.role === 'assistant'
     && Array.isArray(latestMessage.segments) && latestMessage.segments.at(-1)?.type === 'error'
 
@@ -491,9 +502,9 @@ export function DeveloperChatWorkspace({
   // and hands us the child index; open that user message's editor.
   const handleEditPreviousUserMessage = useCallback((childIndex: number) => {
     const message = messages[childIndex]
-    if (message?.role !== 'user') return
+    if (message?.role !== 'user' || !savedMessages.includes(message)) return
     setEditingMessageId(message.id)
-  }, [messages])
+  }, [messages, savedMessages])
   const composerContext = {
     availableSkills,
     availableFiles: availableFilesForMention,
@@ -659,6 +670,7 @@ export function DeveloperChatWorkspace({
                       voiceLevels={voiceLevels}
                       voiceTranscribing={voiceTranscribing}
                       onVoiceStop={onStopRecording}
+                      onVoiceCancel={onVoiceCancel}
                       onVoiceSend={onVoiceSend}
                       ref={promptInputRef}
                       draftStateKey={getChatComposerDraftKey(activeSessionId)}
@@ -741,12 +753,17 @@ export function DeveloperChatWorkspace({
     sharedRenderInputsRef.current = sharedRenderInputs
     sharedRenderVersionRef.current += 1
   }
-  const lastMsgId = messages.length > 0 ? messages[messages.length - 1].id : null
+  const lastMsgId = savedMessages.at(-1)?.id
   const messageElements: ReactNode[] = []
   {
     const cache = elementCacheRef.current
     for (let idx = 0; idx < messages.length; idx++) {
       const msg = messages[idx]
+      // A live preview doesn't have a position in the saved history yet.
+      const savedIndex = savedPositions ? savedPositions.get(msg.id) : idx
+      const messageIndex = savedIndex === undefined ? undefined : (historyWindow?.start ?? 0) + savedIndex
+      const messageFromEnd = savedIndex === undefined || (historyWindow && !history.reachesLive)
+        ? undefined : savedMessages.length - 1 - savedIndex
       const isStreaming = isLoading && (!historyWindow || history.reachesLive) && msg.id === lastMsgId
       const onTryContinue = (!historyWindow || history.reachesLive) && msg.id === lastMsgId && latestMessageHasError && activeSessionId
         ? handleErrorRetry : undefined
@@ -754,8 +771,8 @@ export function DeveloperChatWorkspace({
       const cached = cache.get(msg.id)
       const renderInputs = [readOnly,
         sharedRenderVersionRef.current,
-        (historyWindow?.start ?? 0) + idx,
-        historyWindow && !history.reachesLive ? undefined : messages.length - 1 - idx,
+        messageIndex,
+        messageFromEnd,
         msg.renderId,
         msg.role,
         msg.kind,
@@ -788,8 +805,8 @@ export function DeveloperChatWorkspace({
         <Message
           key={msg.renderId ?? msg.id}
           messageId={msg.id}
-          messageIndex={(historyWindow?.start ?? 0) + idx}
-          messageFromEnd={historyWindow && !history.reachesLive ? undefined : messages.length - 1 - idx}
+          messageIndex={messageIndex}
+          messageFromEnd={messageFromEnd}
           role={msg.role}
           kind={msg.kind}
           persona={msg.persona}
@@ -819,7 +836,7 @@ export function DeveloperChatWorkspace({
           onOpenTerminal={readOnly ? undefined : onOpenTerminalFromToolCall}
           renderInlineSecretPrompt={readOnly ? undefined : renderInlineSecretPrompt}
           onApprovalResponse={readOnly ? undefined : onApprovalResponse}
-          onEditMessage={readOnly ? undefined : onEditPreviousMessage}
+          onEditMessage={readOnly || savedIndex === undefined ? undefined : onEditPreviousMessage}
           onTryContinue={readOnly ? undefined : onTryContinue}
           isContinuing={isMessageContinuing}
           editing={editingMessageId === msg.id}
@@ -1046,6 +1063,7 @@ export function DeveloperChatWorkspace({
                   voiceLevels={voiceLevels}
                   voiceTranscribing={voiceTranscribing}
                   onVoiceStop={onStopRecording}
+                  onVoiceCancel={onVoiceCancel}
                   onVoiceSend={onVoiceSend}
                   ref={promptInputRef}
                   draftStateKey={getChatComposerDraftKey(activeSessionId)}

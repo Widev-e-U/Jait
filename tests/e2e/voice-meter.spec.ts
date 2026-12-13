@@ -25,8 +25,8 @@ for (const variant of ['assistant', 'messenger']) {
   })
 }
 
-async function openDictationComposer(page: Page) {
-  await page.goto('/src/e2e-fixtures/index.html?dictation')
+async function openDictationComposer(page: Page, running = false) {
+  await page.goto(`/src/e2e-fixtures/index.html?dictation${running ? '&running' : ''}`)
   await page.evaluate(() => import('/src/e2e-fixtures/voice-meter.tsx'))
   await page.evaluate(() => {
     const audio = new AudioContext()
@@ -73,7 +73,7 @@ test('chat send stops the microphone and sends one cleaned message', async ({ pa
   await send.click()
   await expect.poll(() => requests).toBe(1)
   await expect(page.getByRole('button', { name: 'Finish dictation' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Transcribing dictation' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Stop transcription', exact: true })).toBeEnabled()
   await expect(messages).toBeEmpty()
   await completeTranscription('Ähm, prüf [Stöhnen] bitte den Termin um drei.')
   await expect(messages.locator('p')).toHaveText(['prüf bitte den Termin um drei.'])
@@ -108,7 +108,7 @@ function visibleIconEdges(icon: SVGSVGElement) {
   }
 }
 
-test('chat balances the visible gaps between attachment, mic and send and shows one mobile dictation spinner', async ({ page }) => {
+test('chat balances the visible gaps between attachment, mic and send and shows one mobile dictation stop button', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 640 })
   await openDictationComposer(page)
   const composer = page.getByTestId('chat-composer')
@@ -149,9 +149,10 @@ test('chat balances the visible gaps between attachment, mic and send and shows 
   await page.waitForTimeout(300)
   await composer.getByRole('button', { name: 'Stop recording and send' }).click()
   try {
-    const transcribing = composer.getByRole('button', { name: 'Transcribing dictation' })
+    const transcribing = composer.getByRole('button', { name: 'Stop transcription', exact: true })
     const spinners = composer.locator('svg[class*="animate-spin"]')
-    await expect(transcribing).toBeDisabled()
+    await expect(transcribing).toBeEnabled()
+    await expect(transcribing.locator('.lucide-square')).toBeVisible()
     await expect(transcribing.locator('svg[class*="animate-spin"]')).toBeVisible()
     await expect(spinners).toHaveCount(1)
     await expect(composer.getByRole('status')).toHaveText('Transcribing...')
@@ -162,4 +163,64 @@ test('chat balances the visible gaps between attachment, mic and send and shows 
   }
   await expect(page.getByRole('region', { name: 'Sent messages' })).toHaveText('Bitte prüf den Termin.')
   await expect(mic).toBeVisible()
+})
+
+test('mobile transcription can be stopped while a reply keeps running', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 })
+  await openDictationComposer(page, true)
+  const composer = page.getByTestId('chat-composer')
+  const mic = composer.getByRole('button', { name: 'Voice input', exact: true })
+  const stopGenerating = composer.getByRole('button', { name: 'Stop generating', exact: true })
+  const stopTranscription = composer.getByRole('button', { name: 'Stop transcription', exact: true })
+  const editor = composer.getByRole('textbox')
+  const messages = page.getByRole('region', { name: 'Sent messages' })
+  const spinners = composer.locator('svg[class*="animate-spin"]')
+  let requests = 0
+  let releaseFirstRequest!: () => void
+  const firstRequest = new Promise<void>((resolve) => { releaseFirstRequest = resolve })
+  await page.route('**/api/voice/transcribe-audio', async (route) => {
+    if (++requests === 1) {
+      await firstRequest
+      return route.abort()
+    }
+    await route.fulfill({ json: { text: 'Neue Aufnahme.' } })
+  })
+
+  await expect(stopGenerating).toBeEnabled()
+  await expect(spinners).toHaveCount(1)
+  const shots = process.env.JAIT_DICTATION_SCREENSHOT === '1' ? resolve(__dirname, '../../.jait/shots') : undefined
+  if (shots) {
+    await mkdir(shots, { recursive: true })
+    await page.evaluate(() => document.documentElement.classList.add('dark'))
+    await composer.screenshot({ path: resolve(shots, 'chat-mobile-stop-generating.png') })
+  }
+  await editor.fill('Bestehender Entwurf')
+  await mic.click()
+  // Wait for the synthetic microphone to produce samples before stopping WebM.
+  await page.waitForTimeout(300)
+  await composer.getByRole('button', { name: 'Stop recording and send', exact: true }).click()
+  await expect.poll(() => requests).toBe(1)
+  await expect(stopTranscription).toBeEnabled()
+  await expect(stopGenerating).toHaveCount(0)
+  await expect(spinners).toHaveCount(1)
+  if (shots) await composer.screenshot({ path: resolve(shots, 'chat-mobile-stop-transcription.png') })
+
+  const aborted = page.waitForEvent('requestfailed', { predicate: (request) => request.url().endsWith('/api/voice/transcribe-audio') })
+  try {
+    await stopTranscription.click()
+    expect((await aborted).failure()?.errorText).toBe('net::ERR_ABORTED')
+    await expect(stopGenerating).toBeEnabled()
+    await expect(editor).toHaveText('Bestehender Entwurf')
+    await expect(messages).toBeEmpty()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+
+    await mic.click()
+    await page.waitForTimeout(300)
+    await composer.getByRole('button', { name: 'Finish dictation', exact: true }).click()
+    await expect(editor).toHaveText('Bestehender Entwurf Neue Aufnahme.')
+    await expect(stopGenerating).toBeEnabled()
+    await expect(messages).toBeEmpty()
+  } finally {
+    releaseFirstRequest()
+  }
 })

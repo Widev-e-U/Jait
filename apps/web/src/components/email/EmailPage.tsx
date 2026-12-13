@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { jaitDestinationHref } from '@jait/shared'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
@@ -50,6 +51,8 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
   const linkedMessageId = messageDestination?.messageId
   const [, setLinkedMessageId] = useUrlSearchState('email', 'messageId')
   const [accounts, setAccounts] = useState<EmailAccount[] | null>(null)
+  const [accountsLoading, setAccountsLoading] = useState(true)
+  const [accountsError, setAccountsError] = useState<string | null>(null)
   const [activeAccountId, setActiveAccountId] = useUrlSearchState('email', 'accountId')
   const [folders, setFolders] = useState<EmailFolder[]>([])
   const [activeFolder, setActiveFolder] = useUrlSearchState('email', 'folder', 'inbox')
@@ -62,7 +65,9 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
   const listRequest = useRef(0)
   const listScope = useRef('')
   const [loadingList, setLoadingList] = useState(false)
+  const [listError, setListError] = useState<string | null>(null)
   const [loadingMsg, setLoadingMsg] = useState(false)
+  const [messageFailure, setMessageFailure] = useState<{ id: string; accountId: string; message: string } | null>(null)
 
   const [compose, setCompose] = useState<null | { to: string; subject: string; body: string; accountId?: string; includeSignature?: boolean; replyToMessageId?: string }>(null)
   const [sending, setSending] = useState(false)
@@ -82,6 +87,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
     setSelectedId(null)
     setOpenMessage(null)
     setLoadingMsg(false)
+    setMessageFailure(null)
   }
   const changeFolder = (id: string) => {
     closeMessage()
@@ -98,13 +104,16 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
   }
 
   const loadAccounts = useCallback(async () => {
+    setAccountsLoading(true)
     try {
       const accs = await emailApi.accounts()
+      setAccountsError(null)
       setAccounts(accs)
       setActiveAccountId(prev => prev || accs[0]?.id || '')
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to load email accounts')
-      setAccounts([])
+      setAccountsError(err instanceof Error ? err.message : 'Couldn’t load email accounts.')
+    } finally {
+      setAccountsLoading(false)
     }
   }, [])
 
@@ -114,7 +123,11 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
     const request = ++listRequest.current
     setLoadingList(true)
     const scope = JSON.stringify([accountId, folder, q])
-    if (listScope.current !== scope) { setMessages([]); listScope.current = scope }
+    if (listScope.current !== scope) {
+      setListError(null)
+      setMessages([])
+      listScope.current = scope
+    }
     let fresh = false
     if (folder === 'inbox' && !q) {
       void emailApi.cachedInbox(accountId).then(cached => {
@@ -124,10 +137,13 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
     try {
       const res = await emailApi.listMessages({ accountId, folder, q: q || undefined, limit: 30 })
       fresh = true
-      if (request === listRequest.current) setMessages(res.messages)
+      if (request === listRequest.current) {
+        setListError(null)
+        setMessages(res.messages)
+      }
     } catch (err) {
       if (request !== listRequest.current) return
-      toast.error(err instanceof Error ? err.message : 'Failed to load messages')
+      setListError(err instanceof Error ? err.message : 'Couldn’t load messages.')
     } finally {
       if (request === listRequest.current) setLoadingList(false)
     }
@@ -159,15 +175,16 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
     setSelectedId(id)
     setOpenMessage(null)
     setLoadingMsg(true)
+    setMessageFailure((failure) => failure?.id === id && failure.accountId === acct ? failure : null)
     try {
       const msg = await emailApi.getMessage(id, acct)
       if (request !== messageRequest.current || activeAccountRef.current !== acct) return
+      setMessageFailure(null)
       setOpenMessage(msg)
       setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, unread: false } : m)))
     } catch (err) {
       if (request === messageRequest.current) {
-        setSelectedId(null)
-        toast.error(err instanceof Error ? err.message : 'Failed to open message')
+        setMessageFailure({ id, accountId: acct, message: err instanceof Error ? err.message : 'Couldn’t open message.' })
       }
     } finally {
       if (request === messageRequest.current) setLoadingMsg(false)
@@ -274,7 +291,14 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
 
   // ── Empty / connect state ─────────────────────────────────────────
   if (accounts === null) {
-    return <div className="flex h-full items-center justify-center text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /></div>
+    return <LoadingState
+      label="Loading email accounts…"
+      variant="page"
+      className="min-h-full"
+      error={accountsError}
+      retrying={accountsLoading && Boolean(accountsError)}
+      onRetry={() => { void loadAccounts() }}
+    />
   }
 
   if (accounts.length === 0) {
@@ -369,8 +393,16 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
             </Button>
           )}
         </form>
-        <div aria-busy={loadingList} className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
-          {messages.length === 0 && !loadingList && (
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
+          {(listError || (loadingList && messages.length === 0)) && (
+            <LoadingState
+              label="Loading messages…"
+              error={listError}
+              retrying={loadingList && Boolean(listError)}
+              onRetry={activeAccount ? () => { void loadMessages(activeAccount.id, activeFolder, appliedQuery) } : undefined}
+            />
+          )}
+          {messages.length === 0 && !loadingList && !listError && (
             <div className="px-1.5 py-4 text-center text-xs text-muted-foreground">No messages</div>
           )}
           {messages.map((m) => (
@@ -422,8 +454,14 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               </>}
             </header>
           )}
-          {loadingMsg ? (
-            <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="size-icon-md animate-spin" />Loading message…</div>
+          {loadingMsg || messageFailure ? (
+            <LoadingState
+              label="Loading message…"
+              className="flex-1"
+              error={messageFailure?.message}
+              retrying={loadingMsg && Boolean(messageFailure)}
+              onRetry={messageFailure ? () => { void openMsg(messageFailure.id, messageFailure.accountId) } : undefined}
+            />
           ) : openMessage ? (
             <div className="min-h-0 min-w-0 flex-1 overflow-y-auto break-words [overflow-wrap:anywhere] p-4">
               <h1 className="workspace-title [overflow-wrap:anywhere]">{openMessage.subject || '(no subject)'}</h1>

@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import ForceGraph2D, { type ForceGraphMethods } from 'react-force-graph-2d'
 import { cn } from '@/lib/utils'
@@ -652,6 +653,9 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
   const [scanning, setScanning] = useState(false)
   const [selectedNode, setSelectedNode] = useState<TopologyNode | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [topologyError, setTopologyError] = useState<string | null>(null)
+  const [topologyLoading, setTopologyLoading] = useState(true)
+  const topologyRequest = useRef<AbortController | null>(null)
   const [hoveredNode, setHoveredNode] = useState<string | null>(null)
   const [sandboxesExpanded, setSandboxesExpanded] = useState(false)
   const [deployIp, setDeployIp] = useState<string | null>(null)
@@ -665,21 +669,30 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
   // Fetch topology — only update state when data actually changed to avoid
   // force-graph restarting its simulation on every poll cycle.
   const topologyJsonRef = useRef<string>('')
-  const fetchTopology = useCallback(async () => {
+  const fetchTopology = useCallback(async (replace = false) => {
+    if (topologyRequest.current && !replace) return
+    topologyRequest.current?.abort()
+    const controller = new AbortController()
+    const { signal } = controller
+    topologyRequest.current = controller
+    setTopologyLoading(true)
     try {
-      const res = await fetch(`${API_URL}/api/network/topology`, { headers: headers() })
-      if (res.ok) {
-        const text = await res.text()
-        if (text !== topologyJsonRef.current) {
-          topologyJsonRef.current = text
-          setTopology(JSON.parse(text) as TopologyResponse)
-        }
-        setError(null)
-      } else {
-        setError(`Failed to fetch topology: ${res.status}`)
+      const res = await fetch(`${API_URL}/api/network/topology`, { headers: headers(), signal })
+      if (!res.ok) throw new Error(`Failed to fetch topology: ${res.status}`)
+      const text = await res.text()
+      if (signal.aborted) return
+      if (text !== topologyJsonRef.current) {
+        setTopology(JSON.parse(text) as TopologyResponse)
+        topologyJsonRef.current = text
       }
+      setTopologyError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch topology')
+      if (!signal.aborted) setTopologyError(err instanceof Error ? err.message : 'Failed to fetch topology')
+    } finally {
+      if (topologyRequest.current === controller) {
+        topologyRequest.current = null
+        setTopologyLoading(false)
+      }
     }
   }, [headers])
 
@@ -694,7 +707,7 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
         body: JSON.stringify({ deep: true }),
       })
       if (!res.ok) throw new Error(`Scan failed: ${res.status}`)
-      await fetchTopology()
+      await fetchTopology(true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Scan failed')
     } finally {
@@ -711,7 +724,12 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
     const onVisibility = () => { document.hidden ? stop() : start() }
     document.addEventListener('visibilitychange', onVisibility)
     if (!document.hidden) start()
-    return () => { stop(); document.removeEventListener('visibilitychange', onVisibility) }
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', onVisibility)
+      topologyRequest.current?.abort()
+      topologyRequest.current = null
+    }
   }, [fetchTopology])
 
   // Resize observer
@@ -991,7 +1009,7 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
           <Button size="sm" variant={showJaitNodes ? 'selected' : 'ghost'} aria-pressed={showJaitNodes} onClick={() => { setShowJaitNodes(value => !value); setSelectedNode(null); setDeployIp(null) }}>Jait nodes</Button>
           <Button size="sm" variant="ghost" onClick={() => setShowServiceChecks(true)}>Security checks</Button>
           <TooltipHint content="Refresh">
-            <Button size="icon" variant="ghost" className="sm:[@media(pointer:fine)]:size-8" onClick={() => void fetchTopology()} aria-label="Refresh">
+            <Button size="icon" variant="ghost" className="sm:[@media(pointer:fine)]:size-8" onClick={() => void fetchTopology()} disabled={topologyLoading} aria-label="Refresh">
               <RefreshCw aria-hidden="true" />
             </Button>
           </TooltipHint>
@@ -1009,6 +1027,16 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
       {topology?.inventory?.status === 'unavailable' && <div role="status" className="ui-meta px-4 py-1">Docker inventory unavailable; showing network discoveries.</div>}
       {topology?.inventory?.truncated && <div role="status" className="ui-meta px-4 py-1">Showing the first 512 containers.</div>}
 
+      {topology && topologyError && (
+        <LoadingState
+          label="Loading network topology…"
+          variant="inline"
+          className="px-4 py-2"
+          error={topologyError}
+          retrying={topologyLoading}
+          onRetry={() => { void fetchTopology() }}
+        />
+      )}
       {error && (
         <div role="alert" className="flex items-center gap-2 bg-destructive/10 px-4 py-2 text-sm text-destructive [overflow-wrap:anywhere]">
           <X aria-hidden="true" className="size-icon-sm shrink-0" />
@@ -1075,10 +1103,14 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
             backgroundColor="transparent"
           />
         ) : !topology ? (
-          <div role="status" className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-muted-foreground">
-            {!error && <Loader2 aria-hidden="true" className="size-6 animate-spin" />}
-            {error ? 'Refresh to try loading the network again.' : 'Loading network topology…'}
-          </div>
+          <LoadingState
+            label="Loading network topology…"
+            variant="page"
+            className="h-full"
+            error={topologyError}
+            retrying={topologyLoading && Boolean(topologyError)}
+            onRetry={() => { void fetchTopology() }}
+          />
         ) : (
           <div className="flex flex-col items-center justify-center h-full gap-3">
             <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center">
@@ -1091,7 +1123,7 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
           </div>
         )}
 
-        {showJaitNodes && <JaitNodesPanel gateway={topology?.gateway ?? null} meshNodes={topology?.meshNodes ?? []} devices={topology?.devices ?? []} loadError={error} token={token} onClose={() => setShowJaitNodes(false)} />}
+        {showJaitNodes && <JaitNodesPanel gateway={topology?.gateway ?? null} meshNodes={topology?.meshNodes ?? []} devices={topology?.devices ?? []} loadError={topologyError} loading={topologyLoading} onRetry={() => { void fetchTopology() }} token={token} onClose={() => setShowJaitNodes(false)} />}
 
         {/* Node detail sidebar */}
         <NodeDetail node={selectedNode} resources={topology?.resources ?? []} onSelect={setSelectedNode}

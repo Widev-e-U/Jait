@@ -38,13 +38,16 @@ describe("VoiceAssistantService", () => {
 
   it("configures Realtime voice and semantic VAD defaults", () => {
     const service = new VoiceAssistantService({
-      config: { ...loadConfig(), realtimeVoice: "shimmer" },
+      config: { ...loadConfig(), realtimeVoice: "shimmer", realtimeSttPrompt: undefined },
       verifyToken: async () => ({ id: "u1", username: "Alice" }),
     });
 
     const update = (service as any).buildSessionUpdate("Alice");
 
+    expect(update.session.instructions).toContain('account name is "Alice"');
+    expect(update.session.instructions).toContain("Skip names in greetings, acknowledgements, answers, and sign-offs");
     expect(update.session.instructions).toContain("Avoid titles, honorifics, and nicknames.");
+    expect(update.session.audio.input.transcription).not.toHaveProperty("prompt");
     expect(update.session.instructions).not.toMatch(/\b(boss|sir|jarvis)\b/i);
     expect(update.session.output_modalities).toEqual(["audio"]);
     expect(update.session.audio.output).toEqual({
@@ -58,6 +61,17 @@ describe("VoiceAssistantService", () => {
       create_response: true,
       interrupt_response: true,
     });
+  });
+
+  it("forwards an explicitly configured transcription hint", () => {
+    const service = new VoiceAssistantService({
+      config: { ...loadConfig(), realtimeSttPrompt: "Server vocabulary" },
+      verifyToken: async () => ({ id: "u1", username: "Alice" }),
+    });
+    expect((service as any).buildSessionUpdate("Alice").session.audio.input.transcription.prompt).toBe("Server vocabulary");
+    expect((service as any).buildSessionUpdate("Alice", {
+      STT_PROMPT: " Custom vocabulary ",
+    }).session.audio.input.transcription.prompt).toBe("Custom vocabulary");
   });
 
   it("allows semantic VAD through env for slower but smarter turn timing", () => {

@@ -1,5 +1,4 @@
-import { lazy, Suspense } from 'react'
-import { ErrorBoundary } from '@/components/error-boundary'
+import { LazyContent, lazyContent } from '@/components/app-shell/lazy-content'
 import type { ActivityEvent } from '@jait/ui-shared'
 import type { ChatStreamingAction, JaitBackend, SttProvider } from '@/hooks/useAuth'
 import type { AppView } from '@/lib/app-view'
@@ -7,15 +6,15 @@ import type { ProviderId, RuntimeMode } from '@/lib/agents-api'
 import type { AutomationRepository } from '@/lib/automation-repositories'
 import type { WakeWordPreset } from '@/lib/wake-word'
 
-const MessengerPage = lazy(() => import('@/components/messenger/messenger-page'))
-const EmailPage = lazy(() => import('@/components/email/EmailPage').then(({ EmailPage }) => ({ default: EmailPage })))
-const CalendarPage = lazy(() => import('@/components/calendar/CalendarPage').then(({ CalendarPage }) => ({ default: CalendarPage })))
-const JobsPage = lazy(() => import('@/components/jobs/JobsPage').then(({ JobsPage }) => ({ default: JobsPage })))
-const MemoryPage = lazy(() => import('@/components/reminders/RemindersPage').then(({ MemoryPage }) => ({ default: MemoryPage })))
-const NetworkPanel = lazy(() => import('@/components/network/network-panel').then(({ NetworkPanel }) => ({ default: NetworkPanel })))
-const SettingsPage = lazy(() => import('@/components/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
-const TodoPage = lazy(() => import('@/components/todo/TodoPage').then(({ TodoPage }) => ({ default: TodoPage })))
-const PullRequestsPage = lazy(() => import('@/components/pull-requests/PullRequestsPage').then(({ PullRequestsPage }) => ({ default: PullRequestsPage })))
+const MessengerPage = lazyContent(() => import('@/components/messenger/messenger-page'))
+const EmailPage = lazyContent(() => import('@/components/email/EmailPage').then(({ EmailPage }) => ({ default: EmailPage })))
+const CalendarPage = lazyContent(() => import('@/components/calendar/CalendarPage').then(({ CalendarPage }) => ({ default: CalendarPage })))
+const JobsPage = lazyContent(() => import('@/components/jobs/JobsPage').then(({ JobsPage }) => ({ default: JobsPage })))
+const MemoryPage = lazyContent(() => import('@/components/reminders/RemindersPage').then(({ MemoryPage }) => ({ default: MemoryPage })))
+const NetworkPanel = lazyContent(() => import('@/components/network/network-panel').then(({ NetworkPanel }) => ({ default: NetworkPanel })))
+const SettingsPage = lazyContent(() => import('@/components/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
+const TodoPage = lazyContent(() => import('@/components/todo/TodoPage').then(({ TodoPage }) => ({ default: TodoPage })))
+const PullRequestsPage = lazyContent(() => import('@/components/pull-requests/PullRequestsPage').then(({ PullRequestsPage }) => ({ default: PullRequestsPage })))
 
 interface AppPageOutletProps {
   activeSessionId: string | null
@@ -77,9 +76,7 @@ function PageFrame({
 }) {
   return (
     <div className={`flex-1 overflow-y-auto ${isMobile ? (mobileOffset === 'margin' ? 'mt-12' : 'pt-12') : ''}`}>
-      <Suspense fallback={<div role="status" className="p-6 text-sm text-muted-foreground">Loading page…</div>}>
-        {children}
-      </Suspense>
+      {children}
     </div>
   )
 }
@@ -134,19 +131,17 @@ export function AppPageOutlet({
 }: AppPageOutletProps) {
   if (currentView === 'messenger') {
     return <div data-desktop-panel-layout className={'flex min-h-0 flex-1 overflow-hidden ' + (isMobile ? 'pt-12' : '')}>
-      <ErrorBoundary name="Messenger" variant="section" className="h-full w-full" resetKeys={[currentView, token]}>
-        <Suspense fallback={<div role="status" className="p-6 text-sm text-muted-foreground">Loading messenger…</div>}>
-          <MessengerPage token={token} sttProvider={sttProvider} />
-        </Suspense>
-      </ErrorBoundary>
+      <LazyContent name="Messenger" className="h-full w-full" resetKeys={[currentView, token]}>
+        <MessengerPage token={token} sttProvider={sttProvider} />
+      </LazyContent>
     </div>
   }
   if (currentView === 'pulls') {
     return (
       <PageFrame key={currentView} isMobile={isMobile}>
-        <ErrorBoundary name="Pull Requests" variant="section" className="h-full" resetKeys={[currentView, token, repositories.length]}>
+        <LazyContent name="Pull Requests" className="h-full" resetKeys={[currentView, token, repositories.length]}>
           <PullRequestsPage repositories={repositories} />
-        </ErrorBoundary>
+        </LazyContent>
       </PageFrame>
     )
   }
@@ -154,7 +149,7 @@ export function AppPageOutlet({
   if (currentView === 'todo') {
     return (
       <PageFrame key={currentView} isMobile={isMobile}>
-        <ErrorBoundary name="Todo" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
+        <LazyContent name="Todo" className="min-h-full" resetKeys={[currentView, token]}>
           <TodoPage
             provider={chatProvider}
             model={cliModel}
@@ -165,7 +160,7 @@ export function AppPageOutlet({
             voiceLevels={voiceLevels}
             onVoiceStop={onVoiceStop}
           />
-        </ErrorBoundary>
+        </LazyContent>
       </PageFrame>
     )
   }
@@ -173,9 +168,9 @@ export function AppPageOutlet({
   if (currentView === 'email') {
     return (
       <PageFrame key={currentView} isMobile={isMobile}>
-        <ErrorBoundary name="Email" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
+        <LazyContent name="Email" className="min-h-full" resetKeys={[currentView, token]}>
           <EmailPage isMobile={isMobile} />
-        </ErrorBoundary>
+        </LazyContent>
       </PageFrame>
     )
   }
@@ -183,9 +178,9 @@ export function AppPageOutlet({
   if (currentView === 'calendar') {
     return (
       <PageFrame key={currentView} isMobile={isMobile}>
-        <ErrorBoundary name="Calendar" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
+        <LazyContent name="Calendar" className="min-h-full" resetKeys={[currentView, token]}>
           <CalendarPage />
-        </ErrorBoundary>
+        </LazyContent>
       </PageFrame>
     )
   }
@@ -193,9 +188,9 @@ export function AppPageOutlet({
   if (currentView === 'memory') {
     return (
       <PageFrame key={currentView} isMobile={isMobile} mobileOffset="margin">
-        <ErrorBoundary name="Memory" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
+        <LazyContent name="Memory" className="min-h-full" resetKeys={[currentView, token]}>
           <MemoryPage />
-        </ErrorBoundary>
+        </LazyContent>
       </PageFrame>
     )
   }
@@ -203,9 +198,9 @@ export function AppPageOutlet({
   if (currentView === 'jobs') {
     return (
       <PageFrame key={currentView} isMobile={isMobile}>
-        <ErrorBoundary name="Jobs" variant="section" className="min-h-full" resetKeys={[currentView]}>
+        <LazyContent name="Jobs" className="min-h-full" resetKeys={[currentView]}>
           <JobsPage />
-        </ErrorBoundary>
+        </LazyContent>
       </PageFrame>
     )
   }
@@ -213,9 +208,9 @@ export function AppPageOutlet({
   if (currentView === 'network') {
     return (
       <PageFrame key={currentView} isMobile={isMobile}>
-        <ErrorBoundary name="Network" variant="section" className="min-h-full" resetKeys={[currentView, token, activeSessionId]}>
+        <LazyContent name="Network" className="min-h-full" resetKeys={[currentView, token, activeSessionId]}>
           <NetworkPanel token={token} sessionId={activeSessionId ?? 'default'} />
-        </ErrorBoundary>
+        </LazyContent>
       </PageFrame>
     )
   }
@@ -227,7 +222,7 @@ export function AppPageOutlet({
 
   return (
     <PageFrame key={currentView} isMobile={isMobile} mobileOffset="margin">
-      <ErrorBoundary name="Settings" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
+      <LazyContent name="Settings" className="min-h-full" resetKeys={[currentView, token]}>
         <SettingsPage
           focusNodeId={nodeSettingsTargetId}
           username={username}
@@ -264,7 +259,7 @@ export function AppPageOutlet({
           onCheckChangelog={onCheckChangelog}
           platform={appPlatform}
         />
-      </ErrorBoundary>
+      </LazyContent>
     </PageFrame>
   )
 }

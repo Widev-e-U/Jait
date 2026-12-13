@@ -40,11 +40,11 @@ const cosTilt = Math.cos(tilt)
 interface VoiceWireframeProps {
   compact?: boolean
   state: VoiceOrbState
-  getAudioLevel: UseVoiceAssistantReturn['getAudioLevel']
+  getPlaybackLevel: UseVoiceAssistantReturn['getPlaybackLevel']
   animate: boolean
 }
 
-export function VoiceWireframe({ state, getAudioLevel, animate, compact }: VoiceWireframeProps) {
+export function VoiceWireframe({ state, getPlaybackLevel, animate, compact }: VoiceWireframeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const angleRef = useRef(0.6)
   const levelRef = useRef(0)
@@ -54,7 +54,6 @@ export function VoiceWireframe({ state, getAudioLevel, animate, compact }: Voice
     const ctx = canvasRef.current?.getContext('2d')
     if (!ctx) return
     const { colors, speed, pulse, period } = motions[state]
-    const source = state === 'speaking' ? 'playback' : state === 'listening' ? 'microphone' : null
     let frame = 0
     let lastTime = performance.now()
 
@@ -63,7 +62,7 @@ export function VoiceWireframe({ state, getAudioLevel, animate, compact }: Voice
       lastTime = now
       if (animate) elapsedRef.current += dt
       const elapsed = elapsedRef.current
-      const audioLevel = animate && source ? getAudioLevel(source) : 0
+      const audioLevel = animate && state === 'speaking' ? getPlaybackLevel() : 0
       const breathing = pulse * (0.5 + 0.5 * Math.sin(elapsed / period * 2 * Math.PI))
       const target = Math.max(audioLevel, breathing)
       const previous = levelRef.current
@@ -111,7 +110,7 @@ export function VoiceWireframe({ state, getAudioLevel, animate, compact }: Voice
 
     draw(lastTime)
     return () => cancelAnimationFrame(frame)
-  }, [animate, getAudioLevel, state])
+  }, [animate, getPlaybackLevel, state])
 
   return (
     <canvas ref={canvasRef} width={size} height={size} aria-hidden="true" data-voice-orb-state={state}

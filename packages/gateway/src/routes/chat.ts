@@ -18,7 +18,7 @@ import { TurnUsageAccumulator, summarizeUsage } from "../providers/usage.js";
 import { agentHaltedBody, type AgentControlService, type AgentStopResult } from "../services/agent-control.js";
 import { THREAD_BRIEFING_MESSAGE_PREFIX, type TeamChatService } from "../services/team-chat.js";
 import { rankSystemOne, systemOneEnabled, SYSTEM_ONE_PROMPT } from "../services/system-one.js";
-import { CHAT_HISTORY_SUMMARY_MEDIA_TYPE, getPersonalChatNodeId, chatNotificationLink, notificationPreview, notificationAgentContext } from "@jait/shared";
+import { CHAT_HISTORY_SUMMARY_MEDIA_TYPE, getPersonalChatNodeId, chatNotificationLink, notificationPreview, notificationAgentContext, VOICE_TRANSCRIPT_MESSAGE_PREFIX } from "@jait/shared";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -1945,6 +1945,7 @@ type UIMsg = {
   /** Marker for a visible system notice (e.g. a background terminal command finishing). */
   systemNotice?: boolean;
   historyRowId?: string;
+  createdAt?: string;
   toolCalls?: unknown;
   segments?: unknown;
   contextFlow?: LlmContextFlow;
@@ -2315,7 +2316,7 @@ function windowMessages<T>(messages: T[], limit: number, before?: number, from?:
 
 type PersistedUIMessageRow = Pick<
   typeof messagesTable.$inferSelect,
-  "id" | "role" | "content" | "toolCalls" | "segments" | "thinking" | "persona" | "authorUserId"
+  "id" | "role" | "content" | "toolCalls" | "segments" | "thinking" | "persona" | "authorUserId" | "createdAt"
 > & {
   contextMetadataId: string | null;
   hasMemoryProvenance: boolean | null;
@@ -2339,6 +2340,10 @@ function rowToUIMsg(sessionId: string, row: PersistedUIMessageRow, visibleIndex:
     persona: readPersonaSnapshot(row.persona),
     content,
   };
+  if (row.id.startsWith(VOICE_TRANSCRIPT_MESSAGE_PREFIX)) {
+    msg.historyRowId = row.id;
+    msg.createdAt = row.createdAt;
+  }
   if (row.role === "user" && row.authorUserId) msg.authorUserId = row.authorUserId;
   if (row.role === "user" && row.id.startsWith("user-")) msg.clientMessageId = row.id;
   if (row.toolCalls) {
@@ -2460,6 +2465,7 @@ export function persistedMessageWindow(
         thinking: messagesTable.thinking,
         persona: messagesTable.persona,
         authorUserId: messagesTable.authorUserId,
+        createdAt: messagesTable.createdAt,
         contextMetadataId: messageContextMetadataTable.messageId,
         hasMemoryProvenance: messageContextMetadataTable.hasMemoryProvenance,
       })

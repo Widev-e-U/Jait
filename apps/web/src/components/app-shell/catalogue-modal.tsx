@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Loader2, Maximize, Minimize, X } from 'lucide-react'
+import { LazyContent, lazyContent } from '@/components/app-shell/lazy-content'
+import { useEffect, useRef, useState } from 'react'
+import { Maximize, Minimize, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
-const CatalogueGraph = lazy(() => import('./catalogue-graph'))
+const CatalogueGraph = lazyContent(() => import('./catalogue-graph'))
 
 export function useCatalogueDialog() {
   const [open, setOpen] = useState(false)
@@ -81,11 +82,9 @@ export function CatalogueModal({ open, onOpenChange }: { open: boolean; onOpenCh
           <DialogClose asChild><Button type="button" variant="ghost" size="icon" aria-label="Close catalogue"><X aria-hidden="true" /></Button></DialogClose>
         </div>
       </header>
-      {open && ready && <Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />Loading catalogue…
-      </div>}>
+      {open && ready && <LazyContent name="Catalogue" variant="section" className="min-h-0 flex-1">
         <CatalogueGraph onNavigate={() => onOpenChange(false)} />
-      </Suspense>}
+      </LazyContent>}
     </DialogContent>
   </Dialog>
 }

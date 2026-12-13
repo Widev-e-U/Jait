@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, List, Loader2, RefreshCw, Smartphone } from 'lucide-react'
 import { toast } from 'sonner'
@@ -51,27 +52,39 @@ export function CalendarPage() {
   const [accountId, setAccountId] = useState('')
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [loadingAccounts, setLoadingAccounts] = useState(true)
+  const [accountError, setAccountError] = useState<string | null>(null)
+  const [accountRefresh, setAccountRefresh] = useState(0)
   const [loadingEvents, setLoadingEvents] = useState(false)
   const [refresh, setRefresh] = useState(0)
-  const [eventError, setEventError] = useState<string | null>(null)
+  const [eventFailure, setEventFailure] = useState<{ scope: string; message: string } | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [view, setView] = useState<ViewMode>('month')
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
   const [monthCursor, setMonthCursor] = useState(() => startOfMonth(new Date()))
   const isAndroid = isDeviceCalendarAvailable()
 
-  const loadAccounts = useCallback(async () => {
-    const next = await calendarApi.accounts()
+  const loadAccounts = useCallback(async (signal?: AbortSignal) => {
+    const next = await calendarApi.accounts(signal)
+    if (signal?.aborted) return
+    setAccountError(null)
     setAccounts(next)
     setAccountId((current) => current && next.some((account) => account.id === current) ? current : (next[0]?.id ?? ''))
     return next
   }, [])
 
   useEffect(() => {
-    void loadAccounts().catch((error) => toast.error(error instanceof Error ? error.message : 'Failed to load calendars')).finally(() => setLoadingAccounts(false))
-  }, [loadAccounts])
+    const controller = new AbortController()
+    const { signal } = controller
+    setLoadingAccounts(true)
+    void loadAccounts(signal).catch((error: unknown) => {
+      if (!signal.aborted) setAccountError(error instanceof Error ? error.message : 'Couldn’t load calendars.')
+    }).finally(() => { if (!signal.aborted) setLoadingAccounts(false) })
+    return () => controller.abort()
+  }, [loadAccounts, accountRefresh])
 
   const requestedMonth = view === 'month' ? monthCursor : null
+  const eventScope = JSON.stringify([accountId, requestedMonth])
+  const eventError = eventFailure?.scope === eventScope ? eventFailure.message : null
 
   useEffect(() => {
     if (!accountId) return
@@ -79,14 +92,19 @@ export function CalendarPage() {
     const timeMin = requestedMonth ?? new Date()
     const timeMax = requestedMonth ? addMonths(requestedMonth, 1) : new Date(timeMin.getTime() + 30 * 86400000)
     setLoadingEvents(true)
-    setEventError(null)
     setEvents([])
     void calendarApi.events({ accountId, timeMin: timeMin.toISOString(), timeMax: timeMax.toISOString(), limit: 500 }, controller.signal)
-      .then((next) => { if (!controller.signal.aborted) setEvents(next) })
-      .catch((error) => { if (!controller.signal.aborted) setEventError(error instanceof Error ? error.message : 'Failed to load events') })
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setEventFailure(null)
+        setEvents(next)
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setEventFailure({ scope: eventScope, message: error instanceof Error ? error.message : 'Couldn’t load events.' })
+      })
       .finally(() => { if (!controller.signal.aborted) setLoadingEvents(false) })
     return () => controller.abort()
-  }, [accountId, requestedMonth, refresh])
+  }, [accountId, requestedMonth, refresh, eventScope])
 
   const syncAndroid = useCallback(async () => {
     if (!isAndroid) return
@@ -170,10 +188,26 @@ export function CalendarPage() {
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
         </Button>
       </div>
-      {loading && <p role="status" className="text-sm text-muted-foreground">{loadingAccounts ? 'Loading calendars…' : 'Loading events…'}</p>}
-      {eventError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 px-3 py-2 text-sm text-destructive"><span>{eventError}</span><Button variant="outline" size="sm" onClick={retryEvents}>Retry</Button></div>}
+      {(loadingEvents || eventError) && (
+        <LoadingState
+          label="Loading events…"
+          variant="inline"
+          className="min-h-8 px-2"
+          error={eventError}
+          retrying={Boolean(eventError) && loadingEvents}
+          onRetry={retryEvents}
+        />
+      )}
 
-      {accounts.length === 0 && !loading ? (
+      {loadingAccounts || accountError ? (
+        <LoadingState
+          label="Loading calendars…"
+          variant="page"
+          error={accountError}
+          retrying={Boolean(accountError) && loadingAccounts}
+          onRetry={() => setAccountRefresh((version) => version + 1)}
+        />
+      ) : accounts.length === 0 ? (
         <Card className="p-8 text-center text-sm text-muted-foreground">
           {isAndroid ? 'Tap Sync Samsung calendar and allow calendar access, or connect Google Calendar in Settings.' : 'Connect Google Calendar in Settings, or sync Samsung Calendar from the Android app.'}
         </Card>

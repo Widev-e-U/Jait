@@ -56,6 +56,33 @@ async function runOnce() {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("agent loop provider retry", () => {
+  it("retries a connection timeout five times with exponential backoff", async () => {
+    vi.useFakeTimers();
+    try {
+      const failure = new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
+      const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(failure);
+      const turn = runOnce();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      const delays = [3_000, 6_000, 12_000, 24_000, 48_000];
+      for (const [index, delay] of delays.entries()) {
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(fetch).toHaveBeenCalledTimes(index + 1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(fetch).toHaveBeenCalledTimes(index + 2);
+      }
+
+      const { events } = await turn;
+      expect(events.filter((event) => event.type === "provider_retry")).toMatchObject(
+        delays.map((delayMs, index) => ({ attempt: index + 1, maxAttempts: 5, reason: "transport", delayMs })),
+      );
+      expect(events.some((event) => event.type === "error")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retries an HTTP 429 with a visible provider_retry event and segment, then answers", async () => {
     let calls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => {

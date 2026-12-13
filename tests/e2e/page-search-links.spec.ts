@@ -28,6 +28,30 @@ test.beforeEach(async ({ page, request }) => {
   })
 })
 
+test('shows a loading state and can reload after the page code fails to open', async ({ page }) => {
+  test.setTimeout(60_000)
+  let releaseChunk!: () => void
+  const chunkResponse = new Promise<void>(resolve => { releaseChunk = resolve })
+  let requests = 0
+  await page.route('**/src/components/jobs/JobsPage.tsx*', async route => {
+    if (++requests === 1) {
+      await chunkResponse
+      await route.abort()
+    } else {
+      await route.continue()
+    }
+  })
+
+  await page.goto('/jobs', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByRole('status').filter({ hasText: 'Loading jobs…' })).toBeVisible({ timeout: 30_000 })
+  releaseChunk()
+  await expect(page.getByRole('alert').filter({ hasText: 'Couldn’t open jobs.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Reload page', exact: true }).click()
+  await expect(page).toHaveURL(/\/jobs$/)
+  await expect(page.getByRole('heading', { name: 'Scheduled Jobs' })).toBeVisible({ timeout: 20_000 })
+  expect(requests).toBe(2)
+})
+
 test('settings links override saved state, filter nested searches, and restore history', async ({ page }) => {
   test.setTimeout(90_000)
   await page.goto('/settings?q=providers&tab=api', { waitUntil: 'domcontentloaded' })
