@@ -10,6 +10,32 @@
     <meta name="theme-color" content="#09090b" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Jait</title>
+    <style>
+      html { color-scheme: light; background-color: hsl(var(--background, 210 18% 94%)); }
+      html.dark { color-scheme: dark; background-color: hsl(var(--background, 220 12% 5%)); }
+    </style>
+    <script>
+      (() => {
+        let mode = 'system'
+        let importedMode
+        try {
+          const savedMode = localStorage.getItem('jait:startup-theme')
+          if (savedMode === 'dark' || savedMode === 'light') mode = savedMode
+          const store = JSON.parse(localStorage.getItem('jait:vscode-theme-store') || 'null')
+          if (typeof store?.activeThemeId === 'string' && Array.isArray(store.importedThemes)) {
+            importedMode = store.importedThemes.find(theme =>
+              theme?.id === store.activeThemeId && typeof theme.monacoThemeName === 'string'
+            )?.colorMode
+          }
+        } catch { /* Storage can be unavailable before startup. */ }
+
+        const root = document.documentElement
+        root.dataset.startupTheme = mode
+        const colorMode = importedMode === 'dark' || importedMode === 'light' ? importedMode : mode
+        root.classList.toggle('dark', colorMode === 'dark' ||
+          (colorMode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches))
+      })()
+    </script>
     <script>globalThis[Symbol.for('openui.devtools.autoMount')]=true</script>
   </head>
   <body>

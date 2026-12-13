@@ -112,7 +112,7 @@ import { getProjectRepositoryId } from '@/lib/project-repositories'
 import { resolveProjectContextView, type ProjectContextTarget } from '@/components/project/project-context-target'
 import { toast } from 'sonner'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { useConfiguredTheme } from '@/hooks/use-configured-theme'
+import { readStartupThemeMode, saveStartupThemeMode, useConfiguredTheme } from '@/hooks/use-configured-theme'
 import { useWakeWord } from '@/hooks/useWakeWord'
 import { readWakeWordPreset, WAKE_WORD_PRESETS, type WakeWordPreset } from '@/lib/wake-word'
 import { useVoiceRecording } from '@/hooks/useVoiceRecording'
@@ -299,7 +299,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     return isLegacyTeamChatLocation(window.location) ? 'chat' : parseAppView(path) ?? 'chat'
   })
   const isMobile = useIsMobile()
-  const [themeMode, setThemeMode] = useState<ThemeMode>('system')
+  const [themeMode, setThemeMode] = useState<ThemeMode>(readStartupThemeMode)
   const [showSidebar, setShowSidebar] = useState(() => {
     const saved = localStorage.getItem('showSessionsSidebar')
     return saved === null ? !isMobile : saved === 'true'
@@ -3941,8 +3941,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   )
 
   useEffect(() => {
+    if (!settingsLoaded) return
     setThemeMode(settings.theme)
-  }, [settings.theme])
+    saveStartupThemeMode(settings.theme)
+  }, [settingsLoaded, settings.theme])
 
   // Sync chat provider from server settings (e.g. on login or new device).
   // Guard on authLoading so EMPTY_SETTINGS ('jait') doesn't override the
