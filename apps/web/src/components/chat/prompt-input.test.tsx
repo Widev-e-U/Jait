@@ -152,7 +152,7 @@ describe('PromptInput footer selectors', () => {
 
     expect(markup).toContain('aria-label="Loading provider"')
     expect(markup).toContain('aria-busy="true"')
-    expect(markup).toContain('animate-spin')
+    expect(markup).toContain('loading-indicator')
     expect(markup).not.toContain('aria-label="Provider ')
     expect(markup).not.toContain('aria-label="Mode:')
   })
