@@ -56,7 +56,7 @@ function createMockTool(name: string, execute: ReturnType<typeof vi.fn>): ToolDe
   };
 }
 
-function createExecutor() {
+function createExecutor(extraTools: ToolDefinition[] = []) {
   const executions = new Map<string, ReturnType<typeof vi.fn>>();
   const toolRegistry = new ToolRegistry();
 
@@ -69,6 +69,8 @@ function createExecutor() {
     executions.set(tool.name, execute);
     toolRegistry.register(createMockTool(tool.name, execute));
   }
+
+  for (const tool of extraTools) toolRegistry.register(tool);
 
   const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
   const sessionApprovals = new Set<string>();
@@ -152,6 +154,58 @@ describe("ConsentAwareExecutor consent-sensitive tools", () => {
       expect(consentManager.pendingCount).toBe(0);
     },
   );
+});
+
+describe("supervised direct-agent team messages", () => {
+  const teamMessage = {
+    action: "send",
+    roomId: "existing-team",
+    recipientIds: ["reviewer"],
+    kind: "review",
+    targetSessionId: "existing-review-thread",
+    content: "Please finish the independent review.",
+  };
+  const directChatContext = { ...context, runtimeMode: "supervised" };
+  const directChatOptions = { suppressApprovalPrompt: true, allowDirectTeamRelay: true };
+
+  it("asks for approval of the exact message and waits before dispatching it", async () => {
+    const post = vi.fn(async () => ({ ok: true, message: "Posted" }));
+    const { consentManager, executor, sessionApprovals } = createExecutor([createMockTool("team.chat", post)]);
+    sessionApprovals.add("team.chat");
+
+    const result = executor.execute("team.chat", teamMessage, directChatContext, directChatOptions);
+    expect(post).not.toHaveBeenCalled();
+    expect(consentManager.listPending()).toEqual([expect.objectContaining({
+      sessionId: context.sessionId,
+      toolName: "team.chat",
+      summary: "Send a message to the selected team chat",
+      preview: teamMessage,
+    })]);
+    const request = consentManager.listPending()[0]!;
+    consentManager.approve(request.id, "click");
+    expect(await result).toMatchObject({ ok: true, message: "Posted" });
+    expect(post).toHaveBeenCalledExactlyOnceWith(teamMessage, directChatContext);
+  });
+
+  it("keeps rejected messages, autonomous calls and room creation from dispatching", async () => {
+    const post = vi.fn(async () => ({ ok: true, message: "Posted" }));
+    const { consentManager, executor } = createExecutor([createMockTool("team.chat", post)]);
+
+    for (const [input, options] of [
+      [teamMessage, { suppressApprovalPrompt: true }],
+      [{ ...teamMessage, roomId: undefined, agentId: "reviewer" }, directChatOptions],
+      [{ action: "complete", roomId: teamMessage.roomId, evidence: ["reviewed"] }, directChatOptions],
+    ] as const) {
+      expect((await executor.execute("team.chat", input, directChatContext, options)).ok).toBe(false);
+      expect(consentManager.listPending()).toEqual([]);
+    }
+
+    const result = executor.execute("team.chat", teamMessage, directChatContext, directChatOptions);
+    const request = consentManager.listPending()[0]!;
+    consentManager.reject(request.id, "click");
+    expect(await result).toMatchObject({ ok: false, data: { consentRejected: true } });
+    expect(post).not.toHaveBeenCalled();
+  });
 });
 
 describe("ConsentAwareExecutor command policy", () => {

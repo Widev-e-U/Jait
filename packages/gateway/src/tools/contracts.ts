@@ -37,6 +37,8 @@ export interface ToolContext {
   chatAttachmentAccess?: boolean;
   /** Account settings require authenticated or signed managed MCP identity. */
   settingsAccess?: boolean;
+  /** MCP caller authenticated for the explicitly selected session. */
+  authenticatedMcpSession?: boolean;
   apiKeys?: Record<string, string>;
   providerId?: string;
   model?: string;

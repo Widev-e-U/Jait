@@ -864,23 +864,26 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         context = { ...context, runtimeMode: liveRuntimeMode };
       }
     }
+    const selectedSupervised = context.runtimeMode === "supervised";
     let suppressApprovalPrompt = false;
-    if (context.userId) {
+    let allowDirectTeamRelay = false;
+    const userId = context.userId;
+    if (userId) {
       // A sub-agent inherits the restrictions of the chat that spawned it.
-      const work = readTeamWork(sessionService.getById(ownerSessionId, context.userId)?.metadata);
+      const work = readTeamWork(sessionService.getById(ownerSessionId, userId)?.metadata);
       const callerThread = threadService.getById(context.threadId ?? ownerSessionId);
       const activeTurn = sessionState.get(ownerSessionId, ["chat.activeTurn"])["chat.activeTurn"] as { personaAgentId?: string | null } | undefined;
-      const agentId = (callerThread?.userId === context.userId ? callerThread.personaAgentId : undefined) ?? work?.agentId ?? activeTurn?.personaAgentId;
-      const profile = agentId ? threadService.getPersonaAgent(agentId, context.userId)
-        : activeTurn?.personaAgentId === null ? undefined : teamChat.profileForSession(context.userId, ownerSessionId);
-      const handoff = callerThread?.userId === context.userId || work
-        ? sessionTeamHandoffAuthority(db, context.userId, context.threadId ?? context.sessionId) : undefined;
+      const agentId = (callerThread?.userId === userId ? callerThread.personaAgentId : undefined) ?? work?.agentId ?? activeTurn?.personaAgentId;
+      const profile = agentId ? threadService.getPersonaAgent(agentId, userId)
+        : activeTurn?.personaAgentId === null ? undefined : teamChat.profileForSession(userId, ownerSessionId);
+      const handoff = callerThread?.userId === userId || work
+        ? sessionTeamHandoffAuthority(db, userId, context.threadId ?? context.sessionId) : undefined;
       const inheritedHandoff = context.sessionId !== ownerSessionId && (context.threadId ?? context.sessionId) !== ownerSessionId
-        ? sessionTeamHandoffAuthority(db, context.userId, ownerSessionId) : undefined;
+        ? sessionTeamHandoffAuthority(db, userId, ownerSessionId) : undefined;
       suppressApprovalPrompt = Boolean(profile);
       if (handoff?.runtimeMode === "supervised" || inheritedHandoff?.runtimeMode === "supervised") {
         context = { ...context, runtimeMode: "supervised" };
-      } else if (profile && callerThread?.userId !== context.userId) {
+      } else if (profile && callerThread?.userId !== userId) {
         context = { ...context, runtimeMode: "full-access" };
       }
       const allowedTools = intersectTeamTools(teamProfileToolScope(profile?.allowedTools),
@@ -896,11 +899,16 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         return { ok: false, message: "Loop tools are not available in agent chats. Agents decide their own continuation and delegate through threads (thread.control / team.chat) instead." };
       }
       if (profile) context = { ...context, personaAgentId: typeof agentId === "string" && agentId ? agentId : (typeof profile.id === "string" ? profile.id : undefined) };
-      if (toolName === "team.chat") context = {
-        ...context,
-        runtimeMode: sourceSupervised ? "supervised" : context.runtimeMode,
-        handoffToolScope: allowedTools ?? undefined,
-      };
+      if (toolName === "team.chat") {
+        allowDirectTeamRelay = Boolean(profile) && !callerThread && ownerSessionId === context.sessionId
+          && (context.requestedBy === "agent" || context.authenticatedMcpSession === true)
+          && teamChat.isDirectProfileChat(userId, context.sessionId);
+        context = {
+          ...context,
+          runtimeMode: sourceSupervised || (allowDirectTeamRelay && selectedSupervised) ? "supervised" : context.runtimeMode,
+          handoffToolScope: allowedTools ?? undefined,
+        };
+      }
       const consentScope = handoff?.consentSessionId ?? inheritedHandoff?.consentSessionId;
       if (consentScope) context = {
         ...context,
@@ -919,7 +927,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       profileName: activeToolProfileName,
       delegate: (tName, tInput, ctx) => resolveAndExecute(tName, tInput, ctx, audit),
     });
-    return executor.execute(toolName, input, context, { ...options, suppressApprovalPrompt });
+    return executor.execute(toolName, input, context, { ...options, suppressApprovalPrompt, allowDirectTeamRelay });
   };
 
   const browserWorkflows = new BrowserWorkflowService(db, (name, input, context) => toolExecutor(name, input, context));
