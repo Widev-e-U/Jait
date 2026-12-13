@@ -26,6 +26,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MeetingRecorderPlugin.class);
         registerSplashDismissal();
         super.onCreate(savedInstanceState);
+        // Capacitor displays its fallback when the WebView cannot be created.
+        if (getBridge() == null) {
+            return;
+        }
         showAnimatedSplash();
         if (webViewFinishedLoading) {
             hideAnimatedSplash();
@@ -34,6 +38,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        // Capacitor iterates its live listener list when dispatching page events.
         removeSplashListener();
         super.onDestroy();
     }
@@ -75,8 +80,6 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void hideAnimatedSplash() {
-        removeSplashListener();
-
         final JaitSplashView view = splashView;
         if (view == null) return;
         splashView = null;
