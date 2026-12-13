@@ -4,10 +4,13 @@ import type { UsageSummary } from '@/components/app-shell/usage-modal'
 
 const FRESH_MS = 5 * 60_000
 const listeners = new Set<() => void>()
+const idleProfiles: ReadonlySet<string> = new Set()
 let owner: string | null = null
 let summary: UsageSummary | null = null
+let refreshingProfiles = idleProfiles
 let pending: Promise<void> | null = null
 let pendingForce = false
+let activeRequest: symbol | null = null
 let nextRefreshAt = 0
 let failures = 0
 
@@ -16,8 +19,10 @@ function syncOwner() {
   if (token !== owner) {
     owner = token
     summary = null
+    refreshingProfiles = idleProfiles
     pending = null
     pendingForce = false
+    activeRequest = null
     nextRefreshAt = 0
     failures = 0
   }
@@ -29,53 +34,105 @@ export function getUsageSummary(): UsageSummary | null {
   return summary
 }
 
+export function getRefreshingUsageProfiles(): ReadonlySet<string> {
+  syncOwner()
+  return refreshingProfiles
+}
+
 export function subscribeUsageSummary(listener: () => void) {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
+}
+
+function publish() {
+  listeners.forEach(listener => listener())
 }
 
 /** Shared by every mounted header/sidebar; the gateway also shares across devices. */
 export function refreshUsageSummary(force = false): Promise<void> {
   const token = syncOwner()
   if (!token) return Promise.resolve()
-  if (pending) {
-    // A click during a background prefetch must not settle for whatever that
-    // request happened to return (it may be a cached read). Wait for it, then
-    // run the live refresh the user actually asked for.
-    if (!force || pendingForce) return pending
-    const rerun = () => refreshUsageSummary(true)
-    return pending.then(rerun, rerun)
-  }
+  if (pending && (!force || pendingForce)) return pending
   if (!force && Date.now() < nextRefreshAt) return Promise.resolve()
-  const request = async (mode: string) => {
-    const response = await fetch(`${getApiUrl()}/api/provider-usage/summary?refresh=${mode}`, {
+
+  // A manual refresh can join individual gateway checks already in flight.
+  // Prevent a background summary from overwriting those individual results.
+  const requestId = Symbol()
+  activeRequest = requestId
+  const isCurrent = () => activeRequest === requestId && getAuthToken() === token
+  const request = async (mode: string, profileId?: string) => {
+    const query = new URLSearchParams({ refresh: mode })
+    if (profileId !== undefined) query.set('profileId', profileId)
+    const response = await fetch(`${getApiUrl()}/api/provider-usage/summary?${query}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
     if (!response.ok) throw new Error(`Usage request failed (${response.status})`)
-    const data = await response.json() as UsageSummary
-    // A logout/account change during a request must never publish old usage.
-    if (getAuthToken() === token && owner === token) {
-      summary = data
-      listeners.forEach(listener => listener())
-    }
+    return await response.json() as UsageSummary
   }
+
   const operation = (async () => {
-    if (!summary) {
-      try { await request('0') } catch { /* The live request can still succeed. */ }
-    }
-    if (getAuthToken() !== token || owner !== token) return
     try {
-      await request(force ? 'force' : '1')
-      if (owner === token) {
+      if (force) {
+        const snapshot = await request('0')
+        if (!isCurrent()) return
+        const previous = new Map(summary?.profiles.map(profile => [profile.id, profile]))
+        const profiles = snapshot.profiles.filter(profile => profile.usageSupported !== false &&
+          profile.locationLabel !== 'Remote profile' && (profile.nodeId ?? 'gateway') === 'gateway')
+        refreshingProfiles = new Set(profiles.map(profile => profile.id))
+        summary = {
+          generatedAt: summary?.generatedAt ?? snapshot.generatedAt,
+          profiles: snapshot.profiles.map(profile => refreshingProfiles.has(profile.id) ? previous.get(profile.id) ?? profile : profile),
+        }
+        publish()
+
+        await Promise.all(profiles.map(async profile => {
+          let result = previous.get(profile.id) ?? profile
+          let generatedAt: string | undefined
+          try {
+            const data = await request('force', profile.id)
+            const refreshed = data.profiles.find(candidate => candidate.id === profile.id)
+            if (!refreshed) throw new Error('Usage profile was unavailable')
+            result = refreshed
+            generatedAt = data.generatedAt
+          } catch (error) {
+            result = { ...result, error: error instanceof Error ? error.message : 'Failed to refresh usage' }
+          }
+          if (!isCurrent() || !summary) return
+          const remaining = new Set(refreshingProfiles)
+          remaining.delete(profile.id)
+          refreshingProfiles = remaining
+          summary = {
+            generatedAt: generatedAt && generatedAt > summary.generatedAt ? generatedAt : summary.generatedAt,
+            profiles: summary.profiles.map(candidate => candidate.id === profile.id ? result : candidate),
+          }
+          publish()
+        }))
+      } else {
+        if (!summary) {
+          try {
+            const snapshot = await request('0')
+            if (isCurrent()) {
+              summary = snapshot
+              publish()
+            }
+          } catch { /* The live request can still succeed. */ }
+        }
+        if (!isCurrent()) return
+        const data = await request('1')
+        if (!isCurrent()) return
+        summary = data
+        publish()
+      }
+      if (isCurrent()) {
         failures = 0
         nextRefreshAt = Date.now() + FRESH_MS
       }
     } catch (error) {
-      if (owner === token) {
+      if (isCurrent()) {
         failures += 1
         nextRefreshAt = Date.now() + Math.min(30 * 60_000, FRESH_MS * 2 ** Math.min(failures, 3))
+        throw error
       }
-      throw error
     }
   })()
   pending = operation

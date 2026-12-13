@@ -32,8 +32,8 @@ import { FileIcon } from '@/components/icons/file-icons'
 import { Reasoning } from './reasoning'
 import { createUserMessageEditSubmission } from './message-edit'
 import { PromptInput, type PromptInputHandle } from './prompt-input'
-import { AgentToolCallWrapper, ChatOpenPathContext, SubAgentAuthProvider, ToolCallGroup, formatElapsedDuration, shouldRenderToolCall, type ToolCallInfo } from './tool-call-card'
-import { AssistantBody, shouldUseAgentToolCallWrapper, SystemNoticeLine } from './assistant-body'
+import { ChatOpenPathContext, SubAgentAuthProvider, formatElapsedDuration, shouldRenderToolCall, type LoadToolCallDetails, type ToolCallInfo } from './tool-call-card'
+import { AssistantBody, AssistantToolCalls, SystemNoticeLine } from './assistant-body'
 import { LlmContextFlowDialog } from './llm-context-flow-dialog'
 import { getCachedContextFlow, fetchContextFlow } from '@/lib/context-flow-cache'
 import type { ChatAttachment, LlmContextFlow, MessageSegment, SessionInfo } from '@/hooks/useChat'
@@ -120,6 +120,9 @@ interface MessageProps {
   thinking?: string
   thinkingDuration?: number
   toolCalls?: ToolCallInfo[]
+  loadToolDetails?: LoadToolCallDetails
+  historyRowId?: string
+  loadHistoryToolDetails?: (historyRowId: string, call: ToolCallInfo, signal: AbortSignal) => Promise<ToolCallInfo>
   /** Ordered interleaving of text and tool-call groups (from live streaming). */
   segments?: MessageSegment[]
   isStreaming?: boolean
@@ -222,6 +225,9 @@ function MessageInner({
   thinking,
   thinkingDuration,
   toolCalls: toolCallsProp,
+  loadToolDetails,
+  historyRowId,
+  loadHistoryToolDetails,
   segments: segmentsProp,
   isStreaming,
   onTryContinue,
@@ -242,6 +248,11 @@ function MessageInner({
   onOpenMemorySource,
   onMemoryFeedback,
 }: MessageProps) {
+  const loadChatToolDetails = useMemo<LoadToolCallDetails | undefined>(() => {
+    if (!historyRowId || !loadHistoryToolDetails) return undefined
+    return (call, signal) => loadHistoryToolDetails(historyRowId, call, signal)
+  }, [historyRowId, loadHistoryToolDetails])
+  const loadMessageToolDetails = loadToolDetails ?? loadChatToolDetails
   // Each real step (sent, received, read) stays visible briefly, even when the provider is instant.
   const shownSendState = useSteppedDeliveryState(sendState ?? 'read')
   const provider = (persona?.providerId as ProviderId | undefined) ?? requestedProvider
@@ -940,7 +951,7 @@ function MessageInner({
         )}
 
         {!isUser && segments && segments.length > 0 ? (
-          <SubAgentAuthProvider sessionId={sessionId} authToken={authToken}>
+          <SubAgentAuthProvider sessionId={sessionId} authToken={authToken} loadToolDetails={loadMessageToolDetails}>
             <div className={cn(
               'relative min-w-0 max-w-full select-text break-words [overflow-wrap:anywhere]',
               assistantActionsLayout,
@@ -971,29 +982,20 @@ function MessageInner({
         ) : (
           <>
             {toolCalls && toolCalls.length > 0 && (
-              <SubAgentAuthProvider sessionId={sessionId} authToken={authToken}>
-                {shouldUseAgentToolCallWrapper(provider, toolCalls) ? (
-                  <AgentToolCallWrapper
-                    provider={provider}
-                    calls={toolCalls}
-                    isStreaming={isStreaming}
-                    threadControlThreads={threadControlThreads}
-                    onOpenTerminal={onOpenTerminal}
-                    onOpenDiff={onOpenDiff}
-                    renderInlineSecretPrompt={renderInlineSecretPrompt}
-                    onApprovalResponse={onApprovalResponse}
-                  />
-                ) : (
-                  <ToolCallGroup
-                    calls={toolCalls}
-                    collapsible
-                    threadControlThreads={threadControlThreads}
-                    onOpenTerminal={onOpenTerminal}
-                    onOpenDiff={onOpenDiff}
-                    renderInlineSecretPrompt={renderInlineSecretPrompt}
-                    onApprovalResponse={onApprovalResponse}
-                  />
-                )}
+              <SubAgentAuthProvider sessionId={sessionId} authToken={authToken} loadToolDetails={loadMessageToolDetails}>
+                <AssistantToolCalls
+                  sessionId={conversationId}
+                  provider={provider}
+                  calls={toolCalls}
+                  isStreaming={isStreaming}
+                  collapsible
+                  threadControlThreads={threadControlThreads}
+                  onOpenTerminal={onOpenTerminal}
+                  onOpenDiff={onOpenDiff}
+                  renderInlineSecretPrompt={renderInlineSecretPrompt}
+                  onApprovalResponse={onApprovalResponse}
+                  onOpenPath={onOpenPath}
+                />
               </SubAgentAuthProvider>
             )}
 

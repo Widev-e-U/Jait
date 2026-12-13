@@ -34,8 +34,9 @@ final class ChatNotifications {
         return values == null ? new ArrayList<>() : new ArrayList<>(values);
     }
 
-    private static void applyContent(Context context, NotificationCompat.Builder builder, ArrayList<String> ids,
-                                     ArrayList<String> lines, MessengerNotification conversation, boolean updateShortcut) {
+    private static void applyContent(Context context, String cardId, NotificationCompat.Builder builder,
+                                     ArrayList<String> ids, ArrayList<String> lines,
+                                     MessengerNotification conversation, boolean updateShortcut) {
         Bundle extras = new Bundle();
         extras.putStringArrayList(IDS, ids);
         extras.putStringArrayList(LINES, lines);
@@ -48,11 +49,12 @@ final class ChatNotifications {
         if (lines.size() == 1) {
             builder.setStyle(new NotificationCompat.BigTextStyle().bigText(lines.get(0)));
         } else {
-            // InboxStyle rows are single lines that Android ellipsizes. BigTextStyle wraps every message in full.
+            // Put the latest completion in the visible rows when Android limits the expanded height.
+            boolean newestFirst = cardId.startsWith("chat-complete:");
             StringBuilder text = new StringBuilder();
             for (int i = 0; i < lines.size(); i++) {
                 if (i > 0) text.append('\n');
-                text.append(lines.get(i));
+                text.append(lines.get(newestFirst ? lines.size() - 1 - i : i));
             }
             builder.setStyle(new NotificationCompat.BigTextStyle().bigText(text)
                 .setSummaryText(lines.size() + " messages")).setNumber(lines.size());
@@ -96,7 +98,7 @@ final class ChatNotifications {
             conversation.setImage(eventId, preview);
         } else if (!eventId.equals(ids.get(ids.size() - 1))) return;
         NotificationCompat.Builder builder = rebuild(context, posted.getNotification());
-        applyContent(context, builder, ids, lines, conversation, false);
+        applyContent(context, cardId, builder, ids, lines, conversation, false);
         if (conversation == null) {
             builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(image)
                 .setSummaryText(lines.size() > 1 ? lines.size() + " messages" : lines.get(0)));
@@ -118,7 +120,7 @@ final class ChatNotifications {
         if (conversation != null) {
             conversation.setAvatar(eventId, avatar);
         } else if (!latest) return;
-        applyContent(context, builder, ids, lines, conversation, true);
+        applyContent(context, cardId, builder, ids, lines, conversation, true);
         if (conversation == null) {
             android.os.Parcelable picture = posted.getNotification().extras.getParcelable(Notification.EXTRA_PICTURE);
             if (picture instanceof android.graphics.Bitmap) builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture((android.graphics.Bitmap) picture)
@@ -182,7 +184,7 @@ final class ChatNotifications {
                     if (removedLatest) builder.setLargeIcon((android.graphics.Bitmap) null);
                     MessengerNotification conversation = MessengerNotification.restore(posted.getNotification());
                     if (conversation != null) conversation.remove(eventId);
-                    applyContent(context, builder, ids, lines, conversation, removedLatest);
+                    applyContent(context, cardId, builder, ids, lines, conversation, removedLatest);
                     builder.setOnlyAlertOnce(true);
                     manager.notify(cardId, 0, builder.build());
                 }
@@ -306,7 +308,7 @@ final class ChatNotifications {
         }
         builder.setDeleteIntent(PendingIntent.getBroadcast(context, 0, dismissed,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-        applyContent(context, builder, ids, lines, conversation, true);
+        applyContent(context, cardId, builder, ids, lines, conversation, true);
         manager.notify(cardId, 0, builder.build());
         updateSummary(context);
         PhoneWearListenerService.pushSnapshot(context);

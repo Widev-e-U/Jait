@@ -49,8 +49,12 @@ export async function dispatch(call:any) {
     }) as typeof fetch;
     app=await createServer(config,{sqlite,userService:users});
     const hooks={emit:(event:string,data:any)=>runtime.push({kind:'hook',event,data})};
-    const ws={getFsNodes:()=>call.nodes??[],canAccessNode:(id:string,user:string)=>(call.allowed??[]).includes(id+':'+user),broadcastToUser:(user:string,event:any)=>runtime.push({kind:'broadcast',user,event})};
-    registerSessionRoutes(app,config,new SessionService(db),new AuditWriter(db),hooks as any,call.state===false?undefined:new SessionStateService(db),call.projects===false?undefined:new ProjectService(db),call.ws===false?undefined:ws as any,call.settings===false?undefined:users);
+    const ws={getFsNodes:()=>call.nodes??[],canAccessNode:(id:string,user:string)=>(call.allowed??[]).includes(id+':'+user),broadcastToUser:(user:string,event:any)=>runtime.push({kind:'broadcast',user,event}),broadcast:(session:string,event:any)=>runtime.push({kind:'session',session,event})};
+    const providers = { getForUser: (provider: string, user: string) => {
+      const entry = call.providers?.find((value: any) => value.id === provider && (!value.owner || value.owner === user));
+      return entry && { ...entry, info: { available: entry.available } };
+    } };
+    registerSessionRoutes(app,config,new SessionService(db),new AuditWriter(db),hooks as any,call.state===false?undefined:new SessionStateService(db),call.projects===false?undefined:new ProjectService(db),call.ws===false?undefined:ws as any,call.settings===false?undefined:users,providers as any);
     const address=await app.listen({host:'127.0.0.1',port:0});
     const results=[];let newId='';
     for(const step of call.steps){

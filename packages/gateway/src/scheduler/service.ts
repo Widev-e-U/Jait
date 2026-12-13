@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isValidCronExpression } from "./cron.js";
 import { and, eq, desc } from "drizzle-orm";
 import type { JaitDB } from "../db/index.js";
-import { scheduledJobRuns, scheduledJobs } from "../db/schema.js";
+import { personaAgents, scheduledJobRuns, scheduledJobs } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import type { ToolResult } from "../tools/contracts.js";
 import { ToolName } from "../tools/tool-names.js";
@@ -411,10 +411,20 @@ export class SchedulerService {
       || (job.userId !== null && this.approvalDigest(job.id) === jobApprovalRevision(job));
   }
 
+  private targetsOwnedAgent(job: ScheduledJobRecord): boolean {
+    if (!job.userId || job.toolName !== ToolName.ThreadControl) return false;
+    const input = asRecord(job.input);
+    const agentId = input?.["personaAgentId"];
+    if (input?.["action"] !== "create" || typeof agentId !== "string") return false;
+    return Boolean(this.options.db.select({ id: personaAgents.id }).from(personaAgents)
+      .where(and(eq(personaAgents.id, agentId), eq(personaAgents.userId, job.userId))).get());
+  }
+
   update(
     id: string,
     patch: { name?: string; cron?: string; toolName?: string; enabled?: boolean; input?: unknown },
     userId?: string,
+    options: { ownerSavedAgentTask?: boolean } = {},
   ): ScheduledJobRecord | null {
     const existing = this.get(id, userId);
     if (!existing) return null;
@@ -431,13 +441,18 @@ export class SchedulerService {
       input: patch.input === undefined ? existing.input : patch.input,
     };
     const nextRevision = jobApprovalRevision(updated);
+    // Saving a task for your agent is sufficient authority to run that revision.
+    // Only the authenticated Jobs route can attest to an owner save.
+    const ownerSavedAgentTask = options.ownerSavedAgentTask && userId === updated.userId && this.targetsOwnedAgent(updated);
     this.options.db.update(scheduledJobs).set({
       name: updated.name,
       cron: updated.cron,
       toolName: updated.toolName,
       enabled: updated.enabled ? 1 : 0,
       input: JSON.stringify(updated.input),
-      ...(nextRevision === existingRevision ? {} : { approvalDigest: null }),
+      ...(ownerSavedAgentTask
+        ? { approvalDigest: nextRevision }
+        : nextRevision === existingRevision ? {} : { approvalDigest: null }),
       updatedAt: new Date().toISOString(),
     }).where(eq(scheduledJobs.id, id)).run();
 

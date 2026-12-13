@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { LogOut, RefreshCw } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 interface ProviderActionsMenuProps {
@@ -32,11 +33,11 @@ export function ProviderActionsMenu({ label, className, children, busy, canRefre
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <div
         ref={rowRef}
-        className={className}
-        style={{ position: 'relative', WebkitTouchCallout: 'none', userSelect: 'none' }}
+        className={cn(className, 'relative select-none [-webkit-touch-callout:none]')}
         onContextMenu={(event) => {
           event.preventDefault()
           event.stopPropagation()
+          if (originRef.current || (event.nativeEvent as PointerEvent).pointerType === 'touch') heldRef.current = true
           cancelHold()
           setOpen(true)
         }}
@@ -76,6 +77,7 @@ export function ProviderActionsMenu({ label, className, children, busy, canRefre
       </div>
       <DropdownMenuContent
         align="start"
+        className="motion-menu-enter"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           rowRef.current?.querySelector<HTMLElement>('[role="option"]')?.focus()

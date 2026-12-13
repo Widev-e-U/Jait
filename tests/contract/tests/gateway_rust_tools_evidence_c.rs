@@ -128,8 +128,8 @@ mod contracts_barrel {
         let ungated = barrel::registration_plan(&[]);
         assert_eq!(
             ungated.len(),
-            57,
-            "57 factories declare no service dependency"
+            56,
+            "56 current factories declare no service dependency"
         );
         for reg in &ungated {
             assert_eq!(reg.gate, "", "{} must be ungated", reg.factory);

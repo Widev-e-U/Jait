@@ -5,6 +5,7 @@ import { messages } from "../db/schema.js";
 import { ThreadService } from "./threads.js";
 import { SessionService } from "./sessions.js";
 import { SessionStateService } from "./session-state.js";
+import { UserNotifications } from "./user-notifications.js";
 import { TeamChatService, isHarnessFailure, isRetryableDispatchFailure, rankTeamRecipients } from "./team-chat.js";
 import { createUserNotifyTool, threadCompletionNotificationId } from "../tools/user-notify-tool.js";
 import { createTeamChatTool } from "../tools/team-chat-tools.js";
@@ -65,17 +66,17 @@ describe("persistent team coordination", () => {
     expect(state.get(chat.id)["chat.providerRuntimeMode"]).toBe("full-access");
   });
 
-  it("delivers an owned thread summary once into the same direct chat the user opens, without pushing", async () => {
+  it("saves and queues an owned thread update once per notification ID", async () => {
     const thread = profiles.create({ userId: owner, personaAgentId: "Developer", providerId: "codex", title: "Briefing" });
     const id = threadCompletionNotificationId(thread.id, "start");
-    const publish = vi.fn().mockReturnValue(true);
+    const notifications = new UserNotifications(opened.db);
     const tool = createUserNotifyTool({
-      destination: () => ({ threadId: thread.id, completionId: id, link: `/threads?threadId=${thread.id}`, agent: profile("Developer"), agentId: "Developer", chatSessionId: "" }),
+      destination: () => ({ threadId: thread.id, completionId: id, link: `/threads?threadId=${thread.id}`, agent: profile("Developer") }),
       deliverToChat(userId, agentId, notificationId, content, sourceThreadId) {
         const delivered = service.deliverProfileMessage(userId, agentId, notificationId, content, sourceThreadId);
         return delivered && { sessionId: delivered.session.id, content: delivered.content };
       },
-      publish,
+      publish: (userId, notification) => notifications.publish(userId, notification),
     });
     const context = { sessionId: thread.id, actionId: "call", userId: owner, projectRoot: "/project", requestedBy: "mcp-client" };
     const content = "Zwei Punkte für heute.\nDie Unterlagen sind fertig.";
@@ -94,7 +95,11 @@ describe("persistent team coordination", () => {
     const completionRow = rows.find(row => row.content === content)!;
     expect(completionRow).toMatchObject({ role: "assistant", content });
     expect(JSON.parse(completionRow.persona!)).toMatchObject({ id: "Developer", avatar: "Nova", sourceThreadId: thread.id });
-    expect(publish).not.toHaveBeenCalled();
+    expect(notifications.list(owner).map(entry => entry.notification)).toEqual([
+      expect.objectContaining({ link, body: "Zwischenstand: Unterlagen fast fertig." }),
+      expect.objectContaining({ id, link, body: content, agentId: "Developer" }),
+    ]);
+    expect(notifications.list("other")).toEqual([]);
   });
 
   it("treats profile chats as direct conversations that never create team rooms", () => {

@@ -151,11 +151,21 @@ impl McpToolDescriptor {
         annotations.insert("readOnlyHint".into(), json!(read_only));
         annotations.insert("destructiveHint".into(), json!(destructive));
         annotations.insert("idempotentHint".into(), json!(idempotent));
+        let input_schema = if self.parameters["properties"]
+            .as_object()
+            .is_some_and(|properties| !properties.is_empty())
+        {
+            let mut schema = crate::tools::tool_schema_depth::prune(&self.parameters);
+            schema["type"] = json!("object");
+            schema
+        } else {
+            json!({"type": "object", "properties": {}})
+        };
         json!({
             "name": self.mcp_name(),
             "title": self.display_name,
             "description": self.description,
-            "inputSchema": self.parameters,
+            "inputSchema": input_schema,
             "annotations": Value::Object(annotations),
         })
     }
@@ -382,14 +392,62 @@ pub fn is_valid_jsonrpc_request(body: &Value) -> bool {
         .is_some_and(|m| !m.is_empty())
 }
 
-/// Internal tool name from an MCP name: underscore names map back to the dotted
-/// form, unless a dotted name is already registered.
+/// Apply the reference registry lookup order for an MCP tool name.
 pub fn internal_tool_name(source: &dyn McpToolSource, mcp_name: &str) -> Option<McpToolDescriptor> {
-    if let Some(found) = source.get(mcp_name) {
-        return Some(found);
-    }
     let dotted = mcp_name.replace('_', ".");
-    source.get(&dotted)
+    source.get(&dotted).or_else(|| source.get(mcp_name))
+}
+
+fn resolve_mcp_tool<T>(
+    name: &str,
+    direct: Option<T>,
+    advertised: impl FnOnce() -> Vec<T>,
+    canonical_name: impl Fn(&T) -> &str,
+) -> Result<Option<T>, Vec<String>> {
+    if direct.is_some() {
+        return Ok(direct);
+    }
+    // A canonical name may contain both dots and underscores. A shared alias
+    // cannot identify a tool without its exact registered name.
+    let matches: Vec<_> = advertised()
+        .into_iter()
+        .filter(|tool| canonical_name(tool).replace('.', "_") == name)
+        .collect();
+    if matches.len() > 1 {
+        return Err(matches
+            .iter()
+            .map(|tool| canonical_name(tool).to_owned())
+            .collect());
+    }
+    Ok(matches.into_iter().next())
+}
+
+/// Resolve the name displayed on ACP tool cards from the registered tool names.
+pub fn find_registered_mcp_tool_name(tools: &[String], server: Option<&str>, name: &str) -> String {
+    use crate::tools::registry::MCP_EXPOSED_CORE_TOOL_NAMES;
+
+    let dotted = name.replace('_', ".");
+    let direct = tools
+        .iter()
+        .find(|tool| *tool == &dotted)
+        .or_else(|| tools.iter().find(|tool| tool.as_str() == name));
+    let advertised = || {
+        tools
+            .iter()
+            .filter(|tool| {
+                let core = MCP_EXPOSED_CORE_TOOL_NAMES.contains(&tool.as_str());
+                match server {
+                    Some(crate::providers::jait_mcp::JAIT_CORE_MCP_SERVER_NAME) => core,
+                    Some(_) => !core,
+                    None => true,
+                }
+            })
+            .collect()
+    };
+    resolve_mcp_tool(name, direct, advertised, |tool| tool.as_str())
+        .ok()
+        .flatten()
+        .map_or_else(|| name.to_owned(), String::clone)
 }
 
 fn error(id: Value, code: i64, message: impl Into<String>) -> Value {
@@ -511,12 +569,31 @@ async fn tools_call(
         return error(id, -32602, "Invalid params: arguments must be an object");
     }
 
-    let Some(tool) = internal_tool_name(source, mcp_name) else {
-        return tool_error(id, format!("Unknown tool: {mcp_name}"));
+    let resolved = resolve_mcp_tool(
+        mcp_name,
+        internal_tool_name(source, mcp_name),
+        || {
+            source
+                .list()
+                .into_iter()
+                .filter(|tool| tool_set.admits(tool))
+                .collect()
+        },
+        |tool| &tool.name,
+    );
+    let tool = match resolved {
+        Ok(Some(tool)) if tool_set.admits(&tool) => tool,
+        Ok(_) => return tool_error(id, format!("Unknown tool: {}", mcp_name.replace('_', "."))),
+        Err(names) => {
+            return tool_error(
+                id,
+                format!(
+                    "Ambiguous tool name {mcp_name}: it matches {}. Call the intended tool by its exact registered name.",
+                    names.join(", ")
+                ),
+            );
+        }
     };
-    if !tool_set.admits(&tool) {
-        return tool_error(id, format!("Unknown tool: {mcp_name}"));
-    }
 
     // Browser control and handoff are bound to one conversation; the legacy
     // last-active fallback cannot authorise them (TS guard, verbatim text).

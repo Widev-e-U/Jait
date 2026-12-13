@@ -281,7 +281,6 @@ function transientPlaceholders(): string {
 export class DatabaseRetentionService {
   private running = false;
   private stopped = false;
-  private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private sqlite: SqliteDatabase,
@@ -474,7 +473,7 @@ export class DatabaseRetentionService {
       mutation: RetentionMutation,
       operation: () => number,
     ): Promise<boolean> => {
-      if (halted || report.batches >= maxBatches) return false;
+      if (this.stopped || halted || report.batches >= maxBatches) return false;
       try {
         const changed = operation();
         if (changed === 0) return false;
@@ -605,35 +604,8 @@ export class DatabaseRetentionService {
     return report;
   }
 
-  start(): boolean {
-    if ((!this.policy.enabled && !this.policy.searchIndexCleanupEnabled) || this.stopped || this.timer) return false;
-    this.schedule(this.policy.initialDelayMs);
-    this.logger.info("[retention] Scheduled database retention.");
-    return true;
-  }
-
   stop(): void {
     this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-  }
-
-  private schedule(delayMs: number): void {
-    if (this.stopped) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.runOnce({ dryRun: false })
-        .then((report) => {
-          const processed = Object.values(report.processed).reduce((sum, count) => sum + count, 0);
-          this.logger.info(`[retention] Completed ${report.batches} batch(es), processed ${processed} row(s).`);
-        })
-        .catch((error) => {
-          const message = error instanceof Error ? error.message : String(error);
-          this.logger.error(`[retention] Run failed: ${message}`);
-        })
-        .finally(() => this.schedule(this.policy.intervalMs));
-    }, Math.max(1, delayMs));
-    this.timer.unref?.();
   }
 
   private removeUnsearchableFtsBatch(limit: number): number {
@@ -646,10 +618,12 @@ export class DatabaseRetentionService {
        LIMIT ?`,
     ).all(...SEARCHABLE_ACTIVITY_KINDS, limit) as Array<{ rowId: number }>;
     const remove = this.sqlite.prepare(
-      `DELETE FROM agent_thread_activities_fts WHERE rowid = ?`,
+      `DELETE FROM agent_thread_activities_fts WHERE rowid = ?
+         AND NOT EXISTS (SELECT 1 FROM agent_thread_activities
+                         WHERE rowid = ? AND kind IN (${searchablePlaceholders()}))`,
     );
-    for (const row of rows) remove.run(row.rowId);
-    return rows.length;
+    return rows.reduce((changed, row) =>
+      changed + changeCount(remove.run(row.rowId, row.rowId, ...SEARCHABLE_ACTIVITY_KINDS)), 0);
   }
 
   private compactContextFlowBatch(
@@ -664,9 +638,9 @@ export class DatabaseRetentionService {
        ORDER BY created_at, id
        LIMIT ?`,
     ).all(...params, limit) as Array<{ id: string; contextFlow: string }>;
-    const update = this.sqlite.prepare(`UPDATE messages SET context_flow = ? WHERE id = ?`);
-    for (const row of rows) update.run(retainedContextFlow(row.contextFlow), row.id);
-    return rows.length;
+    const update = this.sqlite.prepare(`UPDATE messages SET context_flow = ? WHERE id = ? AND context_flow = ?`);
+    return rows.reduce((changed, row) =>
+      changed + changeCount(update.run(retainedContextFlow(row.contextFlow), row.id, row.contextFlow)), 0);
   }
 
   private compactToolCallsBatch(
@@ -681,7 +655,8 @@ export class DatabaseRetentionService {
        ORDER BY created_at, id
        LIMIT ?`,
     ).all(...params, limit) as Array<{ id: string; toolCalls: string }>;
-    const update = this.sqlite.prepare(`UPDATE messages SET tool_calls = ? WHERE id = ?`);
+    const update = this.sqlite.prepare(`UPDATE messages SET tool_calls = ? WHERE id = ? AND tool_calls = ?`);
+    let changed = 0;
     for (const row of rows) {
       const compact = serializePersistedToolCalls(row.toolCalls, {
         maxBytes: MAX_RETAINED_TOOL_CALL_BYTES,
@@ -690,9 +665,9 @@ export class DatabaseRetentionService {
         textBytes: 2_000,
         markCompacted: true,
       }) ?? "[]";
-      update.run(compact, row.id);
+      changed += changeCount(update.run(compact, row.id, row.toolCalls));
     }
-    return rows.length;
+    return changed;
   }
 
   private compactActivityBatch(
@@ -714,16 +689,21 @@ export class DatabaseRetentionService {
       payload: string | null;
     }>;
     const update = this.sqlite.prepare(
-      `UPDATE agent_thread_activities SET summary = ?, payload = ? WHERE id = ?`,
+      `UPDATE agent_thread_activities SET summary = ?, payload = ?
+       WHERE id = ? AND summary = ? AND payload IS ?
+         AND NOT EXISTS (SELECT 1 FROM agent_threads WHERE id = agent_thread_activities.thread_id AND status = 'running')`,
     );
+    let changed = 0;
     for (const row of rows) {
-      update.run(
+      changed += changeCount(update.run(
         limitUtf8(row.summary, MAX_ACTIVITY_SUMMARY_BYTES),
         row.payload ? compactActivityPayload(row.payload) : null,
         row.id,
-      );
+        row.summary,
+        row.payload,
+      ));
     }
-    return rows.length;
+    return changed;
   }
 
   private deleteTransientActivityBatch(cutoff: string, limit: number): number {
@@ -737,9 +717,11 @@ export class DatabaseRetentionService {
        ORDER BY a.created_at, a.id
        LIMIT ?`,
     ).all(...TRANSIENT_ACTIVITY_KINDS, cutoff, limit) as Array<{ id: string }>;
-    const remove = this.sqlite.prepare(`DELETE FROM agent_thread_activities WHERE id = ?`);
-    for (const row of rows) remove.run(row.id);
-    return rows.length;
+    const remove = this.sqlite.prepare(
+      `DELETE FROM agent_thread_activities WHERE id = ?
+       AND NOT EXISTS (SELECT 1 FROM agent_threads WHERE id = agent_thread_activities.thread_id AND status = 'running')`,
+    );
+    return rows.reduce((changed, row) => changed + changeCount(remove.run(row.id)), 0);
   }
 
   private clearAuditPayloadBatch(cutoff: string, limit: number): number {
@@ -780,9 +762,14 @@ export class DatabaseRetentionService {
        LIMIT ?`,
     ).all(cutoff, limit) as Array<{ id: string }>;
     const update = this.sqlite.prepare(
-      `UPDATE sessions SET status = 'archived' WHERE id = ? AND status = 'active'`,
+      `UPDATE sessions SET status = 'archived' WHERE id = ? AND status = 'active'
+       AND max(coalesce(viewed_at, last_active_at), last_active_at) < ?
+       AND NOT EXISTS (SELECT 1 FROM agent_threads WHERE session_id = sessions.id AND status = 'running')`,
     );
-    for (const row of rows) update.run(row.id);
-    return rows.length;
+    return rows.reduce((changed, row) => changed + changeCount(update.run(row.id, cutoff)), 0);
   }
+}
+
+function changeCount(result: unknown): number {
+  return Number((result as { changes: number | bigint }).changes);
 }

@@ -84,6 +84,47 @@ describe("persistedMessageWindow pagination", () => {
     }
   });
 
+  it("bounds summary pages by encoded bytes while preserving every message", async () => {
+    const { db, sqlite } = await setupDb();
+    try {
+      const sessionId = "sess-summary-budget";
+      const codePointCounts = [1, 150_000, 330_000, 100_000, 90_000, 1];
+      for (const [index, count] of codePointCounts.entries()) {
+        db.insert(messagesTable).values({
+          id: `budget-${index}`,
+          sessionId,
+          role: "assistant",
+          content: `message-${index}`,
+          thinking: "💡".repeat(count),
+          createdAt: `2026-01-01T00:00:0${index}.000Z`,
+        }).run();
+      }
+
+      const latest = persistedMessageWindow(db, sessionId, 6, undefined, undefined, undefined, true);
+      expect(latest.messages.map((message) => message.content)).toEqual(["message-3", "message-4", "message-5"]);
+      expect(latest.total).toBe(6);
+      expect(latest.hasMore).toBe(true);
+      expect(latest.encodedMessages?.map((message) => JSON.parse(message))).toEqual(latest.messages);
+      expect(Buffer.byteLength(latest.encodedMessages!.join(","))).toBeLessThan(1024 * 1024);
+
+      const oversized = persistedMessageWindow(db, sessionId, 6, 3, undefined, undefined, true);
+      expect(oversized.messages.map((message) => message.content)).toEqual(["message-2"]);
+      expect(oversized.messages[0]?.thinking).toHaveLength(2 * codePointCounts[2]!);
+      expect(oversized.hasMore).toBe(true);
+
+      const oldest = persistedMessageWindow(db, sessionId, 6, 2, undefined, undefined, true);
+      expect(oldest.messages.map((message) => message.content)).toEqual(["message-0", "message-1"]);
+      expect(oldest.hasMore).toBe(false);
+
+      const full = persistedMessageWindow(db, sessionId, 6);
+      const explicitRange = persistedMessageWindow(db, sessionId, 6, undefined, undefined, 0, true);
+      expect(explicitRange).toEqual(full);
+      expect(full.messages).toEqual([...oldest.messages, ...oversized.messages, ...latest.messages]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("excludes excludeMessageId from both total and tail-scanned slices", async () => {
     const { db, sqlite } = await setupDb();
     try {

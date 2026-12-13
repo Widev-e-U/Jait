@@ -194,18 +194,51 @@ test('the message rail opens unloaded prompts and fills the transcript while scr
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-rail-unloaded-history.png') })
 
   const scrollDown = () => transcript.evaluate(element => { element.scrollTop = element.scrollHeight })
-  for (const start of [40, 80]) {
+  for (const start of [30, 60, 90]) {
     await scrollDown()
     await expect.poll(() => pageStarts.includes(start)).toBe(true)
     // The following page must have grown the scroll range while preserving the old position.
     await expect.poll(() => transcript.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeGreaterThan(200)
   }
   await scrollDown()
-  await expect.poll(() => pageStarts).toEqual([0, 40, 80, 120])
+  await expect.poll(() => pageStarts).toEqual([0, 30, 60, 90, 120])
   await expect(rail.getByRole('button')).toHaveCount(prompts.size)
   await scrollDown()
   await expect(transcript.getByText('The deployment completed successfully.')).toBeInViewport()
 
   await rail.getByRole('button', { name: 'Message 1: Review the deployment logs' }).click()
   await expect(firstPrompt).toBeInViewport({ ratio: 1 })
+})
+
+
+test('loads a saved tool result on demand and retries in the transcript', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  let requests = 0
+  let releaseFailure = () => {}
+  const pendingFailure = new Promise<void>(resolve => { releaseFailure = resolve })
+  const output = 'Release report output: all verification checks passed.'
+  await page.route('**/api/sessions/queue-edit-fixture/messages/report-message/tool-call?callId=read-report', async route => {
+    if (++requests === 1) {
+      await pendingFailure
+      await route.fulfill({ status: 503 })
+    } else {
+      await route.fulfill({ json: { message: output } })
+    }
+  })
+
+  await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?deferred-tool')
+  const tool = page.getByRole('button', { name: /Read:.*report\.txt/ })
+  await expect(tool).toHaveAttribute('aria-expanded', 'false')
+  expect(requests).toBe(0)
+  await tool.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: 'Loading tool output' })).toBeVisible()
+  releaseFailure()
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not load tool output' })).toBeVisible()
+  await page.getByRole('button', { name: 'Retry' }).press('Enter')
+  await expect(page.getByText(output)).toBeVisible()
+  await tool.press('Enter')
+  await expect(page.getByText(output)).toBeHidden()
+  await tool.press('Enter')
+  await expect(page.getByText(output)).toBeVisible()
+  expect(requests).toBe(2)
 })

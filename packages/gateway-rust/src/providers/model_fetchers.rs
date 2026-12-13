@@ -99,6 +99,8 @@ pub type HttpFuture = Pin<Box<dyn Future<Output = Result<HttpResponse, Catalogue
 pub struct HttpRequest {
     pub url: String,
     pub authorization: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<&'static str>,
     pub timeout_ms: u64,
 }
 pub struct HttpResponse {
@@ -143,6 +145,9 @@ impl SystemCatalogueHttp {
             if let Some(value) = request.authorization {
                 call = call.header(reqwest::header::AUTHORIZATION, value);
             }
+            if let Some(value) = request.cache_control {
+                call = call.header(reqwest::header::CACHE_CONTROL, value);
+            }
             let mut response = call
                 .send()
                 .await
@@ -185,7 +190,7 @@ impl crate::services::jait_models::ModelFetchers for ModelFetchers {
         key: &'a str,
         url: &'a str,
     ) -> crate::services::jait_models::ModelFetchFuture<'a> {
-        self.jait_fetch(CatalogueKind::OpenAi, key, url, false)
+        self.jait_fetch(CatalogueKind::OpenAi, key, url, FetchOptions::default())
     }
     fn fetch_openrouter<'a>(
         &'a self,
@@ -195,28 +200,37 @@ impl crate::services::jait_models::ModelFetchers for ModelFetchers {
             CatalogueKind::OpenRouter,
             key,
             "https://openrouter.ai/api/v1",
-            false,
+            FetchOptions::default(),
         )
     }
     fn fetch_ollama<'a>(
         &'a self,
         url: &'a str,
     ) -> crate::services::jait_models::ModelFetchFuture<'a> {
-        self.jait_fetch(CatalogueKind::Ollama, "", url, true)
+        self.fetch_ollama_with(url, true, None)
     }
     fn fetch_ollama_with<'a>(
         &'a self,
         url: &'a str,
         include_cloud: bool,
+        refresh: Option<bool>,
     ) -> crate::services::jait_models::ModelFetchFuture<'a> {
-        self.jait_fetch(CatalogueKind::Ollama, "", url, include_cloud)
+        self.jait_fetch(
+            CatalogueKind::Ollama,
+            "",
+            url,
+            FetchOptions {
+                force: refresh.unwrap_or(false),
+                include_cloud,
+            },
+        )
     }
     fn fetch_omniroute<'a>(
         &'a self,
         key: &'a str,
         url: &'a str,
     ) -> crate::services::jait_models::ModelFetchFuture<'a> {
-        self.jait_fetch(CatalogueKind::OmniRoute, key, url, false)
+        self.jait_fetch(CatalogueKind::OmniRoute, key, url, FetchOptions::default())
     }
 }
 impl ModelFetchers {
@@ -225,19 +239,11 @@ impl ModelFetchers {
         kind: CatalogueKind,
         key: &'a str,
         url: &'a str,
-        include_cloud: bool,
+        options: FetchOptions,
     ) -> crate::services::jait_models::ModelFetchFuture<'a> {
         Box::pin(async move {
             let models = self
-                .fetch_with(
-                    kind,
-                    key,
-                    url,
-                    FetchOptions {
-                        force: false,
-                        include_cloud,
-                    },
-                )
+                .fetch_with(kind, key, url, options)
                 .await
                 .map_err(|e| crate::services::jait_models::ModelFetchError::new(e.to_string()))?;
             Ok(models
@@ -257,8 +263,12 @@ struct Key(CatalogueKind, String);
 struct Entry {
     models: Vec<CatalogueModel>,
     fetched_at: i64,
+    context_windows: Arc<HashMap<String, u64>>,
 }
-type Inflight = watch::Receiver<Option<ModelsResult>>;
+struct Inflight {
+    receiver: watch::Receiver<Option<ModelsResult>>,
+    forced: bool,
+}
 #[derive(Default)]
 struct Cache {
     entries: HashMap<Key, Entry>,
@@ -304,6 +314,30 @@ impl ModelFetchers {
             }),
         }
     }
+    /// Reuse a current catalogue without contacting the provider from a chat turn.
+    pub fn cached_context_window(&self, base_url: &str, api_key: &str, model: &str) -> Option<u64> {
+        let url = normalize_jait_backend_base_url(base_url, None);
+        let route = format!("{url}\n{api_key}");
+        let cache = self.inner.cache.lock().unwrap();
+        let now = (self.inner.clock)();
+        let by_kind = [
+            Some(Key(CatalogueKind::OpenAi, route.clone())),
+            Some(Key(CatalogueKind::OmniRoute, route)),
+            (url == "https://openrouter.ai/api/v1")
+                .then(|| Key(CatalogueKind::OpenRouter, String::new())),
+        ];
+        by_kind
+            .into_iter()
+            .flatten()
+            .filter_map(|key| {
+                let entry = cache.entries.get(&key)?;
+                (now.saturating_sub(entry.fetched_at) < REMOTE_CACHE_TTL_MS)
+                    .then(|| entry.context_windows.get(model).copied())
+                    .flatten()
+            })
+            .min()
+    }
+
     pub fn reset(&self) {
         *self.inner.cache.lock().unwrap() = Cache::default();
     }
@@ -353,6 +387,7 @@ impl ModelFetchers {
                 _ => format!("{url}\n{api_key}"),
             },
         );
+        let force_ollama = force && kind == CatalogueKind::Ollama;
         let mut request = {
             let mut cache = self.inner.cache.lock().unwrap();
             let cached = cache.entries.get(&key).cloned();
@@ -361,30 +396,42 @@ impl ModelFetchers {
             } else {
                 REMOTE_CACHE_TTL_MS
             };
-            let expired = force && kind == CatalogueKind::Ollama
+            let expired = force_ollama
                 || cached.as_ref().is_none_or(|entry| {
                     (self.inner.clock)().saturating_sub(entry.fetched_at) >= ttl
                 });
-            if expired && !cache.inflight.contains_key(&key) {
-                let (send, receive) = watch::channel(None);
-                cache.inflight.insert(key.clone(), receive);
+            let can_refresh = cache
+                .inflight
+                .get(&key)
+                .is_none_or(|active| force_ollama && !active.forced);
+            if expired && can_refresh {
+                let (send, receiver) = watch::channel(None);
+                cache.inflight.insert(
+                    key.clone(),
+                    Inflight {
+                        receiver: receiver.clone(),
+                        forced: force_ollama,
+                    },
+                );
                 let owner = self.inner.clone();
                 let task_key = key.clone();
                 let api_key = api_key.to_string();
                 tokio::spawn(async move {
-                    let result = owner.collect(kind, &api_key, &url).await;
+                    let result = owner.collect(kind, &api_key, &url, force_ollama).await;
                     let mut state = owner.cache.lock().unwrap();
+                    // A forced Ollama request can replace an old background fetch.
+                    let current = kind != CatalogueKind::Ollama
+                        || state
+                            .inflight
+                            .get(&task_key)
+                            .is_some_and(|active| active.receiver.same_channel(&receiver));
                     let result = match result {
-                        Ok(Some(models)) => {
-                            state.entries.insert(
-                                task_key.clone(),
-                                Entry {
-                                    models: models.clone(),
-                                    fetched_at: (owner.clock)(),
-                                },
-                            );
+                        Ok(Some(entry)) if current => {
+                            let models = entry.models.clone();
+                            state.entries.insert(task_key.clone(), entry);
                             Ok(models)
                         }
+                        Ok(Some(entry)) => Ok(entry.models),
                         Ok(None) => Ok(state
                             .entries
                             .get(&task_key)
@@ -396,16 +443,21 @@ impl ModelFetchers {
                             None => Err(error),
                         },
                     };
-                    // Reset mirrors the reference: old collections can repopulate the cache,
-                    // and their finally handler removes this key even after a newer reset.
-                    state.inflight.remove(&task_key);
+                    if current {
+                        state.inflight.remove(&task_key);
+                    }
                     let _ = send.send(Some(result));
                 });
             }
-            if let Some(entry) = cached.filter(|_| !(force && kind == CatalogueKind::Ollama)) {
+            if let Some(entry) = cached.filter(|_| !force_ollama) {
                 return Ok(entry.models);
             }
-            cache.inflight.get(&key).expect("request admitted").clone()
+            cache
+                .inflight
+                .get(&key)
+                .expect("request admitted")
+                .receiver
+                .clone()
         };
         loop {
             if let Some(result) = request.borrow().clone() {
@@ -418,13 +470,36 @@ impl ModelFetchers {
         }
     }
 }
+fn catalogue_context_windows(data: &Value) -> HashMap<String, u64> {
+    let mut windows = HashMap::<String, u64>::new();
+    for model in data["data"].as_array().into_iter().flatten() {
+        let Some(id) = model["id"].as_str() else {
+            continue;
+        };
+        let smallest = ["context_length", "context_window", "max_model_len"]
+            .iter()
+            .filter_map(|field| model[*field].as_f64())
+            .filter(|value| (1.0..=9_007_199_254_740_991.0).contains(value) && value.fract() == 0.0)
+            .map(|value| value as u64)
+            .min();
+        if let Some(window) = smallest {
+            windows
+                .entry(id.to_owned())
+                .and_modify(|previous| *previous = (*previous).min(window))
+                .or_insert(window);
+        }
+    }
+    windows
+}
+
 impl Inner {
     async fn collect(
         &self,
         kind: CatalogueKind,
         api_key: &str,
         url: &str,
-    ) -> Result<Option<Vec<CatalogueModel>>, CatalogueError> {
+        force_ollama: bool,
+    ) -> Result<Option<Entry>, CatalogueError> {
         let endpoint = match kind {
             CatalogueKind::OpenRouter => "https://openrouter.ai/api/v1/models".into(),
             CatalogueKind::Ollama => format!("{url}/api/tags"),
@@ -440,6 +515,7 @@ impl Inner {
             .get(HttpRequest {
                 url: endpoint,
                 authorization,
+                cache_control: force_ollama.then_some("no-cache"),
                 timeout_ms: FETCH_TIMEOUT_MS,
             })
             .await?;
@@ -456,7 +532,16 @@ impl Inner {
             &self.collation,
             url.to_lowercase().contains("api.openai.com"),
         )?;
-        Ok(Some(models))
+        let context_windows = if kind == CatalogueKind::Ollama {
+            HashMap::new()
+        } else {
+            catalogue_context_windows(&data)
+        };
+        Ok(Some(Entry {
+            models,
+            fetched_at: (self.clock)(),
+            context_windows: Arc::new(context_windows),
+        }))
     }
 
     /// Hosted Ollama Cloud catalogue for a signed-in daemon.
@@ -495,6 +580,7 @@ impl Inner {
             Entry {
                 models: models.clone(),
                 fetched_at: (self.clock)(),
+                context_windows: Arc::default(),
             },
         );
         models
@@ -507,6 +593,7 @@ impl Inner {
             .post(HttpRequest {
                 url: format!("{url}/api/me"),
                 authorization: None,
+                cache_control: None,
                 timeout_ms: OLLAMA_CLOUD_TIMEOUT_MS,
             })
             .await;
@@ -535,6 +622,7 @@ impl Inner {
             .get(HttpRequest {
                 url: OLLAMA_CLOUD_CATALOGUE_URL.to_string(),
                 authorization: None,
+                cache_control: None,
                 timeout_ms: OLLAMA_CLOUD_TIMEOUT_MS,
             })
             .await?;

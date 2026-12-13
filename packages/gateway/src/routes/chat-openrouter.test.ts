@@ -4,6 +4,9 @@ import { createServer } from "../server.js";
 import { loadConfig } from "../config.js";
 import { openDatabase, migrateDatabase } from "../db/index.js";
 import { SessionService } from "../services/sessions.js";
+import { TeamChatService } from "../services/team-chat.js";
+import { ThreadService } from "../services/threads.js";
+import { personaAgentProfileSchema } from "@jait/shared";
 import { SessionStateService } from "../services/session-state.js";
 import { UserService } from "../services/users.js";
 import { signAuthToken } from "../security/http-auth.js";
@@ -199,24 +202,33 @@ describe("chat route OpenRouter backend selection", () => {
     await app.close();
   });
 
-  it.each([false, true])("sends an outcome notification with summary failure=%s", async (failSummary) => {
+  it.each([false, true])("notifies for a saved-agent reply with summary failure=%s", async (failSummary) => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     const userService = new UserService(db);
     const sessionService = new SessionService(db);
+    const threadService = new ThreadService(db);
     const user = userService.createUser("notification-user", "password123");
-    const session = sessionService.create({ userId: user.id, name: "Notification Session" });
+    const teamChat = new TeamChatService(db, sessionService, threadService);
+    threadService.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id: "agent", name: "James", persona: "Check the connection.", avatar: "Nova",
+      providerId: "jait", model: "gpt-4o", paused: false, allowedTools: [],
+      repositoryIds: [], skillIds: [], schedule: { kind: "adaptive", rules: "" },
+      notificationChannels: [], notificationEvents: [],
+    }));
+    const session = teamChat.openProfileChat(user.id, "agent")!;
     userService.updateSettings(user.id, {
       jaitBackend: "openrouter",
       apiKeys: { OPENROUTER_API_KEY: "openrouter-test-key" },
     });
+    const summary = "Confirmed the connection works\nThe gateway responded successfully and returned a valid chat result.";
     globalThis.fetch = vi.fn(async (_input, init) => {
       const body = JSON.parse(String(init?.body));
       if (body.stream === false) {
         expect(body.messages[1].content).toContain("Assistant response:");
         expect(body.messages[1].content).toContain("ok");
         if (failSummary) throw new Error("Summary backend unavailable");
-        return Response.json({ choices: [{ message: { content: "Confirmed the connection works" } }] });
+        return Response.json({ choices: [{ message: { content: summary } }] });
       }
       return createOpenAIStreamResponse();
     }) as typeof fetch;
@@ -226,7 +238,7 @@ describe("chat route OpenRouter backend selection", () => {
     vi.mocked(generateChatNotificationDetail).mockImplementation(actualNotifications.generateChatNotificationDetail);
     const sendChatCompleted = vi.fn().mockResolvedValue(undefined);
     const app = await createServer(testConfig, {
-      db, sqlite, userService, sessionService,
+      db, sqlite, userService, sessionService, threadService, teamChat,
       mobilePush: { sendChatCompleted } as unknown as MobilePushService,
     });
     try {
@@ -242,9 +254,12 @@ describe("chat route OpenRouter backend selection", () => {
         kind: "completion",
         title: failSummary ? "Response ready" : "Confirmed the connection works",
         body: "",
+        ...(failSummary ? {} : { expandedBody: summary }),
+        agentName: "James",
       }));
     } finally {
       await app.close();
+      teamChat.close();
       sqlite.close();
     }
   });

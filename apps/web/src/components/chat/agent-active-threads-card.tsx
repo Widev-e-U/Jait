@@ -31,7 +31,7 @@ export function AgentActiveThreadsCard({
   agentName: string
   threads: readonly AgentActiveThread[]
   onOpenThread?: (threadId: string) => void
-  /** Start collapsed (narrow panels / touch). */
+  /** Start collapsed and use the available width on narrow panels or touch layouts. */
   compact?: boolean
 }) {
   const [collapsed, setCollapsed] = useState(compact)
@@ -64,7 +64,7 @@ export function AgentActiveThreadsCard({
     <section
       data-testid="agent-active-threads-card"
       aria-label={`Active threads for ${agentName}`}
-      className="pointer-events-auto w-[300px] max-w-full shrink-0 overflow-hidden rounded-xl border bg-card shadow-sm"
+      className={`pointer-events-auto max-w-full shrink-0 overflow-hidden rounded-xl border bg-card shadow-sm ${compact ? 'w-full' : 'w-[300px]'}`}
     >
       <header className="flex items-center gap-1.5 border-b px-2.5 py-1.5">
         {runningCount > 0

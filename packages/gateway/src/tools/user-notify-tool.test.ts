@@ -3,32 +3,27 @@ import { createUserNotifyTool } from "./user-notify-tool.js";
 
 const context = { sessionId: "run", threadId: "run", actionId: "call", projectRoot: "/project", requestedBy: "mcp-client" };
 
-it("uses the authenticated run's owner and identity and returns without waiting", async () => {
-  const publish = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
-  const destination = vi.fn().mockReturnValue({ link: "/threads?threadId=run", agent: { id: "j", name: "James" } });
-  const tool = createUserNotifyTool({ destination, publish });
-  const input = { title: "Briefing ready", message: "Open the run to read it." };
+it("requires an owned saved-agent chat or thread", async () => {
+  const publish = vi.fn();
+  const deliverToChat = vi.fn();
+  const destination = vi.fn().mockReturnValue(null);
+  const tool = createUserNotifyTool({ destination, deliverToChat, publish });
+  const input = { message: "Open the run to read it." };
   expect(await tool.execute(input, context)).toMatchObject({ ok: false });
+  const ordinaryChat = { ...context, userId: "owner" };
+  expect(await tool.execute(input, ordinaryChat)).toMatchObject({ ok: false });
+  expect(destination).toHaveBeenCalledExactlyOnceWith(ordinaryChat, "owner");
+  expect(deliverToChat).not.toHaveBeenCalled();
   expect(publish).not.toHaveBeenCalled();
-  const owner = { ...context, userId: "owner" };
-  const first = await tool.execute(input, owner);
-  const retry = await tool.execute(input, owner);
-  expect(destination).toHaveBeenCalledWith(owner, "owner");
-  expect(publish).toHaveBeenCalledWith("owner", expect.objectContaining({
-    synchronized: true, title: "James", body: input.message, agentId: "j", link: "/threads?threadId=run",
-  }));
-  expect(first).toMatchObject({ ok: true });
-  expect(retry).toMatchObject({ ok: true, data: first.data });
 });
 
-
-it("posts saved-agent updates into the direct chat instead of pushing, with or without completion", async () => {
+it("posts saved-agent updates and notifies the owner with a direct chat link", async () => {
   const publish = vi.fn().mockReturnValue(true);
   const deliverToChat = vi.fn().mockReturnValue({ sessionId: "agent-chat", content: "Done" });
   const tool = createUserNotifyTool({
     destination: () => ({
-      link: "/threads?threadId=run", threadId: "run", agentId: "j",
-      agent: { id: "j", name: "James", avatar: "Nova" }, chatSessionId: "agent-chat",
+      link: "/threads?threadId=run", threadId: "run",
+      agent: { id: "j", name: "James", avatar: "Nova" },
     }),
     deliverToChat, publish,
   });
@@ -38,16 +33,18 @@ it("posts saved-agent updates into the direct chat instead of pushing, with or w
   }
   expect(deliverToChat).toHaveBeenCalledTimes(2);
   expect(deliverToChat.mock.calls[0]).toMatchObject(["owner", "j", expect.stringMatching(/^user-notification:/), "Progress update", "run"]);
-  expect(publish).not.toHaveBeenCalled();
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(publish).toHaveBeenCalledWith("owner", expect.objectContaining({
+    synchronized: true, title: "James", body: "Done", agentId: "j", link: "/chat?sessionId=agent-chat",
+  }));
 });
 
-it("does not copy or push when the agent already speaks in its direct chat", async () => {
+it("lets the usual reply handle notification from within the direct chat", async () => {
   const publish = vi.fn().mockReturnValue(true);
   const deliverToChat = vi.fn();
   const tool = createUserNotifyTool({
     destination: () => ({
-      link: "/chat?sessionId=agent-chat", agentId: "j", agent: { id: "j", name: "James" },
-      chatSessionId: "agent-chat", inAgentChat: true,
+      link: "/chat?sessionId=agent-chat", agent: { id: "j", name: "James" }, inAgentChat: true,
     }),
     deliverToChat, publish,
   });
@@ -61,7 +58,10 @@ it("uses the automatic completion ID for an authored result without a title", as
   const publish = vi.fn().mockReturnValue(true);
   const completionId = "thread-complete:run:start";
   const tool = createUserNotifyTool({
-    destination: () => ({ link: "/threads?threadId=run", agent: { name: "James", avatar: "Nova" }, completionId }),
+    destination: () => ({
+      link: "/threads?threadId=run", agent: { id: "j", name: "James", avatar: "Nova" }, completionId,
+    }),
+    deliverToChat: (_userId, _agentId, _id, content) => ({ sessionId: "agent-chat", content }),
     publish,
   });
   const message = "Konkrete Zusammenfassung. ".repeat(22).trim();
@@ -70,4 +70,15 @@ it("uses the automatic completion ID for an authored result without a title", as
   expect(publish).toHaveBeenCalledWith("owner", expect.objectContaining({
     id: completionId, title: "James", body: message, agentAvatar: "Nova", includeToast: true,
   }));
+});
+
+it("queues no notification when the direct message could not be saved", async () => {
+  const publish = vi.fn();
+  const tool = createUserNotifyTool({
+    destination: () => ({ link: "/threads?threadId=run", agent: { id: "j", name: "James" } }),
+    deliverToChat: () => undefined,
+    publish,
+  });
+  expect(await tool.execute({ message: "Update" }, { ...context, userId: "owner" })).toMatchObject({ ok: false });
+  expect(publish).not.toHaveBeenCalled();
 });

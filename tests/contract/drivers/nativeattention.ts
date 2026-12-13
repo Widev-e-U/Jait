@@ -1,5 +1,6 @@
 import { AttentionService, attentionKey, shouldNotifyNatively, attentionActionsForQuestion, CONSENT_ATTENTION_ACTIONS } from '../../../packages/gateway/src/services/attention.ts';
 export async function dispatch(call: any) {
+  if (call.op === 'nativeattention.notificationDeliveries') return notificationDeliveries(call);
   if (call.op === 'nativeattention.helpers') return {
     actions: CONSENT_ATTENTION_ACTIONS,
     keys: call.keys.map((v: any) => attentionKey(v.kind, v.request)),
@@ -26,11 +27,20 @@ export async function dispatch(call: any) {
       broadcastToUser: (user: string, event: any) => { effects.push({ op: 'user', user, event: copied(event) }); check('user'); },
       broadcastAll: (event: any) => { effects.push({ op: 'all', event: copied(event) }); check('all'); },
     };
-    const service = new AttentionService(ws as any, call.noResolver ? {} : { resolveUserId: (session: string) => {
-      effects.push({ op: 'resolve', session });
-      if (call.resolveFail === session) throw new Error('resolver failed');
-      return call.users?.[session] ?? null;
-    } });
+    const service = new AttentionService(ws as any, {
+      ...(call.noResolver ? {} : { resolveUserId: (session: string) => {
+        effects.push({ op: 'resolve', session });
+        if (call.resolveFail === session) throw new Error('resolver failed');
+        return call.users?.[session] ?? null;
+      } }),
+      ...(call.notifications ? {
+        trackNotification: (user: string, key: string) => {
+          effects.push({ op: 'track', user, key });
+          return current.allowTracking !== false;
+        },
+        readNotification: (user: string, key: string) => { effects.push({ op: 'read', user, key }); },
+      } : {}),
+    });
     const objects = new Map<string, any>();
     const removers: Array<() => void> = [];
     const results: any[] = [];
@@ -64,4 +74,65 @@ export async function dispatch(call: any) {
     }
     return { results, effects, open: service.list() };
   } finally { globalThis.Date = OriginalDate; }
+}
+
+
+async function notificationDeliveries(call: {
+  now: number;
+  steps: Array<{
+    op: 'seed' | 'restart' | 'publish' | 'track' | 'read' | 'snapshot' | 'limits';
+    owner: string;
+    id: string;
+    entries: unknown[];
+  }>;
+}) {
+  const { openDatabase, migrateDatabase } = await import('../../../packages/gateway/src/db/connection.ts');
+  const { SessionStateService } = await import('../../../packages/gateway/src/services/session-state.ts');
+  const { UserNotifications } = await import('../../../packages/gateway/src/services/user-notifications.ts');
+  const { db, sqlite } = await openDatabase(':memory:');
+  const originalNow = Date.now;
+  const originalLog = console.log;
+  try {
+    console.log = (...args) => console.error(...args);
+    migrateDatabase(sqlite);
+    console.log = originalLog;
+    Date.now = () => call.now;
+    const storage = new SessionStateService(db);
+    let notifications = new UserNotifications(db);
+    const results: unknown[] = [];
+    for (const { op, owner, id, entries } of call.steps) {
+      switch (op) {
+        case 'seed':
+          storage.set(`notifications:${owner}`, { 'notification.delivery': entries });
+          break;
+        case 'restart':
+          notifications = new UserNotifications(db);
+          break;
+        case 'publish':
+          results.push(notifications.publish(owner, { id, title: 'Title', body: 'Body', synchronized: true }));
+          break;
+        case 'track':
+          notifications.track(owner, id);
+          results.push(!notifications.isRead(owner, id));
+          break;
+        case 'read':
+          results.push(notifications.read(owner, id));
+          break;
+        case 'snapshot':
+          results.push(notifications.list(owner).filter(entry => !entry.external)
+            .map(({ createdAt, ...entry }) => ({ ...entry, hasTimestamp: Number.isFinite(createdAt) })));
+          break;
+        case 'limits': {
+          const retained = notifications.list(owner);
+          results.push({ count: retained.length, first: retained[0]?.id, last: retained.at(-1)?.id });
+          break;
+        }
+      }
+    }
+    return results;
+  } finally {
+    Date.now = originalNow;
+    console.log = originalLog;
+    sqlite.close();
+  }
 }

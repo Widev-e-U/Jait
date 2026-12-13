@@ -97,3 +97,216 @@ fn mcp_names_match_reference() {
         expected[0]
     );
 }
+
+#[tokio::test]
+async fn tool_calls_match_reference_for_advertised_names_and_collisions() {
+    use jait_gateway::routes::mcp_server::{
+        McpToolContext, McpToolDescriptor, McpToolOutcome, McpToolSource, ToolSet, handle_request,
+    };
+    use std::sync::Mutex;
+
+    struct Fixture {
+        advertised: Vec<McpToolDescriptor>,
+        registered: Vec<McpToolDescriptor>,
+        executed: Mutex<Vec<String>>,
+    }
+
+    impl McpToolSource for Fixture {
+        fn list(&self) -> Vec<McpToolDescriptor> {
+            self.advertised.clone()
+        }
+
+        fn get(&self, name: &str) -> Option<McpToolDescriptor> {
+            self.registered
+                .iter()
+                .find(|tool| tool.name == name)
+                .cloned()
+        }
+
+        fn execute<'a>(
+            &'a self,
+            name: &'a str,
+            _args: Value,
+            _ctx: McpToolContext,
+        ) -> futures_util::future::BoxFuture<'a, Result<McpToolOutcome, String>> {
+            Box::pin(async move {
+                self.executed.lock().unwrap().push(name.to_owned());
+                Ok(McpToolOutcome::text(name))
+            })
+        }
+    }
+
+    let names = [
+        ("fixture.open_item", false),
+        ("fixture.read_item", false),
+        ("fixture_read.item", false),
+        ("fixture.sort.list", false),
+        ("fixture_sort_list", false),
+        ("fixture.hidden_item", true),
+        ("jait.catalog", false),
+    ];
+    let registered: Vec<_> = names
+        .iter()
+        .map(|(name, _)| {
+            let mut tool = McpToolDescriptor::new(name);
+            tool.core = *name == "jait.catalog";
+            tool
+        })
+        .collect();
+    let advertised = registered
+        .iter()
+        .zip(names)
+        .filter(|(_, (_, hidden))| !hidden)
+        .map(|(tool, _)| tool.clone())
+        .collect();
+    let fixture = Fixture {
+        advertised,
+        registered,
+        executed: Mutex::default(),
+    };
+    let requests = [
+        ("fixture_open_item", "all"),
+        ("fixture_read_item", "all"),
+        ("fixture.read_item", "all"),
+        ("fixture_sort_list", "all"),
+        ("fixture_hidden_item", "all"),
+        ("fixture_open_item", "core"),
+        ("fixture_open_item", "deferred"),
+        ("jait_catalog", "core"),
+        ("jait_catalog", "deferred"),
+    ];
+    let call = json!({
+        "op":"nativemcp.toolCalls",
+        "tools": names.map(|(name, hidden)| json!({"name":name,"hidden":hidden})),
+        "requests": requests.map(|(name, set)| json!({"name":name,"set":set})),
+    });
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = root
+        .join(".jait/artifacts/gateway-rust/provider-mcp")
+        .join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(&dir).unwrap();
+    let expected =
+        internal_driver::call(&root, &dir, json!({"version":1,"calls":[call]}), &|| false).unwrap();
+    let context = McpToolContext {
+        session_id: Some("fixture".into()),
+        ..Default::default()
+    };
+    let mut results = Vec::new();
+    for (name, set) in requests {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":{}}});
+        let response = handle_request(
+            &request,
+            Some(&fixture),
+            "2025-03-26",
+            &context,
+            ToolSet::parse(Some(set)),
+        )
+        .await;
+        results.push(response["result"].clone());
+    }
+    let executed = fixture.executed.into_inner().unwrap();
+    assert_eq!(
+        executed,
+        [
+            "fixture.open_item",
+            "fixture.read_item",
+            "fixture.sort.list",
+            "fixture.open_item",
+            "jait.catalog"
+        ]
+    );
+    assert_eq!(json!({"results":results,"executed":executed}), expected[0]);
+}
+
+#[test]
+fn acp_tool_cards_resolve_live_registered_names_like_typescript() {
+    use jait_gateway::{
+        providers::{
+            acp_provider::{AcpEvent, SessionUpdateMapper},
+            codex_event_mapper::ProviderEvent,
+        },
+        routes::mcp_server::find_registered_mcp_tool_name,
+    };
+    use std::sync::{Arc, Mutex};
+
+    let registered = "fixture.future_tool_with_underscores";
+    let collision = "fixture.future_tool.with_underscores";
+    let alias = "fixture_future_tool_with_underscores";
+    let a = json!({"title":"Own title","server":"jait_core","tool":"todo"});
+    let tools = [registered, collision, "jait.catalog"];
+    let steps = [
+        json!({"update":{"sessionUpdate":"tool_call","toolCallId":"exact", "name":format!("mcp__jait__{registered}"), "title":"Run mcp_jait_core_jait_catalog", "rawInput":a}}),
+        json!({"update":{"sessionUpdate":"tool_call_update","toolCallId":"ambiguous", "name":format!("mcp__jait__{alias}")}}),
+        json!({"remove":collision}),
+        json!({"update":{"sessionUpdate":"tool_call_update","toolCallId":"unique", "title":format!("Run \u{feff}default_api:mcp.jait.{alias}")}}),
+        json!({"update":{"sessionUpdate":"tool_call","toolCallId":"core", "title":format!("mcp__jait_core__{alias}")}}),
+        json!({"update":{"sessionUpdate":"tool_call","toolCallId":"wrapped", "name":format!("mcp__jait__{alias}"),"title":"mcp", "rawInput":{"server":"jait_core","tool":"jait_catalog","arguments":null,"args":"{\"path\":\"fixture.txt\"}"}}}),
+        json!({"update":{"sessionUpdate":"tool_call_update","toolCallId":"wrapped","status":"completed"}}),
+    ];
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = root
+        .join(".jait/artifacts/gateway-rust/provider-mcp")
+        .join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(&dir).unwrap();
+    let expected = internal_driver::call(
+        &root,
+        &dir,
+        json!({"version":1,"calls":[{
+            "op":"nativemcp.acpToolNames", "tools":tools, "steps":steps,
+        }]}),
+        &|| false,
+    )
+    .unwrap();
+
+    let names = Arc::new(Mutex::new(tools.map(str::to_owned).to_vec()));
+    let mut mapper = SessionUpdateMapper::new();
+    let current = names.clone();
+    mapper.set_mcp_tool_name_resolver(Arc::new(move |server, name| {
+        find_registered_mcp_tool_name(&current.lock().unwrap(), server, name)
+    }));
+    let mut actual = Vec::new();
+    for step in steps {
+        if let Some(removed) = step["remove"].as_str() {
+            names.lock().unwrap().retain(|name| name != removed);
+            continue;
+        }
+        let notice = json!({"sessionId":"provider-session","update":step["update"]});
+        for event in mapper
+            .map_notification("session", "provider-session", &notice)
+            .unwrap()
+        {
+            match event {
+                AcpEvent::Provider(ProviderEvent::ToolStart {
+                    call_id,
+                    tool,
+                    args,
+                    ..
+                }) => {
+                    actual.push(
+                        json!({"type":"tool.start","callId":call_id,"tool":tool,"args":args}),
+                    );
+                }
+                AcpEvent::Provider(ProviderEvent::ToolResult {
+                    call_id, tool, ok, ..
+                }) => {
+                    actual.push(json!({"type":"tool.result","callId":call_id,"tool":tool,"ok":ok}));
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(json!(actual), expected[0]);
+    assert_eq!(actual[0]["tool"], registered);
+    assert_eq!(actual[0]["args"], a);
+    assert_eq!(actual[1]["tool"], alias);
+    assert_eq!(actual[2]["tool"], registered);
+    assert_eq!(actual[3]["tool"], alias);
+    assert_eq!(actual[4]["args"], json!({"path":"fixture.txt"}));
+    assert_eq!(actual[5]["tool"], registered);
+}

@@ -2,7 +2,7 @@ import { notificationSenderAvatarUrl } from './messenger/notification-avatar'
 import { handleMessengerNotification, parseMessengerReadLink } from './messenger/notification-actions'
 import { getNotifications, markNotificationsRead, onNotificationRead, recordNotification, type NotificationEntry } from './notification-center'
 import { showMessengerBrowserNotification, closeMessengerBrowserNotification, type BrowserNotificationOptions } from './messenger/browser-notifications'
-import { safeNotificationLink, type NotificationContext } from '@jait/shared'
+import { androidNotificationContent, safeNotificationLink, type NotificationContext } from '@jait/shared'
 import { openNotification, androidNotificationBridge } from './notification-navigation'
 import { getApiUrl } from './gateway-url'
 import { agentIdentityToastEnabled, buildAgentIdentityToast } from './agent-notification-toast'
@@ -300,7 +300,7 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
     }
   } else if (android?.notify) {
     try {
-      await android.notify(nativeInput)
+      await android.notify({ ...nativeInput, ...androidNotificationContent(notif) })
     } catch { /* The in-app toast remains available if Android notifications are disabled. */ }
   } else if (capacitorLocalNotifications) {
     try {

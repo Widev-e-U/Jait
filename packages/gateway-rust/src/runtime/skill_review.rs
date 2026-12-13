@@ -198,7 +198,7 @@ pub(super) async fn execute(
     };
     let api_keys: HashMap<String, String> = settings.api_keys.into_iter().collect();
     let model = resolve_jait_llm_config(ResolveJaitLlmOptions {
-        config: &JaitLlmConfig::default(),
+        config: &JaitLlmConfig::from_environment(),
         api_keys: &api_keys,
         requested_model: Some(&input.model),
         jait_backend: JaitBackend::parse(&settings.jait_backend),

@@ -31,6 +31,7 @@ struct Queue {
     messages: Mutex<Vec<Arc<SteeringMessage>>>,
     listeners: Cell<Vec<(usize, PendingListener)>>,
     next: AtomicUsize,
+    retain_head: bool,
 }
 impl Queue {
     fn enqueue(&self, action: &Value) {
@@ -42,6 +43,12 @@ impl Queue {
             if truthy(&action["meta"][name]) {
                 metadata.insert(name.into(), action["meta"][name].clone());
             }
+        }
+        if let Some(attachments) = action["meta"]["attachments"]
+            .as_array()
+            .filter(|items| !items.is_empty())
+        {
+            metadata.insert("attachments".into(), json!(attachments));
         }
         self.messages
             .lock()
@@ -73,6 +80,9 @@ impl SteeringSource for Queue {
         self.messages.lock().unwrap().first().cloned()
     }
     fn consume(&self, message: &Arc<SteeringMessage>) -> bool {
+        if self.retain_head {
+            return false;
+        }
         let mut pending = self.messages.lock().unwrap();
         if let Some(index) = pending.iter().position(|entry| Arc::ptr_eq(entry, message)) {
             pending.remove(index);
@@ -112,7 +122,10 @@ fn flush(scheduled: &Cell<Vec<Task>>, active: &mut FuturesUnordered<Task>) {
     }
 }
 async fn native(test: &Value) -> Value {
-    let queue = Arc::new(Queue::default());
+    let queue = Arc::new(Queue {
+        retain_head: test["retainHead"] == true,
+        ..Queue::default()
+    });
     let events: Cell<Vec<Value>> = Cell::default();
     let pauses: Cell<Vec<Value>> = Cell::default();
     let scheduled: Cell<Vec<Task>> = Cell::default();
@@ -123,8 +136,11 @@ async fn native(test: &Value) -> Value {
     let next = AtomicUsize::new(0);
     let event_log = events.clone();
     let held_acks = held.clone();
-    let deliver: Deliver = Arc::new(move |message| {
-        event_log.lock().unwrap().push(json!({"deliver":message}));
+    let deliver: Deliver = Arc::new(move |message, pending| {
+        event_log
+            .lock()
+            .unwrap()
+            .push(json!({"deliver":message,"pending":pending.as_ref()}));
         let response = responses
             .get(next.fetch_add(1, Ordering::SeqCst))
             .cloned()
@@ -292,13 +308,29 @@ async fn exact_object_consumption_and_message_metadata_survive_acknowledgement()
 }
 
 #[tokio::test]
+async fn delivery_carries_attachments_and_stops_when_an_acknowledged_head_is_retained() {
+    let message = json!({
+        "op":"enqueue", "message":"Inspect this", "meta": {
+            "queuedMessageId":"first", "attachments":[{"name":"example.txt","mimeType":"text/plain","data":"YQ=="}],
+        },
+    });
+    compare(vec![
+        json!({"actions":[message,action("start"),action("flush"),action("pause"),action("flush")]}),
+        json!({"retainHead":true,"responses":[true,false,false],"actions":[
+            message,action("start"),action("flush"),enqueue("later"),action("flush"),
+            action("pause"),action("flush"),action("start"),action("flush"),action("drain"),
+        ]}),
+    ]).await;
+}
+
+#[tokio::test]
 async fn cancelled_host_tasks_release_pause_and_do_not_retry_uncertain_delivery() {
     let queue = Arc::new(Queue::default());
     let tasks: Cell<Vec<Task>> = Cell::default();
     let schedule = tasks.clone();
     let dispatcher = ProviderSteeringDispatcher::new(
         queue.clone(),
-        Arc::new(|_| Box::pin(std::future::pending())),
+        Arc::new(|_, _| Box::pin(std::future::pending())),
         Arc::new(|_| Ok(())),
         Arc::new(|_| Ok(())),
         Arc::new(move |task| schedule.lock().unwrap().push(task)),
@@ -335,7 +367,7 @@ async fn dropping_an_unpolled_active_task_blocks_automatic_retry() {
     let schedule = tasks.clone();
     let dispatcher = ProviderSteeringDispatcher::new(
         queue.clone(),
-        Arc::new(|_| Box::pin(std::future::pending())),
+        Arc::new(|_, _| Box::pin(std::future::pending())),
         Arc::new(|_| Ok(())),
         Arc::new(|_| Ok(())),
         Arc::new(move |task| schedule.lock().unwrap().push(task)),

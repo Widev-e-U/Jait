@@ -48,6 +48,7 @@ export async function dispatch(call:any){
     case 'supports':result=service.supports(step.provider);break;
     case 'native':result=module.isNativeClaudeInstall(step.path??null);break;
     case 'path':result=module.resolveCommandPath(step.command??'claude');break;
+    case 'cached':result=service.cachedStatus(step.provider??'codex');break;
     case 'status':result=await outcome(service.getStatus(step.provider??'codex',!!step.force));break;
     case 'update':result=await outcome(service.update(step.provider??'codex'));break;
     case 'begin':requests.set(step.id,outcome(step.update?service.update(step.provider??'codex'):service.getStatus(step.provider??'codex',!!step.force)));break;

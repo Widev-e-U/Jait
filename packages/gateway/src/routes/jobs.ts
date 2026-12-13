@@ -408,7 +408,7 @@ export function registerJobRoutes(
       enabled: typeof body["enabled"] === "boolean" ? body["enabled"] : undefined,
       toolName: nextToolName,
       input: updatedInput,
-    }, authUser.id);
+    }, authUser.id, { ownerSavedAgentTask: true });
 
     if (!updated) {
       return reply.status(404).send({ detail: "Job not found" });

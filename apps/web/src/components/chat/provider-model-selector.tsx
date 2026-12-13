@@ -1574,12 +1574,12 @@ export function ProviderModelSelector({
   const SelectedEffortIcon = selectedEffortValue === 'default' ? Brain : effortIcon(selectedEffortValue)
   const effortControl = separateEffortControl && modelSupportsReasoning && !loadingModels && (
     <Select value={selectedEffortValue} onValueChange={(value) => handleReasoningEffortChange(value === 'default' ? null : value)} disabled={disabled}>
-      <SelectTrigger aria-label="Reasoning effort" className="h-10 w-auto gap-1 border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:bg-muted/60 hover:text-foreground data-[state=open]:text-foreground focus:ring-0 focus:ring-offset-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 sm:h-8 sm:px-1.5">
+      <SelectTrigger aria-label="Reasoning effort" className="h-10 w-auto shrink-0 gap-1 border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:bg-muted/60 hover:text-foreground data-[state=open]:text-foreground focus:ring-0 focus:ring-offset-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 sm:h-8 sm:px-1.5">
         {/* Explicit children: Radix's ItemText portal duplicated the label into the trigger. */}
         <SelectValue>
           <span className="flex items-center gap-1.5">
             <SelectedEffortIcon aria-hidden="true" className="h-3.5 w-3.5" />
-            {reasoningLabel ?? 'Default'}
+            <span className={compact ? 'sr-only' : undefined}>{reasoningLabel ?? 'Default'}</span>
           </span>
         </SelectValue>
       </SelectTrigger>

@@ -48,56 +48,50 @@ describe('Conversation', () => {
   })
 
   describe('findPreviousMessageIndex', () => {
-    const items = [
-      { index: 3, start: 0 },
-      { index: 4, start: 400 },
-      { index: 5, start: 900 },
-    ]
+    const promptIndices = [3, 4, 5]
+    const getStart = (index: number) => [0, 400, 900][index - 3]!
 
     it('targets the top of the message the viewport is reading', () => {
       // Scrolled 50px into message 5 — jumping up reveals that message's start.
-      expect(findPreviousMessageIndex(items, 950)).toBe(5)
-      expect(findPreviousMessageIndex(items, 450)).toBe(4)
+      expect(findPreviousMessageIndex(promptIndices, 950, getStart)).toBe(5)
+      expect(findPreviousMessageIndex(promptIndices, 450, getStart)).toBe(4)
     })
 
     it('walks upward instead of re-targeting the message already at the top', () => {
       // Parked exactly on message 4 — jumping again must reach 3, not 4.
-      expect(findPreviousMessageIndex(items, 400)).toBe(3)
+      expect(findPreviousMessageIndex(promptIndices, 400, getStart)).toBe(3)
     })
 
-    it('falls back to the first rendered message while inside the leading padding', () => {
-      expect(findPreviousMessageIndex(items, 4)).toBe(3)
+    it('falls back to the first prompt while inside the leading padding', () => {
+      expect(findPreviousMessageIndex(promptIndices, 4, getStart)).toBe(3)
     })
 
     it('has nothing to jump to at the very top', () => {
-      expect(findPreviousMessageIndex(items, 0)).toBeNull()
-      expect(findPreviousMessageIndex([], 500)).toBeNull()
+      expect(findPreviousMessageIndex(promptIndices, 0, getStart)).toBeNull()
+      expect(findPreviousMessageIndex([], 500, getStart)).toBeNull()
     })
 
-    describe('restricted to the user\'s own prompts', () => {
-      // A realistic turn layout: prompt, reply, prompt, reply.
-      const turns = [
-        { index: 0, start: 0 },
-        { index: 1, start: 200 },
-        { index: 2, start: 900 },
-        { index: 3, start: 1000 },
-      ]
-      const isUser = (index: number) => index % 2 === 0
+    it('skips assistant replies and lands on the prompt that started the turn', () => {
+      const starts = [0, 200, 900, 1000]
+      const getTurnStart = (index: number) => starts[index]!
+      expect(findPreviousMessageIndex([0, 2], 1200, getTurnStart)).toBe(2)
+      expect(findPreviousMessageIndex([0, 2], 900, getTurnStart)).toBe(0)
+      expect(findPreviousMessageIndex([0, 2], 0, getTurnStart)).toBeNull()
+    })
 
-      it('skips assistant replies and lands on the prompt that started the turn', () => {
-        // Reading the second reply — jumping up goes to prompt 2, not reply 1.
-        expect(findPreviousMessageIndex(turns, 1200, isUser)).toBe(2)
-      })
+    it('never jumps down to a prompt that is still below the fold', () => {
+      expect(findPreviousMessageIndex([3], 500, () => 1000)).toBeNull()
+    })
 
-      it('walks turn by turn on repeated jumps', () => {
-        expect(findPreviousMessageIndex(turns, 900, isUser)).toBe(0)
-        expect(findPreviousMessageIndex(turns, 0, isUser)).toBeNull()
-      })
-
-      it('never jumps down to a prompt that is still below the fold', () => {
-        // Only assistant content above the viewport: nothing to jump up to.
-        expect(findPreviousMessageIndex(turns, 500, (index) => index === 3)).toBeNull()
-      })
+    it('reads only a small fraction of the measurements in a long chat', () => {
+      const indices = Array.from({ length: 1024 }, (_, index) => index * 2)
+      let reads = 0
+      const getRowStart = (index: number) => {
+        reads += 1
+        return index * 100
+      }
+      expect(findPreviousMessageIndex(indices, 150_010, getRowStart)).toBe(1500)
+      expect(reads).toBeLessThanOrEqual(11)
     })
   })
 
@@ -105,7 +99,6 @@ describe('Conversation', () => {
     it('stays hidden while the chat is at the bottom and auto-following', () => {
       expect(shouldShowPreviousMessagePreview({
         scrollTop: 4_000,
-        previousMessageIndex: 2,
         isAtBottom: true,
         stickToBottom: true,
       })).toBe(false)
@@ -114,7 +107,6 @@ describe('Conversation', () => {
     it('appears after the user scrolls upward away from auto-follow', () => {
       expect(shouldShowPreviousMessagePreview({
         scrollTop: 2_000,
-        previousMessageIndex: 2,
         isAtBottom: false,
         stickToBottom: false,
       })).toBe(true)
@@ -271,6 +263,7 @@ describe('scroll anchoring', () => {
   it('ignores items with no key and returns null when nothing is on screen', () => {
     expect(pickScrollAnchor([{ key: '', top: 10, height: 50 }])).toBeNull()
     expect(pickScrollAnchor([{ key: 'm1', top: -300, height: 100 }])).toBeNull()
+    expect(pickScrollAnchor([{ key: 'm1', top: 850, height: 100 }], 800)).toBeNull()
     expect(pickScrollAnchor([])).toBeNull()
   })
 

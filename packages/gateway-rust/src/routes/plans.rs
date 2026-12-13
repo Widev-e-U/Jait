@@ -61,6 +61,7 @@ enum TaskAdmission {
     PlanMissing,
     TaskMissing,
     AlreadyStarted,
+    Blocked(String),
     Accepted {
         task: Value,
         plan: Option<Box<PlanRecord>>,
@@ -94,6 +95,13 @@ fn admit_task(
         .is_some_and(|thread| !thread.is_empty())
     {
         return Ok(TaskAdmission::AlreadyStarted);
+    }
+    let completion = task_completion(&plan.tasks);
+    let blocked: Vec<_> = unmet_dependencies(&task, &completion)
+        .map(|id| id.as_str().map_or_else(|| id.to_string(), str::to_owned))
+        .collect();
+    if !blocked.is_empty() {
+        return Ok(TaskAdmission::Blocked(blocked.join(", ")));
     }
     if task["status"] == "proposed" {
         service.update_task(
@@ -132,12 +140,16 @@ fn admit_tasks(
     else {
         return Ok(BulkAdmission::PlanMissing);
     };
+    let completion = task_completion(&plan.tasks);
     let tasks: Vec<_> = plan
         .tasks
-        .into_iter()
+        .iter()
         .filter(|task| {
-            task["status"] == "approved" && task["threadId"].as_str().is_none_or(str::is_empty)
+            task["status"] == "approved"
+                && task["threadId"].as_str().is_none_or(str::is_empty)
+                && unmet_dependencies(task, &completion).next().is_none()
         })
+        .cloned()
         .collect();
     if tasks.is_empty() {
         return Ok(BulkAdmission::NoTasks);
@@ -275,6 +287,14 @@ async fn dispatch(s: PlanRoutes, req: Request) -> ApiResult<Response> {
             TaskAdmission::PlanMissing => return Err(error(404, "Plan not found")),
             TaskAdmission::TaskMissing => return Err(error(404, "Task not found in plan")),
             TaskAdmission::AlreadyStarted => return Err(error(409, "Task already has a thread")),
+            TaskAdmission::Blocked(ids) => {
+                return Err(error(
+                    409,
+                    &format!(
+                        "Task depends on {ids}, which has not completed. Run the plan to respect its order."
+                    ),
+                ));
+            }
             TaskAdmission::Accepted { task, plan } => (task, plan),
         };
         publish_repository(&s.events, &owner, "plan.updated", json!({"plan":row}));

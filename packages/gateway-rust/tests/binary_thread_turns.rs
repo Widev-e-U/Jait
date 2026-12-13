@@ -4145,6 +4145,13 @@ async fn queued_web_send_replays_its_choices_through_the_binary() {
     assert_eq!(drained.len(), 1, "{requests:?}");
     assert_eq!(drained[0]["model"], "turn-model", "{requests:?}");
     assert_eq!(drained[0]["reasoning_effort"], "high", "{requests:?}");
+    use sha2::{Digest, Sha256};
+    let digest = hex::encode(Sha256::digest(session.as_bytes()));
+    let key = format!("jait-{}", &digest[..24]);
+    assert!(
+        requests.iter().all(|body| body["prompt_cache_key"] == key),
+        "{requests:?}"
+    );
     let messages = session_messages(&client, &base, &owner, &session).await;
     assert_eq!(
         find_message(&messages, "user", "follow up please")["segments"],
@@ -4509,6 +4516,26 @@ while IFS= read -r line; do
         *) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
       esac ;;
     *'"method":"session/prompt"'*)
+      if [ "$2" = crash-recovery ]; then
+        case "$line" in
+          *'Resume the recovery fixture now'*)
+            if [ ! -f acp-crashed ]; then
+              : > acp-crashed
+              printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"check-before-crash","kind":"execute","rawInput":{"command":"cargo test"}}}}'
+              printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"check-before-crash","status":"failed","rawOutput":{"exitCode":1,"output":"a fixture assertion failed"}}}}'
+              printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"plan","entries":[{"status":"pending","content":"Repair the fixture assertion"}]}}}'
+              printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"outstanding-command","kind":"execute","rawInput":{"command":"start fixture worker"}}}}'
+              exit 7
+            fi ;;
+        esac
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Recovery fixture answered."}}}}'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+        continue
+      fi
+      if [ "$2" = mcp-presentation ]; then
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"mcp-calendar","name":"mcp__jait__calendar_events","title":"Run calendar lookup","rawInput":{"calendarId":"fixture"}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"mcp-calendar","status":"completed"}}}'
+      fi
       if [ "$2" = approval ]; then
         case "$line" in
           *'after approval'*)
@@ -5070,6 +5097,99 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
             "{requests:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn acp_displays_registered_mcp_names_through_native_chat() {
+    let gateway = Gateway::start_with(&[(
+        "JAIT_ACP_PROVIDERS",
+        fake_acp_providers("mcp-presentation").to_string(),
+    )]);
+    let client = client();
+    let owner = register(&client, &gateway.base).await;
+    let session = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
+    let (status, events) = acp_turn(
+        &client,
+        &gateway.base,
+        &owner,
+        &session,
+        "Show the registered calendar card",
+        "user-acp-mcp-01",
+        json!({}),
+    )
+    .await;
+
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let tool: Vec<_> = events
+        .iter()
+        .filter(|event| event["call_id"] == "mcp-calendar")
+        .collect();
+    assert_eq!(tool.len(), 2, "{events:?}");
+    assert_eq!(tool[0]["type"], "tool_start");
+    assert_eq!(tool[0]["tool"], "calendar_events");
+    assert_eq!(tool[0]["args"], json!({"calendarId":"fixture"}));
+    assert_eq!(tool[1]["type"], "tool_result");
+    assert_eq!(tool[1]["tool"], "calendar_events");
+}
+
+#[tokio::test]
+async fn acp_crash_replacement_receives_task_corrections_and_tool_evidence() {
+    let gateway = Gateway::start_with(&[(
+        "JAIT_ACP_PROVIDERS",
+        fake_acp_providers("crash-recovery").to_string(),
+    )]);
+    let client = client();
+    let owner = register(&client, &gateway.base).await;
+    let session = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
+    for (index, content) in [
+        "Finish the recovery fixture task",
+        "Keep the original response format",
+        "Only update the fixture assertion",
+        "Resume the recovery fixture now",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (status, events) = acp_turn(
+            &client,
+            &gateway.base,
+            &owner,
+            &session,
+            content,
+            &format!("user-acprecovery-{index}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, 200, "{events:?}");
+        assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+        assert!(
+            events
+                .iter()
+                .any(|event| event["content"] == "Recovery fixture answered."),
+            "{events:?}"
+        );
+    }
+    let requests = acp_requests(&gateway.directory);
+    let prompts: Vec<_> = requests
+        .iter()
+        .filter(|request| request["method"] == "session/prompt")
+        .collect();
+    assert_eq!(prompts.len(), 5);
+    let text = prompts[4]["params"]["prompt"][0]["text"].as_str().unwrap();
+    for expected in [
+        "Original task: \"Finish the recovery fixture task\"",
+        "Earlier user instruction: \"Keep the original response format\"",
+        "Last recorded verification: \"cargo test\" — exit 1",
+        "check-before-crash",
+        "a fixture assertion failed",
+        "outstanding-command",
+        "outcome unknown",
+        "Remaining plan (not-started): \"Repair the fixture assertion\"",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in {text}");
+    }
+    assert!(text.ends_with("Current request:\nResume the recovery fixture now"));
 }
 
 #[tokio::test]

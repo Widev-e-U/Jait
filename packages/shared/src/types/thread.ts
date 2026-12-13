@@ -368,6 +368,14 @@ export interface ThreadActivity {
   summary: string;
   payload?: unknown;
   createdAt: string;
+  detailsDeferred?: boolean;
+}
+
+export interface ThreadActivityPage {
+  /** Oldest to newest, including the oldest turn anchor when it fits. */
+  activities: ThreadActivity[];
+  olderCursor: string | null;
+  latestTodo?: ThreadActivity | null;
 }
 
 // ── Create / Update params ───────────────────────────────────────────

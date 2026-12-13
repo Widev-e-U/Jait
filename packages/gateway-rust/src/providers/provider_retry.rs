@@ -12,7 +12,12 @@
 //! seconds changes nothing, and stalling behind five backoffs before showing
 //! the same error is strictly worse than showing it now.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use crate::text::{js_trim, js_whitespace};
+use regex::Regex;
+use std::{
+    sync::LazyLock,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 /// Retries per failed round/prompt before the turn surfaces the error.
 pub const MAX_PROVIDER_RETRY_ATTEMPTS: u32 = 5;
@@ -84,7 +89,7 @@ impl ProviderRetryClassification {
     }
 }
 
-const NON_RETRYABLE_PATTERNS: [&str; 13] = [
+const NON_RETRYABLE_PATTERNS: &[&str] = &[
     "insufficient_quota",
     "billing_hard_limit_reached",
     "billing",
@@ -93,6 +98,8 @@ const NON_RETRYABLE_PATTERNS: [&str; 13] = [
     "authentication required",
     "authentication failed",
     "not authenticated",
+    "please log in",
+    "please login",
     "individual quota reached",
     "quota reached",
     "quota exhausted",
@@ -100,14 +107,15 @@ const NON_RETRYABLE_PATTERNS: [&str; 13] = [
     "usage limit reached",
 ];
 
-const OVERLOADED_PATTERNS: [&str; 5] = [
+const OVERLOADED_PATTERNS: &[&str] = &[
     "overloaded",
     "at capacity",
     "service unavailable",
     "temporarily unavailable",
-    "529",
 ];
 
+// Expand ECMAScript whitespace explicitly. Unicode `\s` includes NEL and omits BOM.
+const RETRY_WHITESPACE: &str = r"\x09-\x0D\x20\x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}";
 const DURATION_UNITS: [&str; 14] = [
     "seconds",
     "second",
@@ -125,15 +133,19 @@ const DURATION_UNITS: [&str; 14] = [
     "h",
 ];
 
-const LEAD_INS: [&str; 7] = [
-    "try again in",
-    "retry after",
-    "retry in",
-    "resets in",
-    "reset in",
-    "wait",
-    "in",
-];
+const DURATION_NUMBER: &str = r"[0-9]+(?:\.[0-9]+)?";
+
+static STATED_WAIT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?:try again in|retry (?:after|in)|resets? in|wait|in)[{RETRY_WHITESPACE}]+((?:{DURATION_NUMBER}[{RETRY_WHITESPACE}]*(?:ms|s|m|h|sec|secs|second|seconds|min|mins|minute|minutes|hour|hours)[{RETRY_WHITESPACE},]*)+)",
+    )).expect("valid retry duration pattern")
+});
+static WAIT_PART: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"({DURATION_NUMBER})[{RETRY_WHITESPACE}]*([a-z]+)"
+    ))
+    .expect("valid retry duration part pattern")
+});
 
 fn unit_ms(unit: &str) -> u64 {
     if unit == "ms" || unit.starts_with("millisecond") {
@@ -190,84 +202,67 @@ fn parse_one_duration(input: &[u8], start: usize) -> Option<(u64, usize)> {
 /// milliseconds, or `None` when the provider gave no duration. Compound
 /// durations sum.
 pub fn parse_retry_after_text_ms(message: Option<&str>) -> Option<u64> {
-    let message = message?;
-    let lower = message.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let starts: Vec<usize> = lower.char_indices().map(|(index, _)| index).collect();
-    for search in starts {
-        let Some((lead_len, _)) = LEAD_INS
-            .iter()
-            .filter(|lead| lower[search..].starts_with(**lead))
-            .map(|lead| (lead.len(), lead))
-            .max_by_key(|(len, _)| *len)
-        else {
-            continue;
+    let lower = message?.to_ascii_lowercase();
+    let duration = STATED_WAIT.captures(&lower)?.get(1)?.as_str();
+    let mut total = 0.0;
+    for part in WAIT_PART.captures_iter(duration) {
+        let number = part[1].parse::<f64>().ok()?;
+        let unit = &part[2];
+        let multiplier = match unit {
+            "ms" => 1.0,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1_000.0,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60_000.0,
+            _ => 3_600_000.0,
         };
-        let mut index = search + lead_len;
-        let mut total = 0u64;
-        let mut found = false;
-        // Separators between compound parts are whitespace or a comma.
-        while let Some((ms, next)) = parse_one_duration(bytes, index) {
-            total = total.saturating_add(ms);
-            found = true;
-            index = next;
-            while index < bytes.len()
-                && (bytes[index].is_ascii_whitespace() || bytes[index] == b',')
-            {
-                index += 1;
-            }
-        }
-        if found {
-            return Some(total);
-        }
+        total += number * multiplier;
     }
-    None
-}
-
-fn trim_number(value: f64) -> Option<u64> {
-    if !value.is_finite() || value < 0.0 {
-        return None;
-    }
-    Some(value.round() as u64)
+    Some(total.round() as u64)
 }
 
 /// `Retry-After` in milliseconds when the provider sent one. The header is
 /// either delay-seconds or an HTTP date; anything unparseable is ignored so
 /// the caller falls back to its own exponential backoff.
 pub fn parse_retry_after_ms(header: Option<&str>) -> Option<u64> {
-    let header = header?.trim();
+    parse_retry_after_ms_at(header, epoch_ms()).map(|delay| delay.round() as u64)
+}
+
+pub(crate) fn parse_retry_after_ms_at(header: Option<&str>, now_ms: i64) -> Option<f64> {
+    let header = crate::text::js_trim(header?);
     if header.is_empty() {
         return None;
     }
-    if let Ok(seconds) = header.parse::<f64>() {
-        return trim_number((seconds * 1000.0).max(0.0));
+    let seconds = crate::text::parse_js_number_string(header);
+    if seconds.is_finite() {
+        return Some((seconds * 1000.0).max(0.0));
     }
-    for format in ["%a, %d %b %Y %H:%M:%S GMT", "%A, %d-%b-%y %H:%M:%S GMT"] {
+    for format in [
+        "%a, %d %b %Y %H:%M:%S GMT",
+        "%A, %d-%b-%y %H:%M:%S GMT",
+        "%a %b %e %H:%M:%S %Y",
+    ] {
         if let Ok(date) = chrono::NaiveDateTime::parse_from_str(header, format) {
-            let target = date.and_utc().timestamp_millis();
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_millis() as i64)
-                .unwrap_or(0);
-            return trim_number((target - now).max(0) as f64);
+            return Some(
+                date.and_utc()
+                    .timestamp_millis()
+                    .saturating_sub(now_ms)
+                    .max(0) as f64,
+            );
         }
     }
     chrono::DateTime::parse_from_rfc3339(header)
         .ok()
-        .map(|date| {
-            (date.timestamp_millis()
-                - SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|elapsed| elapsed.as_millis() as i64)
-                    .unwrap_or(0))
-            .max(0) as u64
-        })
+        .map(|date| date.timestamp_millis().saturating_sub(now_ms).max(0) as f64)
 }
 
 fn short_detail(message: &str) -> String {
-    let cleaned = message.split_whitespace().collect::<Vec<_>>().join(" ");
-    if cleaned.chars().count() > 180 {
-        let mut short = cleaned.chars().take(177).collect::<String>();
+    let cleaned = message
+        .split(js_whitespace)
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.encode_utf16().count() > 180 {
+        let mut short =
+            String::from_utf16_lossy(&cleaned.encode_utf16().take(177).collect::<Vec<_>>());
         short.push('…');
         short
     } else {
@@ -284,11 +279,11 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
         let before_ok = haystack[..start]
             .chars()
             .next_back()
-            .is_none_or(|ch| !ch.is_alphanumeric());
+            .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '_');
         let after_ok = haystack[end..]
             .chars()
             .next()
-            .is_none_or(|ch| !ch.is_alphanumeric());
+            .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '_');
         if before_ok && after_ok {
             return true;
         }
@@ -307,11 +302,8 @@ fn is_rate_limit_text(lower: &str) -> bool {
 fn is_overloaded_text(lower: &str) -> bool {
     OVERLOADED_PATTERNS
         .iter()
-        .any(|pattern| contains_word(lower, pattern))
-}
-
-fn is_server_error_text(lower: &str) -> bool {
-    lower.contains("temporarily unavailable") || lower.contains("service unavailable")
+        .any(|pattern| lower.contains(pattern))
+        || contains_word(lower, "529")
 }
 
 /// Classify a provider failure as worth retrying, or `None` when the turn
@@ -327,7 +319,13 @@ pub fn classify(status: Option<u16>, message: Option<&str>) -> Option<ProviderRe
     if stated_wait_ms.is_some_and(|wait| wait > MAX_RETRYABLE_STATED_WAIT_MS) {
         return None;
     }
-    if lower.contains("exceeded your") && lower.contains("quota") {
+    if lower
+        .split(['\r', '\n', '\u{2028}', '\u{2029}'])
+        .any(|line| {
+            line.split_once("exceeded your ")
+                .is_some_and(|(_, rest)| rest.contains("quota"))
+        })
+    {
         return None;
     }
     if NON_RETRYABLE_PATTERNS
@@ -379,13 +377,6 @@ pub fn classify(status: Option<u16>, message: Option<&str>) -> Option<ProviderRe
     if is_overloaded_text(&lower) {
         return Some(ProviderRetryClassification {
             reason: ProviderRetryReason::Overloaded,
-            retry_after_ms: stated_wait_ms,
-            detail: short_detail(message),
-        });
-    }
-    if (status.is_none() || status == Some(500)) && is_server_error_text(&lower) {
-        return Some(ProviderRetryClassification {
-            reason: ProviderRetryReason::ServerError,
             retry_after_ms: stated_wait_ms,
             detail: short_detail(message),
         });
@@ -493,7 +484,7 @@ pub fn format_provider_retry_message(
         format!("retrying in {seconds}s")
     };
     let base = format!("{lead} — {wait} (attempt {attempt} of {max_attempts})…");
-    match detail.map(str::trim).filter(|detail| !detail.is_empty()) {
+    match detail.map(js_trim).filter(|detail| !detail.is_empty()) {
         Some(detail) => {
             let head: String = detail
                 .chars()
@@ -514,17 +505,17 @@ pub fn format_provider_retry_message(
 /// flips during the wait (user pressed Stop, session interrupted) instead of
 /// sleeping through the full backoff.
 pub async fn wait_for_provider_retry(delay_ms: u64, is_aborted: impl Fn() -> bool) -> bool {
-    let mut remaining = Duration::from_millis(delay_ms);
+    let delay = Duration::from_millis(delay_ms);
+    let started = tokio::time::Instant::now();
     loop {
         if is_aborted() {
             return false;
         }
+        let remaining = delay.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             return true;
         }
-        let slice = remaining.min(Duration::from_millis(100));
-        tokio::time::sleep(slice).await;
-        remaining = remaining.saturating_sub(slice);
+        tokio::time::sleep(remaining.min(Duration::from_millis(100))).await;
     }
 }
 
@@ -556,9 +547,12 @@ mod tests {
     }
 
     #[test]
-    fn ignores_word_prefixes_that_only_look_like_units() {
-        // "msec" is not a unit the policy understands.
-        assert_eq!(parse_retry_after_text_ms(Some("try again in 5 msec")), None);
+    fn uses_the_references_first_unit_match() {
+        // The reference duration pattern finds the leading `ms` in `msec`.
+        assert_eq!(
+            parse_retry_after_text_ms(Some("try again in 5 msec")),
+            Some(5)
+        );
         // "invalid" contains "in" but no duration follows.
         assert_eq!(parse_retry_after_text_ms(Some("invalid api key")), None);
     }

@@ -103,6 +103,17 @@ impl OpenAiHttp {
         cancel: &ProcessCancellation,
         sink: EventSink,
     ) -> Result<ParsedStream, StreamFailure> {
+        self.stream_observing_context(body, cancel, sink, |_| {})
+            .await
+    }
+
+    pub(crate) async fn stream_observing_context(
+        &self,
+        body: Value,
+        cancel: &ProcessCancellation,
+        sink: EventSink,
+        on_context_rejection: impl FnOnce(crate::services::model_context_limit::ContextRejection) + Send,
+    ) -> Result<ParsedStream, StreamFailure> {
         if cancel.is_cancelled() {
             return Err(StreamFailure::Cancelled);
         }
@@ -143,6 +154,11 @@ impl OpenAiHttp {
                 bytes.extend_from_slice(&chunk);
             }
             let text = String::from_utf8_lossy(&bytes);
+            if let Some(rejection) =
+                crate::services::model_context_limit::context_rejection(status, &text)
+            {
+                on_context_rejection(rejection);
+            }
             let message = format_llm_error(status, &text);
             // Normalize JSON before redacting the copy used for user-visible retry detail.
             let retry_text = if self.secret.is_empty() {

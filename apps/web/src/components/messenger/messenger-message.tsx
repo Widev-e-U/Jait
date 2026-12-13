@@ -223,7 +223,7 @@ function ReactionBar({ position, onPick, onSearch, disabled, barRef, actions }: 
     ref={barRef}
     data-reaction-bar
     style={{ left: Math.max(4, Math.min(position.x, window.innerWidth - 242)), top: Math.max(4, Math.min(position.y, window.innerHeight - 180)) }}
-    className="fixed z-50 select-none rounded-xl border bg-popover p-1 shadow-md [-webkit-touch-callout:none]"
+    className="motion-menu-enter fixed z-50 select-none rounded-xl border bg-popover p-1 shadow-md [-webkit-touch-callout:none]"
   >
     <div role="toolbar" aria-label="Message reactions" className="flex items-center gap-0.5">
     {QUICK_REACTIONS.map(emoji => <button

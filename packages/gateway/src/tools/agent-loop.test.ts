@@ -27,6 +27,7 @@ import {
   type ToolExecutor,
   type OpenAIToolCall,
 } from "./agent-loop.js";
+import { createContextReadTool, projectToolEvidence } from "./context-evidence.js";
 import { ToolRegistry } from "./registry.js";
 import { clearSessionTodos, createTodoTool } from "./core/todo.js";
 import { computeContextUsage } from "./token-estimator.js";
@@ -42,6 +43,7 @@ toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "proje
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 function toolCall(id: string, name = "file_read"): OpenAIToolCall {
@@ -3815,6 +3817,84 @@ describe("runAgentLoop tool-loop detection", () => {
     expect(result.content).toBe("Recovered from the long investigation.");
     expect(result.content).not.toMatch(/Stopped: repeated the same tool call/);
     expect(preservedRecentEvidence).toBe(true);
+  });
+
+  it("finishes after compaction using an earlier correction and archived verification evidence", async () => {
+    vi.stubEnv("JAIT_CONTEXT_BUDGET", JSON.stringify({ tailToolResults: 1 }));
+    const scope = { sessionId: "session-compacted-verification", userId: "test-owner" };
+    const correction = "Correction: preserve the original fixture checksum.";
+    const checksum = "original checksum: 217eefc5";
+    const previousCheck = projectToolEvidence({
+      ok: true,
+      message: "Captured the original fixture checksum",
+      data: { output: "diagnostic ".repeat(300) + checksum + " diagnostic".repeat(300) },
+    }, scope);
+    const recentCheck = JSON.stringify({ ok: true, message: "Updated fixture passed the verification suite" });
+    const history: AgentMessage[] = [
+      { role: "system", content: "You are a coding agent." },
+      { role: "user", content: "Update the reporting fixture." },
+      { role: "user", content: correction },
+      { role: "assistant", content: "", tool_calls: [toolCall("original-check", "file_read")] },
+      { role: "tool", tool_call_id: "original-check", name: "file_read", content: previousCheck.content, evidenceReference: previousCheck.reference },
+      { role: "assistant", content: "Investigation notes: " + "diagnostic ".repeat(3000) },
+      { role: "user", content: "Finish verification." },
+      { role: "assistant", content: "", tool_calls: [toolCall("recent-check", "file_read")] },
+      { role: "tool", tool_call_id: "recent-check", name: "file_read", content: recentCheck },
+    ];
+    const readEvidence = createContextReadTool();
+    const requests: AgentMessage[][] = [];
+    let summaryRequests = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: AgentMessage[]; stream: boolean };
+      if (!body.stream) {
+        summaryRequests++;
+        const source = body.messages.at(-1)!.content;
+        const retained = [correction, source.match(/context\.read reference=[a-f0-9]{64}/)?.[0]]
+          .filter((line): line is string => !!line && source.includes(line));
+        return Response.json({ choices: [{ message: { content: retained.join("\n") } }] });
+      }
+      requests.push(body.messages);
+      if (!body.messages.some(message => message.tool_call_id === "read-archive")) {
+        const reference = body.messages.map(message => message.content).join("\n")
+          .match(/context\.read reference=([a-f0-9]{64})/)?.[1];
+        return reference
+          ? toolCallSSE("read-archive", "context_read", { reference, query: "original checksum:", limit: 256 })
+          : textResponse("Missing archived evidence.");
+      }
+      return textResponse(body.messages.some(message => message.tool_call_id === "read-archive" && message.content.includes(checksum))
+        ? "Confirmed the original checksum and the successful verification."
+        : "Could not verify the original checksum.");
+    });
+    const execute = vi.fn<ToolExecutor>(async (name, args, sessionId, auth) => {
+      if (name !== readEvidence.name) return { ok: false, message: "Unexpected tool " + name };
+      return readEvidence.execute(args as Parameters<typeof readEvidence.execute>[0], {
+        sessionId,
+        userId: auth?.userId,
+        actionId: "read-archive",
+        projectRoot: process.cwd(),
+        requestedBy: "test",
+      });
+    });
+
+    const result = await runAgentLoop({
+      llm: { openaiApiKey: "test-key", openaiBaseUrl: "https://llm.test", openaiModel: "compaction-fixture", contextWindow: 8_000 },
+      history,
+      toolSchemas: toolDefsToSchemas([readEvidence]),
+      hasTools: true,
+      sessionId: scope.sessionId,
+      auth: { userId: scope.userId },
+      abort: new AbortController(),
+      maxRounds: 4,
+      mode: "agent",
+    }, execute);
+
+    expect(summaryRequests).toBeGreaterThan(0);
+    const compacted = requests[0]!;
+    expect(compacted.some(message => message.content.includes("[conversation-summary]") && message.content.includes(correction))).toBe(true);
+    expect(compacted.find(message => message.tool_call_id === "recent-check")?.content).toBe(recentCheck);
+    expect(compacted.some(message => message.content.includes(checksum))).toBe(false);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(result.content).toBe("Confirmed the original checksum and the successful verification.");
   });
 
   it("does not quarantine a re-read whose earlier result compaction erased", async () => {

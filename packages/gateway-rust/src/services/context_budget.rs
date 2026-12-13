@@ -1,5 +1,6 @@
 //! Context projection policy. Provider usage anchors include hidden/schema overhead;
 //! deterministic pruning never changes the durable evidence transcript.
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -261,6 +262,43 @@ pub fn apply_context_caching(body: &mut Value, route: &Value, budget: &Value) {
             last["cache_control"] = marker;
         }
     }
+}
+
+/// Hashes of the wire payload, used to compare consecutive requests without storing their text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CachePrefixSnapshot {
+    pub tools: String,
+    pub messages: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CachePrefixChanges {
+    pub tools_changed: bool,
+    pub previous_messages_changed: bool,
+}
+
+pub fn compare_cache_prefix(
+    body: &Value,
+    previous: Option<&CachePrefixSnapshot>,
+) -> (CachePrefixSnapshot, Option<CachePrefixChanges>) {
+    let snapshot = CachePrefixSnapshot {
+        tools: match body.get("tools") {
+            Some(tools) if !tools.is_null() => hash(tools),
+            _ => hash(&json!([])),
+        },
+        messages: body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(hash)
+            .collect(),
+    };
+    let changes = previous.map(|previous| CachePrefixChanges {
+        tools_changed: previous.tools != snapshot.tools,
+        previous_messages_changed: !snapshot.messages.starts_with(&previous.messages),
+    });
+    (snapshot, changes)
 }
 
 /// Bound auxiliary input independently of the primary conversation model.

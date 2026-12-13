@@ -85,13 +85,13 @@ function JobRow({
   const nextRun = job.enabled ? getNextRunTime(job.cron_expression) : null
 
   const actionButtonClass =
-    'h-10 w-full text-muted-foreground hover:text-foreground hover:bg-accent sm:h-8 sm:w-8'
+    'w-full text-muted-foreground sm:w-11 sm:[@media(pointer:fine)]:size-8'
 
   return (
     <tr
       data-testid={`job-row-${job.id}`}
       className={cn(
-        'group grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-border/60 p-4 transition-colors last:border-0 hover:bg-muted/30 sm:table-row sm:p-0',
+        'group grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-border/60 p-4 transition-colors last:border-0 hover:bg-muted/40 sm:table-row sm:p-0',
         isLoading && 'opacity-50',
         !job.enabled && 'opacity-60',
       )}
@@ -134,7 +134,7 @@ function JobRow({
       </td>
 
       {/* Schedule */}
-      <td className="col-span-2 min-w-0 pb-3 pt-2 align-middle sm:px-4 sm:py-2">
+      <td className="col-span-2 min-w-0 pb-2 pt-2 align-middle sm:px-4 sm:py-2">
         <div className="flex items-center gap-1.5">
           <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <span className="whitespace-nowrap font-mono text-xs">{job.cron_expression}</span>
@@ -163,30 +163,32 @@ function JobRow({
       </td>
 
       {/* Last run */}
-      <td className="hidden px-3 py-2 align-middle md:table-cell">
+      <td className={cn('col-span-2 min-w-0 pb-2 align-middle sm:px-3 sm:py-2', !recentRun && 'hidden sm:table-cell')}>
         {recentRun ? (
-          <div className="whitespace-nowrap">
+          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs sm:block">
+            <span className="text-muted-foreground sm:hidden">Last run</span>
             <div
               className={cn(
-                'flex items-center gap-1.5 text-xs',
+                'flex items-center gap-1.5',
                 recentRun.status === 'completed' && 'text-green-600 dark:text-green-400',
                 recentRun.status === 'failed' && 'text-red-600 dark:text-red-400',
                 recentRun.status === 'running' && 'text-blue-600 dark:text-blue-400',
               )}
             >
-              {recentRun.status === 'completed' && <CheckCircle2 className="h-3.5 w-3.5" />}
-              {recentRun.status === 'failed' && <AlertCircle className="h-3.5 w-3.5" />}
+              {recentRun.status === 'completed' && <CheckCircle2 aria-hidden="true" className="size-icon-sm" />}
+              {recentRun.status === 'failed' && <AlertCircle aria-hidden="true" className="size-icon-sm" />}
               {recentRun.status === 'running' && (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
               )}
               {recentRun.status === 'completed' && 'Succeeded'}
               {recentRun.status === 'failed' && 'Failed'}
               {recentRun.status === 'running' && 'Running'}
+              {recentRun.status === 'pending' && 'Pending'}
             </div>
             {recentRun.started_at && (
               <TooltipHint content={new Date(recentRun.started_at).toLocaleString()}>
                 <div
-                  className="mt-0.5 text-xs text-muted-foreground"
+                  className="whitespace-nowrap text-muted-foreground sm:mt-0.5"
                 >
                   {formatTimeAgo(recentRun.started_at)}
                 </div>
@@ -258,7 +260,7 @@ function JobRow({
             <Button
               variant="ghost"
               size="icon"
-              className="h-10 w-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive sm:h-8 sm:w-8"
+              className={cn(actionButtonClass, 'hover:bg-destructive/10 hover:text-destructive')}
               onClick={() => onDelete(job.id)}
               aria-label={`Delete job ${job.name}`}
               data-testid={`job-delete-${job.id}`}
@@ -284,14 +286,14 @@ export function JobsTable({
   isLoading = false,
 }: JobsTableProps) {
   return (
-    <div className="min-w-0 rounded-lg border bg-background sm:overflow-x-auto">
+    <div className="ui-inset-surface min-w-0 rounded-xl border sm:overflow-x-auto">
       <table className="block w-full text-sm sm:table">
         <thead className="hidden sm:table-header-group">
           <tr className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground">
             <th scope="col" className="px-3 py-2 font-medium sm:px-4">Job</th>
             <th scope="col" className="px-3 py-2 font-medium sm:px-4">Schedule</th>
             <th scope="col" className="hidden px-3 py-2 font-medium sm:table-cell">Next run</th>
-            <th scope="col" className="hidden px-3 py-2 font-medium md:table-cell">Last run</th>
+            <th scope="col" className="px-3 py-2 font-medium">Last run</th>
             <th scope="col" className="px-2 py-2 text-center font-medium">Status</th>
             <th scope="col" className="px-2 py-2 text-right font-medium sm:px-3">
               <span className="sr-only sm:not-sr-only">Actions</span>

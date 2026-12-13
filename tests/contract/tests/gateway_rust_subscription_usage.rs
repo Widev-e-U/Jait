@@ -605,7 +605,7 @@ async fn ollama_streams_parses_and_cancels_like_the_reference() {
 #[tokio::test]
 async fn ollama_matches_the_reference_for_status_body_and_cancel_cases() {
     // Redirects and rejected sessions never reach the body.
-    for status in [302u16, 401, 403, 500] {
+    for status in [302u16, 401, 403, 429, 500] {
         let expected = settings_reference("abc123", json!({"status": status}));
         let (native, recorder) = settings_native("abc123", su::UsageResponse::new(status)).await;
         assert_eq!(

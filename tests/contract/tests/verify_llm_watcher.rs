@@ -19,6 +19,10 @@ use jait_gateway::services::jait_llm::{
     completion_text, infer_context_window, normalize_openrouter_model_id,
 };
 use jait_gateway::services::project_search::{Cancellation, ProjectRoot};
+#[cfg(target_os = "linux")]
+#[path = "../src/internal_driver.rs"]
+mod internal_driver;
+
 use jait_gateway::services::project_watcher::{
     FileChangeEvent, FileChangeType, ProjectWatcherOptions, WatchState, WatcherSupervisor,
     coalesce_events,
@@ -272,4 +276,97 @@ fn watcher_emits_created_events_and_skips_ignored_dirs() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn case_sensitive_watcher_matches_live_typescript_events_and_default_exclusions() {
+    use jait_gateway::services::project_watcher::DEFAULT_IGNORE;
+
+    let workspace = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let evidence = workspace.join(".jait/artifacts/gateway-rust/project-watcher");
+    let response = internal_driver::call(
+        &workspace,
+        &evidence,
+        json!({"version":1,"calls":[{"op":"nativeprojectsearch.watcherCase"}]}),
+        &|| false,
+    )
+    .unwrap();
+    let expected = &response[0];
+    assert_eq!(json!(DEFAULT_IGNORE), expected["ignore"]);
+
+    let root = evidence.join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(root.join("ignored")).unwrap();
+    let supervisor = WatcherSupervisor::new(1).unwrap();
+    let options = ProjectWatcherOptions {
+        allow_generated_root: true,
+        coalesce: Duration::from_millis(200),
+        ignore: vec!["**/ignored/**".into()],
+        ..Default::default()
+    };
+    let mut watcher = supervisor
+        .watch(
+            ProjectRoot::open(&root).unwrap(),
+            options,
+            Cancellation::default(),
+        )
+        .unwrap()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while watcher.state() == WatchState::Starting && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        watcher.watching(),
+        "watch failed to start: {:?}",
+        watcher.error()
+    );
+
+    std::fs::write(root.join("ignored/noise.txt"), "ignored").unwrap();
+    let paths = ["A.ts", "a.ts"];
+    for path in paths {
+        std::fs::write(root.join(path), path).unwrap();
+    }
+    let mut actual: Vec<FileChangeEvent> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(batch) = watcher.try_recv() {
+            assert!(!batch.rescan_required);
+            actual.extend(batch.changes);
+            if paths
+                .iter()
+                .all(|path| actual.iter().any(|entry| entry.path == *path))
+            {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    watcher.stop();
+    while let Ok(batch) = watcher.try_recv() {
+        assert!(!batch.rescan_required);
+        actual.extend(batch.changes);
+    }
+    assert_eq!(watcher.state(), WatchState::Stopped);
+    std::fs::remove_dir_all(&root).unwrap();
+
+    // Operating systems can split the two writes into different delivery batches.
+    let by_path = |a: &serde_json::Value, b: &serde_json::Value| {
+        a["path"].as_str().unwrap().cmp(b["path"].as_str().unwrap())
+    };
+    let mut reference = expected["events"].as_array().unwrap().clone();
+    reference.sort_by(by_path);
+    assert_eq!(
+        reference,
+        [
+            json!({"path":"A.ts","type":"created"}),
+            json!({"path":"a.ts","type":"created"})
+        ]
+    );
+    let mut observed = json!(actual).as_array().unwrap().clone();
+    observed.sort_by(by_path);
+    assert_eq!(observed, reference);
 }

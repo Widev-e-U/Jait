@@ -5,7 +5,7 @@ import { subscribeGatewayEvents } from '@/lib/gateway-events'
 import type { OllamaUsageSetup } from '@jait/shared'
 import { OllamaUsageSetupPanel } from './ollama-usage-setup'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
-import { Loader2, RefreshCw } from 'lucide-react'
+import { CircleAlert, Loader2, RefreshCw } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { getAuthToken } from '@/lib/auth-token'
 import { getApiUrl } from '@/lib/gateway-url'
@@ -15,7 +15,7 @@ import { resolveProviderIcon } from '@/components/icons/provider-icons'
 import { RemoteProviderLogo } from '@/components/chat/provider-model-selector'
 import { describeResetCredits, describeUsageReset, quotaLabel, type UsageResetCredits } from '@/lib/usage-resets'
 
-import { getUsageSummary, subscribeUsageSummary, refreshUsageSummary } from '@/lib/usage-summary-store'
+import { getRefreshingUsageProfiles, getUsageSummary, subscribeUsageSummary, refreshUsageSummary } from '@/lib/usage-summary-store'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 interface UsageQuotaSnapshot {
@@ -217,7 +217,12 @@ function SpendResetButton({ profile, retry, disabled, onMessage }: { profile: Us
   )
 }
 
-function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retry: () => Promise<void>; loading: boolean }) {
+function ProfileUsage({ profile, retry, busy, refreshing }: {
+  profile: UsageProfile
+  retry: () => Promise<void>
+  busy: boolean
+  refreshing: boolean
+}) {
   const [resetMessage, setResetMessage] = useState<string | null>(null)
   const plan = profile.planType ?? profile.quotas.find((quota) => quota.planType)?.planType
   const credits = profile.quotas.find((quota) => quota.credits)?.credits
@@ -226,12 +231,12 @@ function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retr
   const groupedQuotas = hasGroups ? groupQuotas(profile.quotas) : null
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" aria-busy={refreshing || undefined}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 font-medium">
             {profile.profileLabel}
-            {loading && <Loader2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}
+            {refreshing && <Loader2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}
           </h3>
           <p className="text-sm text-muted-foreground">
             {profile.providerLabel} · {profile.locationLabel === 'Remote profile' ? (profile.nodeName ?? profile.locationLabel) : profile.locationLabel}
@@ -259,7 +264,7 @@ function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retr
             </TooltipHint>
           )}
           {resetCredits && profile.providerType === 'codex' && profile.locationLabel === 'Gateway profile' && (
-            <SpendResetButton profile={profile} retry={retry} disabled={loading} onMessage={setResetMessage} />
+            <SpendResetButton profile={profile} retry={retry} disabled={busy} onMessage={setResetMessage} />
           )}
           {resetMessage && (
             <p role="status" className="mt-1 text-xs text-muted-foreground">{resetMessage}</p>
@@ -318,11 +323,11 @@ function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retr
       )}
 
       {profile.providerType === 'ollama' && (profile.error || profile.quotas.length === 0 || profile.quotas.every(quota => quota.rateLimitType === 'request_activity')) && (
-        <OllamaUsageSetupPanel setup={profile.ollamaSetup} connected={Boolean(profile.accountLabel)} retry={retry} loading={loading} />
+        <OllamaUsageSetupPanel setup={profile.ollamaSetup} connected={Boolean(profile.accountLabel)} retry={retry} loading={busy} />
       )}
       {profile.providerType === 'ollama' && !profile.error && profile.quotas.some(quota => quota.rateLimitType !== 'request_activity') && (
         <details><summary className="cursor-pointer text-xs text-muted-foreground">Manage Ollama usage connection</summary>
-          <OllamaUsageSetupPanel setup={profile.ollamaSetup} connected={Boolean(profile.accountLabel)} retry={retry} loading={loading} />
+          <OllamaUsageSetupPanel setup={profile.ollamaSetup} connected={Boolean(profile.accountLabel)} retry={retry} loading={busy} />
         </details>
       )}
       {profile.providerType === 'ollama' && !profile.error && profile.quotas.some(quota => quota.rateLimitType !== 'request_activity') && (
@@ -389,9 +394,12 @@ function UsageModalSkeleton() {
   )
 }
 
+const emptyRefreshingProfiles: ReadonlySet<string> = new Set()
+
 export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const token = getAuthToken()
   const summary = useSyncExternalStore(subscribeUsageSummary, getUsageSummary, () => null)
+  const refreshingProfiles = useSyncExternalStore(subscribeUsageSummary, getRefreshingUsageProfiles, () => emptyRefreshingProfiles)
   const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -403,13 +411,16 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
     if (!quiet) {
       setError(null)
       setLoading(!getUsageSummary())
-      setRefreshing(true)
+      if (force) setRefreshing(true)
     }
     try { await refreshUsageSummary(force) }
     catch (error) {
       if (!quiet) setError(error instanceof Error ? error.message : 'Failed to load provider usage')
     } finally {
-      if (!quiet) { setLoading(false); setRefreshing(false) }
+      if (!quiet) {
+        setLoading(false)
+        if (force) setRefreshing(false)
+      }
     }
   }, [])
 
@@ -517,6 +528,7 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
                       // fallback — so future providers icon correctly here too.
                       const { icon: Icon, remoteIconUrl } = resolveProviderIcon(profile.providerType, profile.iconUrl)
                       const active = profile.id === selected.id
+                      const profileRefreshing = refreshingProfiles.has(profile.id)
                       const bestPercent = Math.max(
                         -1,
                         ...profile.quotas
@@ -531,7 +543,7 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
                           type="button"
                           key={profile.id}
                           aria-pressed={active}
-                          aria-busy={refreshing || undefined}
+                          aria-busy={profileRefreshing || undefined}
                           onClick={() => setSelectedProfiles(previous => ({ ...previous, [id]: profile.id }))}
                           className={`flex items-center gap-2 rounded-lg border p-2.5 text-left transition-colors ${
                             active ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
@@ -546,8 +558,7 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
                             <span className="block truncate text-sm font-medium">{profile.providerLabel}</span>
                             <span className="block truncate text-xs text-muted-foreground">{profile.profileLabel}</span>
                           </span>
-                          {/* Every profile refreshes at once, so each tile shows its own spinner. */}
-                          {refreshing ? (
+                          {profileRefreshing ? (
                             <Loader2
                               aria-hidden="true"
                               data-testid="usage-profile-spinner"
@@ -562,18 +573,24 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
                               {Math.round(bestPercent * 100)}%
                             </span>
                           )}
+                          {!profileRefreshing && profile.error && (
+                            <span title="Refresh issue" className="shrink-0 text-amber-600 dark:text-amber-400">
+                              <CircleAlert aria-hidden="true" className="size-3.5" />
+                              <span className="sr-only">Refresh issue</span>
+                            </span>
+                          )}
                         </button>
                       )
                     })}
                   </div>
 
-                  <ProfileUsage key={selected.id} profile={selected} retry={load} loading={busy} />
+                  <ProfileUsage key={selected.id} profile={selected} retry={load} busy={busy} refreshing={refreshingProfiles.has(selected.id)} />
 
                   <p aria-live="polite" className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     {refreshing ? (
                       <>
                         <Loader2 aria-hidden="true" className="h-3 w-3 shrink-0 animate-spin" />
-                        Refreshing all providers…
+                        Refreshing providers…
                       </>
                     ) : <>Last checked {formatDateTime(summary?.generatedAt ?? null)}</>}
                   </p>

@@ -42,7 +42,7 @@ function isAgentSpawnToolName(name: string): boolean {
   return name === ToolName.AgentSpawn || name === ToolName.CoreAgent;
 }
 
-function projectToolHistory(result: ToolResult, sessionId: string, userId?: string, toolName?: string): Pick<AgentMessage, "content" | "evidenceReference"> {
+export function projectToolHistory(result: ToolResult, sessionId: string, userId?: string, toolName?: string): Pick<AgentMessage, "content" | "evidenceReference"> {
   if (toolName === "image.view" && result.data && typeof result.data === "object" && !Array.isArray(result.data)) {
     const data = { ...result.data as Record<string, unknown> };
     delete data.base64;
@@ -2759,7 +2759,7 @@ const SUMMARY_TEXT_LIMIT = 220;
  * despite AgentMessage's legacy string annotation. Project them to text at the
  * compaction boundary; keep image presence without copying URLs/base64.
  */
-function conversationContentText(value: unknown): string {
+export function conversationContentText(value: unknown): string {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return "";
   return value.flatMap((part: unknown) => {
@@ -2927,7 +2927,7 @@ const TRIVIAL_USER_CONTINUATIONS = new Set([
  * than a bare continuation ("continue?", "yes", "go on"). Used so pruning never
  * leaves the model with only a trivial continuation and no task to act on.
  */
-function isSubstantiveUserMessage(content: unknown): boolean {
+export function isSubstantiveUserMessage(content: unknown): boolean {
   const normalized = conversationContentText(content).trim().replace(/\s+/g, " ").toLowerCase();
   if (!normalized) return false;
   const stripped = normalized.replace(/[?.!,]+$/g, "");

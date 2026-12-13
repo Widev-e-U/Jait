@@ -132,7 +132,7 @@ impl AgentPrompt for BuiltinPrompt {
                 MATCH.is_match(&endpoint.model)
             }
             "qwen-ollama" => endpoint.backend.as_deref() == Some("ollama") && m.contains("qwen"),
-            "ollama" => endpoint.backend.as_deref() == Some("ollama"),
+            "ollama" => is_local_model_backend(endpoint.backend.as_deref()),
             "glm" => m.contains("glm"),
             "gpt5" => {
                 (m.starts_with("gpt-5") || m.starts_with("o3") || m.starts_with("o4-"))
@@ -231,8 +231,8 @@ impl PromptRegistry {
         global: Option<&Utf16Text>,
     ) -> Option<Utf16Text> {
         let resolver = self.resolve(endpoint)?;
-        let local = ctx.backend.as_deref() == Some("ollama")
-            || endpoint.backend.as_deref() == Some("ollama");
+        let local = is_local_model_backend(ctx.backend.as_deref())
+            || is_local_model_backend(endpoint.backend.as_deref());
         let system = resolver.system(mode, endpoint);
         let mut prompt = Vec::new();
         if local {
@@ -382,6 +382,10 @@ impl PromptRegistry {
         Some(Utf16Text(prompt))
     }
 }
+pub fn is_local_model_backend(backend: Option<&str>) -> bool {
+    matches!(backend, Some("ollama" | "vllm"))
+}
+
 fn append(output: &mut Vec<u16>, s: &str) {
     output.extend(s.encode_utf16());
 }

@@ -1,5 +1,5 @@
 import type { SessionPromptIndexEntry } from '@jait/shared'
-import { memo, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef } from 'react'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
 export interface MessageRailEntry {
@@ -53,11 +53,53 @@ export function mergeMessageRailEntries(loaded: MessageRailEntry[], prompts?: re
   return entries
 }
 
+function getFocusedTick(scroll: HTMLDivElement) {
+  const focused = scroll.ownerDocument.activeElement
+  return focused?.parentElement === scroll && focused.matches(':focus-visible') ? focused : null
+}
+
 export const ConversationMessageRail = memo(function ConversationMessageRail({ entries, onJump }: {
   entries: readonly MessageRailEntry[]
   onJump: (entry: MessageRailEntry) => void
 }) {
   const railRef = useRef<HTMLElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const hoveredTick = useRef<Element | null>(null)
+  const waveTicks = useRef<Element[]>([])
+
+  const setWave = useCallback((center: Element | null) => {
+    if ((waveTicks.current[0] ?? null) === center) return
+    for (const tick of waveTicks.current) tick.removeAttribute('data-wave')
+    waveTicks.current = []
+    if (!center) return
+
+    // Only the active tick and its three neighbors on each side need updating.
+    center.setAttribute('data-wave', '0')
+    waveTicks.current.push(center)
+    let before = center.previousElementSibling
+    let after = center.nextElementSibling
+    for (const distance of ['1', '2', '3']) {
+      if (before) {
+        before.setAttribute('data-wave', distance)
+        waveTicks.current.push(before)
+        before = before.previousElementSibling
+      }
+      if (after) {
+        after.setAttribute('data-wave', distance)
+        waveTicks.current.push(after)
+        after = after.nextElementSibling
+      }
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    if (!scroll) return
+    if (hoveredTick.current?.parentElement !== scroll) hoveredTick.current = null
+    // A changed entry list can move ticks into or out of the active wave.
+    setWave(null)
+    setWave(hoveredTick.current ?? getFocusedTick(scroll))
+  }, [entries, setWave])
 
   useLayoutEffect(() => {
     const rail = railRef.current
@@ -83,10 +125,27 @@ export const ConversationMessageRail = memo(function ConversationMessageRail({ e
 
   return (
     <nav ref={railRef} className="chat-message-rail" aria-label="Chat message navigation">
-      <div className="chat-message-rail-scroll scrollbar-none">
-        <TooltipProvider delayDuration={100} disableHoverableContent>
-          {entries.map(entry => (
-            <Tooltip key={entry.key}>
+      <div
+        ref={scrollRef}
+        className="chat-message-rail-scroll scrollbar-none"
+        onPointerOver={event => {
+          if (event.pointerType === 'touch') return
+          const tick = event.target instanceof Element ? event.target.closest('.chat-message-rail-tick') : null
+          hoveredTick.current = tick
+          setWave(tick ?? getFocusedTick(event.currentTarget))
+        }}
+        onPointerLeave={event => {
+          if (event.pointerType === 'touch') return
+          hoveredTick.current = null
+          setWave(getFocusedTick(event.currentTarget))
+        }}
+        onFocus={event => setWave(hoveredTick.current ?? getFocusedTick(event.currentTarget))}
+        onBlur={() => setWave(hoveredTick.current)}
+      >
+        {entries.map(entry => (
+          // Each marker waits independently, even when moving straight from an open preview.
+          <TooltipProvider key={entry.key} delayDuration={200} skipDelayDuration={0} disableHoverableContent>
+            <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
@@ -102,8 +161,8 @@ export const ConversationMessageRail = memo(function ConversationMessageRail({ e
                 <span className="block max-w-[min(16rem,45vw)] truncate">{entry.kind === 'user' ? entry.preview : entry.label}</span>
               </TooltipContent>
             </Tooltip>
-          ))}
-        </TooltipProvider>
+          </TooltipProvider>
+        ))}
       </div>
     </nav>
   )

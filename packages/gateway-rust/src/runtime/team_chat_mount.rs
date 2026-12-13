@@ -40,6 +40,35 @@ impl TeamChatRoutes {
 
 struct SqlStore<'a>(&'a Connection);
 
+impl SqlStore<'_> {
+    fn load_deliveries(&self, room_id: &str, message_ids: Option<&str>) -> Vec<TeamDelivery> {
+        let Ok(mut statement) = self.0.prepare(
+            "SELECT id, room_id, message_id, agent_id, session_id, status, error \
+             FROM team_room_deliveries WHERE room_id=?1 AND (
+                 ?2 IS NULL OR status='running' OR message_id IN (SELECT value FROM json_each(?2))
+             ) ORDER BY rowid",
+        ) else {
+            return Vec::new();
+        };
+        statement
+            .query_map(params![room_id, message_ids], |row| {
+                Ok(TeamDelivery {
+                    id: row.get(0)?,
+                    room_id: row.get(1)?,
+                    message_id: row.get(2)?,
+                    agent_id: row.get(3)?,
+                    session_id: row.get(4)?,
+                    status: row.get(5)?,
+                    error: row.get(6)?,
+                    thread_id: None,
+                    thread_status: None,
+                })
+            })
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+}
+
 fn decode<T: serde::de::DeserializeOwned>(data: String) -> Option<T> {
     serde_json::from_str(&data).ok()
 }
@@ -162,6 +191,26 @@ impl TeamChatStore for SqlStore<'_> {
             .map(|rows| rows.flatten().filter_map(decode).collect())
             .unwrap_or_default()
     }
+    fn newest_messages(
+        &self,
+        room_id: &str,
+        before: Option<&str>,
+        count: usize,
+    ) -> Vec<TeamRoomMessage> {
+        let Ok(mut statement) = self.0.prepare(
+            "SELECT data FROM team_room_messages WHERE room_id=?1 AND (
+                 ?2 IS NULL OR rowid < (SELECT rowid FROM team_room_messages WHERE room_id=?1 AND id=?2)
+             ) ORDER BY rowid DESC LIMIT ?3",
+        ) else {
+            return Vec::new();
+        };
+        statement
+            .query_map(params![room_id, before, count as i64], |row| {
+                row.get::<_, String>(0)
+            })
+            .map(|rows| rows.flatten().filter_map(decode).collect())
+            .unwrap_or_default()
+    }
     fn insert_delivery(&mut self, delivery: &TeamDelivery) {
         let _ = self.0.execute(
             "INSERT OR REPLACE INTO team_room_deliveries (id, room_id, message_id, agent_id, session_id, status, error) \
@@ -178,29 +227,13 @@ impl TeamChatStore for SqlStore<'_> {
         );
     }
     fn deliveries(&self, room_id: &str) -> Vec<TeamDelivery> {
-        let Ok(mut statement) = self.0.prepare(
-            "SELECT id, room_id, message_id, agent_id, session_id, status, error \
-             FROM team_room_deliveries WHERE room_id=?1 ORDER BY rowid",
-        ) else {
-            return Vec::new();
-        };
-        statement
-            .query_map(params![room_id], |row| {
-                Ok(TeamDelivery {
-                    id: row.get(0)?,
-                    room_id: row.get(1)?,
-                    message_id: row.get(2)?,
-                    agent_id: row.get(3)?,
-                    session_id: row.get(4)?,
-                    status: row.get(5)?,
-                    error: row.get(6)?,
-                    thread_id: None,
-                    thread_status: None,
-                })
-            })
-            .map(|rows| rows.flatten().collect())
-            .unwrap_or_default()
+        self.load_deliveries(room_id, None)
     }
+    fn page_deliveries(&self, room_id: &str, messages: &[&str]) -> Vec<TeamDelivery> {
+        let ids = json!(messages).to_string();
+        self.load_deliveries(room_id, Some(&ids))
+    }
+
     fn latest_delivery_for_session(&self, session_id: &str) -> Option<TeamDelivery> {
         self.0
             .query_row(
@@ -532,8 +565,29 @@ async fn get_room(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
+    let mut limits =
+        url::form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+            .filter_map(|(key, value)| (key == "limit").then_some(value));
+    let limit = limits
+        .next()
+        .map(|value| crate::text::parse_js_number_string(&value).floor());
+    let limit = limit.filter(|limit| *limit > 0.0 && limits.next().is_none());
+    let page = limit.map(|limit| {
+        let before =
+            url::form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+                .find_map(|(key, value)| {
+                    (key == "before" && !value.is_empty()).then(|| value.into_owned())
+                });
+        (limit.min(100.0) as usize, before)
+    });
     serve(state, request, move |service, user, _| {
-        handlers::get_room(service, user, &id)
+        handlers::room_detail(
+            service,
+            user,
+            &id,
+            page.as_ref()
+                .map(|(limit, before)| (*limit, before.as_deref())),
+        )
     })
     .await
 }

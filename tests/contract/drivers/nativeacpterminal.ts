@@ -4,6 +4,11 @@ function units(s:string){return Array.from({length:s.length},(_,i)=>s.charCodeAt
 function text(v:number[]){return v.map(u=>String.fromCharCode(u)).join('');}
 function number(v:any){return v==='NaN'?NaN:v==='Infinity'?Infinity:v==='-Infinity'?-Infinity:v;}
 export async function dispatch(call:any) {
+ if (call.op === 'nativeacpterminal.isolation') {
+  const { resolveAgentSpawnSpec } = await import('../../../packages/gateway/src/providers/provider-isolation.ts');
+  return call.cases.map(({ key, kind, platform, systemdRunAvailable, env }: any) =>
+   resolveAgentSpawnSpec(call.command, call.args, key, { kind, platform, systemdRunAvailable, env }));
+ }
  if(call.op==='nativeacpterminal.cleanup')return units(extractCompletionOutput(call.units?text(call.units):call.raw,call.command??'',call.shell??''));
  const before=Date.now();
  const t=new AcpTerminal({

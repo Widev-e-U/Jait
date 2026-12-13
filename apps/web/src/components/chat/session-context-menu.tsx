@@ -309,7 +309,7 @@ export function SessionContextMenu({
       <div
         role="menu"
         aria-label="Chat actions"
-        className="fixed flex w-64 select-none [-webkit-touch-callout:none] flex-col rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+        className="motion-menu-enter fixed flex w-64 select-none [-webkit-touch-callout:none] flex-col rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
         style={{ left, top }}
         onPointerDown={(event) => event.stopPropagation()}
         onContextMenu={(event) => event.stopPropagation()}

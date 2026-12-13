@@ -90,6 +90,7 @@ impl JobRoutes {
                                 api_keys: Some(&keys),
                                 fallback_models: &fallback,
                                 include_cloud: Some(true),
+                                refresh_ollama: None,
                             },
                             catalogue.fetchers.as_ref(),
                         )

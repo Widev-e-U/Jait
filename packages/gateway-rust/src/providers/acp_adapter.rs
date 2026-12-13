@@ -767,6 +767,9 @@ impl ProviderAdapter for AcpAdapter {
         &self.provider.config.id
     }
 
+    fn execution_node_id(&self) -> Option<&str> {
+        self.provider.config.execution_node_id.as_deref()
+    }
     fn info(&self) -> Value {
         self.info_with(false, None)
     }

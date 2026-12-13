@@ -58,15 +58,35 @@ async function setup(
       proxyProviderOp,
     } as never,
   });
-  const request = (refresh: string) => app.inject({
+  const request = (refresh: string, profileId?: string) => app.inject({
     method: "GET",
-    url: `/api/provider-usage/summary?refresh=${refresh}`,
+    url: `/api/provider-usage/summary?${new URLSearchParams(profileId ? { refresh, profileId } : { refresh })}`,
     headers: { authorization: `Bearer ${token}` },
   });
   return { app, request, refreshUsage, proxyProviderOp };
 }
 
 describe("subscription usage summary refresh", () => {
+  it("refreshes only the requested owned profile", async () => {
+    const { app, request, refreshUsage } = await setup([[quota({ utilization: 0.63 })]], "codex", "gateway", {
+      OPENCODE_GO_API_KEY: "test-key",
+    });
+    const fetch = vi.fn(() => { throw new Error("Unrelated provider must not be queried"); });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const response = await request("force", account.id);
+      expect(response.statusCode).toBe(200);
+      expect(response.json().profiles).toEqual([expect.objectContaining({
+        id: account.id,
+        quotas: [expect.objectContaining({ utilization: 0.63 })],
+      })]);
+      expect(refreshUsage).toHaveBeenCalledExactlyOnceWith("user-1", { force: true, profileId: account.id });
+      expect((await request("force", "unowned-profile")).statusCode).toBe(404);
+      expect(refreshUsage).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+
   it("keeps the live quota read when a background row was not persisted", async () => {
     const live = quota({ providerType: "claude-code", status: "rejected", utilization: 1 });
     const { app, request } = await setup([[live], []], "claude-code");

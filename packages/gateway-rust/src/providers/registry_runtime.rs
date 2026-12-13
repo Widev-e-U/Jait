@@ -25,7 +25,12 @@ impl ProviderRuntime for RegistryRuntime {
     fn is_visible_to(&self, id: &str, user: &str) -> bool {
         self.registry.is_visible_to(id, user)
     }
-    fn list_models(&self, id: &str, user: &str) -> BoxFuture<'static, Result<Vec<Value>, String>> {
+    fn list_models(
+        &self,
+        id: &str,
+        user: &str,
+        refresh_ollama: bool,
+    ) -> BoxFuture<'static, Result<Vec<Value>, String>> {
         let Some(provider) = self.registry.get_for_user(id, user) else {
             return Box::pin(async { Err("Unknown provider".into()) });
         };
@@ -55,6 +60,7 @@ impl ProviderRuntime for RegistryRuntime {
                     api_keys: Some(&keys),
                     fallback_models: &fallback,
                     include_cloud: Some(true),
+                    refresh_ollama: Some(refresh_ollama),
                 },
                 &fetchers,
             )

@@ -17,6 +17,9 @@ pub trait ProviderAdapter: Send + Sync {
     fn owner_user_id(&self) -> Option<&str> {
         None
     }
+    fn execution_node_id(&self) -> Option<&str> {
+        None
+    }
     fn info(&self) -> Value;
     fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
         None

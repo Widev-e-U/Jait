@@ -14,6 +14,7 @@ use crate::{
         ConsentAwareExecutor, ExecuteOptions, ToolExecutionContext, ToolResult,
     },
     security::project_tool_batch,
+    tools::tool_schema_depth,
 };
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -318,7 +319,19 @@ impl TurnCoordinator<'_> {
             }
             let mut body = json!({"model":self.config.model,"messages":history,"stream":true,"stream_options":{"include_usage":true}});
             if !tools.is_empty() {
-                body["tools"] = json!(self.config.tools.iter().map(|tool| json!({"type":"function","function":{"name":tool.name.replace('.',"_"),"description":tool.description,"parameters":tool.parameters}})).collect::<Vec<_>>());
+                let schemas: Vec<_> = self
+                    .config
+                    .tools
+                    .iter()
+                    .map(|tool| {
+                        json!({"type": "function", "function": {
+                            "name": tool.name.replace('.', "_"),
+                            "description": tool.description,
+                            "parameters": tool_schema_depth::prune(&tool.parameters),
+                        }})
+                    })
+                    .collect();
+                body["tools"] = Value::Array(schemas);
             }
             if serde_json::to_vec(&body)
                 .map_err(|_| TurnError::HistoryLimit)?

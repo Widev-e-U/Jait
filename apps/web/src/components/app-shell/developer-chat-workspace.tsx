@@ -5,7 +5,7 @@ import { latestUserTurnId } from '@/lib/conversation-turn'
 import { readChatLoop } from '@jait/shared'
 import { ChatLoopGoal, ChatLoopGoalPlacement } from '@/components/chat/loop-goal-card'
 import { AlertTriangle, FolderOpen, RotateCcw, X } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
 import { PromptInput } from '@/components/chat/prompt-input'
 import { Suggestions } from '@/components/chat/suggestions'
@@ -113,6 +113,7 @@ interface DeveloperChatWorkspaceProps {
   isLoadingHistory: boolean
   isMobile: boolean
   loadOlderMessages: () => void
+  loadHistoryToolDetails?: ComponentProps<typeof Message>['loadHistoryToolDetails']
   limitReached: boolean
   managerThreads: any[]
   messageContents: string[]
@@ -250,6 +251,7 @@ export function DeveloperChatWorkspace({
   isLoadingHistory,
   isMobile,
   loadOlderMessages,
+  loadHistoryToolDetails,
   limitReached,
   managerThreads,
   chatPanelWidth: measuredChatPanelWidth,
@@ -352,7 +354,8 @@ export function DeveloperChatWorkspace({
   const scrollToUserMessageId = useMemo(() => latestUserTurnId(liveMessages), [liveMessages])
   const history = useChatHistoryNavigation({
     sessionId: activeSessionId, token, liveMessages, liveTurnId: scrollToUserMessageId,
-    ready: !isLoadingHistory, streaming: isLoading,
+    ready: !isLoadingHistory && !isMobile, streaming: isLoading,
+    summarizeTools: Boolean(loadHistoryToolDetails && !readOnly),
   })
   const { messages, historyWindow, load } = history
   const messageContents = useMemo(() => historyWindow ? messages.map(message => message.content) : liveMessageContents,
@@ -720,6 +723,7 @@ export function DeveloperChatWorkspace({
   const sharedRenderInputs = [
     chatProvider,
     token,
+    loadHistoryToolDetails,
     showProject || showScreenShare || previewOpen,
     managerThreads,
     onOpenTerminalFromToolCall,
@@ -769,6 +773,7 @@ export function DeveloperChatWorkspace({
         msg.thinking,
         msg.thinkingDuration,
         msg.toolCalls,
+        msg.historyRowId,
         msg.segments,
         isStreaming,
         onTryContinue,
@@ -803,6 +808,8 @@ export function DeveloperChatWorkspace({
           thinking={msg.thinking}
           thinkingDuration={msg.thinkingDuration}
           toolCalls={msg.toolCalls}
+          historyRowId={msg.historyRowId}
+          loadHistoryToolDetails={loadHistoryToolDetails}
           segments={msg.segments}
           isStreaming={isStreaming}
           compact={showProject || showScreenShare || previewOpen}
@@ -1011,7 +1018,7 @@ export function DeveloperChatWorkspace({
               )}
               <AgentComposerLurk agent={chatAgent} running={isLoading}>
               <div
-                className={`rounded-2xl border bg-background dark:bg-card overflow-hidden ${getChatComposerActiveFrameClassName()}`}
+                className={`ui-inset-surface rounded-2xl border overflow-hidden ${getChatComposerActiveFrameClassName()}`}
               >
               <div className="max-h-[40vh] overflow-y-auto divide-y divide-border [&:not(:empty)]:border-b [&:not(:empty)]:border-border">
                 {developerChatUiState.showTodoList && (

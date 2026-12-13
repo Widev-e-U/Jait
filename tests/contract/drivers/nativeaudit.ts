@@ -44,6 +44,7 @@ export async function dispatch(call:any) {
       switch(step.op) {
         case 'write':result=writer.write(expand(step.entry));break;
         case 'has':result=writer.hasAction(step.id);break;
+        case 'change':result=writer.getRecordedChange(step.sessionId,step.id);break;
         case 'session':result=writer.getBySession(step.id);break;
         case 'all':result=writer.getAll();break;
         default:throw new Error('unknown audit step');

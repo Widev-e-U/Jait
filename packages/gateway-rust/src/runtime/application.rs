@@ -812,6 +812,8 @@ impl Drop for RetentionOwner {
 struct SessionRuntimeAdapter {
     chat: Option<ChatRoutes>,
     hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    providers: crate::providers::registry::ProviderRegistry,
+    nodes: Option<Arc<super::node_ws::ComposedNodes>>,
 }
 
 impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
@@ -840,6 +842,53 @@ impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
         {
             hub.broadcast_user_event(user, event);
         }
+    }
+
+    fn provider_state_sync(&self, user: &str, session: &str, _now: &str) {
+        if let Ok(slot) = self.hub.lock()
+            && let Some(hub) = slot.as_ref()
+        {
+            hub.broadcast_to_user_session(
+                user,
+                session,
+                "ui.state-sync",
+                serde_json::json!({"key":"chat.provider","value":"jait"}),
+            );
+        }
+    }
+
+    fn project_supports_provider<'a>(
+        &'a self,
+        user: &'a str,
+        provider: &'a str,
+        node: Option<&'a str>,
+    ) -> crate::routes::sessions::ProviderAvailabilityFuture<'a> {
+        use crate::services::session_provider_availability::project_supports_provider;
+        Box::pin(async move {
+            if provider == "jait" {
+                return true;
+            }
+            let mut registered = None;
+            if let Some(adapter) = self.providers.get_for_user(provider, user) {
+                let mut info = adapter.info();
+                info["executionNodeId"] = serde_json::json!(adapter.execution_node_id());
+                info["available"] = serde_json::json!(adapter.check_availability().await.is_ok());
+                registered = Some(info);
+            }
+            let devices = if node.is_some_and(|node| !node.is_empty() && node != "gateway") {
+                if let Some(nodes) = &self.nodes {
+                    nodes
+                        .filesystem_nodes(user.to_owned())
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+            project_supports_provider(provider, node, registered.as_ref(), &devices)
+        })
     }
 
     /// The reference's `generateTitleViaApi` through the native Jait-backend port. A failure
@@ -1284,6 +1333,17 @@ impl Application {
                 }
             })
         };
+        let model_fetchers = crate::providers::model_fetchers::ModelFetchers::new(
+            Arc::new(
+                crate::providers::model_fetchers::SystemCatalogueHttp::with_client(
+                    reqwest::Client::builder()
+                        .redirect(reqwest::redirect::Policy::none())
+                        .build()
+                        .map_err(|e| ApplicationError::from(e.to_string()))?,
+                ),
+            ),
+            None,
+        );
         // The settings factory needs the opened auth state, so it is built here on request.
         let acp_mcp = super::acp_mcp::Grants::default();
         let factory = match (factory, settings_chat) {
@@ -1297,6 +1357,7 @@ impl Application {
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_acp_mcp(acp_mcp.clone())
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
+                .with_model_fetchers(model_fetchers.clone())
                 .with_questions(questions.clone())
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
@@ -1425,6 +1486,8 @@ impl Application {
         sessions.runtime = Arc::new(SessionRuntimeAdapter {
             chat: chat.clone(),
             hub: ws_hub.clone(),
+            providers: provider_registry.clone(),
+            nodes: Some(nodes.clone()),
         });
         let health = HealthState::new(config.health, HealthSnapshot::default());
         let terminal_routes = terminals.clone();
@@ -1467,17 +1530,7 @@ impl Application {
         let provider_runtime = Arc::new(crate::providers::registry_runtime::RegistryRuntime {
             registry: provider_registry.clone(),
             settings: Arc::new(crate::routes::providers::DbSettingsStore::new(&auth)),
-            fetchers: crate::providers::model_fetchers::ModelFetchers::new(
-                Arc::new(
-                    crate::providers::model_fetchers::SystemCatalogueHttp::with_client(
-                        reqwest::Client::builder()
-                            .redirect(reqwest::redirect::Policy::none())
-                            .build()
-                            .map_err(|e| ApplicationError::from(e.to_string()))?,
-                    ),
-                ),
-                None,
-            ),
+            fetchers: model_fetchers,
             config: crate::services::jait_models::JaitModelsConfig {
                 openai_api_key: std::env::var("OPENAI_API_KEY").unwrap_or_default(),
                 openai_base_url: std::env::var("OPENAI_BASE_URL").unwrap_or_else(|_| {
@@ -3002,6 +3055,8 @@ mod ownership_tests {
             let runtime = SessionRuntimeAdapter {
                 chat: Some(chat.as_ref().clone()),
                 hub: Arc::new(Mutex::new(None)),
+                providers: Default::default(),
+                nodes: None,
             };
             use crate::routes::sessions::SessionRuntime;
             assert!(!runtime.turn_active("test-session"));
@@ -4138,7 +4193,7 @@ mod ownership_tests {
         let job = tokio::spawn(async move {
             auth.with_database(move |_| {
                 let _ = started.send(());
-                let _ = wait.recv();
+                let _ = wait.recv_timeout(Duration::from_secs(15));
                 Ok(())
             })
             .await
@@ -4147,11 +4202,13 @@ mod ownership_tests {
         let server = tokio::spawn(app.serve(std::future::pending()));
         tokio::task::yield_now().await;
         server.abort();
-        let _ = server.await;
-        job.abort();
-        let _ = job.await;
+        let stopped = tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("serve could not be aborted while the database worker was busy");
+        assert!(stopped.unwrap_err().is_cancelled());
         assert!(acquire_database_owner(&path).is_err());
         release.send(()).unwrap();
+        let _ = job.await;
         assert!(matches!(
             retained_worker.run(|_| Ok(())).await,
             Err(db::worker::DatabaseError::Closed)

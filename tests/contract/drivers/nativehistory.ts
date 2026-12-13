@@ -4,6 +4,10 @@ import { ChatTracesService } from '../../../packages/gateway/src/services/chat-t
 import { SessionSearchService, buildFtsQuery } from '../../../packages/gateway/src/services/session-search.ts';
 function units(text: string) { return Array.from({length:text.length},(_,i)=>text.charCodeAt(i)); }
 export async function dispatch(call: any) {
+  if (call.op === 'nativehistory.toolPreview') {
+    const { summarizeHistoryToolCall } = await import('../../../packages/gateway/src/services/history-tool-summary.ts');
+    return call.tools.map(summarizeHistoryToolCall);
+  }
   if (call.op === 'nativehistory.query') return call.queries.map(buildFtsQuery);
   const log = console.log;
   console.log = (...args) => console.error(...args);

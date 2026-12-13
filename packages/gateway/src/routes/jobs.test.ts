@@ -5,6 +5,7 @@ import { migrateDatabase, openDatabase } from "../db/index.js";
 import { matchesCronMinute, SchedulerService } from "../scheduler/service.js";
 import { signAuthToken } from "../security/http-auth.js";
 import { registerJobRoutes } from "./jobs.js";
+import { ThreadService } from "../services/threads.js";
 
 async function authHeader(jwtSecret: string, userId: string) {
   const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
@@ -80,6 +81,62 @@ describe("job routes", () => {
 
     await app.close();
     sqlite.close();
+  });
+
+  it("runs an owner's saved agent task after editing or re-enabling it without a separate review", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const owner = "agent-owner";
+    const agents = new ThreadService(db);
+    agents.savePersonaAgent(owner, { id: "james", name: "James", providerId: "codex" });
+    agents.savePersonaAgent("another-owner", { id: "foreign-agent", name: "Other", providerId: "codex" });
+    const executeTool = vi.fn(async () => ({ ok: true, message: "started" }));
+    const scheduler = new SchedulerService({ db, executeTool });
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret" };
+    registerJobRoutes(app, config, scheduler);
+    const headers = await authHeader(config.jwtSecret, owner);
+
+    const job = scheduler.create({
+      userId: owner,
+      name: "Morning briefing",
+      cron: "30 8 * * *",
+      toolName: "thread.control",
+      input: { action: "create", personaAgentId: "james", prompt: "Morning report", start: true },
+      enabled: false,
+    });
+    const url = `/api/jobs/${job.id}`;
+    const save = (payload: Record<string, unknown>) => app.inject({ method: "PATCH", url, headers, payload });
+
+    try {
+      expect(scheduler.getReview(job)).toBeDefined();
+      const restored = await save({ enabled: true });
+      expect(restored.statusCode).toBe(200);
+      expect(restored.json()).toMatchObject({ enabled: true });
+      expect(restored.json()).not.toHaveProperty("execution_review");
+
+      const edited = await save({ cron_expression: "0 9 * * *", prompt: "Updated report" });
+      expect(edited.statusCode).toBe(200);
+      expect(edited.json()).not.toHaveProperty("execution_review");
+      await scheduler.tick(new Date("2026-12-13T09:00:00Z"));
+      expect(executeTool).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        ownerApproved: true,
+        input: expect.objectContaining({ personaAgentId: "james", prompt: "Updated report" }),
+      }));
+      expect(scheduler.listRuns(job.id)[0]).toMatchObject({ status: "completed", triggeredBy: "schedule" });
+
+      const toolEdit = scheduler.update(job.id, { cron: "0 10 * * *" }, owner);
+      expect(scheduler.getReview(toolEdit!)).toBeDefined();
+      const foreign = await save({ payload: { personaAgentId: "foreign-agent" } });
+      expect(foreign.json()).toHaveProperty("execution_review");
+      const generic = await save({ payload: {} });
+      expect(generic.json()).toHaveProperty("execution_review");
+      const rawTool = await save({ job_type: "system_job", payload: { command: "file.write", args: { action: "create", personaAgentId: "james" } } });
+      expect(rawTool.json()).toHaveProperty("execution_review");
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
   });
 
   it("rejects agent_task automations without prompt", async () => {

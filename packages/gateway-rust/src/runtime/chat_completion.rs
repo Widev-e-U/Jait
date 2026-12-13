@@ -7,7 +7,7 @@
 //! messages still waiting get none. The read state then backs the `root:/chat-notifications`
 //! snapshot and `notification.read` on the socket.
 //!
-//! A best-effort model summary supplies the body. If the summary fails, the title is enough.
+//! A best-effort model summary supplies the body and its expanded Android version.
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
@@ -171,7 +171,8 @@ pub(crate) fn completion_sink(
                 )
                 .await;
                 if let Some(detail) = detail {
-                    notification["body"] = json!(String::from_utf16_lossy(&detail.0));
+                    notification["body"] = json!(String::from_utf16_lossy(&detail.title.0));
+                    notification["expandedBody"] = json!(detail.expanded_body);
                 }
             }
             let store_owner = owner.clone();

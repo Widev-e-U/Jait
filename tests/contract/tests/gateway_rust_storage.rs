@@ -31,6 +31,45 @@ fn observe(input: Value) -> Value {
     )
     .unwrap()
 }
+#[test]
+fn native_schema_declarations_match_drizzle_columns_keys_and_indexes() {
+    use db::schema::{ColumnDefault, IndexKind, TABLES};
+
+    let response = observe(json!([{"op":"nativestorage.schemaDeclarations","id":"schema"}]));
+    let reference = response[0].as_array().unwrap();
+    assert_eq!(TABLES.len(), reference.len());
+    for (table, expected) in TABLES.iter().zip(reference) {
+        let columns = table.columns.iter().map(|column| {
+            let default = match column.default {
+                Some(ColumnDefault::Boolean(value)) => json!(value),
+                Some(ColumnDefault::Integer(value)) => json!(value),
+                Some(ColumnDefault::Text(value)) => json!(value),
+                None => Value::Null,
+            };
+            let reference = column.reference.map(|reference| json!({
+                "table":reference.table,"column":reference.column,"onDelete":reference.on_delete.map(|action| action.as_str()),
+            }));
+            json!({
+                "key":column.key,"name":column.name,"kind":column.kind.sql_type(),"booleanMode":column.boolean_mode,
+                "primaryKey":column.primary_key,"notNull":column.not_null,"unique":column.unique,"default":default,"reference":reference,
+            })
+        }).collect::<Vec<_>>();
+        let indexes = table.indexes().map(|index| json!({
+            "name":index.name,"columns":index.columns,"unique":index.kind == IndexKind::UniqueIndex,"predicate":index.predicate,
+        })).collect::<Vec<_>>();
+        let primary_keys = table
+            .primary_key_indexes()
+            .map(|index| index.columns)
+            .collect::<Vec<_>>();
+        let actual = json!({"var":table.var,"name":table.name,"columns":columns,"indexes":indexes,"primaryKeys":primary_keys});
+        assert_eq!(&actual, expected, "schema for {}", table.var);
+    }
+}
+
+fn reference_schema_version() -> u32 {
+    let response = observe(json!([{"op":"nativestorage.schemaVersion","id":"version"}]));
+    u32::try_from(response[0].as_u64().unwrap()).unwrap()
+}
 fn query(db: &rusqlite::Connection, sql: &str) -> Value {
     let mut statement = db.prepare(sql).unwrap();
     let names: Vec<String> = statement.column_names().map(|n| n.to_string()).collect();
@@ -61,12 +100,13 @@ fn schema(db: &rusqlite::Connection) -> Value {
     )
 }
 #[test]
-fn all_78_current_definition_prefixes_match_typescript_schema_and_preserve_data() {
+fn all_current_definition_prefixes_match_typescript_schema_and_preserve_data() {
     let id = uuid::Uuid::new_v4().to_string();
-    let versions = (0..=77u32).collect::<Vec<_>>();
+    let schema_version = reference_schema_version();
+    let versions = (0..=schema_version).collect::<Vec<_>>();
     let mut fixtures = Vec::with_capacity(versions.len());
     // Bound file-backed reference generation per driver call. A single call
-    // for all 78 prefixes can exceed the unchanged ten-second driver deadline.
+    // for all prefixes can exceed the ten-second driver deadline.
     for batch in versions.chunks(8) {
         let calls = observe(json!([{"op":"nativestorage.prefixes","id":id,"versions":batch}]));
         let returned = calls[0].as_array().unwrap();
@@ -91,7 +131,11 @@ fn all_78_current_definition_prefixes_match_typescript_schema_and_preserve_data(
         let reference =
             db::open_database(Path::new(fixture["reference"].as_str().unwrap())).unwrap();
         db::migrate_database(&native).unwrap();
-        assert_eq!(db::schema_version(&native), 77, "prefix {version}");
+        assert_eq!(
+            db::schema_version(&native),
+            schema_version,
+            "prefix {version}"
+        );
         let native_schema = schema(&native);
         let reference_schema = schema(&reference);
         assert_eq!(
@@ -151,9 +195,41 @@ fn all_78_current_definition_prefixes_match_typescript_schema_and_preserve_data(
         );
     }
 }
+fn compare_uuid_sequence(timestamps: &[u64], entropy: [u8; 16]) -> Vec<String> {
+    let reference = observe(json!([{
+        "op": "nativestorage.identifier",
+        "id": "uuid",
+        "timestamps": timestamps,
+        "entropy": entropy,
+    }]));
+    let mut generator = db::identifiers::UuidV7Generator::default();
+    let pairs = timestamps
+        .iter()
+        .map(|timestamp| {
+            let identifier = generator.generate(*timestamp, entropy);
+            let action = generator.generate(*timestamp, entropy);
+            assert_eq!(identifier.get_version_num(), 7);
+            assert_eq!(identifier.get_variant(), uuid::Variant::RFC4122);
+            (identifier.to_string(), action.to_string())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        json!(
+            pairs
+                .iter()
+                .map(|(id, action)| json!({"uuid": id, "action": action}))
+                .collect::<Vec<_>>()
+        ),
+        reference[0],
+    );
+    pairs
+        .into_iter()
+        .map(|(identifier, _)| identifier)
+        .collect()
+}
+
 #[test]
 fn uuidv7_layout_and_boundaries_match_the_real_typescript_generator() {
-    let entropy = vec![255u8; 16];
     let timestamps = [
         0,
         1,
@@ -165,23 +241,35 @@ fn uuidv7_layout_and_boundaries_match_the_real_typescript_generator() {
         (1u64 << 48) - 1,
         1u64 << 48,
     ];
-    let input:Vec<_>=timestamps.iter().map(|t|json!({"op":"nativestorage.identifier","id":"uuid","timestamp":t,"entropy":entropy})).collect();
-    let actual = observe(json!(input));
-    for (index, timestamp) in timestamps.iter().enumerate() {
-        let identifier = db::identifiers::uuidv7_from_parts(*timestamp, [255; 16]).to_string();
-        assert_eq!(actual[index]["uuid"], identifier);
-        assert_eq!(actual[index]["action"], identifier);
-        assert_eq!(identifier.as_bytes()[14], b'7');
-        assert_eq!(identifier.as_bytes()[19], b'b');
-    }
+    compare_uuid_sequence(&timestamps, [255; 16]);
+}
+
+#[test]
+fn uuidv7_retains_order_within_a_millisecond_and_absorbs_small_rewinds() {
+    let mut entropy = [255; 16];
+    entropy[7] = 252;
+    let ids = compare_uuid_sequence(&[12_000, 12_000, 11_001, 11_000, 11_001], entropy);
+    assert!(ids[0] < ids[1] && ids[1] < ids[2]);
+    assert!(ids[3] < ids[2] && ids[4] > ids[3]);
+}
+
+#[test]
+fn live_database_action_ids_are_unique_and_sort_in_generation_order() {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis();
     let mut unique = HashSet::new();
-    for _ in 0..10_000 {
-        let id = db::identifiers::new_action_id();
+    let mut previous = None;
+    for index in 0..10_000 {
+        let id = if index % 2 == 0 {
+            db::identifiers::new_action_id()
+        } else {
+            db::identifiers::uuidv7()
+        };
         assert!(unique.insert(id));
+        assert!(previous.is_none_or(|previous| previous < id));
+        previous = Some(id);
         assert_eq!(id.get_version_num(), 7);
         let stamp = u64::from_be_bytes([
             0,
@@ -242,7 +330,7 @@ fn migration_failure_is_not_recorded_and_schema_repairs_are_idempotent() {
     assert_eq!(db::verify_schema(&db).unwrap(), 2);
     assert_eq!(db::verify_schema(&db).unwrap(), 0);
     db::migrate_database(&db).unwrap();
-    assert_eq!(db::schema_version(&db), 77);
+    assert_eq!(db::schema_version(&db), reference_schema_version());
 }
 #[test]
 fn native_wal_transactions_backup_and_typescript_reopen_preserve_committed_state() {
@@ -265,12 +353,13 @@ fn native_wal_transactions_backup_and_typescript_reopen_preserve_committed_state
         let tx = db.transaction().unwrap();
         tx.execute("INSERT INTO sessions(id,name,created_at,last_active_at) VALUES ('rolled-back','discard','now','now')",[]).unwrap();
     }
-    db.backup("main", &backup, None).unwrap();
+    db.backup("main", &backup, None::<fn(rusqlite::backup::Progress)>)
+        .unwrap();
     drop(db);
     let id = dir.file_name().unwrap().to_str().unwrap();
     let result =
         observe(json!([{"op":"nativestorage.reopen","id":id,"file":path.to_str().unwrap()}]));
-    assert_eq!(result[0]["version"], 77);
+    assert_eq!(result[0]["version"], reference_schema_version());
     assert_eq!(
         result[0]["sessions"],
         json!([{"id":"kept","name":"保持 🦀"}])
@@ -380,4 +469,99 @@ fn ecmascript_path_whitespace_preserves_bom_and_nel_reference_behavior() {
             .unwrap_err()
             .to_string()
     );
+}
+
+#[tokio::test]
+async fn native_sqlite_transactions_match_reference_modes_and_failed_commits() {
+    use db::{
+        sqlite_shim::{TransactionMode, worker_transaction},
+        worker::DatabaseWorker,
+    };
+    use rusqlite::params;
+    use std::{error::Error as _, num::NonZeroU16};
+
+    let database = db::open_database(Path::new(":memory:")).unwrap();
+    database
+        .execute_batch(
+            "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+        INSERT INTO parent VALUES (1);
+        CREATE TABLE entries (
+          id INTEGER PRIMARY KEY,
+          parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED,
+          label TEXT,
+          payload BLOB
+        );",
+        )
+        .unwrap();
+    let worker = DatabaseWorker::new(database, NonZeroU16::new(4).unwrap()).unwrap();
+    let mut commits = Vec::new();
+    for (mode, id) in [
+        TransactionMode::Deferred,
+        TransactionMode::Immediate,
+        TransactionMode::Exclusive,
+    ]
+    .into_iter()
+    .zip(1_u8..)
+    {
+        commits.push(
+            worker_transaction(&worker, mode, move |transaction| {
+                let label = (id != 2).then(|| format!("entry {id} 🌱"));
+                transaction.execute(
+                    "INSERT INTO entries VALUES (?1,1,?2,?3)",
+                    params![id, label, [0, 255, id].as_slice()],
+                )?;
+                Ok(id)
+            })
+            .await
+            .unwrap(),
+        );
+    }
+    let body = worker_transaction(&worker, TransactionMode::Deferred, |transaction| {
+        transaction.execute(
+            "INSERT INTO entries VALUES (99,1,'body rolled back',NULL)",
+            [],
+        )?;
+        Err::<(), _>(std::io::Error::other("fixture body failed").into())
+    })
+    .await
+    .unwrap_err();
+    assert!(
+        body.source()
+            .unwrap()
+            .to_string()
+            .contains("fixture body failed")
+    );
+    let commit = worker_transaction(&worker, TransactionMode::Immediate, |transaction| {
+        transaction.execute(
+            "INSERT INTO entries VALUES (100,2,'commit rolled back',NULL)",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(
+        commit
+            .source()
+            .unwrap()
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("foreign key"),
+        "{commit:?}"
+    );
+    let actual = worker.run(move |database| {
+        use rusqlite::OptionalExtension;
+        let miss = database.query_row("SELECT label FROM entries WHERE id=?1", [99], |row| row.get::<_, String>(0)).optional()?;
+        let mut statement = database.prepare("SELECT id, label, payload FROM entries ORDER BY id")?;
+        let rows = statement.query_map([], |row| Ok(json!({
+          "id":row.get::<_, u8>(0)?, "label":row.get::<_, Option<String>>(1)?, "bytes":row.get::<_, Vec<u8>>(2)?,
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let columns = database.prepare(r#"SELECT id AS "10", payload AS "2", label FROM entries"#)?;
+        Ok(json!({"commits":commits,"body":"fixture body failed","miss":miss,"rows":rows,"columns":columns.column_names().collect::<Vec<_>>()}))
+    }).await.unwrap();
+    worker.shutdown().await.unwrap();
+    let expected =
+        observe(json!([{"op":"nativestorage.sqliteTransactionTrace","id":"sqlite-trace"}]));
+    assert_eq!(actual["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(actual, expected[0]);
 }

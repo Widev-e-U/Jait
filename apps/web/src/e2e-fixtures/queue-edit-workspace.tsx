@@ -13,11 +13,24 @@ import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog'
 import '@/index.css'
 
 const noop = () => {}
+const toolPreview: ToolCallInfo = {
+  callId: 'read-report', tool: 'read', args: { path: 'report.txt' },
+  status: 'success', startedAt: 1, completedAt: 2, detailsDeferred: true,
+}
+
+async function loadFixtureToolDetails(rowId: string, call: ToolCallInfo, signal: AbortSignal): Promise<ToolCallInfo> {
+  const response = await fetch(`/api/sessions/queue-edit-fixture/messages/${rowId}/tool-call?callId=${call.callId}`, { signal })
+  if (!response.ok) throw new Error('Could not load tool output')
+  const { message } = await response.json() as { message: string }
+  return { ...call, detailsDeferred: undefined, result: { ok: true, message } }
+}
+
 function Harness() {
   const isMobile = window.innerWidth < 768
   const retryMode = new URLSearchParams(window.location.search).get('retry')
   const goalMode = new URLSearchParams(window.location.search).get('goal')
   const pagedHistory = new URLSearchParams(window.location.search).has('paged-history')
+  const deferredTool = new URLSearchParams(window.location.search).has('deferred-tool')
   const messageRailMode = new URLSearchParams(window.location.search).has('message-rail')
   const longConversation = new URLSearchParams(window.location.search).has('long')
   const approvalMode = new URLSearchParams(window.location.search).has('approval')
@@ -66,6 +79,9 @@ function Harness() {
         { type: 'toolGroup', callIds: [approvalCall.callId] },
       ],
     },
+  ] : deferredTool ? [
+    { id: 'tool-prompt', role: 'user', content: 'Read the release report' },
+    { id: 'tool-reply', historyRowId: 'report-message', role: 'assistant', content: 'The report is ready to review.', toolCalls: [toolPreview] },
   ] : fileReview ? [
     { id: 'file-request', role: 'user', content: 'Update the queue example.' },
     { id: 'file-reply', role: 'assistant', content: 'I updated `src/queue-example.ts`.' },
@@ -135,10 +151,11 @@ function Harness() {
     isLoadingHistory: false,
     isMobile: isMobile,
     loadOlderMessages: noop,
+    loadHistoryToolDetails: deferredTool ? loadFixtureToolDetails : undefined,
     limitReached: false,
     managerThreads: [],
     messageContents: fixtureMessages.map(message => message.content),
-    messageQueue: approvalMode || fileReview || retryMode || goalMode || messageRailMode || pagedHistory ? [] : items,
+    messageQueue: approvalMode || fileReview || retryMode || goalMode || messageRailMode || pagedHistory || deferredTool ? [] : items,
     messages: fixtureMessages,
     pendingPlan: null,
     previewOpen: false,

@@ -25,6 +25,6 @@ export async function dispatch(call: any): Promise<any> {
   globalThis.clearTimeout=((id:number)=>{active.cleared++;active.timers.delete(id);}) as any;
   try {
     const value=await generateChatNotificationDetail(call.options);
-    return {result:value===null?null:units(value),calls:active.calls,scheduled:active.scheduled,cleared:active.cleared,remaining:active.timers.size,aborted:active.signal?.aborted??false};
+    return {result:value===null?null:{title:units(value.title),expandedBody:value.expandedBody},calls:active.calls,scheduled:active.scheduled,cleared:active.cleared,remaining:active.timers.size,aborted:active.signal?.aborted??false};
   } finally {globalThis.setTimeout=savedSet;globalThis.clearTimeout=savedClear;}
 }

@@ -23,7 +23,7 @@ import { personaAgentProfileSchema, providerTypeFromId } from "@jait/shared";
 
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
-import type { ThreadService, ThreadActivity } from "../services/threads.js";
+import { parseThreadActivityCursor, type ThreadService, type ThreadActivity } from "../services/threads.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { WsControlPlane } from "../ws.js";
 import { requireAuth, signAuthToken } from "../security/http-auth.js";
@@ -2638,8 +2638,30 @@ export function registerThreadRoutes(
     const thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
 
+    if (query["view"] === "transcript") {
+      const rawBefore = query["before"];
+      const before = typeof rawBefore === "string" ? parseThreadActivityCursor(rawBefore) : undefined;
+      if (rawBefore !== undefined && !before) {
+        return reply.status(400).send({ error: "Invalid activity cursor" });
+      }
+      reply.header("Cache-Control", "private, no-store");
+      return threadService.getActivityPage(id, before);
+    }
+
     const activities = threadService.getActivities(id, limit);
     return { activities };
+  });
+
+  app.get("/api/threads/:id/activities/:activityId/tool-details", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, config.jwtSecret);
+    if (!authUser) return;
+    const { id, activityId } = request.params as { id: string; activityId: string };
+    const thread = getOwnedThread(id, authUser.id);
+    if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
+    const activity = threadService.getToolResultActivity(id, activityId);
+    if (!activity) return reply.status(404).send({ error: "Tool details not found" });
+    reply.header("Cache-Control", "private, no-store");
+    return { activity };
   });
 
   app.log.info("Agent thread routes registered at /api/threads");

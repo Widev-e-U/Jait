@@ -329,7 +329,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
   }, [snapshot.rooms, excluded, hiddenOpen, service, search, chatFilter])
   const roomRow = (item: MessengerRoom, channel = false) => (
     <div key={item.id} role="group" aria-label={'Conversation ' + item.name} data-room-kind={item.kind ?? 'chat'} className={'group/room flex min-w-0 items-center rounded-md transition-colors ' + (channel ? 'ml-4 ' : '') + (item.id === roomId ? 'bg-primary/15' : 'hover:bg-muted/40 [&:has([data-state=open])]:bg-muted/40')}>
-      <button onClick={() => { selectRoom(item.id); if (item.membership === 'invite' && item.service.toLowerCase() === 'teams') void act(() => store.join(item.id)) }} aria-pressed={item.id === roomId} className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 py-1.5 text-left">
+      <button onClick={() => { selectRoom(item.id); if (item.membership === 'invite' && item.service.toLowerCase() === 'teams') void act(() => store.join(item.id)) }} aria-pressed={item.id === roomId} className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 py-2 text-left [@media(pointer:coarse)]:min-h-11">
         <MessengerPeerAvatar size="list" {...chatListAvatarProps(item, channel)} />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2">
@@ -347,7 +347,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                 className="mt-0.5 font-medium text-primary"
                 label={item.peer || (item.typing.length === 1 && item.typing[0] === item.name) ? 'typing' : item.typing.length === 1 ? `${item.typing[0]} is typing` : `${item.typing.length} people are typing`}
               />
-            : <span className="mt-0.5 flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
+            : <span className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               {item.latestDelivery && <DeliveryIndicator state={item.latestDelivery} label={LIST_DELIVERY_LABELS[item.latestDelivery]} tooltip={false} />}
               <span className="block min-w-0 truncate">{item.preview}</span>
             </span>}
@@ -501,7 +501,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
     finally { historyBusy.current = false; setLoadingHistory(false) }
   }
   const roomMenu = (item: MessengerRoom, label: string, inList = false) => <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className={'mr-1 h-8 w-8 shrink-0 transition-opacity hover:text-foreground data-[state=open]:text-foreground ' + (inList ? 'bg-transparent hover:bg-transparent data-[state=open]:bg-transparent ' + (item.id === roomId ? '' : '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/room:opacity-100 [@media(hover:hover)]:group-focus-within/room:opacity-100') : 'hover:bg-muted focus-visible:bg-muted data-[state=open]:bg-muted')} aria-label={label} disabled={!ready || busy}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className={'mr-1 shrink-0 transition-opacity hover:text-foreground data-[state=open]:text-foreground ' + (inList ? 'bg-transparent hover:bg-transparent data-[state=open]:bg-transparent ' + (item.id === roomId ? '' : '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/room:opacity-100 [@media(hover:hover)]:group-focus-within/room:opacity-100') : 'hover:bg-muted focus-visible:bg-muted data-[state=open]:bg-muted')} aria-label={label} disabled={!ready || busy}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end">
       {item.membership === 'join' && <DropdownMenuItem onSelect={() => void act(async () => {
         if (item.unread > 0 || item.markedUnread) await store.markRead(item.id)
@@ -547,7 +547,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
               const unread = entry.channels.reduce((sum, item) => sum + (item.unread || 0) + (item.markedUnread ? 1 : 0), 0)
               const collapsed = chatFilter !== 'unread' && collapsedTeams.has(name)
               return <div key={'team:' + name} data-team-section={name}>
-                <button type="button" onClick={() => toggleTeam(name)} disabled={chatFilter === 'unread'} aria-expanded={!collapsed} aria-label={'Team ' + name} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/40">
+                <button type="button" onClick={() => toggleTeam(name)} disabled={chatFilter === 'unread'} aria-expanded={!collapsed} aria-label={'Team ' + name} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-2 text-left transition-colors hover:bg-muted/40 [@media(pointer:coarse)]:min-h-11">
                   <MessengerPeerAvatar
                     name={name}
                     size="list"
@@ -555,7 +555,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                     showPresence={false}
                     {...(entry.hub?.avatarUrl ? { mxcUrl: entry.hub.avatarUrl } : {})}
                   />
-                  <span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><span className="truncate text-compact-label font-medium">{name}</span><span className="flex items-center gap-2">{unread > 0 && <span aria-label={`${unread} unread messages`} className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-center text-[10px] font-semibold text-primary-foreground tabular-nums"><CenteredBadgeText text={unread > 99 ? '99+' : unread} /></span>}<ChevronDown className={'size-icon-sm text-muted-foreground transition-transform ' + (collapsed ? '-rotate-90' : '')} /></span></span><span className="block truncate text-2xs text-muted-foreground">{entry.hub?.service ?? entry.channels[0]?.service ?? 'Team'} · {entry.channels.length} {entry.channels.length === 1 ? 'channel' : 'channels'}</span></span>
+                  <span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><span className="truncate text-compact-label font-medium">{name}</span><span className="flex items-center gap-2">{unread > 0 && <span aria-label={`${unread} unread messages`} className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-center text-[10px] font-semibold text-primary-foreground tabular-nums"><CenteredBadgeText text={unread > 99 ? '99+' : unread} /></span>}<ChevronDown className={'size-icon-sm text-muted-foreground transition-transform ' + (collapsed ? '-rotate-90' : '')} /></span></span><span className="block truncate text-xs text-muted-foreground">{entry.hub?.service ?? entry.channels[0]?.service ?? 'Team'} · {entry.channels.length} {entry.channels.length === 1 ? 'channel' : 'channels'}</span></span>
                 </button>
                 {!collapsed && entry.channels.map(channel => roomRow(channel, true))}
               </div>

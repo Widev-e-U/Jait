@@ -16,6 +16,7 @@ pub struct JaitLlmConfig {
     pub ollama_url: String,
     pub ollama_model: String,
     pub ollama_context_window: f64,
+    pub context_window_override: Option<u64>,
     pub omniroute_base_url: String,
     pub omniroute_api_key: String,
 }
@@ -28,11 +29,27 @@ impl Default for JaitLlmConfig {
             ollama_url: "http://localhost:11434".into(),
             ollama_model: "llama3".into(),
             ollama_context_window: 8192.,
+            context_window_override: None,
             omniroute_base_url: "http://localhost:20128/v1".into(),
             omniroute_api_key: String::new(),
         }
     }
 }
+impl JaitLlmConfig {
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        Self {
+            context_window_override: lookup("CONTEXT_WINDOW")
+                .as_deref()
+                .and_then(crate::app_config::parse_context_window_override),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn from_environment() -> Self {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+}
+
 // Deliberately no Debug: this object contains an API key.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -194,7 +211,9 @@ pub fn resolve_jait_llm_config(
         openai_api_key: api.into(),
         openai_base_url: url.into(),
         openai_model: model.into(),
-        context_window: ctx.unwrap_or_else(|| infer_context_window(model)),
+        context_window: ctx
+            .or_else(|| c.context_window_override.map(|value| value as f64))
+            .unwrap_or_else(|| infer_context_window(model)),
         num_ctx: ctx,
     };
     if backend == JaitBackend::Ollama {

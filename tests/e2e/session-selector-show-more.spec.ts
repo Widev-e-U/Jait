@@ -108,7 +108,7 @@ test.describe('sidebar metadata layout', () => {
     const agent = sidebar.getByRole('button', { name: 'Release assistant' })
     await expect(recent.locator('time')).toHaveText('3m ago')
     await expect(older.locator('time')).toHaveText('3.7.2026')
-    await expect(agent.locator('time')).toHaveCount(0)
+    await expect(agent.locator('time')).toHaveText('2m ago')
 
     const recentIcon = recent.getByRole('img', { name: /Codex/i })
     const olderIcon = older.getByRole('img', { name: /Claude/i })
@@ -126,7 +126,7 @@ test.describe('sidebar metadata layout', () => {
       expect(gap).toBeGreaterThanOrEqual(0)
       expect(gap).toBeLessThanOrEqual(8)
     }
-    await expect(agent.getByRole('img', { name: /Codex/i })).toBeVisible()
+    await expect(agent.getByRole('img', { name: /Codex · GPT 6.2 Sol/i })).toBeVisible()
 
     await sidebar.getByRole('button', { name: 'Projects', exact: true }).getByText('Projects').hover()
     await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/jait-sidebar-compact-metadata.png') })
@@ -423,6 +423,49 @@ test('expands one project inline and keeps the project list and personal chats a
   await expect(sidebar.getByRole('searchbox')).toHaveValue('')
   await expect(chats).toHaveCount(0)
 })
+
+for (const kind of ['Project', 'Personal'] as const) {
+  test(`${kind} chat history keeps the mounted rows bounded when showing older chats`, async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 640 })
+    await page.goto('/src/e2e-fixtures/index.html?longHistory=1')
+    await loadSidebar(page)
+
+    const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
+    if (kind === 'Project') await openProject(page).click()
+    const history = kind === 'Project'
+      ? sidebar.getByRole('region', { name: 'Chats in Project 1' })
+      : sidebar.getByRole('region', { name: 'Chats', exact: true })
+    const rows = history.locator(`[data-dnd-key^="session:${kind.toLowerCase()}-history-"]`)
+    const showOlder = history.getByRole('button', { name: 'Show older', exact: true })
+
+    const pageSize = kind === 'Project' ? 10 : 20
+    await expect(rows).toHaveCount(pageSize)
+    for (let count = pageSize; count < 100; count += pageSize) {
+      await showOlder.scrollIntoViewIfNeeded()
+      await showOlder.press('Enter')
+      await expect(showOlder).toBeFocused()
+    }
+    await showOlder.scrollIntoViewIfNeeded()
+
+    const olderChat = rows.filter({ hasText: `${kind} history chat 100` })
+    await expect(olderChat).toBeInViewport()
+    await expect.poll(() => rows.count()).toBeLessThanOrEqual(45)
+    await olderChat.click()
+    await expect(olderChat).toHaveAttribute('aria-current', 'page')
+
+    await olderChat.hover()
+    await page.mouse.wheel(0, -6000)
+    const newestChat = history.locator(`[data-dnd-key="session:${kind.toLowerCase()}-history-1"]`)
+    await expect(newestChat).toBeInViewport()
+
+    const search = sidebar.getByRole('searchbox', { name: 'Search chats and projects' })
+    await search.fill(`${kind} history chat 240`)
+    const searchResult = rows.filter({ hasText: `${kind} history chat 240` })
+    await expect(searchResult).toBeInViewport()
+    await searchResult.click()
+    await expect(searchResult).toHaveAttribute('aria-current', 'page')
+  })
+}
 
 test('switching projects opens the next one in place with its chats in view', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 })
@@ -834,7 +877,7 @@ test('shows the latest chats and agent conversations above Projects', async ({ p
   // Header button plus every pooled chat (8), under the 10-row Recent cap.
   await expect(recent.getByRole('button')).toHaveCount(9)
   await expect(recent.getByText('Outside visible projects 2')).toBeVisible()
-  await expect(releaseAssistant).toBeVisible()
+  await expect(releaseAssistant.getByRole('img', { name: /Codex · GPT 6.2 Sol/i })).toBeVisible()
   await expect(projectRow(page, 'project-12')).toHaveCount(0)
   expect((await recent.boundingBox())!.y).toBeLessThan((await projects.boundingBox())!.y)
 

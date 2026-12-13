@@ -82,6 +82,9 @@ test('prefixed meeting plugin records typed routes and literal loop members', ()
   assert.equal(routes.length, 25);
   for (const [method, suffix] of [
     ['GET', '/speaker-profiles/{}/sample'],
+    ['GET', '/notes'],
+    ['GET', '/notes/{}'],
+    ['PUT', '/notes/{}'],
     ['PATCH', '/settings'],
     ['POST', '/jobs/{}/retry'],
     ['POST', '/jobs/{}/submit'],

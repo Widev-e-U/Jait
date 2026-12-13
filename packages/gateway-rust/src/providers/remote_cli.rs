@@ -119,6 +119,9 @@ impl super::registry::ProviderAdapter for OwnedRemoteProvider {
     fn owner_user_id(&self) -> Option<&str> {
         Some(&self.owner)
     }
+    fn execution_node_id(&self) -> Option<&str> {
+        Some(&self.provider.node_id)
+    }
     fn info(&self) -> Value {
         self.provider.info()
     }

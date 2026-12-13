@@ -1,6 +1,6 @@
 import { AuditWriter } from "../services/audit.js";
 import { ToolRegistry } from "../tools/registry.js";
-import { withJaitDestination } from "@jait/shared";
+import { CHAT_HISTORY_SUMMARY_MEDIA_TYPE, withJaitDestination } from "@jait/shared";
 import { describe, expect, it } from "vitest";
 import { createServer } from "../server.js";
 import { loadConfig } from "../config.js";
@@ -39,6 +39,84 @@ describe("chat route auth guards", () => {
     expect(cancel.statusCode).toBe(401);
 
     await app.close();
+  });
+
+  it("opts into small historical tool previews and loads full details only for the session owner", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const sessionService = new SessionService(db);
+    const userService = new UserService(db);
+    const owner = userService.createUser("history-owner", "password123");
+    const other = userService.createUser("history-other", "password123");
+    const session = sessionService.create({ userId: owner.id, name: "History" });
+    const otherSession = sessionService.create({ userId: owner.id, name: "Other history" });
+    const fullOutput = "synthetic terminal output\n".repeat(6_000);
+    const terminalCall = {
+      callId: "call/terminal",
+      tool: "mcp__jait_core__jait_terminal",
+      args: { command: "printf test" },
+      parentCallId: "agent-call",
+      ok: true,
+      message: "Command completed",
+      data: { terminalId: "term-1", executionId: "exec-1", exitCode: 0, output: fullOutput },
+    };
+    const inlineCall = {
+      callId: "call-diagram",
+      tool: "diagram.render",
+      ok: true,
+      message: "Rendered",
+      data: { source: fullOutput },
+    };
+    const segments = [{ type: "thinking", content: "Keep the timeline" }, { type: "toolGroup", callIds: [terminalCall.callId] }];
+    db.insert(messages).values({
+      id: "history-row",
+      sessionId: session.id,
+      role: "assistant",
+      content: "Visible conversation",
+      thinking: "Keep the reasoning",
+      toolCalls: JSON.stringify([terminalCall, inlineCall]),
+      segments: JSON.stringify(segments),
+      createdAt: new Date().toISOString(),
+    }).run();
+    const app = await createServer(testConfig, { db, sqlite, userService, sessionService });
+    const headers = { authorization: `Bearer ${await signAuthToken({ id: owner.id, username: owner.username }, testConfig.jwtSecret)}` };
+    const otherHeaders = { authorization: `Bearer ${await signAuthToken({ id: other.id, username: other.username }, testConfig.jwtSecret)}` };
+    const historyUrl = `/api/sessions/${session.id}/messages`;
+    const detailsQuery = "/history-row/tool-call?callId=call%2Fterminal";
+    try {
+      const full = await app.inject({ url: historyUrl, headers });
+      expect(full.statusCode).toBe(200);
+      expect(full.json().messages[0]).toMatchObject({ toolCalls: [terminalCall, inlineCall] });
+      expect(full.json().messages[0].historyRowId).toBeUndefined();
+
+      const summary = await app.inject({ url: historyUrl, headers: { ...headers, accept: CHAT_HISTORY_SUMMARY_MEDIA_TYPE } });
+      expect(summary.statusCode).toBe(200);
+      const row = summary.json().messages[0];
+      expect(row).toMatchObject({
+        id: full.json().messages[0].id,
+        historyRowId: "history-row",
+        content: "Visible conversation",
+        thinking: "Keep the reasoning",
+        segments,
+        toolCalls: [
+          {
+            callId: terminalCall.callId, parentCallId: terminalCall.parentCallId, args: terminalCall.args,
+            detailsDeferred: true, data: { terminalId: "term-1", executionId: "exec-1", exitCode: 0 },
+          },
+          inlineCall,
+        ],
+      });
+      expect(row.toolCalls[0].data.output.length).toBeLessThan(3_000);
+
+      const details = await app.inject({ url: `${historyUrl}${detailsQuery}`, headers });
+      expect(details.statusCode).toBe(200);
+      expect(details.json()).toEqual({ toolCall: terminalCall });
+      expect((await app.inject({ url: `${historyUrl}${detailsQuery}`, headers: otherHeaders })).statusCode).toBe(404);
+      expect((await app.inject({ url: `/api/sessions/${otherSession.id}/messages${detailsQuery}`, headers })).statusCode).toBe(404);
+      expect((await app.inject({ url: `${historyUrl}${detailsQuery}` })).statusCode).toBe(401);
+    } finally {
+      await app.close();
+    }
   });
 
   it("returns only the recorded change summary to the session owner", async () => {

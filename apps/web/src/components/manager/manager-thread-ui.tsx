@@ -17,7 +17,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { Badge, badgeVariants } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -32,12 +32,13 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { ThreadActions } from '@/components/automation/ThreadActions'
 import { shouldRenderThreadActions } from '@/components/automation/thread-actions-state'
 import { canStopThread } from '@/lib/thread-status'
+import { cn } from '@/lib/utils'
 import {
   inferThreadRepositoryName,
   type AutomationRepository,
 } from '@/lib/automation-repositories'
 import type { AgentThread } from '@/lib/agents-api'
-import { SidePanel, SidePanelRow } from '@/components/ui/side-panel'
+import { SidePanel, SidePanelRow, sidePanelRowClassName } from '@/components/ui/side-panel'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 const TITLE_PLACEHOLDER_SUFFIX = 'Generating title…'
@@ -94,24 +95,25 @@ export function ThreadPrBadge({ prState }: { prState: ThreadPrState }) {
         ? 'bg-purple-500/10 text-purple-700 border-purple-500/20 dark:text-purple-300 dark:bg-purple-500/20 dark:border-purple-400/30'
         : 'bg-red-500/10 text-red-700 border-red-500/20 dark:text-red-300 dark:bg-red-500/20 dark:border-red-400/30'
   return (
-    <Badge variant="outline" className={`h-4 shrink-0 whitespace-nowrap px-1 py-0 text-2xs ${className}`}>
+    <span className={cn(badgeVariants({ variant: 'outline' }), 'h-4 shrink-0 whitespace-nowrap px-1 py-0 text-2xs', className)}>
       {label}
-    </Badge>
+    </span>
   )
 }
 
 export function ThreadKindBadge({ kind }: { kind: 'delivery' | 'delegation' }) {
   return (
-    <Badge
-      variant="outline"
-      className={`h-4 shrink-0 whitespace-nowrap px-1 py-0 text-2xs ${
+    <span
+      className={cn(
+        badgeVariants({ variant: 'outline' }),
+        'h-4 shrink-0 whitespace-nowrap px-1 py-0 text-2xs',
         kind === 'delegation'
           ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 dark:border-amber-400/30'
-          : 'bg-blue-500/10 text-blue-700 border-blue-500/20 dark:text-blue-300 dark:bg-blue-500/20 dark:border-blue-400/30'
-      }`}
+          : 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300 dark:border-blue-400/30',
+      )}
     >
       {kind === 'delegation' ? 'Delegate' : 'Delivery'}
-    </Badge>
+    </span>
   )
 }
 
@@ -249,7 +251,7 @@ export function ManagerRepositoryPanel({
               actions={(
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground [@media(pointer:coarse)]:size-11" aria-label={`Actions for ${repo.name}`}>
+                    <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={`Actions for ${repo.name}`}>
                       <MoreHorizontal />
                     </Button>
                   </DropdownMenuTrigger>
@@ -403,35 +405,27 @@ export function ManagerThreadListItem({
     }
   }, [confirm, onDelete])
 
+  const pendingTitle = isTitlePending(thread.title)
+  const title = pendingTitle ? 'Generating title' : thread.title.replace(/^\[.*?\]\s*/, '')
+
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      className={`group relative grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 border-b px-2.5 py-2.5 text-sm transition-colors hover:bg-muted/40 sm:gap-5 sm:px-3 sm:py-3.5 ${
-        thread.kind === 'delegation' ? 'bg-amber-500/[0.04]' : ''
-      }`}
-      onClick={onOpen}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          onOpen()
-        }
-      }}
-    >
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <div className="flex w-full min-w-0 items-center gap-1.5">
+    <div className={sidePanelRowClassName(false, 'w-full')}>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`${title}, ${thread.status}`}
+        className="flex min-w-0 flex-1 flex-col gap-0.5 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <span className="flex w-full min-w-0 items-center gap-1.5">
           <ManagerStatusDot status={thread.status} kind={thread.kind} />
-          <div className="flex-1 truncate text-sm font-medium sm:text-sm">
-            {isTitlePending(thread.title) ? (
+          <span title={title} className="min-w-0 flex-1 truncate text-compact-label">
+            {pendingTitle ? (
               <TitleSkeleton className="h-3.5 w-28" />
-            ) : (
-              <span>{thread.title.replace(/^\[.*?\]\s*/, '')}</span>
-            )}
-          </div>
+            ) : title}
+          </span>
           <ThreadDuration createdAt={thread.createdAt} completedAt={thread.completedAt} status={thread.status} />
-        </div>
-        <div className="flex min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden pl-[calc(0.75rem+6px)] text-xs leading-tight text-muted-foreground sm:gap-x-1 sm:text-xs">
+        </span>
+        <span className="flex min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden pl-[calc(0.75rem+6px)] text-xs leading-tight text-muted-foreground sm:gap-x-1 sm:text-xs">
           <span className="min-w-0 truncate">{repoName}</span>
           <ThreadExecutionTime createdAt={thread.createdAt} />
           {showKindBadge && <ThreadKindBadge kind={thread.kind} />}
@@ -465,16 +459,11 @@ export function ManagerThreadListItem({
               <ThreadPrBadge prState={prState} />
             </>
           )}
-        </div>
-      </div>
+        </span>
+      </button>
       <div className="flex items-center gap-0.5 sm:gap-1">
         {showThreadActions && repo && (
-          <div
-            className="shrink-0"
-            onClick={(event) => event.stopPropagation()}
-            onMouseDown={(event) => event.stopPropagation()}
-            onKeyDown={(event) => event.stopPropagation()}
-          >
+          <div className="shrink-0">
             <ThreadActions
               threadId={thread.id}
               cwd={thread.workingDirectory ?? repo.localPath}
@@ -498,11 +487,9 @@ export function ManagerThreadListItem({
           <Button
             variant="ghost"
             size="icon"
-            className="h-6 w-6 rounded-lg sm:h-7 sm:w-7"
-            onClick={(event) => {
-              event.stopPropagation()
-              onStop()
-            }} aria-label={thread.kind === 'delegation' ? 'End helper thread' : 'Stop thread'}
+            className="size-8 [@media(pointer:coarse)]:size-11"
+            onClick={onStop}
+            aria-label={thread.kind === 'delegation' ? 'End helper thread' : 'Stop thread'}
           >
             <Square className="h-3 w-3" />
           </Button>
@@ -512,12 +499,10 @@ export function ManagerThreadListItem({
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 rounded-lg opacity-100 transition-opacity"
+          className="size-8 [@media(pointer:coarse)]:size-11"
           disabled={deleting}
-          onClick={(event) => {
-            event.stopPropagation()
-            void handleDeleteClick()
-          }}
+          onClick={() => void handleDeleteClick()}
+          aria-label="Delete thread"
         >
           {deleting ? <SpinnerIcon className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
         </Button>

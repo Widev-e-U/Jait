@@ -83,11 +83,7 @@ pub fn verification_steps(root: &Path) -> Result<Vec<Step>> {
         step("release-guard", "bun", &["run", "release:check"]),
         step("artifact-paths", "bun", &["run", "check:artifacts"]),
         step("typecheck", "bun", &["run", "typecheck"]),
-        step(
-            "unit-tests",
-            "bun",
-            &["run", "test", "--maxWorkers=4", "--minWorkers=1"],
-        ),
+        step("unit-tests", "bun", &["run", "test", "--maxWorkers=4"]),
         Step {
             id: "workflow-tests".into(),
             command: "node".into(),

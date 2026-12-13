@@ -197,30 +197,30 @@ export function computeNewTurnTailPadding({
  * is only just above the fold counts as the one already in view, so repeated
  * jumps walk the transcript instead of toggling between two positions.
  *
- * `isEligible` narrows which messages count as a stop — the chat only jumps
- * between the user's own prompts, since those are the turn boundaries anyone
- * actually navigates by.
+ * Prompt indices and their starts are ordered by transcript position. Read
+ * only the measurements needed to locate the preceding prompt.
  */
 export function findPreviousMessageIndex(
-  items: Array<{ index: number; start: number }>,
+  promptIndices: readonly number[],
   scrollOffset: number,
-  isEligible?: (index: number) => boolean,
+  getStart: (index: number) => number,
 ): number | null {
-  const stops = isEligible ? items.filter((item) => isEligible(item.index)) : items
-  let previous: number | null = null
-  for (const item of stops) {
-    if (item.start < scrollOffset - PREVIOUS_MESSAGE_EPSILON_PX) {
-      if (previous == null || item.index > previous) previous = item.index
-    }
+  if (scrollOffset <= 0 || promptIndices.length === 0) return null
+
+  const target = scrollOffset - PREVIOUS_MESSAGE_EPSILON_PX
+  let low = 0
+  let high = promptIndices.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (getStart(promptIndices[mid]!) < target) low = mid + 1
+    else high = mid
   }
-  // Scrolled past the top of the first candidate but with nothing above it —
-  // the leading padding. Treat the first candidate as the target, unless it
-  // starts below the fold: jumping "up" must never scroll the view down.
-  if (previous == null && scrollOffset > 0 && stops.length > 0) {
-    const first = stops.reduce((earliest, item) => (item.index < earliest.index ? item : earliest), stops[0])
-    return first.start <= scrollOffset ? first.index : null
-  }
-  return previous
+  if (low > 0) return promptIndices[low - 1]!
+
+  // The first prompt may be visible within the leading padding. Only jump to
+  // it if doing so would move up, even though it falls inside the tolerance.
+  const first = promptIndices[0]!
+  return getStart(first) <= scrollOffset ? first : null
 }
 
 export function getPreviousMessagePreview(messageContents: string[] | undefined, index: number | null): string {
@@ -232,7 +232,6 @@ export function getPreviousMessagePreview(messageContents: string[] | undefined,
 
 export function shouldShowPreviousMessagePreview(input: {
   scrollTop: number
-  previousMessageIndex: number | null
   isAtBottom: boolean
   stickToBottom: boolean
 }): boolean {
@@ -240,7 +239,6 @@ export function shouldShowPreviousMessagePreview(input: {
     !input.isAtBottom
     && !input.stickToBottom
     && input.scrollTop > PREVIOUS_MESSAGE_EPSILON_PX
-    && input.previousMessageIndex != null
   )
 }
 
@@ -266,12 +264,19 @@ export interface ConversationScrollAnchor {
  * rather than exactly at its top edge — and preserving that exact offset is
  * what stops the view drifting when the list reflows.
  */
-export function pickScrollAnchor(items: ConversationItemBox[]): ConversationScrollAnchor | null {
+export function pickScrollAnchor(items: ConversationItemBox[], viewportHeight = Number.POSITIVE_INFINITY): ConversationScrollAnchor | null {
   for (const item of items) {
     if (!item.key) continue
-    if (item.top + item.height > 0) return { key: item.key, offset: item.top }
+    if (item.top < viewportHeight && item.top + item.height > 0) return { key: item.key, offset: item.top }
   }
   return null
+}
+
+function findConversationRow(element: HTMLElement, key: string): HTMLElement | null {
+  const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(key)
+    : key.replace(/["\\]/g, character => '\\' + character)
+  return element.querySelector<HTMLElement>(`[data-conv-key="${escaped}"]`)
 }
 
 /** How far to move scrollTop to put the anchored item back where it was. */
@@ -521,6 +526,18 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
   const sizerRef = useRef<HTMLDivElement | null>(null)
   const previousAnimatedTail = useRef<React.Key | undefined>(undefined)
   const childItems = useMemo(() => Children.toArray(children), [children])
+  const itemKeysRef = useRef<readonly (string | number)[]>([])
+  const itemKeys = useMemo(() => {
+    const keys = childItems.map((child, index) => (
+      typeof child === 'object' && child !== null && 'key' in child ? String(child.key) : index
+    ))
+    const previous = itemKeysRef.current
+    // Preserve the virtualizer's measurements when content changes without
+    // moving rows. Keep a separate key snapshot for prepends and replacements.
+    if (keys.length === previous.length && keys.every((key, index) => key === previous[index])) return previous
+    itemKeysRef.current = keys
+    return keys
+  }, [childItems])
   const receiptGroups = useMemo(() => groupTerminalReceipts(messageEstimateInputs), [messageEstimateInputs])
   const hiddenReceiptIndices = useMemo(() => {
     const hidden = new Set<number>()
@@ -549,8 +566,12 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
   )
   const startsWithUserMessage = variant === 'assistant' && !hasMore && messageRoles[0] === 'user'
   // Mirrored so the scroll callbacks that consult roles stay identity-stable.
-  const messageRolesRef = useRef(messageRoles)
-  messageRolesRef.current = messageRoles
+  const userMessageIndices = useMemo(
+    () => messageRoles.flatMap((role, index) => role === 'user' ? [index] : []),
+    [messageRoles],
+  )
+  const userMessageIndicesRef = useRef(userMessageIndices)
+  userMessageIndicesRef.current = userMessageIndices
   const messageRailEntries = useMemo(() => {
     if (!showMinimap) return []
     const loaded = childItems.flatMap<MessageRailEntry>((child, index) => {
@@ -578,7 +599,6 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
   }, [showMinimap, childItems, messageEstimateInputs, hiddenReceiptIndices, messageContents, messageRoles, promptIndex])
   const hasMessageRail = !loading && messageRailEntries.length > 0
   const [isAtBottom, setIsAtBottom] = useState(true)
-  const [canJumpUp, setCanJumpUp] = useState(false)
   const [previousUserMessageIndex, setPreviousUserMessageIndex] = useState<number | null>(null)
   const [previousMessagePreviewSuppressed, setPreviousMessagePreviewSuppressed] = useState(false)
   const [pendingEditJumpIndex, setPendingEditJumpIndex] = useState<number | null>(null)
@@ -674,6 +694,7 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
   // Virtualizer state right before a prepend, used to identify the actual
   // history response independently from live items appended during its fetch.
   const pendingPrependBaselineRef = useRef<PendingPrependBaseline | null>(null)
+  const prependRestoreFrameRef = useRef<number | null>(null)
 
   const captureScrollAnchor = useCallback(() => {
     const el = scrollRef.current
@@ -684,6 +705,7 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
         const rect = node.getBoundingClientRect()
         return { key: node.dataset.convKey ?? '', top: rect.top - containerTop, height: rect.height }
       }),
+      el.clientHeight,
     )
     if (!anchor) {
       // Nothing on screen to anchor to — right after a jump
@@ -701,10 +723,7 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
     const el = scrollRef.current
     const key = anchorKeyRef.current
     if (!el || !key) return
-    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-      ? CSS.escape(key)
-      : key.replace(/["\\]/g, '\\$&')
-    const node = el.querySelector<HTMLElement>(`[data-conv-key="${escaped}"]`)
+    const node = findConversationRow(el, key)
     if (!node) return
     const top = node.getBoundingClientRect().top - el.getBoundingClientRect().top
     const delta = scrollAnchorDelta(top, anchorOffsetRef.current)
@@ -719,16 +738,18 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
 
   // Track inner container width for pretext layout calculations.
   const innerRef = useRef<HTMLDivElement | null>(null)
-  const containerWidthRef = useRef(600)
+  const [containerWidth, setContainerWidth] = useState(600)
 
   useEffect(() => {
     const el = innerRef.current
     if (!el) return
-    containerWidthRef.current = el.clientWidth
+    const updateWidth = (width: number) => {
+      const nextWidth = Math.round(width)
+      if (nextWidth > 0) setContainerWidth(nextWidth)
+    }
+    updateWidth(el.clientWidth)
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        containerWidthRef.current = entry.contentRect.width
-      }
+      for (const entry of entries) updateWidth(entry.contentRect.width)
     })
     ro.observe(el)
     return () => ro.disconnect()
@@ -742,21 +763,23 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
   const messageEstimateInputsRef = useRef(messageEstimateInputs)
   messageEstimateInputsRef.current = messageEstimateInputs
 
-  const estimateItemSize = useCallback(
-    (index: number) => {
+  // TanStack rebuilds estimated positions when the key callback changes. The
+  // width belongs to this snapshot so resizes refresh estimates without clearing
+  // the actual measured heights of rows that have already rendered.
+  const { estimateItemSize, getItemKey } = useMemo(() => ({
+    getItemKey: (index: number) => itemKeys[index] ?? index,
+    estimateItemSize: (index: number) => {
       if (hiddenReceiptIndicesRef.current.has(index)) return 0
-      const inputs = messageEstimateInputsRef.current
-      const input = inputs?.[index]
+      const input = messageEstimateInputsRef.current?.[index]
       if (input && typeof input === 'object') {
-        return estimateMessageHeightFromMessage(input, containerWidthRef.current)
+        return estimateMessageHeightFromMessage(input, containerWidth)
       }
       const text = messageContentsRef.current?.[index]
       if (!text) return DEFAULT_ITEM_HEIGHT
       const estimateText = text.length > ESTIMATE_TEXT_LIMIT ? text.slice(0, ESTIMATE_TEXT_LIMIT) : text
-      return estimateMessageHeight(estimateText, containerWidthRef.current)
+      return estimateMessageHeight(estimateText, containerWidth)
     },
-    [],
-  )
+  }), [containerWidth, itemKeys])
 
   const virtualizer = useVirtualizer({
     count: childItems.length,
@@ -767,13 +790,7 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
     overscan: 5,
     scrollPaddingStart: mobile ? MOBILE_TURN_TOP_INSET_PX : 0,
     useScrollendEvent: true,
-    getItemKey: (index) => {
-      const child = childItems[index]
-      if (typeof child === 'object' && child !== null && 'key' in child) {
-        return String(child.key)
-      }
-      return index
-    },
+    getItemKey,
   })
 
   // Always-fresh handle for reading virtualizer state from callbacks/effects
@@ -813,13 +830,11 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
   const findPreviousUserMessage = useCallback(() => {
     const el = scrollRef.current
     if (!el) return null
-    const roles = messageRolesRef.current
-    const measurements = virtualizerRef.current.measurementsCache
-    const items = measurements.length > 0 ? measurements : virtualizerRef.current.getVirtualItems()
+    const instance = virtualizerRef.current
     return findPreviousMessageIndex(
-      items,
-      virtualizerRef.current.scrollOffset ?? el.scrollTop,
-      (index) => roles[index] === 'user',
+      userMessageIndicesRef.current,
+      instance.scrollOffset ?? el.scrollTop,
+      (index) => instance.measurementsCache[index]?.start ?? Number.POSITIVE_INFINITY,
     )
   }, [])
 
@@ -837,6 +852,7 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
   // added a message hands back a cache that predates that message.
   const totalSize = virtualizer.getTotalSize()
   const virtualItems = virtualizer.getVirtualItems()
+  const firstVirtualItemKey = virtualItems[0]?.key
   // A growing tool/reasoning card can out-run `totalSize` for a frame: the
   // ResizeObserver measurement that folds its real height back into the
   // virtualizer lands a tick after the DOM already grew. Commit at least the
@@ -870,6 +886,11 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
     if (!el) return
 
     const markUserScroll = () => {
+      if (prependRestoreFrameRef.current !== null) {
+        cancelAnimationFrame(prependRestoreFrameRef.current)
+        prependRestoreFrameRef.current = null
+        restoringAnchorRef.current = false
+      }
       userScrollingRef.current = true
       setPreviousMessagePreviewSuppressed(false)
       clearTimeout(userScrollTimerRef.current)
@@ -1026,14 +1047,9 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
 
   useEffect(() => () => clearTimeout(rearmTimerRef.current), [])
 
-  // Restore once the prepended batch is actually in the DOM.
-  //
-  // This deliberately does not use restoreScrollAnchor()'s DOM-key lookup.
-  // Right after a prepend, the virtualizer's render window is still computed
-  // from the pre-prepend scrollTop, so the item the user was reading may not be
-  // rendered yet. The measurement cache still contains the pre-request first
-  // item by stable key. Its shifted start is exactly the height inserted above
-  // the old transcript, independent of anything concurrently appended below.
+  // Detect a prepend by the shifted first row. The visible anchor may be
+  // outside the old virtual window at first, so position it from estimates
+  // until its DOM row mounts and can be aligned exactly.
   useLayoutEffect(() => {
     if (!pendingPrependAnchorRef.current) return
     const baseline = pendingPrependBaselineRef.current
@@ -1044,26 +1060,68 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
       baseline,
       nextItems: currentVirtualizer.measurementsCache,
     })
-    if (adjustment == null) return
+    if (adjustment == null) {
+      // The scroll listener can reach the history threshold before the
+      // virtualizer renders the rows now in view. Refresh the anchor when
+      // that window has committed, while the older page is still pending.
+      if (detachedRef.current) captureScrollAnchor()
+      return
+    }
     pendingPrependAnchorRef.current = false
     pendingPrependBaselineRef.current = null
     clearTimeout(rearmTimerRef.current)
     const el = scrollRef.current
-    if (el && adjustment !== 0) {
+    if (el && stickToBottomRef.current && !detachedRef.current) {
+      positionConversationAtBottom(el)
+    } else if (el) {
+      if (prependRestoreFrameRef.current !== null) cancelAnimationFrame(prependRestoreFrameRef.current)
       restoringAnchorRef.current = true
-      if (stickToBottomRef.current && !detachedRef.current) {
-        positionConversationAtBottom(el)
-      } else {
-        el.scrollTop += adjustment
+      const anchorKey = anchorKeyRef.current
+      const anchorOffset = anchorOffsetRef.current
+      const fallbackTop = el.scrollTop + adjustment
+      const placeAnchor = () => {
+        const containerTop = el.getBoundingClientRect().top
+        const row = anchorKey == null ? null : findConversationRow(el, anchorKey)
+        if (row) {
+          const delta = scrollAnchorDelta(row.getBoundingClientRect().top - containerTop, anchorOffset)
+          if (delta === 0) return true
+          el.scrollTop += delta
+          return false
+        }
+        // Until the anchor mounts, aim at its estimated position. Include
+        // the sizer's offset because the load-earlier control can disappear.
+        const sizer = sizerRef.current
+        const anchor = anchorKey == null ? undefined : currentVirtualizer.measurementsCache.find(item => String(item.key) === anchorKey)
+        const target = sizer && anchor
+          ? sizer.getBoundingClientRect().top - containerTop + el.scrollTop + anchor.start - anchorOffset
+          : fallbackTop
+        if (Math.abs(el.scrollTop - target) < ANCHOR_EPSILON_PX) return anchorKey == null
+        el.scrollTop = target
+        return false
       }
-      requestAnimationFrame(() => {
+
+      // The expanded scroll range and the real row heights can arrive on
+      // different frames. Hold the original anchor until its DOM position
+      // is stable or the reader takes over with a new gesture.
+      let framesLeft = 8
+      let stableFrames = 0
+      const settle = () => {
+        prependRestoreFrameRef.current = null
+        if (scrollRef.current === el && detachedRef.current) {
+          stableFrames = placeAnchor() ? stableFrames + 1 : 0
+          if (stableFrames < 2 && --framesLeft > 0) {
+            prependRestoreFrameRef.current = requestAnimationFrame(settle)
+            return
+          }
+        }
         restoringAnchorRef.current = false
-      })
+      }
+      settle()
     }
     // Re-arm only after the view has been put back, so being near the top
     // during the load can't queue another page.
     loadMoreTriggeredRef.current = false
-  }, [childItems.length, firstChildKey])
+  }, [captureScrollAnchor, childItems.length, firstChildKey, firstVirtualItemKey])
 
   useEffect(() => {
     // Re-arm when the server reports a different pagination state.
@@ -1092,20 +1150,16 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
     // "the button is hidden" and "following the stream" can't disagree.
     const atVeryBottom = distanceFromBottom < STICKY_BOTTOM_THRESHOLD_PX
     const scrollingUp = scrollTop < prevScrollTopRef.current
+    const scrollingDown = scrollTop > prevScrollTopRef.current
     prevScrollTopRef.current = scrollTop
 
     setIsAtBottom(nextIsAtBottom)
-    const previousMessageIndex = scrollTop > PREVIOUS_MESSAGE_EPSILON_PX
-      ? findPreviousUserMessage()
-      : null
     const showPreviousMessagePreview = shouldShowPreviousMessagePreview({
       scrollTop,
-      previousMessageIndex,
       isAtBottom: nextIsAtBottom,
       stickToBottom: stickToBottomRef.current,
     })
-    setCanJumpUp(showPreviousMessagePreview)
-    setPreviousUserMessageIndex(showPreviousMessagePreview ? previousMessageIndex : null)
+    setPreviousUserMessageIndex(showPreviousMessagePreview ? findPreviousUserMessage() : null)
 
     // Keep the anchor current while detached, so a height change from streamed
     // content can put the view back exactly where the user left it. Not needed
@@ -1128,7 +1182,9 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
     // very bottom edge (not merely near it), so new content arriving while the
     // user is scrolled up never re-enables stick-to-bottom.
     if (detachedRef.current) {
-      if (atVeryBottom && !scrollingUp && !onLoadLater) {
+      // A prepend can temporarily clamp the viewport to the maximum offset
+      // while rows measure. A stationary offset must not restart following.
+      if (atVeryBottom && scrollingDown && !restoringAnchorRef.current && !onLoadLater) {
         detachedRef.current = false
         stickToBottomRef.current = true
         setStickToBottom(true)
@@ -1524,6 +1580,9 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
       if (bottomSettleFrameRef.current !== null) {
         cancelAnimationFrame(bottomSettleFrameRef.current)
       }
+      if (prependRestoreFrameRef.current !== null) {
+        cancelAnimationFrame(prependRestoreFrameRef.current)
+      }
     }
   }, [])
 
@@ -1749,7 +1808,7 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
           </div>
         )}
 
-        {variant === 'assistant' && initialScrollReady && !loading && canJumpUp && !previousMessagePreviewSuppressed && (
+        {variant === 'assistant' && initialScrollReady && !loading && previousUserMessageIndex != null && !previousMessagePreviewSuppressed && (
           // Styled after the user chat bubble itself (bg-muted, rounded, right
           // where user messages sit) because the chip *is* the previous message:
           // clicking it jumps to that message and starts editing it. The frame

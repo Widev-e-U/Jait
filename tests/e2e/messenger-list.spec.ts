@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test'
 test.use({ screenshot: 'off' })
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZksAAAAASUVORK5CYII='
 
-async function mount(page: Page, presence = false, typing = false) {
+async function mount(page: Page, presence = false, typing = false, services: string[] = []) {
   const state = { user: '@alice:test', avatar: 'mxc://test/avatar-v1', unread: 2, teamsInvite: false, hidden: new Set<string>(), commands: [] as any[], requests: [] as string[] }
   await page.route('**/api/messenger**', async route => {
     const url = new URL(route.request().url())
@@ -18,6 +18,7 @@ async function mount(page: Page, presence = false, typing = false) {
       if (command.action === 'unhide') state.hidden.delete(command.roomId)
       return route.fulfill({ json: { ok: true } })
     }
+    if (url.pathname.endsWith('/search')) return route.fulfill({ json: { results: [] } })
     if (url.pathname.endsWith('/media')) {
       state.requests.push(route.request().postDataJSON().url)
       return route.fulfill({ json: { data: png } })
@@ -35,6 +36,10 @@ async function mount(page: Page, presence = false, typing = false) {
         { id: '!alice:test', name: 'Alice', service: 'WhatsApp', network: 'Personal', membership: 'join', encrypted: true, unread: state.unread, timestamp: 2, preview: 'Firewall ready', avatarUrl: state.avatar, hidden: state.hidden.has('!alice:test'), ...(typing ? { typing: ['Bob'] } : {}), ...(presence ? { peer: { userId: '@alice-other:test', name: 'Alice', presence: 'unavailable' } } : {}) },
         { id: '!bob:test', name: 'Bob', service: 'Teams', network: 'Work', membership: state.teamsInvite ? 'invite' : 'join', encrypted: true, unread: 0, timestamp: 1, preview: 'See you tomorrow', hidden: state.hidden.has('!bob:test'), peer: { userId: '@bob:test', name: 'Bob', avatarUrl: state.avatar, ...(presence ? { presence: 'offline' } : {}) } },
         ...(presence ? [{ id: '!group:test', name: 'Project group', service: 'Teams', network: 'Work', membership: 'join', encrypted: true, unread: 0, timestamp: 3, preview: 'Hello' }] : []),
+        ...services.map((service, index) => ({
+          id: `!provider-${index}:test`, name: `${service} group`, service, network: 'Personal',
+          membership: 'join', encrypted: false, unread: 0, timestamp: 0,
+        })),
       ],
     } } })
   })
@@ -59,9 +64,7 @@ for (const width of [390, 1280]) {
     expect(state.requests).toEqual(['mxc://test/avatar-v1'])
     const row = page.getByRole('group', { name: 'Conversation Alice' })
     const bounds = await row.boundingBox()
-    expect(bounds!.height).toBeGreaterThanOrEqual(40)
-    // Two text lines (name + preview) plus 12px row padding; the 24px avatar slot is shorter than the text block.
-    expect(bounds!.height).toBeLessThanOrEqual(48)
+    expect(bounds!.height).toBeCloseTo(50, 0)
     const name = await row.getByText('Alice', { exact: true }).boundingBox()
     // Rows show the provider logo (its alt text is the service name), not a text label.
     const service = await row.getByRole('img', { name: 'WhatsApp', exact: true }).boundingBox()
@@ -82,10 +85,45 @@ for (const width of [390, 1280]) {
   })
 }
 
+test.describe('Messenger touch controls', () => {
+  test.use({ hasTouch: true })
+
+  test('keeps search and the filter menu reachable when service chips overflow', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 750 })
+    await mount(page, false, false, ['Discord', 'Signal', 'Telegram', 'Slack'])
+    await page.getByRole('button', { name: 'Back to conversations' }).tap()
+
+    const search = page.getByRole('textbox', { name: 'Search conversations and messages' })
+    await expect(search).toHaveCSS('font-size', '16px')
+    await search.tap()
+    await expect(search).toBeFocused()
+    await search.pressSequentially('Alice')
+    await expect(search).toHaveValue('Alice')
+    const clear = page.getByRole('button', { name: 'Clear search', exact: true })
+    await expect(clear).toHaveCSS('width', '44px')
+    await clear.tap()
+    await expect(search).toHaveValue('')
+    await expect(page.getByRole('button', { name: 'Options for Alice' })).toHaveCSS('width', '44px')
+
+    const filters = page.getByRole('group', { name: 'Filter conversations' })
+    const more = filters.getByRole('button', { name: 'More filters' })
+    await expect(filters.getByRole('button', { name: 'Slack' })).not.toBeInViewport()
+    await expect(more).toBeInViewport({ ratio: 1 })
+    await expect(more).toHaveCSS('width', '44px')
+    await expect(more).toHaveCSS('height', '44px')
+    await more.tap()
+    await page.getByRole('menuitem', { name: 'Groups' }).tap()
+    await expect(filters.getByRole('button', { name: 'Groups', pressed: true })).toBeInViewport({ ratio: 1 })
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/design-followup/messenger-mobile.png') })
+  })
+})
+
 test('resizes the conversation list by keyboard and pointer and keeps the final width', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await mount(page)
-  const resize = page.getByRole('separator', { name: 'Resize conversations list' })
+  const resize = page.getByRole('separator', { name: 'Resize conversations panel' })
   await resize.press('ArrowRight')
   await expect(resize).toHaveAttribute('aria-valuenow', '332')
 

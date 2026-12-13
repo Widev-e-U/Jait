@@ -6,6 +6,8 @@ export interface NotificationContext {
   replaceId?: string;
   kind?: "completion" | "attention";
   sessionId?: string;
+  /** Completion summary for Android's expandable body. */
+  expandedBody?: string;
   /** The gateway retains this delivery until the exact event is acknowledged. */
   synchronized?: boolean;
   /** Agent identity, including the bundled profile artwork key used by native clients. */
@@ -13,6 +15,19 @@ export interface NotificationContext {
   agentName?: string;
   agentRole?: string;
   agentAvatar?: string;
+}
+
+export type AgentQuestionNotification = Pick<NotificationContext, "agentId" | "agentName" | "agentRole" | "agentAvatar"> & {
+  link: string;
+  title: string;
+};
+
+export function androidNotificationContent(notification: { title: string; body: string } & NotificationContext): { title: string; body: string } {
+  const { title, body, kind, expandedBody, agentName } = notification;
+  if (kind === "completion" && typeof expandedBody === "string" && expandedBody) {
+    return { title: agentName || "Response ready", body: expandedBody };
+  }
+  return { title, body };
 }
 
 export interface NotificationAgentIdentity {

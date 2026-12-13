@@ -16,7 +16,8 @@ export async function dispatch(call:any) {
       timeoutMs=Number(ms); return originalTimeout(fn,ms,...args);
     };
     globalThis.fetch=(async (url:any,init:any)=>{
-      requests.push({url:String(url),authorization:init.headers?.Authorization??null,timeoutMs,method:init.method??'GET'});
+      const cacheControl = init.headers?.['Cache-Control'];
+      requests.push({url:String(url),authorization:init.headers?.Authorization??null,timeoutMs,method:init.method??'GET',...(cacheControl ? {cacheControl} : {})});
       if (!init.signal || !(init.signal instanceof AbortSignal)) throw new Error('reference omitted abort signal');
       const script=scripts.shift(); if (!script) throw new Error('unscripted request');
       if (script.hold) await new Promise<void>(resolve=>releases.set(script.hold,resolve));
@@ -55,6 +56,7 @@ export async function dispatch(call:any) {
         case 'begin': pending.set(step.id,result(fetcher(step))); await settle(); results.push('started'); break;
         case 'wait': results.push(await pending.get(step.id)); break;
         case 'release': releases.get(step.id)?.(); results.push('released'); break;
+        case 'lookup': results.push(reference.cachedModelContextWindow(step.url, step.key ?? '', step.model) ?? null); break;
         case 'tick': now=step.now; results.push('tick'); break;
         case 'reset': reference.resetModelFetcherCaches(); results.push('reset'); break;
         default: throw new Error('unknown step');

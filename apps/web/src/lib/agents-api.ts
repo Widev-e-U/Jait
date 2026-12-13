@@ -42,6 +42,7 @@ import type {
   RepoProposal,
   RuntimeMode,
   ThreadActivity,
+  ThreadActivityPage,
   UpdateJaitTodoRequest,
   UpdatePlanRequest,
   UpdateReminderRequest,
@@ -855,6 +856,32 @@ export class AgentsApi {
     return data.activities
   }
 
+  async getActivityPage(threadId: string, before?: string, signal?: AbortSignal): Promise<ThreadActivityPage> {
+    const params = new URLSearchParams({ view: 'transcript' })
+    if (before) params.set('before', before)
+    const res = await fetch(`${API_URL}/api/threads/${encodeURIComponent(threadId)}/activities?${params}`, {
+      headers: this.getHeaders(),
+      signal,
+    })
+    if (!res.ok) throw new Error(`Failed to load thread history: ${res.statusText}`)
+    const page = await res.json() as { activities: ThreadActivity[]; olderCursor?: string | null; latestTodo?: ThreadActivity | null }
+    if (page.olderCursor === undefined) {
+      // Older gateways return the complete activity list in newest-first order.
+      return { activities: page.activities.reverse(), olderCursor: null }
+    }
+    return { ...page, olderCursor: page.olderCursor }
+  }
+
+  async getThreadToolDetails(threadId: string, activityId: string, signal?: AbortSignal): Promise<ThreadActivity> {
+    const res = await fetch(`${API_URL}/api/threads/${encodeURIComponent(threadId)}/activities/${encodeURIComponent(activityId)}/tool-details`, {
+      headers: this.getHeaders(),
+      signal,
+    })
+    if (!res.ok) throw new Error(`Failed to load tool details: ${res.statusText}`)
+    const { activity } = await res.json() as { activity: ThreadActivity }
+    return activity
+  }
+
   // ── Repositories ──────────────────────────────────────────────
 
   async listRepos(): Promise<AutomationRepo[]> {
@@ -1206,13 +1233,14 @@ export class AgentsApi {
     if (!res.ok) throw new Error(`Failed to delete todo: ${res.statusText}`)
   }
 
-  async getRemindersSnapshot(params: { status?: 'active' | 'archived' | 'all'; limit?: number } = {}): Promise<ReminderSnapshot> {
+  async getRemindersSnapshot(params: { status?: 'active' | 'archived' | 'all'; limit?: number } = {}, signal?: AbortSignal): Promise<ReminderSnapshot> {
     const search = new URLSearchParams()
     if (params.status) search.set('status', params.status)
     if (typeof params.limit === 'number') search.set('limit', String(params.limit))
     const query = search.toString()
     const res = await fetch(`${API_URL}/api/reminders${query ? `?${query}` : ''}`, {
       headers: this.getHeaders(),
+      signal,
     })
     if (!res.ok) throw new Error(`Failed to load reminders: ${res.statusText}`)
     return res.json() as Promise<ReminderSnapshot>
@@ -1261,12 +1289,13 @@ export class AgentsApi {
     if (!res.ok) throw new Error(`Failed to delete reminder: ${res.statusText}`)
   }
 
-  async listUserSecrets(params: { type?: string } = {}): Promise<UserSecretRecord[]> {
+  async listUserSecrets(params: { type?: string } = {}, signal?: AbortSignal): Promise<UserSecretRecord[]> {
     const search = new URLSearchParams()
     if (params.type) search.set('type', params.type)
     const query = search.toString()
     const res = await fetch(`${API_URL}/api/secrets${query ? `?${query}` : ''}`, {
       headers: this.getHeaders(),
+      signal,
     })
     if (!res.ok) throw new Error(`Failed to load secrets: ${res.statusText}`)
     const data = await res.json() as { secrets: UserSecretRecord[] }

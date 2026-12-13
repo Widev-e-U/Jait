@@ -11,14 +11,14 @@ import { closeHttpServer } from "./http-shutdown.js";
 import { ControlAccess } from "./security/control-access.js";
 import { WsControlPlane } from "./ws.js";
 import { PrimaryLink } from "./services/primary-link.js";
-import { openDatabase, migrateDatabase, sqliteBackend } from "./db/index.js";
+import { openDatabase, migrateDatabase, resolveDatabasePath, sqliteBackend } from "./db/index.js";
 import { SessionService } from "./services/sessions.js";
 import { ChatLoopService } from "./services/chat-loops.js";
 import { SessionStateService } from "./services/session-state.js";
 import { ProjectStateService } from "./services/project-state.js";
 import { AuditWriter } from "./services/audit.js";
 import { SurfaceRegistry, TerminalSurfaceFactory, FileSystemSurfaceFactory, RemoteFileSystemSurfaceFactory, BrowserSurfaceFactory, BrowserSurface, RemoteTerminalSurface } from "./surfaces/index.js";
-import { attentionKey, getPersonalChatNodeId, jaitDestinationHref, mergeSavedProjectLayout, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
+import { attentionKey, chatNotificationLink, getPersonalChatNodeId, jaitDestinationHref, mergeSavedProjectLayout, notificationAgentContext, notificationTitleWithAgent, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
 import { threadCompletionNotificationId } from "./tools/user-notify-tool.js";
 import { shouldSyncProjectSurfaceUi } from "./surfaces/project-ui-sync.js";
 import { createToolRegistry, type ToolRegistryDeps } from "./tools/index.js";
@@ -30,7 +30,7 @@ import { resolveThreadSelectionDefaults } from "./services/thread-defaults.js";
 import { SETTINGS_UPDATE } from "./tools/settings-tools.js";
 import { createRemoteToolExecutor, resolveCallNodeTarget, resolveRemoteNodeForSession } from "./tools/remote-executor.js";
 import { SchedulerService } from "./scheduler/service.js";
-import { toolPolicyNames } from "./tools/tool-names.js";
+import { ToolName, toolPolicyNames } from "./tools/tool-names.js";
 import { HookBus, registerBuiltInHooks } from "./scheduler/hooks.js";
 import { MemoryEngine } from "./memory/service.js";
 import { SqliteMemoryBackend } from "./memory/sqlite-backend.js";
@@ -105,7 +105,7 @@ import { ThreadReviewSyncService } from "./services/thread-review-sync.js";
 import { SessionSearchService } from "./services/session-search.js";
 import { SessionSqlService } from "./services/session-sql.js";
 import { ChatTracesService } from "./services/chat-traces.js";
-import { DatabaseRetentionService } from "./services/database-retention.js";
+import { scheduleDatabaseRetention } from "./services/database-retention-scheduler.js";
 import { DiskJanitor } from "./services/disk-janitor.js";
 import { DiskSpaceWatchdog } from "./services/disk-space-watchdog.js";
 
@@ -196,7 +196,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   }
 
   // Initialize SQLite database
-  const { db, sqlite } = await openDatabase();
+  const databasePath = resolveDatabasePath();
+  const { db, sqlite } = await openDatabase(databasePath);
   migrateDatabase(sqlite);
   setNetworkScanDb(sqlite);
   setAssessmentDb(sqlite);
@@ -219,7 +220,6 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   const sessionSearchService = new SessionSearchService(sqlite);
   const sessionSqlService = new SessionSqlService(sqlite);
   const chatTracesService = new ChatTracesService(sqlite);
-  const databaseRetention = new DatabaseRetentionService(sqlite);
 
   const repoService = new RepositoryService(db);
   const teamChat = new TeamChatService(db, sessionService, threadService, (userId, agent) => {
@@ -631,6 +631,19 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   });
   const userQuestionService = new UserQuestionService({
     roomOwner: (roomId) => { try { return teamChat.owner(roomId); } catch { return null; } },
+    resolveAgentNotification: (request) => {
+      if (request.requestedBy !== ToolName.UserAsk || !request.userId) return;
+      const agent = teamChat.profileForSession(request.userId, request.sessionId);
+      if (!agent) return;
+      const thread = threadService.getById(request.sessionId);
+      return {
+        ...notificationAgentContext(agent),
+        title: notificationTitleWithAgent(request.title, agent),
+        link: thread?.userId === request.userId
+          ? `/threads?threadId=${encodeURIComponent(thread.id)}`
+          : chatNotificationLink(request.sessionId),
+      };
+    },
     onRequest: (request) => {
       // Passive room post (design §3/§1): one kind:"question" message with no
       // recipients, so it creates no delivery/routing/loop. Stored back as
@@ -651,12 +664,31 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
           console.warn("Team room question post failed", request.id, error instanceof Error ? error.message : String(error));
         }
       }
-      ws.broadcastAll({
-        type: "user-question.requested",
+      // Chat questions stay inline. Saved agents and browser handoffs can alert devices.
+      // Send native-surface ownership before the prompt event that triggers the client's alert.
+      if (request.agentNotification || request.requestedBy === "browser.handoff") {
+        attention.raise({
+          kind: "question",
+          requestId: request.id,
+          sessionId: request.sessionId,
+          userId: request.userId,
+          title: request.agentNotification?.title ?? request.title,
+          body: request.questions[0]?.question ?? "Jait needs your input to continue.",
+          urgent: request.attention === "urgent",
+          actions: attentionActionsForQuestion(request),
+          link: request.agentNotification?.link ?? chatNotificationLink(request.sessionId),
+          detail: { ...request },
+          expiresAt: request.expiresAt,
+        });
+      }
+      const event = {
+        type: "user-question.requested" as const,
         sessionId: request.sessionId,
-        timestamp: new Date().toISOString(),
+        timestamp: request.createdAt,
         payload: request,
-      });
+      };
+      if (request.userId) ws.broadcastToUser(request.userId, event);
+      else ws.broadcastAll(event);
       console.log(`User question requested: ${request.title} (${request.id})`);
       sessionWaits.raise({
         key: attentionKey("question", request.id),
@@ -664,19 +696,21 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         sessionId: request.sessionId,
         detail: request.questions[0]?.question ?? request.title,
       });
-      attention.raise({
-        kind: "question",
-        requestId: request.id,
-        sessionId: request.sessionId,
-        userId: request.userId,
-        title: request.title,
-        body: request.questions[0]?.question ?? "Jait needs your input to continue.",
-        urgent: request.attention === "urgent",
-        actions: attentionActionsForQuestion(request),
-        link: request.roomId ? `${jaitDestinationHref("agents.team", { teamRoom: request.roomId })}&question=${encodeURIComponent(request.id)}` : `/?session=${encodeURIComponent(request.sessionId)}&question=${encodeURIComponent(request.id)}`,
-        detail: request as unknown as Record<string, unknown>,
-        expiresAt: request.expiresAt,
-      });
+      if (!request.roomId) {
+        attention.raise({
+          kind: "question",
+          requestId: request.id,
+          sessionId: request.sessionId,
+          userId: request.userId,
+          title: request.title,
+          body: request.questions[0]?.question ?? "Jait needs your input to continue.",
+          urgent: request.attention === "urgent",
+          actions: attentionActionsForQuestion(request),
+          link: request.roomId ? `${jaitDestinationHref("agents.team", { teamRoom: request.roomId })}&question=${encodeURIComponent(request.id)}` : `/?session=${encodeURIComponent(request.sessionId)}&question=${encodeURIComponent(request.id)}`,
+          detail: request as unknown as Record<string, unknown>,
+          expiresAt: request.expiresAt,
+        });
+      }
     },
     onResolved: (request) => {
       if (request.roomId && request.userId) {
@@ -693,12 +727,14 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
           console.warn("Team room question-answer post failed", request.id, error instanceof Error ? error.message : String(error));
         }
       }
-      ws.broadcastAll({
-        type: "user-question.resolved",
+      const event = {
+        type: "user-question.resolved" as const,
         sessionId: request.sessionId,
         timestamp: new Date().toISOString(),
         payload: { id: request.id, sessionId: request.sessionId, status: request.status },
-      });
+      };
+      if (request.userId) ws.broadcastToUser(request.userId, event);
+      else ws.broadcastAll(event);
       sessionWaits.clear(attentionKey("question", request.id));
       attention.clear("question", request.id, request.status === "submitted"
         ? "answered"
@@ -1013,16 +1049,12 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       destination(context, userId) {
         const thread = threadService.getById(context.threadId ?? context.sessionId);
         if (thread?.userId === userId) {
-          const agent = thread.personaAgentId ? threadService.getPersonaAgent(thread.personaAgentId, userId) : null;
+          const agent = thread.personaAgentId ? teamChat.profileById(userId, thread.personaAgentId) : null;
+          if (!agent) return null;
           const startedAt = thread.status === "running" ? threadService.getRunStartedAt(thread.id) : null;
-          const chatSessionId = agent && typeof agent.chatSessionId === "string" ? agent.chatSessionId : undefined;
           return {
             link: `/threads?threadId=${encodeURIComponent(thread.id)}`,
-            agent: agent ?? undefined,
-            agentId: agent ? thread.personaAgentId! : undefined,
-            // The agent's direct chat gets the message unless the agent has
-            // never opened one; deliverProfileMessage creates it on demand.
-            chatSessionId: agent ? (chatSessionId ?? "") : undefined,
+            agent,
             threadId: thread.id,
             completionId: startedAt ? threadCompletionNotificationId(thread.id, startedAt) : undefined,
           };
@@ -1030,12 +1062,10 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         const session = sessionService.getById(context.sessionId, userId);
         if (!session || session.status === "deleted") return null;
         const agent = teamChat.profileForSession(userId, session.id);
-        const isAgentChat = Boolean(agent && teamChat.isDirectProfileChat(userId, session.id));
-        const agentChatSessionId = typeof agent?.chatSessionId === "string" ? agent.chatSessionId : session.id;
+        if (!agent) return null;
         return {
-          link: `/chat?sessionId=${encodeURIComponent(session.id)}`, agent: agent ?? undefined,
-          agentId: agent?.id, chatSessionId: agentChatSessionId,
-          inAgentChat: isAgentChat,
+          link: chatNotificationLink(session.id), agent,
+          inAgentChat: teamChat.isDirectProfileChat(userId, session.id),
         };
       },
       deliverToChat(userId, agentId, notificationId, content, sourceThreadId) {
@@ -1553,8 +1583,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     const session = userId ? sessionService.getById(sid, userId) : null;
     return Boolean(session && session.status !== "deleted");
   };
-  // No automatic notification when a thread finishes: saved agents write to
-  // the user explicitly with user.notify, which posts into their direct chat.
+  // user.notify posts a saved agent's message in their direct chat and to the user's devices.
   ws.onUserNotification = (userId, notification) => {
     void mobilePush.sendChatCompleted(userId, notification).catch(() => { /* best effort */ });
   };
@@ -1784,8 +1813,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   if (!options.evaluation) void ensureGraphifyRuntime({
     onProgress: (message) => console.log(`[graphify] ${message}`),
   }).catch((error) => console.warn("[graphify] Setup unavailable:", error instanceof Error ? error.message : error));
+  const stopDatabaseRetention = options.evaluation ? undefined : scheduleDatabaseRetention(databasePath);
   if (!options.evaluation) {
-    databaseRetention.start();
     diskJanitor.start();
   }
 
@@ -1891,6 +1920,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    stopDatabaseRetention?.();
     console.log("Shutting down...");
     const shutdownStartedAt = Date.now();
     // Exceeding the budget means something is genuinely stuck, so the forced
@@ -1935,7 +1965,6 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       clearInterval(terminalReaperInterval);
       scheduler.stop();
       threadReviewSync.stop();
-      databaseRetention.stop();
       diskJanitor.stop();
       primaryLink?.stop();
       ws.stop();

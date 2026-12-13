@@ -92,6 +92,7 @@ export function toolCallsFingerprint(calls: unknown): string {
     parts.push([
       call.callId, call.tool, call.status, call.approvalState, call.approvalRequestId, call.parentCallId,
       call.startedAt, call.completedAt, result.ok,
+      call.detailsDeferred, call.detailsActivityId,
       hashStringPart(typeof result.message === 'string' ? result.message : ''),
       hashStringPart(typeof call.streamingOutput === 'string' ? call.streamingOutput : ''),
       hashStringPart(typeof call.streamingArgs === 'string' ? call.streamingArgs : ''),

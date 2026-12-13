@@ -30,6 +30,7 @@ pub(crate) mod chat_completion;
 pub(crate) mod chat_loop_gate;
 #[cfg(target_os = "linux")]
 pub(crate) mod chat_loop_guard;
+mod chat_recovery;
 pub mod chat_settings;
 pub mod chat_terminal;
 pub mod chat_tools;

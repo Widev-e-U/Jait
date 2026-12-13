@@ -518,13 +518,13 @@ function makeActionTool<TInput>(
 }
 
 
+type BrowserRecordingFormat = "mp4" | "gif";
+
 interface BrowserRecording {
-  sessionId: string;
   userId: string | undefined;
   projectRoot: string;
-  browserId: string;
-  directory: string;
   output: string;
+  format: BrowserRecordingFormat;
   stopped: boolean;
   revoked: boolean;
   frames: number;
@@ -538,7 +538,7 @@ const runEncoder = promisify(execFile);
 const browserRecordingStarts = new WeakMap<SurfaceRegistry, Set<string>>();
 
 /** Record only the current chat's shared browser, with a bounded lifetime and frame rate. */
-export function createBrowserRecordTool(registry: SurfaceRegistry, collaboration?: BrowserCollaborationService): ToolDefinition<{ action: string }> {
+export function createBrowserRecordTool(registry: SurfaceRegistry, collaboration?: BrowserCollaborationService): ToolDefinition<{ action: string; format?: BrowserRecordingFormat }> {
   let recordings = browserRecordings.get(registry);
   if (!recordings) { recordings = new Map(); browserRecordings.set(registry, recordings); }
   const active = recordings;
@@ -547,9 +547,16 @@ export function createBrowserRecordTool(registry: SurfaceRegistry, collaboration
   const starting = starts;
   return {
     name: "browser.record",
-    description: "Start, stop, or check a bounded video recording of this chat's shared browser. Requires ffmpeg. Capture ends and is discarded if browser control is taken away.",
+    description: "Capture a short animated GIF of motion in this chat's shared browser. Use capture for three seconds of motion already visible, or start with format gif before an interaction and stop afterward. GIFs play in the chat tool card. Use browser.screenshot when a still frame is enough. Start defaults to MP4 for longer recordings. Requires ffmpeg and discards capture if browser control is lost.",
     tier: "standard", category: "browser", source: "builtin",
-    parameters: { type: "object", properties: { action: { type: "string", enum: ["start", "stop", "status"] } }, required: ["action"] },
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["capture", "start", "stop", "status"], description: "Capture a three-second GIF now, start before an interaction, stop and save, or check status." },
+        format: { type: "string", enum: ["gif", "mp4"], description: "Output format for start. Defaults to mp4. Capture always produces a GIF." },
+      },
+      required: ["action"],
+    },
     async execute(input, context) {
       if (!context.sessionId || !context.projectRoot) return { ok: false, message: "A chat session and project are required." };
       if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
@@ -557,86 +564,127 @@ export function createBrowserRecordTool(registry: SurfaceRegistry, collaboration
       const key = context.sessionId;
       const existing = active.get(key);
       if (existing && (existing.userId !== context.userId || existing.projectRoot !== resolve(context.projectRoot))) return { ok: false, message: "Recording belongs to another user or project." };
+      const finish = async (recording: BrowserRecording): Promise<ToolResult> => {
+        await recording.done;
+        if (active.get(key) === recording) active.delete(key);
+        if (recording.error) return { ok: false, message: recording.error };
+        const gif = recording.format === "gif";
+        return {
+          ok: true,
+          message: gif ? "Browser GIF ready to play in chat." : `Recording saved to ${recording.output}`,
+          data: { path: recording.output, frames: recording.frames, ...(gif ? { format: "gif" } : {}) },
+        };
+      };
       if (input.action === "status") return { ok: true, message: existing ? (existing.stopped ? "Recording is finishing or ready." : "Recording is active.") : "No recording for this chat." };
       if (input.action === "stop") {
         if (!existing) return { ok: false, message: "No recording for this chat." };
         existing.stopped = true;
-        await existing.done;
-        active.delete(key);
-        if (existing.error) return { ok: false, message: existing.error };
-        return { ok: true, message: `Recording saved to ${existing.output}`, data: { path: existing.output, frames: existing.frames } };
+        return finish(existing);
       }
-      if (input.action !== "start") return { ok: false, message: "Action must be start, stop, or status." };
+      const capture = input.action === "capture";
+      if (!capture && input.action !== "start") return { ok: false, message: "Action must be capture, start, stop, or status." };
+      if (input.format !== undefined && input.format !== "gif" && input.format !== "mp4") return { ok: false, message: "Format must be gif or mp4." };
+      if (capture && input.format === "mp4") return { ok: false, message: "Capture produces a GIF. Use start for MP4." };
       if (existing || starting.has(key)) return { ok: false, message: "Stop the existing recording first." };
       if (!collaboration?.onBrowserControlLost) return { ok: false, message: "Browser recording requires control-change monitoring." };
+      const format = capture ? "gif" : input.format ?? "mp4";
+      const durationMs = capture ? 3_000 : format === "gif" ? 20_000 : 60_000;
+      const frameRate = format === "gif" ? 15 : 5;
+      const frameInterval = 1_000 / frameRate;
+      const signal = capture ? context.signal : undefined;
       starting.add(key);
       try {
-      const surface = await ensureBrowserSurface(registry, context, undefined, collaboration);
-      const check = () => {
-        collaboration.assertAgentControl(surface.id);
-        const session = collaboration.getSessionByBrowserId(surface.id);
-        if (!session || session.sessionId !== context.sessionId || session.secretSafe || (session.status && session.status !== "ready") || surface.state !== "running") throw new Error("Browser capture permission was lost.");
-      };
-      check();
-      const root = await realpath(context.projectRoot);
-      const jaitDir = resolve(root, ".jait");
-      await mkdir(jaitDir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
-      const realJait = await realpath(jaitDir);
-      const jaitRel = relative(root, realJait);
-      if (jaitRel === ".." || jaitRel.startsWith(`..${sep}`) || jaitRel.startsWith(sep)) throw new Error("Artifact directory escapes the project.");
-      const artifactDir = resolve(realJait, "artifacts");
-      await mkdir(artifactDir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
-      const actualDir = await realpath(artifactDir);
-      const rel = relative(root, actualDir);
-      if (rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith(sep)) throw new Error("Artifact directory escapes the project.");
-      check();
-      const directory = await mkdtemp(resolve(actualDir, "browser-recording-"));
-      const output = resolve(actualDir, `browser-${randomUUID()}.mp4`);
-      const recording: BrowserRecording = { sessionId: key, userId: context.userId, projectRoot: resolve(context.projectRoot), browserId: surface.id, directory, output, stopped: false, revoked: false, frames: 0, unsubscribe: () => {}, done: Promise.resolve() };
-      recording.unsubscribe = collaboration.onBrowserControlLost((id) => { if (id === surface.id) { recording.revoked = true; recording.stopped = true; } });
-      try { check(); } catch (error) { recording.unsubscribe(); await rm(directory, { recursive: true, force: true }); throw error; }
-      active.set(key, recording);
-      recording.done = (async () => {
-        let outputCreated = false;
-        try {
-          const deadline = Date.now() + 60_000;
-          let totalBytes = 0;
-          while (!recording.stopped && Date.now() < deadline) {
-            const started = Date.now();
+        const surface = await ensureBrowserSurface(registry, context, undefined, collaboration);
+        const check = () => {
+          signal?.throwIfAborted();
+          collaboration.assertAgentControl(surface.id);
+          const session = collaboration.getSessionByBrowserId(surface.id);
+          if (!session || session.sessionId !== context.sessionId || session.secretSafe || (session.status && session.status !== "ready") || surface.state !== "running") throw new Error("Browser capture permission was lost.");
+        };
+        check();
+        const root = await realpath(context.projectRoot);
+        const jaitDir = resolve(root, ".jait");
+        await mkdir(jaitDir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
+        const realJait = await realpath(jaitDir);
+        const jaitRel = relative(root, realJait);
+        if (jaitRel === ".." || jaitRel.startsWith(`..${sep}`) || jaitRel.startsWith(sep)) throw new Error("Artifact directory escapes the project.");
+        const artifactDir = resolve(realJait, "artifacts");
+        await mkdir(artifactDir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
+        const actualDir = await realpath(artifactDir);
+        const rel = relative(root, actualDir);
+        if (rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith(sep)) throw new Error("Artifact directory escapes the project.");
+        check();
+        const directory = await mkdtemp(resolve(actualDir, "browser-recording-"));
+        const output = resolve(actualDir, `browser-${randomUUID()}.${format}`);
+        const projectRoot = resolve(context.projectRoot);
+        const recording: BrowserRecording = {
+          userId: context.userId,
+          projectRoot,
+          output: format === "gif" ? resolve(projectRoot, relative(root, output)) : output,
+          format,
+          stopped: false,
+          revoked: false,
+          frames: 0,
+          unsubscribe: () => {},
+          done: Promise.resolve(),
+        };
+        recording.unsubscribe = collaboration.onBrowserControlLost((id) => { if (id === surface.id) { recording.revoked = true; recording.stopped = true; } });
+        try { check(); } catch (error) { recording.unsubscribe(); await rm(directory, { recursive: true, force: true }); throw error; }
+        active.set(key, recording);
+        recording.done = (async () => {
+          let outputCreated = false;
+          try {
+            const deadline = Date.now() + durationMs;
+            let totalBytes = 0;
+            while (!recording.stopped && Date.now() < deadline) {
+              const started = Date.now();
+              check();
+              const frame = resolve(directory, `frame-${String(recording.frames).padStart(5, "0")}.png`);
+              await surface.screenshot(frame, signal, true);
+              check();
+              if (recording.revoked) throw new Error("Browser control changed; recording discarded.");
+              const size = (await stat(frame)).size;
+              totalBytes += size;
+              if (size > 8 * 1024 * 1024 || totalBytes > 100 * 1024 * 1024) throw new Error("Recording exceeded its frame storage limit.");
+              recording.frames++;
+              await new Promise<void>(r => setTimeout(r, Math.max(0, frameInterval - (Date.now() - started))));
+            }
+            recording.stopped = true;
+            if (recording.revoked) throw new Error("Browser control changed; recording discarded.");
             check();
-            const frame = resolve(directory, `frame-${String(recording.frames).padStart(5, "0")}.png`);
-            await surface.screenshot(frame, undefined, true);
+            if (!recording.frames) throw new Error("No frames were captured.");
+            const outputFile = await openFile(output, "wx", 0o600);
+            outputCreated = true;
+            await outputFile.close();
+            const encodingArgs = format === "gif"
+              ? ["-vf", "scale=800:600:force_original_aspect_ratio=decrease,split[frames][colors];[colors]palettegen=stats_mode=diff[palette];[frames][palette]paletteuse=diff_mode=rectangle", "-loop", "0"]
+              : ["-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2", "-c:v", "libx264", "-pix_fmt", "yuv420p"];
+            await runEncoder("ffmpeg", [
+              "-hide_banner", "-loglevel", "error", "-y", "-filter_threads", "1", "-framerate", String(frameRate),
+              "-i", resolve(directory, "frame-%05d.png"), ...encodingArgs, output,
+            ], { timeout: 120_000, maxBuffer: 64 * 1024, signal });
+            if (format === "gif" && (await stat(output)).size > 10 * 1024 * 1024) {
+              throw new Error("GIF exceeded 10 MiB. Capture a shorter clip.");
+            }
             check();
             if (recording.revoked) throw new Error("Browser control changed; recording discarded.");
-            const size = (await stat(frame)).size;
-            totalBytes += size;
-            if (size > 8 * 1024 * 1024 || totalBytes > 100 * 1024 * 1024) throw new Error("Recording exceeded its frame storage limit.");
-            recording.frames++;
-            await new Promise<void>(r => setTimeout(r, Math.max(0, 200 - (Date.now() - started))));
+            await chmod(output, 0o600);
+            check();
+            if (recording.revoked) throw new Error("Browser control changed; recording discarded.");
+          } catch (error) {
+            recording.error = recording.revoked ? "Browser control changed; recording discarded." : `Recording failed: ${error instanceof Error ? error.message : "unknown error"}`;
+            if (outputCreated) await rm(output, { force: true }).catch(() => {});
+          } finally {
+            recording.stopped = true;
+            recording.unsubscribe();
+            await rm(directory, { recursive: true, force: true }).catch(() => {});
           }
-          recording.stopped = true;
-          if (recording.revoked) throw new Error("Browser control changed; recording discarded.");
-          check();
-          if (!recording.frames) throw new Error("No frames were captured.");
-          const outputFile = await openFile(output, "wx", 0o600);
-          outputCreated = true;
-          await outputFile.close();
-          await runEncoder("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-framerate", "5", "-i", resolve(directory, "frame-%05d.png"), "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2", "-c:v", "libx264", "-pix_fmt", "yuv420p", output], { timeout: 120_000, maxBuffer: 64 * 1024 });
-          check();
-          if (recording.revoked) throw new Error("Browser control changed; recording discarded.");
-          await chmod(output, 0o600);
-          check();
-          if (recording.revoked) throw new Error("Browser control changed; recording discarded.");
-        } catch (error) {
-          recording.error = recording.revoked ? "Browser control changed; recording discarded." : `Recording failed: ${error instanceof Error ? error.message : "unknown error"}`;
-          if (outputCreated) await rm(output, { force: true }).catch(() => {});
-        } finally {
-          recording.stopped = true;
-          recording.unsubscribe();
-          await rm(directory, { recursive: true, force: true }).catch(() => {});
-        }
-      })();
-      return { ok: true, message: "Browser recording started; use browser.record stop to save it. It stops automatically after 60 seconds." };
+        })();
+        if (capture) return finish(recording);
+        return {
+          ok: true,
+          message: `Browser ${format === "gif" ? "GIF" : "recording"} started. Use browser.record stop to save it. Capture ends after ${durationMs / 1_000} seconds.`,
+        };
       } finally { starting.delete(key); }
     },
   };
@@ -929,7 +977,7 @@ export function createBrowserInteractionTools(
     },
     {
       name: "browser.screenshot",
-      description: "Capture a browser screenshot and display it inline in chat. Do not call image.view afterward or display the same image again.",
+      description: "Capture one still frame of the browser and display it inline in chat. Use browser.record for a short GIF when the user needs to see motion or timing. Do not call image.view afterward or display the same image again.",
       tier: "standard",
       category: "browser",
       source: "builtin",

@@ -466,7 +466,7 @@ async fn project_files_are_confined_and_owned_through_the_binary() {
     )
     .await;
     assert_eq!(status, 404, "{body}");
-    assert_eq!(body["error"], "SURFACE_NOT_FOUND");
+    assert_eq!(body["error"], "NO_PROJECT");
     for route in [
         "write",
         "delete",

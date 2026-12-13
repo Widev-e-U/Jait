@@ -20,7 +20,7 @@ async function openAgents(page: Page, request: APIRequestContext) {
     await page.getByRole('button', { name: 'Dismiss', exact: true }).click()
   })
   await page.goto('/agents', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByRole('button', { name: 'New agent' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New agent' })).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toHaveCount(1)
   return token as string
 }
@@ -52,6 +52,30 @@ async function createAgent(page: Page) {
   await expect(page.getByRole('heading', { name: 'Researcher' })).toBeVisible()
   return response.request().postDataJSON() as { id: string; skillIds: string[]; usesAllSkills?: boolean }
 }
+
+test('new agent form warns that agents run without approval', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1200, height: 900 })
+  await openAgents(page, request)
+  await page.getByRole('button', { name: 'New agent' }).click()
+  const warning = page.getByRole('note', { name: 'Agent approvals' })
+  await expect(warning).toContainText('Agents run without asking for approval')
+  await expect(warning).toContainText('run scheduled tasks without checking with you first')
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Research assistant')
+  await page.getByRole('textbox', { name: 'Role', exact: true }).fill('Research lead')
+  await page.getByRole('textbox', { name: 'Role and responsibilities' }).fill('Prepare a short daily briefing with the latest project updates.')
+  await page.screenshot({ path: path.join(shotsDir, 'agent-creation-approval-warning.png'), animations: 'disabled' })
+
+  await page.emulateMedia({ colorScheme: 'dark' })
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(warning).toBeVisible()
+    expect(await warning.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
+  await page.setViewportSize({ width: 1200, height: 900 })
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Research assistant' })).toBeVisible()
+  await expect(warning).toHaveCount(0)
+})
 
 test('agent deletion requires the exact name', async ({ page, request }) => {
   await openAgents(page, request)

@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { test, expect } from '@playwright/test'
 
 test('pasted images with the same clipboard filename survive repeated and batch pastes', async ({ page }) => {
@@ -57,9 +58,20 @@ test('long team goals stay compact and scroll without crowding the conversation'
   const toggle = goal.getByRole('button', { name: 'Expand goal card' })
   await expect(toggle).toBeVisible()
   await expect(toggle).toContainText('0/12')
-  // Collapsed card: header + status rows plus the vertical milestone list,
-  // which is height-capped (max-h-44) and scrolls internally.
-  expect((await goal.boundingBox())!.height).toBeLessThanOrEqual(240)
+  const milestones = goal.getByRole('region', { name: 'Goal milestones' })
+  const steps = milestones.getByRole('listitem')
+  await expect(steps).toHaveCount(12)
+  const first = (await steps.nth(0).getByRole('button').boundingBox())!
+  const second = (await steps.nth(1).getByRole('button').boundingBox())!
+  expect(second.y).toBeCloseTo(first.y)
+  expect(second.x).toBeGreaterThan(first.x + first.width)
+  const overflow = await milestones.evaluate(el => ({
+    horizontal: el.scrollWidth - el.clientWidth,
+    vertical: el.scrollHeight - el.clientHeight,
+  }))
+  expect(overflow.horizontal).toBeGreaterThan(0)
+  expect(overflow.vertical).toBe(0)
+  await goal.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/team-milestones-mobile.png') })
   await toggle.click()
   await expect(goal.getByRole('button', { name: 'Collapse goal card' })).toBeVisible()
   // The card is capped at 40% of the 844px viewport and scrolls internally.

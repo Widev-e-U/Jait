@@ -14,10 +14,8 @@ export type TeamActivityEntry = {
 }
 
 /**
- * Whether the chat workspace renders its dedicated team-activity header row.
- * Mobile carries the pill in the app header instead, and plain web
- * (desktop-width browser) has no such header row. Standalone shells —
- * Tauri desktop and native Capacitor — keep it.
+ * Whether to use the chat activity row when the shell has no desktop title bar.
+ * Mobile uses the app header, and the desktop browser omits the activity row.
  */
 export function shouldShowTeamActivityChatHeader({ isMobile, isStandaloneApp }: {
   isMobile: boolean

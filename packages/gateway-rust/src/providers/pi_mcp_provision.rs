@@ -4,20 +4,21 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 pub const PI_BASED_PROVIDER_TYPES: [&str; 2] = ["pi", "pi-gemini"];
 pub fn is_pi_based_provider(provider: &str) -> bool {
     PI_BASED_PROVIDER_TYPES.contains(&provider)
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct PiMcpServer {
     pub name: String,
     #[serde(flatten)]
     pub connection: PiMcpConnection,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "transport", rename_all = "lowercase")]
 pub enum PiMcpConnection {
     Stdio {
@@ -29,9 +30,13 @@ pub enum PiMcpConnection {
     },
     Http {
         url: String,
+        #[serde(default)]
+        headers: Option<BTreeMap<String, String>>,
     },
     Sse {
         url: String,
+        #[serde(default)]
+        headers: Option<BTreeMap<String, String>>,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,8 +147,12 @@ pub fn to_pi_mcp_servers(servers: &[PiMcpServer]) -> Value {
                 }
                 v
             }
-            PiMcpConnection::Http { url } | PiMcpConnection::Sse { url } => {
-                json!({"url":url,"lifecycle":"lazy"})
+            PiMcpConnection::Http { url, headers } | PiMcpConnection::Sse { url, headers } => {
+                let mut value = json!({"url":url,"lifecycle":"lazy"});
+                if let Some(headers) = headers {
+                    value["headers"] = json!(headers);
+                }
+                value
             }
         };
         map.insert(server.name.clone(), value);
@@ -186,10 +195,15 @@ fn write_files(
     servers: &[PiMcpServer],
 ) -> io::Result<()> {
     let data = json!({"mcpServers":to_pi_mcp_servers(servers)});
-    fs::write(
-        &provision.config,
-        format!("{}\n", serde_json::to_string_pretty(&data)?),
-    )?;
+    let data = format!("{}\n", serde_json::to_string_pretty(&data)?);
+    let mut config = fs::OpenOptions::new();
+    config.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        config.mode(0o600);
+    }
+    config.open(&provision.config)?.write_all(data.as_bytes())?;
     let command = options
         .real_pi_command
         .as_deref()
@@ -266,6 +280,7 @@ mod tests {
             name: "local".into(),
             connection: PiMcpConnection::Http {
                 url: "http://example.test/mcp".into(),
+                headers: None,
             },
         }];
         let mut warnings = vec![];

@@ -977,9 +977,20 @@ mod voice_assistant_tools {
 
     #[test]
     fn late_audio_is_suppressed_and_transcripts_are_normalised() {
-        let mut session = jait_gateway::voice_assistant::RealtimeSession::default();
+        use jait_gateway::voice_assistant::{Effect, RealtimeSession, TranscriptRole};
+
+        let mut session = RealtimeSession::default();
         session.opened(json!({}));
-        // A provider delta starts a response and is forwarded.
+        session
+            .provider(&json!({"type":"session.updated"}))
+            .unwrap();
+        // The provider announces the response before sending its first audio.
+        assert!(
+            session
+                .provider(&json!({"type":"response.created"}))
+                .unwrap()
+                .is_empty()
+        );
         let effects = session
             .provider(&json!({"type":"response.audio.delta","delta":"AA=="}))
             .expect("delta");
@@ -994,14 +1005,16 @@ mod voice_assistant_tools {
                 ),
             ]
         );
-        // User speech interrupts: cancel is requested and audio suppressed.
+        // Provider VAD cancels generation and the client stops playback.
         let interrupt = session
             .provider(&json!({"type":"input_audio_buffer.speech_started"}))
             .expect("speech");
-        assert_eq!(interrupt.len(), 3);
         assert_eq!(
-            interrupt[0],
-            jait_gateway::voice_assistant::Effect::Provider(json!({"type":"response.cancel"}))
+            interrupt,
+            vec![
+                Effect::Client(json!({"type":"audio.interrupt"})),
+                Effect::Client(json!({"type":"status","status":"listening"})),
+            ]
         );
         // Late audio for the cancelled response produces no client audio.
         assert!(
@@ -1011,13 +1024,17 @@ mod voice_assistant_tools {
                 .is_empty()
         );
         // Transcript normalisation applies to user speech ("jade" -> "Jait").
+        let effects = session
+            .provider(&json!({"type":"conversation.item.input_audio_transcription.completed","transcript":"hey jade"}))
+            .expect("transcription accepted");
+        assert_eq!(effects.len(), 2);
+        assert!(matches!(&effects[0], Effect::SaveTranscript(message)
+            if message.role == TranscriptRole::User && message.content == "hey Jait"));
         assert_eq!(
-            session
-                .provider(&json!({"type":"conversation.item.input_audio_transcription.completed","transcript":"hey jade"}))
-                .expect("transcript"),
-            vec![jait_gateway::voice_assistant::Effect::Client(
+            effects[1],
+            Effect::Client(
                 json!({"type":"transcript","role":"user","text":"hey Jait","final":true})
-            )]
+            )
         );
     }
 

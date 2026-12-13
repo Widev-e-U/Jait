@@ -25,7 +25,8 @@ it('runs the live refresh a user asked for even while a background request is in
   const modes: string[] = []
   const releases: Array<(response: Response) => void> = []
   vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
-    modes.push(url.split('refresh=')[1])
+    const query = new URL(url).searchParams
+    modes.push(query.get('profileId') ?? query.get('refresh')!)
     return new Promise<Response>(resolve => { releases.push(resolve) })
   }))
   const store = await import('./usage-summary-store')
@@ -36,11 +37,15 @@ it('runs the live refresh a user asked for even while a background request is in
   await vi.advanceTimersByTimeAsync(0)
   expect(modes).toEqual(['0', '1'])
   const manual = store.refreshUsageSummary(true)
-  releases[1](Response.json(data(20)))
+  expect(modes).toEqual(['0', '1', '0'])
+  releases[2](Response.json(data(10)))
   await vi.advanceTimersByTimeAsync(0)
-  expect(modes).toEqual(['0', '1', 'force'])
-  releases[2](Response.json(data(100)))
-  await Promise.all([automatic, manual])
+  expect(modes).toEqual(['0', '1', '0', 'profile'])
+  releases[3](Response.json(data(100)))
+  await manual
+  expect(store.getUsageSummary()).toEqual(data(100))
+  releases[1](Response.json(data(20)))
+  await automatic
   expect(store.getUsageSummary()).toEqual(data(100))
 })
 

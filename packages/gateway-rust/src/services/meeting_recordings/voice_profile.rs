@@ -34,7 +34,10 @@ impl VoiceProfile {
     }
 
     pub(super) fn guest_enrollment_ready(&self) -> bool {
-        self.samples >= 3 && self.model.is_some() && self.anchor.is_some() && self.average.is_some()
+        self.samples >= 3
+            && self.model.as_ref().is_some_and(|model| !model.is_empty())
+            && self.anchor.is_some()
+            && self.average.is_some()
     }
 
     pub(super) fn allows_guest(&self, sample: &VoiceEmbedding) -> bool {
@@ -63,7 +66,10 @@ impl VoiceProfile {
             .iter()
             .flat_map(|value| (*value as f32).to_le_bytes())
             .collect();
-        Some((self.model.as_deref()?, STANDARD.encode(bytes)))
+        Some((
+            self.model.as_deref().filter(|model| !model.is_empty())?,
+            STANDARD.encode(bytes),
+        ))
     }
 
     pub(super) fn learn(&mut self, sample: VoiceEmbedding, digest: String) -> bool {
@@ -140,7 +146,22 @@ impl VoiceEmbedding {
 }
 
 fn normalize(mut vector: Vec<f64>) -> Option<Vec<f64>> {
-    let norm = vector.iter().copied().fold(0.0, f64::hypot);
+    let scale = vector.iter().copied().map(f64::abs).fold(0.0, f64::max);
+    if scale == 0.0 || !scale.is_finite() {
+        return None;
+    }
+    // Scale before squaring and restore the original magnitude after the sum.
+    // This avoids intermediate underflow for subnormal components.
+    let mut sum = 0.0;
+    let mut correction = 0.0;
+    for component in &vector {
+        let scaled = component / scale;
+        let contribution = scaled * scaled - correction;
+        let next = sum + contribution;
+        correction = (next - sum) - contribution;
+        sum = next;
+    }
+    let norm = sum.sqrt() * scale;
     if !norm.is_finite() || norm <= 0.0 {
         return None;
     }

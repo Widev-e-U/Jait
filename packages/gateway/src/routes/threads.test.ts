@@ -288,6 +288,47 @@ describe("thread routes", () => {
   });
 
 
+  it("limits opt-in transcript summaries and deferred details to the owning thread", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: new ProviderRegistry() });
+    try {
+      const headers = await authHeader(config.jwtSecret, "owner");
+      const otherHeaders = await authHeader(config.jwtSecret, "foreign");
+      const thread = service.create({ userId: "owner", title: "History", providerId: "codex" });
+      const other = service.create({ userId: "owner", title: "Other thread", providerId: "codex" });
+      const output = "x".repeat(40_000);
+      const result = service.addActivity(thread.id, "tool.result", "Terminal result", { tool: "jait.terminal", data: { output } });
+      const transcript = `/api/threads/${thread.id}/activities`;
+      const detail = `${transcript}/${result.id}/tool-details`;
+      const page = await app.inject({ url: `${transcript}?view=transcript`, headers });
+      expect(page.statusCode).toBe(200);
+      expect(page.headers["cache-control"]).toBe("private, no-store");
+      expect(page.json()).toMatchObject({ activities: [{ id: result.id, detailsDeferred: true }], olderCursor: null });
+      expect(page.body).not.toContain(output);
+      const full = await app.inject({ url: detail, headers });
+      expect(full.statusCode).toBe(200);
+      expect(full.headers["cache-control"]).toBe("private, no-store");
+      expect(full.json()).toMatchObject({ activity: { id: result.id, payload: { data: { output } } } });
+      const legacy = await app.inject({ url: transcript, headers });
+      expect(legacy.json()).toEqual({ activities: [full.json().activity] });
+      for (const [url, access] of [
+        [detail, otherHeaders],
+        [`/api/threads/${other.id}/activities/${result.id}/tool-details`, headers],
+        [`${transcript}?view=transcript`, otherHeaders],
+      ] as const) {
+        expect((await app.inject({ url, headers: access })).statusCode).toBe(404);
+      }
+      expect((await app.inject({ url: `${transcript}?view=transcript&before=invalid`, headers })).statusCode).toBe(400);
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+  });
+
   it("reports owned persona thread runtime through profile and runtime reads", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

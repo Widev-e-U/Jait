@@ -7,6 +7,7 @@ import {
   loadDatabaseRetentionPolicy,
   type DatabaseRetentionPolicy,
 } from "./database-retention.js";
+import { scheduleDatabaseRetention } from "./database-retention-scheduler.js";
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
 const OLD = "2026-01-01T00:00:00.000Z";
@@ -425,13 +426,12 @@ describe("DatabaseRetentionService", () => {
     });
   });
 
-  it("schedules only once and can be stopped before the database closes", () => {
+  it("can cancel scheduled retention before the worker starts", () => {
     vi.useFakeTimers();
-    const service = new DatabaseRetentionService(sqlite, policy());
-
-    expect(service.start()).toBe(true);
-    expect(service.start()).toBe(false);
-    service.stop();
+    const stop = scheduleDatabaseRetention("unused.db", policy());
+    expect(vi.getTimerCount()).toBe(1);
+    stop();
     expect(vi.getTimerCount()).toBe(0);
   });
+
 });

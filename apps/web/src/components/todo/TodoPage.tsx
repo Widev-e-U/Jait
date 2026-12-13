@@ -1449,19 +1449,16 @@ export function TodoPage({
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-4 px-3 py-4 sm:px-4 sm:py-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="ui-workspace-header flex flex-col gap-3 pb-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="page-title flex items-center gap-2">
-            <ListChecks className="size-icon-md shrink-0" />
+          <h1 className="ui-workspace-heading flex items-center gap-2">
+            <ListChecks aria-hidden="true" className="size-icon-md shrink-0" />
             Todo
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Global repo follow-up work, saved from agents or added directly here.
-          </p>
         </div>
         <div className="flex flex-row items-center gap-2">
           <Select value={repoId || undefined} onValueChange={handleRepoChange} disabled={repos.length === 0}>
-            <SelectTrigger className="h-10 min-w-0 flex-1 sm:flex-initial sm:min-w-56">
+            <SelectTrigger aria-label="Repository" className="min-w-0 flex-1 sm:w-56 sm:flex-initial [@media(pointer:coarse)]:h-11">
               <SelectValue placeholder="Select repository" />
             </SelectTrigger>
             <SelectContent>
@@ -1481,7 +1478,7 @@ export function TodoPage({
             }}
             disabled={isLoading || !repoId}
             aria-label="Refresh"
-            className="h-10 w-10 shrink-0 p-0 sm:w-auto sm:px-4"
+            className="size-9 shrink-0 p-0 sm:w-auto sm:px-3 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
           >
             <RefreshCw className={cn('h-4 w-4 sm:mr-2', isLoading && 'animate-spin')} />
             <span className="hidden sm:inline">Refresh</span>
@@ -1493,7 +1490,7 @@ export function TodoPage({
             onClick={() => setIsHistoryOpen(true)}
             disabled={completionEvents.length === 0}
             aria-label="History"
-            className="relative h-10 w-10 shrink-0 p-0 sm:w-auto sm:px-4"
+            className="relative size-9 shrink-0 p-0 sm:w-auto sm:px-3 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
           >
             <History className="h-4 w-4 sm:mr-2" />
             <span className="hidden sm:inline">History</span>
@@ -1525,14 +1522,15 @@ export function TodoPage({
         </div>
       )}
 
-      <div className="rounded-lg border p-3">
+      <div className="ui-inset-surface rounded-xl border p-2.5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
-          <div className="min-w-0 flex-1 focus-within:ring-1 focus-within:ring-ring/60">
+          <div className="min-w-0 flex-1 rounded-lg focus-within:ring-1 focus-within:ring-ring/60">
             <Textarea
               ref={newMessageRef}
               value={newMessage}
               onChange={(event) => setNewMessage(event.target.value)}
               onKeyDown={handleNewMessageKeyDown}
+              aria-label="Todo text"
               placeholder="Add a future agent prompt or repo task..."
               className="min-h-20 resize-y border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
             />
@@ -1552,7 +1550,7 @@ export function TodoPage({
                 options={statusOptions}
                 triggerLabel="Status"
                 triggerIcon={<TodoStatusIcon status={newStatus} className="h-4 w-4" />}
-                className="h-8 w-8 justify-center rounded-md border-transparent bg-transparent px-0 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground focus:ring-1 focus:ring-ring/50 focus:ring-offset-0 [&>svg:last-child]:hidden"
+                className="size-8 justify-center rounded-md [@media(pointer:coarse)]:size-11 border-transparent bg-transparent px-0 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground focus:ring-1 focus:ring-ring/50 focus:ring-offset-0 [&>svg:last-child]:hidden"
               />
             </ControlTooltip>
             <ControlTooltip label={`Priority: ${priorityOptions.find((option) => option.value === newPriority)?.label ?? newPriority}`}>
@@ -1562,7 +1560,7 @@ export function TodoPage({
                 options={priorityOptions}
                 triggerLabel="Priority"
                 triggerIcon={<TodoPriorityIcon priority={newPriority} />}
-                className="h-8 w-8 justify-center rounded-md border-transparent bg-transparent px-0 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground focus:ring-1 focus:ring-ring/50 focus:ring-offset-0 [&>svg:last-child]:hidden"
+                className="size-8 justify-center rounded-md [@media(pointer:coarse)]:size-11 border-transparent bg-transparent px-0 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground focus:ring-1 focus:ring-ring/50 focus:ring-offset-0 [&>svg:last-child]:hidden"
               />
             </ControlTooltip>
             <ControlTooltip label={newDueDate ? `Due ${dateLabel(newDueDate)}` : 'Add date'}>
@@ -1570,7 +1568,7 @@ export function TodoPage({
                 value={newDueDate}
                 onChange={setNewDueDate}
                 iconOnly
-                className="rounded-md border-transparent bg-transparent text-muted-foreground shadow-none hover:bg-accent hover:text-foreground focus:ring-1 focus:ring-ring/50 focus:ring-offset-0"
+                className="rounded-md border-transparent bg-transparent text-muted-foreground shadow-none [@media(pointer:coarse)]:size-11 hover:bg-accent hover:text-foreground focus:ring-1 focus:ring-ring/50 focus:ring-offset-0"
               />
             </ControlTooltip>
             {onVoiceInput && (
@@ -1604,7 +1602,7 @@ export function TodoPage({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                    className="size-8 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-11"
                     onClick={handleTodoVoiceButton}
                     aria-label="Dictate todo"
                   >
@@ -1633,7 +1631,7 @@ export function TodoPage({
         </div>
         <TooltipHint content="List view">
         <Button
-          variant={mode === 'list' ? 'secondary' : 'outline'}
+          variant={mode === 'list' ? 'selected' : 'outline'}
           size="icon"
           className="h-10 w-10 shrink-0"
           onClick={() => setMode('list')}
@@ -1645,7 +1643,7 @@ export function TodoPage({
         </TooltipHint>
         <TooltipHint content="Board view">
         <Button
-          variant={mode === 'board' ? 'secondary' : 'outline'}
+          variant={mode === 'board' ? 'selected' : 'outline'}
           size="icon"
           className="h-10 w-10 shrink-0"
           onClick={() => setMode('board')}
@@ -1657,7 +1655,7 @@ export function TodoPage({
         </TooltipHint>
         <TooltipHint content="Calendar view">
         <Button
-          variant={mode === 'calendar' ? 'secondary' : 'outline'}
+          variant={mode === 'calendar' ? 'selected' : 'outline'}
           size="icon"
           className="h-10 w-10 shrink-0"
           onClick={() => setMode('calendar')}
@@ -1865,8 +1863,8 @@ export function TodoPage({
                 data-todo-id={todo.id}
                 aria-current={linkedTodoId === todo.id ? 'true' : undefined}
                 className={cn(
-                  'group border-b px-1 py-3 transition-colors duration-150 hover:bg-muted/30 sm:px-2',
-                  linkedTodoId === todo.id && 'bg-primary/5',
+                  'group rounded-md px-1 py-2 transition-colors sm:px-2',
+                  linkedTodoId === todo.id ? 'bg-primary/15' : 'hover:bg-muted/40',
                   dragSourceId && 'touch-none',
                   dragSourceId === todo.id && 'border-dashed border-primary/35 bg-primary/5 opacity-0',
                 )}

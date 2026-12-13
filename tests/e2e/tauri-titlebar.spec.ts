@@ -31,6 +31,32 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
     hasMore: false,
     seq: 0,
   } }))
+  const agents = [
+    { id: 'release-agent', name: 'Nova', avatar: '🦊' },
+    { id: 'test-agent', name: 'Pixel', avatar: '🐱' },
+  ].map(agent => ({
+    ...agent, providerId: 'codex', paused: false, liveState: 'running',
+    skillIds: [], repositoryIds: [], allowedTools: [], tasks: [],
+    schedule: { kind: 'adaptive', rules: '' }, notificationChannels: [], notificationEvents: [],
+  }))
+  const threads = agents.map((agent, index) => ({
+    id: `${agent.id}-thread`, personaAgentId: agent.id, providerId: agent.providerId,
+    title: index === 0 ? 'Review release notes' : 'Verify the desktop build',
+    kind: 'delivery', status: 'running', updatedAt: '2026-12-09T12:00:00Z',
+  }))
+  await page.route('**/api/persona-agents', route => route.fulfill({ json: { agents } }))
+  await page.routeWebSocket(url => url.host === new URL(API_URL).host, socket => {
+    const gateway = socket.connectToServer()
+    gateway.onMessage(message => {
+      const event = JSON.parse(String(message))
+      socket.send(event.type === 'thread.updated' && Array.isArray(event.payload?.threads)
+        ? JSON.stringify({ ...event, payload: { ...event.payload, threads } })
+        : message)
+    })
+  })
+  await page.route(/\/api\/threads\/(release-agent|test-agent)-thread\/runtime$/, route => route.fulfill({
+    json: { state: 'running', running: true, startedAt: '2026-12-09T12:00:00Z' },
+  }))
   await page.route(/\/api\/messenger(?:\?.*)?$/, route => route.fulfill({ json: { snapshot: {
     status: 'ready', error: null, notifications: false, assistantAccess: false,
     session: { homeserver: 'https://matrix.test', userId: '@desktop:matrix.test', deviceId: 'A' },
@@ -43,6 +69,8 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
     sessionStorage.setItem('jait-auth-token', token)
     localStorage.setItem('token', token)
     localStorage.setItem('jait-gateway-url', api)
+    localStorage.setItem('showSessionsSidebar', 'false')
+    localStorage.setItem('developerSidebarView', 'projects')
     const calls: string[] = []
     let maximized = false
     let onMaximizedChange: ((event: unknown, maximized: boolean) => void) | undefined
@@ -84,7 +112,9 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
   await expect(titlebar).toBeVisible({ timeout: 40_000 })
   await expectReady(workspace.getByText('What should we review before shipping the desktop update?')).toBeVisible()
   await titlebar.getByRole('button', { name: 'Minimize', exact: true }).click({ trial: true })
-  await expect(titlebar).toHaveText('')
+  const teamActivity = titlebar.getByRole('button', { name: 'Team activity, 2 working', exact: true })
+  await expectReady(teamActivity).toBeVisible()
+  await expect(workspace.getByLabel('Chat activity', { exact: true })).toHaveCount(0)
   const barBounds = (await titlebar.boundingBox())!
   expect(barBounds).toMatchObject({ y: 0, height: 52 })
   expect((await workspace.boundingBox())?.y).toBe(52)
@@ -108,6 +138,13 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
   expect(await windowCalls()).toEqual([])
   await expect(titlebar).toHaveCSS('background-image', /linear-gradient/)
   await expect(titlebar).toHaveCSS('border-bottom-width', '0px')
+  await teamActivity.click()
+  const activityPanel = page.getByRole('dialog', { name: 'Team activity' })
+  await expect(activityPanel.getByRole('link', { name: 'Review release notes' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(activityPanel).toBeHidden()
+  await expect(teamActivity).toBeFocused()
+  expect(await windowCalls()).toEqual([])
   const bell = titlebar.getByRole('button', { name: /^Notifications/ })
   await bell.click()
   await expect(page.getByText('No unread notifications.')).toBeVisible()

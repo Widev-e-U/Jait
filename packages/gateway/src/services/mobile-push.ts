@@ -1,4 +1,4 @@
-import type { ChatNotificationState, NotificationContext } from "@jait/shared";
+import { androidNotificationContent, type ChatNotificationState, type NotificationContext } from "@jait/shared";
 import { and, eq } from "drizzle-orm";
 import { SignJWT, importPKCS8 } from "jose";
 import type { JaitDB } from "../db/index.js";
@@ -132,6 +132,7 @@ export class MobilePushService {
    */
   async sendChatCompleted(userId: string, notification: { id: string; title: string; body: string; roomId?: string; eventId?: string; imageAvailable?: boolean; timestamp?: number; groupSender?: string; groupSenderId?: string } & NotificationContext): Promise<number> {
     if (!this.serviceAccount) return 0;
+    const content = androidNotificationContent(notification);
     const targets = this.list(userId);
     await Promise.all(targets.map(async (registration) => {
       try {
@@ -139,8 +140,7 @@ export class MobilePushService {
           type: "chat.completed",
           ...(notification.synchronized ? { synchronized: "true" } : {}),
           id: notification.id,
-          title: notification.title,
-          body: notification.body,
+          ...content,
           ...(notification.link ? { link: notification.link } : {}),
           ...(notification.replaceId ? { replaceId: notification.replaceId } : {}),
           ...(notification.sessionId ? { sessionId: notification.sessionId } : {}),

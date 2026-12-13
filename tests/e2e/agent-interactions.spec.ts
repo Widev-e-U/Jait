@@ -31,7 +31,7 @@ async function fixture(page: Page) {
     else if (pathname === '/api/auth/me') json = { id: 'fixture-user', username: 'Fixture' }
     else if (pathname === '/api/auth/settings') { await route.fulfill({ status: 404, json: {} }); return }
     else if (pathname === '/api/providers') json = { providers: [{ id: 'codex', name: 'Codex', available: true, isAvailable: true, type: 'codex' }], remoteProviders: [] }
-    else if (pathname.includes('models')) json = { models: [{ id: 'model-a', name: 'Model A', isDefault: true }, { id: 'model-b', name: 'Model B' }] }
+    else if (pathname.includes('models')) json = { models: [{ id: 'model-a', name: 'Model A', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }, { id: 'model-b', name: 'Model B' }] }
     else if (pathname === '/api/team-rooms') json = { rooms: [] }
     else if (pathname.includes('skills') || pathname.endsWith('/messages')) json = []
     await route.fulfill({ json })
@@ -41,11 +41,34 @@ async function fixture(page: Page) {
   return { saves }
 }
 
+test('agent profile shows reasoning effort beside the provider and model', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 })
+  await fixture(page)
+  await page.getByRole('button', { name: 'Open Nova', exact: true }).click()
+  const details = page.getByRole('complementary', { name: 'Agent details' })
+  await details.getByRole('button', { name: 'Profile', exact: true }).click()
+  const provider = details.getByRole('button', { name: /^Provider Codex, model Model A/i })
+  const effort = details.getByRole('combobox', { name: 'Reasoning effort' })
+  await expect(provider).toBeVisible()
+  await expect(effort).toBeVisible()
+  const providerBounds = (await provider.boundingBox())!
+  const effortBounds = (await effort.boundingBox())!
+  expect(effortBounds.x).toBeGreaterThanOrEqual(providerBounds.x + providerBounds.width)
+  expect(Math.abs(effortBounds.y - providerBounds.y)).toBeLessThan(2)
+  await details.screenshot({ path: path.join(shotsDir, 'agent-profile-provider-controls.png') })
+
+  await effort.focus()
+  await effort.press('Space')
+  await expect(page.getByRole('option', { name: 'High', exact: true })).toBeVisible()
+  await expect(page.getByRole('listbox', { name: 'Providers', exact: true })).toBeHidden()
+})
+
 for (const view of ['Graph', 'List'] as const) {
   test(`${view} provider picker opens with one click and reopens after dismissal`, async ({ page }) => {
     const { saves } = await fixture(page)
     await page.getByRole('button', { name: view, exact: true }).click()
     const trigger = page.getByRole('button', { name: 'Change provider and model for Nova' })
+    await expect(page.getByRole('combobox', { name: 'Reasoning effort' })).toBeVisible()
     await trigger.click()
     await expect(page.getByRole('listbox', { name: 'Providers', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
@@ -62,8 +85,11 @@ for (const view of ['Graph', 'List'] as const) {
   test(`${view} agent opens current runs before task setup and keeps chat accessible`, async ({ page }) => {
     await fixture(page)
     await page.getByRole('button', { name: view, exact: true }).click()
-    await page.getByRole('button', { name: 'Open Nova', exact: true }).click()
+    const openAgent = page.getByRole('button', { name: 'Open Nova', exact: true })
+    await openAgent.click()
+    await expect(openAgent).toHaveAttribute('aria-pressed', 'true')
     const sidebar = page.getByRole('complementary', { name: 'Agent details' })
+    await expect(sidebar.getByRole('button', { name: 'Tasks & runs', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await expect(sidebar.getByRole('heading', { name: 'Current runs', exact: true })).toBeVisible()
     const current = sidebar.getByRole('region', { name: 'Current runs' })
     await expect(current).toContainText('Investigate exposure')

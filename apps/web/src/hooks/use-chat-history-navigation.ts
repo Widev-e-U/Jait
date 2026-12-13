@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { SessionPromptIndexEntry } from '@jait/shared'
+import { CHAT_HISTORY_SUMMARY_MEDIA_TYPE, type SessionPromptIndexEntry } from '@jait/shared'
 import { getApiUrl } from '@/lib/gateway-url'
 import { mapSnapshotMessages, type ChatMessage } from './useChat'
 
-const PAGE_SIZE = 40
+const PAGE_SIZE = 30
 
 interface HistoryPage {
   start: number
@@ -18,13 +18,14 @@ interface HistoryWindow extends HistoryPage {
   jump: { id: string }
 }
 
-export function useChatHistoryNavigation({ sessionId, token, liveMessages, liveTurnId, ready, streaming }: {
+export function useChatHistoryNavigation({ sessionId, token, liveMessages, liveTurnId, ready, streaming, summarizeTools }: {
   sessionId: string | null
   token: string | null
   liveMessages: ChatMessage[]
   liveTurnId: string | null
   ready: boolean
   streaming: boolean
+  summarizeTools: boolean
 }) {
   const endpoint = sessionId ? `${getApiUrl()}/api/sessions/${encodeURIComponent(sessionId)}/messages` : ''
   const [index, setIndex] = useState<{ endpoint: string; token: string | null; prompts: SessionPromptIndexEntry[] }>()
@@ -37,11 +38,14 @@ export function useChatHistoryNavigation({ sessionId, token, liveMessages, liveT
   const fetchHistory = useCallback(async (query: string, signal: AbortSignal) => {
     const response = await fetch(`${endpoint}?${query}`, {
       credentials: 'include', signal,
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(summarizeTools && query !== 'view=prompt-index' ? { Accept: `${CHAT_HISTORY_SUMMARY_MEDIA_TYPE}, application/json` } : {}),
+      },
     })
     if (!response.ok) throw new Error('Chat history request failed')
     return response
-  }, [endpoint, token])
+  }, [endpoint, summarizeTools, token])
 
   useEffect(() => {
     if (!endpoint || !ready) return

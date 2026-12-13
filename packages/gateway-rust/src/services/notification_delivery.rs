@@ -12,10 +12,10 @@ fn list(store: &SessionStateService<'_>, scope: &str) -> rusqlite::Result<Vec<Va
     let Some(Value::Array(mut deliveries)) = stored.remove(KEY) else {
         return Ok(Vec::new());
     };
-    let cutoff = chrono::Utc::now().timestamp_millis() - TTL_MS;
+    let cutoff = (chrono::Utc::now().timestamp_millis() - TTL_MS) as f64;
     deliveries.retain(|entry| {
         entry["createdAt"]
-            .as_i64()
+            .as_f64()
             .is_some_and(|time| time >= cutoff)
     });
     Ok(deliveries)

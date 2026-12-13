@@ -2869,7 +2869,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           ? 'bg-transparent'
           : cn(
               compactLayout ? 'rounded-[26px]' : 'rounded-2xl',
-              'border bg-background dark:bg-card',
+              'ui-inset-surface border',
               getChatComposerActiveFrameClassName(),
             ),
         // Drag-over borrows the focus treatment so the composer visibly accepts the drop.

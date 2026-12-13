@@ -119,7 +119,7 @@ export function TeamGoalCard({ roomId, goal, mobile }: { roomId: string; goal: T
     ?? (goal.evidence?.[index] ? 'met' : 'pending'))
   const blocked = states.filter(state => state === 'blocked').length
   return <LoopGoalCard key={roomId} sessionId={'team-room:' + roomId} loop={teamGoalAsLoop(roomId, goal)} mobile={mobile}
-    horizontalMilestones={false} statusLabel={goal.status === 'active' && blocked ? 'active · ' + blocked + ' blocked' : goal.status}
+    statusLabel={goal.status === 'active' && blocked ? 'active · ' + blocked + ' blocked' : goal.status}
     showEvidence milestoneStates={states} ariaLabel="Team goal" />
 }
 
@@ -184,7 +184,7 @@ export function TeamWorkingAgentsCard({ members, memberStates, messages = [], de
             <span className="block truncate text-compact-label">{member.name}</span>
             <span className="block truncate text-2xs text-muted-foreground">{snippet ? `${presentation.label} · ${snippet}` : presentation.label}</span>
           </span>
-          <SessionChatIcon metadata={null} fallback={member.providerId ? { provider: member.providerId, model: member.model ?? null, reasoningEffort: null } : undefined} />
+          <SessionChatIcon providerSelection={member.providerId ? { provider: member.providerId, model: member.model ?? null, reasoningEffort: null } : undefined} />
           <span className="w-14 shrink-0 truncate text-start text-2xs tabular-nums text-muted-foreground">{latest && <time dateTime={latest.createdAt}>{formatAgo(latest.createdAt)}</time>}</span>
         </>
         const rowClass = `flex items-center gap-1 rounded-md px-1.5 py-1.5 text-sm${href ? ' transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring' : ''}`

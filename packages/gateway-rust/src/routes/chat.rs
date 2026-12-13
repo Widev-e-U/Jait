@@ -24,7 +24,10 @@ use crate::{
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::{self, SqliteTurnStore},
         chat_turn::{NativeSteeringMessage, TurnConfig, TurnError, TurnProvider, TurnTools},
-        execution_sessions::{MAX_RESTART_ATTEMPTS, RECOVERY_CONCURRENCY, RECOVERY_PROMPT},
+        execution_sessions::{
+            CHAT_RECOVERY_CONCURRENCY, MAX_RESTART_ATTEMPTS, RECOVERY_PROMPT,
+            THREAD_RECOVERY_CONCURRENCY,
+        },
     },
     security::{
         consent_executor::{ExecutionOrigin, RuntimeMode, ToolExecutionContext},
@@ -2435,7 +2438,7 @@ impl ChatRoutes {
                 .last()
                 .map(|candidate| candidate.session_id.clone());
             futures_util::stream::iter(candidates)
-                .for_each_concurrent(RECOVERY_CONCURRENCY, |candidate| {
+                .for_each_concurrent(CHAT_RECOVERY_CONCURRENCY, |candidate| {
                     self.recover_chat_candidate(candidate, stopped)
                 })
                 .await;
@@ -2517,7 +2520,7 @@ impl ChatRoutes {
                 .last()
                 .map(|candidate| candidate.thread_id.clone());
             futures_util::stream::iter(candidates)
-                .for_each_concurrent(RECOVERY_CONCURRENCY, |candidate| {
+                .for_each_concurrent(THREAD_RECOVERY_CONCURRENCY, |candidate| {
                     self.recover_thread_candidate(candidate, stopped)
                 })
                 .await;
@@ -5124,16 +5127,6 @@ async fn prewarm(State(state): State<ChatRoutes>, request: Request) -> Response 
         Err(_) => auth::internal_error(),
     }
 }
-fn valid_change_field(field: &str) -> bool {
-    let bytes = field.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 64
-        && bytes[0].is_ascii_lowercase()
-        && bytes[1..]
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-}
-
 async fn session_change(
     State(state): State<ChatRoutes>,
     Path((session_id, change_id)): Path<(String, String)>,
@@ -5158,44 +5151,8 @@ async fn session_change(
             if !owned {
                 return Ok(None);
             }
-            let row = db
-                .query_row(
-                    "SELECT timestamp, tool_name, side_effects FROM audit_log \
-                     WHERE id = ?1 AND session_id = ?2 AND action_type = 'tool.result' AND status = 'completed'",
-                    rusqlite::params![&change_id, &session_id],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, Option<String>>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                        ))
-                    },
-                )
-                .ok();
-            let Some((timestamp, tool, Some(effect_raw))) = row else {
-                return Ok(None);
-            };
-            let Ok(effect) = serde_json::from_str::<Value>(&effect_raw) else {
-                return Ok(None);
-            };
-            if effect.get("kind").and_then(Value::as_str) != Some("jait-change") {
-                return Ok(None);
-            }
-            let Some(fields_arr) = effect.get("fields").and_then(Value::as_array) else {
-                return Ok(None);
-            };
-            let mut fields = Vec::with_capacity(fields_arr.len());
-            for item in fields_arr {
-                let Some(field) = item.as_str().filter(|f| valid_change_field(f)) else {
-                    return Ok(None);
-                };
-                fields.push(Value::String(field.to_owned()));
-            }
-            Ok(Some(json!({
-                "tool": tool,
-                "timestamp": timestamp,
-                "fields": fields,
-            })))
+            Ok(crate::services::audit::AuditWriter::new(db)
+                .get_recorded_change(&session_id, &change_id)?)
         })
         .await;
     match found {

@@ -300,7 +300,7 @@ async fn native_title_operation(operation: TitleApiOperation) -> Result<Value, H
                 .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
                 .collect();
             let resolved = resolve_jait_llm_config(ResolveJaitLlmOptions {
-                config: &JaitLlmConfig::default(),
+                config: &JaitLlmConfig::from_environment(),
                 api_keys: &api_keys,
                 requested_model: input["requestedModel"].as_str(),
                 jait_backend: input["jaitBackend"].as_str().and_then(JaitBackend::parse),

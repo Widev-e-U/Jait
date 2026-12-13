@@ -1,3 +1,4 @@
+import type { AgentQuestionNotification } from "@jait/shared";
 import { uuidv7 } from "../db/uuidv7.js";
 
 export interface UserQuestionOption {
@@ -43,6 +44,7 @@ export interface UserQuestionRequest {
   requestedBy: string | null;
   title: string;
   attention: "normal" | "urgent";
+  agentNotification?: AgentQuestionNotification;
   questions: UserQuestion[];
   createdAt: string;
   expiresAt: null;
@@ -59,6 +61,7 @@ interface PendingUserQuestion {
 }
 
 export interface UserQuestionServiceOptions {
+  resolveAgentNotification?: (request: UserQuestionRequest) => AgentQuestionNotification | undefined;
   onRequest?: (request: UserQuestionRequest) => void;
   onResolved?: (request: UserQuestionRequest) => void;
   /** Room owner lookup for room-linked requests (design §4 defense in depth). */
@@ -95,6 +98,7 @@ export class UserQuestionService {
     yielded: boolean;
   }>();
   private readonly pending = new Map<string, PendingUserQuestion>();
+  private readonly resolveAgentNotification?: UserQuestionServiceOptions["resolveAgentNotification"];
   private readonly onRequest?: (request: UserQuestionRequest) => void;
   private readonly onResolved?: (request: UserQuestionRequest) => void;
   private readonly roomOwner?: (roomId: string) => string | null;
@@ -103,6 +107,7 @@ export class UserQuestionService {
   onDetachedResolved?: (request: UserQuestionRequest) => void;
 
   constructor(options: UserQuestionServiceOptions = {}) {
+    this.resolveAgentNotification = options.resolveAgentNotification;
     this.onRequest = options.onRequest;
     this.onResolved = options.onResolved;
     this.roomOwner = options.roomOwner;
@@ -164,6 +169,8 @@ export class UserQuestionService {
       expiresAt: null,
       status: "pending",
     };
+    const agentNotification = this.resolveAgentNotification?.(request);
+    if (agentNotification) request.agentNotification = agentNotification;
 
     const result = new Promise<UserQuestionResult | null>((resolve) => {
       this.pending.set(request.id, { request, resolve });

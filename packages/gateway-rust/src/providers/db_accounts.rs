@@ -529,10 +529,29 @@ impl UsageStore for DbUsageStore {
                 refreshed.generated_at =
                     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             }
+            let mut provider_type_labels = BTreeMap::new();
+            let mut provider_type_icons = BTreeMap::new();
+            for definition in accounts.list_types() {
+                let Some(provider_type) = definition["providerType"].as_str() else {
+                    continue;
+                };
+                if let Some(name) = definition["name"].as_str() {
+                    provider_type_labels.insert(provider_type.to_owned(), name.to_owned());
+                }
+                if let Some(icon) = definition["icon"].as_str() {
+                    provider_type_icons.insert(provider_type.to_owned(), icon.to_owned());
+                }
+            }
             Ok(crate::services::usage_summary::summarize_provider_usage(
                 &rows,
                 &quotas,
-                &json!({"quotaErrors": refreshed.errors, "nodeNames": node_names}),
+                &json!({
+                    "quotaErrors": refreshed.errors,
+                    "nodeNames": node_names,
+                    "providerTypeLabels": provider_type_labels,
+                    "providerTypeIcons": provider_type_icons,
+                    "usageSupportedTypes": ["codex", "claude-code", "opencode", "antigravity-acp", "muse", "muse-code"],
+                }),
                 &refreshed.generated_at,
             ))
         })

@@ -4640,6 +4640,20 @@
         {
           "file": "tests/binary_session_routes.rs",
           "name": "session_sub_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_transcript_summary_and_owner_tool_details_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/messages/:rowId/tool-call",
+      "tests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_transcript_summary_and_owner_tool_details_through_the_binary"
         }
       ]
     },
@@ -5080,6 +5094,20 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/:id/activities/:activityId/tool-details",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
         }
       ]
     },

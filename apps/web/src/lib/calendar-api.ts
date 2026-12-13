@@ -111,7 +111,7 @@ export const calendarApi = {
     timeMax?: string
     q?: string
     limit?: number
-  } = {}): Promise<CalendarEvent[]> {
+  } = {}, signal?: AbortSignal): Promise<CalendarEvent[]> {
     const params = new URLSearchParams()
     if (options.accountId) params.set('accountId', options.accountId)
     if (options.calendarId) params.set('calendarId', options.calendarId)
@@ -119,7 +119,7 @@ export const calendarApi = {
     if (options.timeMax) params.set('timeMax', options.timeMax)
     if (options.q) params.set('q', options.q)
     if (options.limit) params.set('limit', String(options.limit))
-    const response = await apiFetch(`${API_URL}/api/calendar/events?${params.toString()}`)
+    const response = await apiFetch(`${API_URL}/api/calendar/events?${params.toString()}`, { signal })
     const data = await asJson<{ events: CalendarEvent[] }>(response)
     return data.events
   },

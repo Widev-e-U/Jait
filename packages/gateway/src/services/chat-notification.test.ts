@@ -35,6 +35,15 @@ describe("chat notification detail", () => {
     expect(messages[1]!.content.length).toBeLessThan(4100);
   });
 
+  it("preserves text beyond the compact headline in the expanded body", async () => {
+    const headline = "x".repeat(165);
+    vi.mocked(callJaitLlmCompletion).mockResolvedValue(`${headline}\r\nChecked both targets.   ${"🦀".repeat(400)}`);
+    const detail = await generateChatNotificationDetail({ task: "Check the targets", response: "Done", llm });
+    expect(detail?.title).toBe(headline.slice(0, 160));
+    const prefix = `${headline}\nChecked both targets. `;
+    expect(detail?.expandedBody).toBe(prefix + "🦀".repeat(400 - prefix.length));
+  });
+
   it("skips empty responses", async () => {
     expect(await generateChatNotificationDetail({ task: "hello", response: "", llm })).toBeNull();
     expect(callJaitLlmCompletion).not.toHaveBeenCalled();

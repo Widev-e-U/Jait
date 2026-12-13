@@ -35,7 +35,7 @@ import {
   type SessionEventSubscription,
   type SessionEventSubscriptionState,
 } from '@/lib/session-event-subscription'
-import { deliveryAdvances, providerTypeFromId, type ResponseStyle } from '@jait/shared'
+import { CHAT_HISTORY_SUMMARY_MEDIA_TYPE, deliveryAdvances, providerTypeFromId, type ResponseStyle } from '@jait/shared'
 import {
   parseLegacyReferencedFilesBlock,
   parseUserMessageSegments,
@@ -47,7 +47,7 @@ import {
 const API_URL = getApiUrl()
 const STREAM_SNAPSHOT_LIMIT = INITIAL_CHAT_HISTORY_MESSAGE_LIMIT
 // Older history remains available in larger batches when the user scrolls up.
-const LAZY_LOAD_BATCH_SIZE = 60
+const LAZY_LOAD_BATCH_SIZE = 30
 const TRANSIENT_CONNECTION_MESSAGE = 'Connection interrupted. Attempting to reconnect...'
 /**
  * How many consecutive failed reconnects before the banner appears. The gateway
@@ -66,6 +66,10 @@ const LOCAL_SEND_TURN_START_TOLERANCE_MS = 60_000
 function authHeaders(token?: string | null): Record<string, string> {
   if (!token) return {}
   return { Authorization: `Bearer ${token}` }
+}
+
+function historyHeaders(token?: string | null): Record<string, string> {
+  return { ...authHeaders(token), Accept: `${CHAT_HISTORY_SUMMARY_MEDIA_TYPE}, application/json` }
 }
 
 export function getVisibleChangedFiles(changedFiles: ChangedFile[], isSwitchingSession: boolean): ChangedFile[] {
@@ -449,6 +453,8 @@ export interface LlmContextFlow {
 }
 
 export interface ChatMessage {
+  /** Durable ID used to fetch a tool body omitted from windowed history. */
+  historyRowId?: string
   authorUserId?: string
   clientMessageId?: string
   persona?: ChatPersona
@@ -499,6 +505,7 @@ export interface ChatMessage {
 }
 
 type RawSnapshotMessage = {
+  historyRowId?: string
   authorUserId?: string | null
   clientMessageId?: string
   persona?: ChatPersona
@@ -511,30 +518,33 @@ type RawSnapshotMessage = {
   hasMemoryProvenance?: boolean
   thinking?: string
   segments?: unknown[]
-  toolCalls?: Array<{
-    callId: string
-    parentCallId?: string
-    tool: string
-    args: Record<string, unknown>
-    status?: 'pending' | 'running' | 'success' | 'error'
-    approvalRequestId?: string
-    approvalState?: 'pending' | 'approved' | 'rejected'
-    ok?: boolean
-    message?: string
-    output?: string
-    data?: unknown
-    streamingOutput?: string
-    streamingArgs?: string
-    streamIndex?: number
-    provisional?: boolean
-    startedAt?: number
-    completedAt?: number
-    /** Ordered child segments of a sub-agent tool call (text/thinking/nested tool groups) so a reload replays the full interleaved layout. */
-    childSegments?: MessageSegment[]
-  }>
+  toolCalls?: RawSnapshotToolCall[]
 }
 
-/** Shared by the live resume-stream loop and the one-shot snapshot fetch (see loadedMessagesSessionRef). */
+type RawSnapshotToolCall = {
+  callId: string
+  parentCallId?: string
+  tool: string
+  args: Record<string, unknown>
+  status?: 'pending' | 'running' | 'success' | 'error'
+  approvalRequestId?: string
+  approvalState?: 'pending' | 'approved' | 'rejected'
+  ok?: boolean
+  message?: string
+  output?: string
+  data?: unknown
+  streamingOutput?: string
+  streamingArgs?: string
+  streamIndex?: number
+  provisional?: boolean
+  startedAt?: number
+  completedAt?: number
+  /** Ordered child segments of a sub-agent tool call (text/thinking/nested tool groups) so a reload replays the full interleaved layout. */
+  childSegments?: MessageSegment[]
+  detailsDeferred?: boolean
+}
+
+/** Shared by history pages, detail loads and reconnect snapshots. */
 export function mapSnapshotMessages(rawMsgs: RawSnapshotMessage[], snapshotStreaming: boolean): ChatMessage[] {
   return rawMsgs.map(m => {
     const safeContent = typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? (m.content as Array<{type?: string; text?: string}>).filter(p => p.type === 'text').map(p => p.text ?? '').join('') : String(m.content ?? ''))
@@ -543,7 +553,7 @@ export function mapSnapshotMessages(rawMsgs: RawSnapshotMessage[], snapshotStrea
     if (m.role === 'system') {
       return { id: m.id, role: 'user', kind: 'system-notice', content: safeContent }
     }
-    const msg: ChatMessage = { id: m.id, role: m.role, content: safeContent, thinking: m.thinking, persona: parseChatPersona(m.persona), ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}), ...(m.authorUserId ? { authorUserId: m.authorUserId } : {}) }
+    const msg: ChatMessage = { id: m.id, role: m.role, content: safeContent, thinking: m.thinking, persona: parseChatPersona(m.persona), ...(m.historyRowId ? { historyRowId: m.historyRowId } : {}), ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}), ...(m.authorUserId ? { authorUserId: m.authorUserId } : {}) }
     if (m.role === 'user') msg.sendState = 'sent'
     if (m.hasContextFlow) msg.hasContextFlow = true
     if (m.hasMemoryProvenance) msg.hasMemoryProvenance = true
@@ -564,51 +574,54 @@ export function mapSnapshotMessages(rawMsgs: RawSnapshotMessage[], snapshotStrea
       msg.segments = normalizeMessageSegments(m.segments)
     }
     if (m.toolCalls && m.toolCalls.length > 0) {
-      msg.toolCalls = m.toolCalls.map(tc => {
-        // Streaming snapshots may provide explicit running status.
-        // Persisted DB snapshots provide ok/message for completed calls.
-        let status: 'pending' | 'running' | 'success' | 'error' =
-          tc.status ?? (tc.ok ? 'success' as const : 'error' as const)
-        // Safety net: if the server says streaming is done, no tool
-        // call should remain in 'running' or 'pending' state (handles race conditions).
-        if ((status === 'running' || status === 'pending') && !snapshotStreaming) status = 'error'
-        const completedAt = finiteTimestamp(tc.completedAt)
-        const startedAt = finiteTimestamp(tc.startedAt) ?? completedAt ?? Date.now()
-        const resolvedCompletedAt =
-          status === 'running' || status === 'pending'
-            ? undefined
-            : completedAt != null && completedAt >= startedAt
-              ? completedAt
-              : startedAt
-        return {
-          callId: tc.callId,
-          parentCallId: tc.parentCallId,
-          approvalRequestId: tc.approvalRequestId,
-          approvalState: tc.approvalState,
-          tool: tc.tool,
-          args: tc.args ?? {},
-          status,
-          result: status === 'running' || status === 'pending'
-            ? undefined
-            : {
-                ok: !!tc.ok,
-                message: tc.message ?? 'Cancelled',
-                // Prefer full data object (new format); fall back to
-                // { output } wrapper for old persisted rows.
-                data: tc.data ?? (tc.output != null ? { output: tc.output } : undefined),
-              },
-          streamingOutput: tc.streamingOutput,
-          streamingArgs: tc.streamingArgs,
-          streamIndex: tc.streamIndex,
-          provisional: tc.provisional,
-          childSegments: tc.childSegments,
-          startedAt,
-          completedAt: resolvedCompletedAt,
-        }
-      })
+      msg.toolCalls = m.toolCalls.map(tc => mapSnapshotToolCall(tc, snapshotStreaming))
     }
     return msg
   })
+}
+
+function mapSnapshotToolCall(tc: RawSnapshotToolCall, snapshotStreaming: boolean): ToolCallInfo {
+  // Streaming snapshots may provide explicit running status.
+  // Persisted DB snapshots provide ok/message for completed calls.
+  let status: 'pending' | 'running' | 'success' | 'error' =
+    tc.status ?? (tc.ok ? 'success' as const : 'error' as const)
+  // Safety net: if the server says streaming is done, no tool
+  // call should remain in 'running' or 'pending' state (handles race conditions).
+  if ((status === 'running' || status === 'pending') && !snapshotStreaming) status = 'error'
+  const completedAt = finiteTimestamp(tc.completedAt)
+  const startedAt = finiteTimestamp(tc.startedAt) ?? completedAt ?? Date.now()
+  const resolvedCompletedAt =
+    status === 'running' || status === 'pending'
+      ? undefined
+      : completedAt != null && completedAt >= startedAt
+        ? completedAt
+        : startedAt
+  return {
+    callId: tc.callId,
+    parentCallId: tc.parentCallId,
+    approvalRequestId: tc.approvalRequestId,
+    approvalState: tc.approvalState,
+    tool: tc.tool,
+    args: tc.args ?? {},
+    status,
+    result: status === 'running' || status === 'pending'
+      ? undefined
+      : {
+          ok: !!tc.ok,
+          message: tc.message ?? 'Cancelled',
+          // Prefer full data object (new format); fall back to
+          // { output } wrapper for old persisted rows.
+          data: tc.data ?? (tc.output != null ? { output: tc.output } : undefined),
+        },
+    streamingOutput: tc.streamingOutput,
+    streamingArgs: tc.streamingArgs,
+    streamIndex: tc.streamIndex,
+    provisional: tc.provisional,
+    childSegments: tc.childSegments,
+    detailsDeferred: tc.detailsDeferred,
+    startedAt,
+    completedAt: resolvedCompletedAt,
+  }
 }
 
 interface ChatState {
@@ -1567,7 +1580,7 @@ export function useChat(
         try {
           const res = await fetch(
             `${API_URL}/api/sessions/${sessionId}/messages?limit=${STREAM_SNAPSHOT_LIMIT}`,
-            { headers: authHeaders(authToken), credentials: 'include', signal: requestAbort.signal },
+            { headers: historyHeaders(authToken), credentials: 'include', signal: requestAbort.signal },
           )
           if (!res.ok || !isCurrent()) return
           const data = await res.json() as SnapshotResponse
@@ -1689,7 +1702,7 @@ export function useChat(
         try {
           const res = await fetch(
             `${API_URL}/api/sessions/${sessionId}/messages?limit=${STREAM_SNAPSHOT_LIMIT}`,
-            { headers: authHeaders(authToken), credentials: 'include', signal: requestAbort.signal },
+            { headers: historyHeaders(authToken), credentials: 'include', signal: requestAbort.signal },
           )
           if (!isCurrent()) return
           if (res.status === 401) {
@@ -1756,106 +1769,56 @@ export function useChat(
     }
   }, [resumeSessionStream, sessionId, state.isLoadingHistory])
 
-  const loadingOlderRef = useRef(false)
+  const loadingOlderRef = useRef<AbortController | null>(null)
+  useEffect(() => () => {
+    loadingOlderRef.current?.abort()
+    loadingOlderRef.current = null
+  }, [sessionId, authToken])
 
   /** Load older messages for lazy-loading / scroll-up pagination. */
   const loadOlderMessages = useCallback(async () => {
     if (!sessionId || !state.hasMore || loadingOlderRef.current) return
-    loadingOlderRef.current = true
+    const before = state.totalMessages - state.messages.length
+    if (before <= 0) {
+      setState(prev => ({ ...prev, hasMore: false }))
+      return
+    }
+    const request = new AbortController()
+    loadingOlderRef.current = request
     try {
-      const before = state.totalMessages - state.messages.length
-      if (before <= 0) {
-        setState(prev => ({ ...prev, hasMore: false }))
-        return
-      }
       const res = await fetch(
         `${API_URL}/api/sessions/${sessionId}/messages?limit=${LAZY_LOAD_BATCH_SIZE}&before=${before}`,
-        { headers: authHeaders(authToken) },
+        { headers: historyHeaders(authToken), credentials: 'include', signal: request.signal },
       )
       if (!res.ok) return
-      const data = await res.json() as {
-        messages: Array<{
-          persona?: ChatPersona;
-          id: string;
-          role: 'user' | 'assistant';
-          content: string;
-          contextFlow?: LlmContextFlow;
-          hasContextFlow?: boolean;
-          hasMemoryProvenance?: boolean;
-          thinking?: string;
-          segments?: unknown[];
-          toolCalls?: Array<{
-            callId: string;
-            parentCallId?: string;
-            tool: string;
-            args: Record<string, unknown>;
-            status?: 'pending' | 'running' | 'success' | 'error';
-            approvalRequestId?: string;
-            approvalState?: 'pending' | 'approved' | 'rejected';
-            ok?: boolean;
-            message?: string;
-            output?: string;
-            data?: unknown;
-            startedAt?: number;
-            completedAt?: number;
-          }>;
-        }>;
-        hasMore: boolean;
-        total: number;
-      }
-      const olderMsgs: ChatMessage[] = data.messages.map(m => {
-        const safeContent = typeof m.content === 'string' ? m.content : String(m.content ?? '')
-        const msg: ChatMessage = { id: m.id, role: m.role, content: safeContent, thinking: m.thinking, persona: parseChatPersona(m.persona) }
-        if (m.role === 'user') msg.sendState = 'sent'
-        if (m.hasContextFlow) msg.hasContextFlow = true
-        if (m.hasMemoryProvenance) msg.hasMemoryProvenance = true
-        if (m.role === 'user' && Array.isArray(m.segments) && m.segments.length > 0) {
-          msg.displaySegments = parseUserMessageSegments(m.segments)
-          msg.displayContent = userMessageTextFromSegments(msg.displaySegments)
-          msg.referencedFiles = userReferencedFilesFromSegments(msg.displaySegments)
-          msg.attachments = attachmentsFromSegments(msg.displaySegments)
-        } else if (m.role === 'user') {
-          const parsed = parseLegacyReferencedFilesBlock(m.content)
-          if (parsed.files.length > 0) {
-            msg.displayContent = parsed.text
-            msg.referencedFiles = parsed.files
-            msg.displaySegments = parsed.displaySegments
-            msg.attachments = attachmentsFromSegments(msg.displaySegments)
-          }
-        } else if (Array.isArray(m.segments) && m.segments.length > 0) {
-          msg.segments = normalizeMessageSegments(m.segments)
-        }
-        if (m.toolCalls && m.toolCalls.length > 0) {
-          msg.toolCalls = m.toolCalls.map(tc => ({
-            callId: tc.callId,
-            parentCallId: tc.parentCallId,
-            approvalRequestId: tc.approvalRequestId,
-            approvalState: tc.approvalState,
-            tool: tc.tool,
-            args: tc.args ?? {},
-            status: tc.status ?? (tc.ok ? 'success' as const : 'error' as const),
-            result: {
-              ok: !!tc.ok,
-              message: tc.message ?? '',
-              data: tc.data ?? (tc.output != null ? { output: tc.output } : undefined),
-            },
-            startedAt: tc.startedAt ?? 0,
-            completedAt: tc.completedAt ?? 0,
-          }))
-        }
-        return msg
-      })
+      const data = await res.json() as { messages: RawSnapshotMessage[]; hasMore: boolean; total: number; streaming: boolean }
+      if (request.signal.aborted || prevSessionIdRef.current !== sessionId) return
+      const olderMessages = mapSnapshotMessages(data.messages, data.streaming)
       cacheWriteReadySessionRef.current = sessionId
       setState(prev => ({
         ...prev,
-        messages: [...olderMsgs, ...prev.messages],
+        messages: [...olderMessages, ...prev.messages],
         hasMore: data.hasMore,
         totalMessages: data.total,
       }))
+    } catch (error) {
+      if (!request.signal.aborted) throw error
     } finally {
-      loadingOlderRef.current = false
+      if (loadingOlderRef.current === request) loadingOlderRef.current = null
     }
   }, [authToken, sessionId, state.hasMore, state.messages.length, state.totalMessages])
+
+  const loadToolDetails = useCallback(async (historyRowId: string, call: ToolCallInfo, signal: AbortSignal): Promise<ToolCallInfo> => {
+    if (!sessionId) throw new Error('Tool details are unavailable')
+    const url = `${API_URL}/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(historyRowId)}/tool-call`
+    const response = await fetch(`${url}?callId=${encodeURIComponent(call.callId)}`, {
+      headers: authHeaders(authToken), credentials: 'include', signal,
+    })
+    if (!response.ok) throw new Error('Could not load tool details')
+    const { toolCall } = await response.json() as { toolCall?: RawSnapshotToolCall }
+    if (toolCall?.callId !== call.callId) throw new Error('Tool details are unavailable')
+    return mapSnapshotToolCall(toolCall, false)
+  }, [authToken, sessionId])
 
   /**
    * Send a prompt and let the session's `/events` subscription render it.
@@ -2867,6 +2830,7 @@ export function useChat(
     setOnChangedFilesSync,
     refreshMessages,
     loadOlderMessages,
+    loadToolDetails,
     respondToApproval,
   }
 }

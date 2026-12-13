@@ -5,13 +5,41 @@ import {RepoProposalService} from '../../../packages/gateway/src/services/repo-p
 import {PlanService,newTaskId} from '../../../packages/gateway/src/services/plans.ts';
 export async function dispatch(call:any) {
   if(call.op==='nativeautomation.taskids')return Array.from({length:32},()=>newTaskId());
-  if(call.op!=='nativeautomation.run')throw new Error('unknown native automation operation');
+  if (call.op !== 'nativeautomation.run' && call.op !== 'nativeautomation.planDependencies') {
+    throw new Error('unknown native automation operation');
+  }
   const OriginalDate=Date;const {db,sqlite}=await openDatabase(':memory:');const log=console.log;console.log=(...args)=>console.error(...args);
   try {
     migrateDatabase(sqlite);if(call.seed)sqlite.exec(call.seed);
     const now=OriginalDate.parse(call.now);
     globalThis.Date=class extends OriginalDate {constructor(value?:any){super(value===undefined?now:value)}static override now(){return now}} as DateConstructor;
     const repos=new RepositoryService(db),proposals=new RepoProposalService(db),plans=new PlanService(db);
+    if (call.op === 'nativeautomation.planDependencies') {
+      const { createRequire } = await import('node:module');
+      const { registerPlanRoutes } = await import('../../../packages/gateway/src/routes/plans.ts');
+      const { signAuthToken } = await import('../../../packages/gateway/src/security/http-auth.ts');
+      const { loadConfig } = await import('../../../packages/gateway/src/config.ts');
+      const require = createRequire(new URL('../../../packages/gateway/src/routes/plans.ts', import.meta.url));
+      const app = require('fastify')();
+      try {
+        const config = { ...loadConfig(), jwtSecret: 'plan-dependency-test-secret', logLevel: 'silent' as const };
+        registerPlanRoutes(app, config, { planService: plans, repoService: repos });
+        const token = await signAuthToken({ id: call.owner, username: 'owner' }, config.jwtSecret);
+        const results = [];
+        for (const step of call.steps) {
+          const response = await app.inject({
+            method: step.method, url: step.path, payload: step.body,
+            headers: { authorization: `Bearer ${token}` },
+          });
+          const body = response.json();
+          results.push({ status: response.statusCode, error: body.error ?? null,
+            task: body.task ?? null, tasks: body.tasks ?? null, planStatus: body.plan?.status ?? null });
+        }
+        return results;
+      } finally {
+        await app.close();
+      }
+    }
     const results:any[]=[];let created:string|undefined;
     for(const step of call.steps) {
       const id=step.id==='$created'?created!:step.id;let value:any=null;

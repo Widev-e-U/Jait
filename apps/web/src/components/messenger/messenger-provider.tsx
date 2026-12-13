@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { getApiUrl } from '@/lib/gateway-url'
 import { bindMessengerNotifications } from '@/lib/messenger/notification-actions'
-import type { MessengerSnapshot } from '@/lib/messenger/model'
+import type { MessengerRoom, MessengerSnapshot } from '@/lib/messenger/model'
 import type { MessengerStoreApi } from '@/lib/messenger/store'
 import { GatewayMessengerStore } from '@/lib/messenger/gateway-store'
 
@@ -28,25 +28,53 @@ export function useMessenger() {
   return { store, snapshot }
 }
 
-const EMPTY_SNAPSHOT: MessengerSnapshot = { status: 'disconnected', error: null, session: null, rooms: [], messages: [], selectedRoomId: null, notifications: false, assistantAccess: false }
+const EMPTY_ROOMS: readonly MessengerRoom[] = []
 const noSubscribe = () => () => {}
-const emptySnapshot = () => EMPTY_SNAPSHOT
 
-function useMessengerSnapshot() {
-  const store = useContext(MessengerContext)
-  const snapshot = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getSnapshot ?? emptySnapshot, store?.getSnapshot ?? emptySnapshot)
-  return { store, snapshot }
+function useMessengerSelection<T>(store: MessengerStoreApi | null, select: (snapshot?: MessengerSnapshot) => T) {
+  const getSelection = useCallback(() => select(store?.getSnapshot()), [store, select])
+  return useSyncExternalStore(store?.subscribe ?? noSubscribe, getSelection, getSelection)
 }
 
+const selectConnected = (snapshot?: MessengerSnapshot) => Boolean(snapshot?.session)
+
 export function useMessengerConnection() {
-  return Boolean(useMessengerSnapshot().snapshot.session)
+  return useMessengerSelection(useContext(MessengerContext), selectConnected)
+}
+
+type RoomBadge = { count: number; excluded: string[] }
+
+// The store retains the rooms array across timeline-only updates.
+const roomBadges = new WeakMap<readonly MessengerRoom[], RoomBadge>()
+
+function selectRoomBadge(snapshot?: MessengerSnapshot): RoomBadge {
+  const rooms = snapshot?.rooms ?? EMPTY_ROOMS
+  const cached = roomBadges.get(rooms)
+  if (cached) return cached
+
+  const excluded = rooms.filter(room => room.hidden).map(room => room.id)
+  const excludedIds = new Set(excluded)
+  const count = rooms.reduce((sum, room) => {
+    if (excludedIds.has(room.id) || room.kind === 'team') return sum
+    return sum + Math.max(room.unread || 0, room.markedUnread ? 1 : 0)
+  }, 0)
+  const badge = { count, excluded }
+  roomBadges.set(rooms, badge)
+  return badge
+}
+
+const selectUnreadCount = (snapshot?: MessengerSnapshot) => selectRoomBadge(snapshot).count
+
+export function useMessengerUnreadCount() {
+  return useMessengerSelection(useContext(MessengerContext), selectUnreadCount)
 }
 
 /** Hidden chats are stored on the Matrix account, so they are identical on every client. */
 export function useMessengerBadge() {
-  const { store, snapshot } = useMessengerSnapshot()
-  const excluded = useMemo(() => snapshot.rooms.filter(room => room.hidden).map(room => room.id), [snapshot.rooms])
-  const setExcluded = (id: string, exclude: boolean) => { void store?.setHidden?.(id, exclude).catch(() => {}) }
-  const count = snapshot.rooms.reduce((sum, room) => sum + (excluded.includes(room.id) || room.kind === 'team' ? 0 : Math.max(room.unread || 0, room.markedUnread ? 1 : 0)), 0)
-  return { count, excluded, setExcluded }
+  const store = useContext(MessengerContext)
+  const badge = useMessengerSelection(store, selectRoomBadge)
+  const setExcluded = useCallback((id: string, exclude: boolean) => {
+    void store?.setHidden?.(id, exclude).catch(() => {})
+  }, [store])
+  return { ...badge, setExcluded }
 }

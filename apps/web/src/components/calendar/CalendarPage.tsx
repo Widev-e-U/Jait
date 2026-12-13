@@ -8,7 +8,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { calendarApi, type CalendarAccount, type CalendarEvent } from '@/lib/calendar-api'
 import { isDeviceCalendarAvailable, readDeviceCalendarSnapshot } from '@/lib/device-calendar'
 import { cn } from '@/lib/utils'
-import { TooltipHint } from '@/components/ui/tooltip'
 
 type ViewMode = 'list' | 'month'
 
@@ -51,7 +50,10 @@ export function CalendarPage() {
   const [accounts, setAccounts] = useState<CalendarAccount[]>([])
   const [accountId, setAccountId] = useState('')
   const [events, setEvents] = useState<CalendarEvent[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loadingAccounts, setLoadingAccounts] = useState(true)
+  const [loadingEvents, setLoadingEvents] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const [eventError, setEventError] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [view, setView] = useState<ViewMode>('month')
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
@@ -65,33 +67,26 @@ export function CalendarPage() {
     return next
   }, [])
 
-  const loadEvents = useCallback(async (selectedAccountId: string) => {
-    if (!selectedAccountId) {
-      setEvents([])
-      return
-    }
-    let timeMin: Date
-    let timeMax: Date
-    if (view === 'month') {
-      timeMin = startOfMonth(monthCursor)
-      timeMax = addMonths(timeMin, 1)
-    } else {
-      const now = new Date()
-      timeMin = now
-      timeMax = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
-    }
-    setEvents(await calendarApi.events({ accountId: selectedAccountId, timeMin: timeMin.toISOString(), timeMax: timeMax.toISOString(), limit: 500 }))
-  }, [view, monthCursor])
-
   useEffect(() => {
-    void loadAccounts().catch((error) => toast.error(error instanceof Error ? error.message : 'Failed to load calendars')).finally(() => setLoading(false))
+    void loadAccounts().catch((error) => toast.error(error instanceof Error ? error.message : 'Failed to load calendars')).finally(() => setLoadingAccounts(false))
   }, [loadAccounts])
+
+  const requestedMonth = view === 'month' ? monthCursor : null
 
   useEffect(() => {
     if (!accountId) return
-    setLoading(true)
-    void loadEvents(accountId).catch((error) => toast.error(error instanceof Error ? error.message : 'Failed to load events')).finally(() => setLoading(false))
-  }, [accountId, loadEvents])
+    const controller = new AbortController()
+    const timeMin = requestedMonth ?? new Date()
+    const timeMax = requestedMonth ? addMonths(requestedMonth, 1) : new Date(timeMin.getTime() + 30 * 86400000)
+    setLoadingEvents(true)
+    setEventError(null)
+    setEvents([])
+    void calendarApi.events({ accountId, timeMin: timeMin.toISOString(), timeMax: timeMax.toISOString(), limit: 500 }, controller.signal)
+      .then((next) => { if (!controller.signal.aborted) setEvents(next) })
+      .catch((error) => { if (!controller.signal.aborted) setEventError(error instanceof Error ? error.message : 'Failed to load events') })
+      .finally(() => { if (!controller.signal.aborted) setLoadingEvents(false) })
+    return () => controller.abort()
+  }, [accountId, requestedMonth, refresh])
 
   const syncAndroid = useCallback(async () => {
     if (!isAndroid) return
@@ -102,14 +97,14 @@ export function CalendarPage() {
       const account = await calendarApi.syncDevice(snapshot)
       await loadAccounts()
       setAccountId(account.id)
-      await loadEvents(account.id)
+      setRefresh((value) => value + 1)
       toast.success(`Synced ${snapshot.events.length} device calendar events`)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Device calendar sync failed')
     } finally {
       setSyncing(false)
     }
-  }, [isAndroid, loadAccounts, loadEvents])
+  }, [isAndroid, loadAccounts])
 
   const selectedAccount = useMemo(() => accounts.find((account) => account.id === accountId), [accountId, accounts])
 
@@ -126,46 +121,57 @@ export function CalendarPage() {
     return map
   }, [events])
 
-  const goToToday = useCallback(() => setMonthCursor(startOfMonth(new Date())), [])
+  const selectedDate = month.cells.find((day) => day?.toDateString() === selectedDay)
+  const selectedEvents = selectedDay ? eventsByDay.get(selectedDay) ?? [] : []
+
+  const goToToday = useCallback(() => {
+    const today = new Date()
+    const currentMonth = startOfMonth(today)
+    setMonthCursor((cursor) => cursor.getTime() === currentMonth.getTime() ? cursor : currentMonth)
+    setSelectedDay(today.toDateString())
+  }, [])
   const shiftMonth = useCallback((amount: number) => setMonthCursor((cursor) => addMonths(cursor, amount)), [])
 
   const todayKey = new Date().toDateString()
+  const loading = loadingAccounts || loadingEvents
+  const retryEvents = () => setRefresh((value) => value + 1)
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="mx-auto w-full max-w-5xl space-y-3 px-4 py-3 sm:px-6">
+      <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="page-title flex items-center gap-2"><CalendarDays className="size-icon-md shrink-0" />Calendar</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Upcoming events available to you, agents, and scheduled jobs.</p>
+          <h1 className="ui-workspace-heading flex items-center gap-2"><CalendarDays aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />Calendar</h1>
         </div>
         {isAndroid && (
-          <Button onClick={() => void syncAndroid()} disabled={syncing}>
+          <Button size="sm" onClick={() => void syncAndroid()} disabled={syncing}>
             {syncing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Smartphone className="mr-2 h-4 w-4" />}
             Sync Samsung calendar
           </Button>
         )}
-      </div>
+      </header>
 
-      <Card className="flex flex-wrap items-center gap-3 p-4">
+      <div className="ui-inset-surface flex flex-wrap items-center gap-2 rounded-lg border p-2">
         <Select value={accountId} onValueChange={setAccountId}>
-          <SelectTrigger className="w-full sm:w-72"><SelectValue placeholder="Choose a calendar source" /></SelectTrigger>
+          <SelectTrigger aria-label="Calendar source" className="min-w-0 flex-1 basis-full sm:basis-52"><SelectValue placeholder="Choose a calendar source" /></SelectTrigger>
           <SelectContent>
             {accounts.map((account) => <SelectItem key={account.id} value={account.id}>{account.displayName || account.email}</SelectItem>)}
           </SelectContent>
         </Select>
         {selectedAccount && <Badge variant="outline">{selectedAccount.provider === 'android' ? 'Samsung / Android - read-only' : 'Google - read-only'}</Badge>}
-        <div className="flex items-center rounded-md border bg-muted p-0.5">
-          <Button variant={view === 'list' ? 'default' : 'ghost'} size="sm" className="h-7 px-2.5" onClick={() => setView('list')}>
+        <div role="group" aria-label="Calendar view" className="flex items-center gap-0.5 rounded-lg bg-muted/70 p-0.5">
+          <Button variant={view === 'list' ? 'selected' : 'ghost'} size="sm" aria-pressed={view === 'list'} onClick={() => setView('list')}>
             <List className="h-4 w-4" /> List
           </Button>
-          <Button variant={view === 'month' ? 'default' : 'ghost'} size="sm" className="h-7 px-2.5" onClick={() => setView('month')}>
+          <Button variant={view === 'month' ? 'selected' : 'ghost'} size="sm" aria-pressed={view === 'month'} onClick={() => setView('month')}>
             <CalendarDays className="h-4 w-4" /> Calendar
           </Button>
         </div>
-        <Button variant="ghost" size="icon" disabled={!accountId || loading} onClick={() => void loadEvents(accountId)} aria-label="Refresh events">
+        <Button variant="ghost" size="icon" disabled={!accountId || loading} onClick={retryEvents} aria-label="Refresh events">
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
         </Button>
-      </Card>
+      </div>
+      {loading && <p role="status" className="text-sm text-muted-foreground">{loadingAccounts ? 'Loading calendars…' : 'Loading events…'}</p>}
+      {eventError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 px-3 py-2 text-sm text-destructive"><span>{eventError}</span><Button variant="outline" size="sm" onClick={retryEvents}>Retry</Button></div>}
 
       {accounts.length === 0 && !loading ? (
         <Card className="p-8 text-center text-sm text-muted-foreground">
@@ -193,36 +199,44 @@ export function CalendarPage() {
               const dayEvents = eventsByDay.get(key) ?? []
               const isToday = key === todayKey
               return (
-                <div key={key} className="flex min-h-14 min-w-0 flex-col gap-1 border-b border-r p-1 last:border-r-0 sm:min-h-24 sm:p-1.5">
-                  <button className={cn("flex flex-1 flex-col items-center justify-center rounded sm:hidden", selectedDay === key && "bg-accent")} onClick={() => setSelectedDay(key)} aria-label={`${day.toLocaleDateString(undefined, { dateStyle: 'full' })}, ${dayEvents.length} events`} aria-pressed={selectedDay === key}>
-                    <span className={cn("flex h-6 w-6 items-center justify-center text-xs", isToday && "rounded-full bg-primary text-primary-foreground")}>{day.getDate()}</span>
-                    {dayEvents.length > 0 && <span className="mt-1 h-1.5 w-1.5 rounded-full bg-primary" />}
-                  </button>
-                  <span className={cn('text-xs font-medium', isToday ? 'h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground sm:flex' : 'text-muted-foreground sm:block', 'hidden')}>
+                <button
+                  key={key}
+                  type="button"
+                  className={cn(
+                    'flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 border-b border-r p-1 text-left hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 last:border-r-0 sm:min-h-24 sm:items-stretch sm:justify-start sm:p-1.5',
+                    selectedDay === key && 'bg-primary/15 hover:bg-primary/15',
+                  )}
+                  onClick={() => setSelectedDay(key)}
+                  aria-label={`${day.toLocaleDateString(undefined, { dateStyle: 'full' })}, ${dayEvents.length} ${dayEvents.length === 1 ? 'event' : 'events'}`}
+                  aria-current={isToday ? 'date' : undefined}
+                  aria-pressed={selectedDay === key}
+                >
+                  <span className={cn('flex size-6 items-center justify-center text-xs font-medium sm:size-5', isToday ? 'rounded-full bg-primary text-primary-foreground' : 'text-muted-foreground')}>
                     {day.getDate()}
                   </span>
-                  <div className="hidden flex-col gap-0.5 overflow-hidden sm:flex">
+                  {dayEvents.length > 0 && <span aria-hidden="true" className="size-1.5 rounded-full bg-primary sm:hidden" />}
+                  <span aria-hidden="true" className="hidden min-w-0 flex-col gap-0.5 overflow-hidden sm:flex">
                     {dayEvents.slice(0, 2).map((event) => (
-                      <TooltipHint key={event.id} content={event.title}>
-                      <button
-                        className="truncate rounded bg-primary/15 px-1 py-0.5 text-left text-[11px] leading-tight text-primary hover:bg-primary/25"
-                      >
-                        {event.title}
-                      </button>
-                      </TooltipHint>
+                      <span key={`${event.calendarId}:${event.id}`} className="truncate rounded bg-primary/15 px-1 py-0.5 text-2xs leading-tight text-primary">{event.title}</span>
                     ))}
-                    {dayEvents.length > 2 && (
-                      <span className="px-1 text-[11px] text-muted-foreground">+{dayEvents.length - 2} more</span>
-                    )}
-                  </div>
-                </div>
+                    {dayEvents.length > 2 && <span className="px-1 text-2xs text-muted-foreground">+{dayEvents.length - 2} more</span>}
+                  </span>
+                </button>
               )
             })}
           </div>
-          <div className="space-y-2 p-3 sm:hidden" aria-live="polite">
-            <p className="text-sm font-medium">{selectedDay && month.cells.some(day => day?.toDateString() === selectedDay) ? new Date(selectedDay).toLocaleDateString(undefined, { dateStyle: 'full' }) : 'Select a day to see its events'}</p>
-            {selectedDay && month.cells.some(day => day?.toDateString() === selectedDay) && ((eventsByDay.get(selectedDay) ?? []).length ? (eventsByDay.get(selectedDay) ?? []).map(event => <div key={`${event.calendarId}:${event.id}`} className="min-w-0 rounded-md border p-2"><p className="break-words text-sm font-medium [overflow-wrap:anywhere]">{event.title}</p><p className="text-xs text-muted-foreground">{formatEventTime(event)}</p></div>) : <p className="text-sm text-muted-foreground">No events on this day.</p>)}
-          </div>
+          <section aria-label="Day agenda" className="space-y-2 p-3">
+            <h2 aria-live="polite" className="text-sm font-medium">
+              {selectedDate ? selectedDate.toLocaleDateString(undefined, { dateStyle: 'full' }) : 'Select a day to see its events'}
+            </h2>
+            {selectedDate && selectedEvents.map(event => (
+              <div key={`${event.calendarId}:${event.id}`} className="min-w-0 rounded-md border p-2">
+                <p className="text-sm font-medium [overflow-wrap:anywhere]">{event.title}</p>
+                <p className="text-xs text-muted-foreground">{formatEventTime(event)}</p>
+              </div>
+            ))}
+            {selectedDate && !selectedEvents.length && !loading && !eventError && <p className="text-sm text-muted-foreground">No events on this day.</p>}
+          </section>
         </Card>
       ) : (
         <div className="space-y-2">
@@ -239,7 +253,7 @@ export function CalendarPage() {
               </div>
             </Card>
           ))}
-          {!loading && accountId && events.length === 0 && <Card className="p-8 text-center text-sm text-muted-foreground">No events in this range.</Card>}
+          {!loading && !eventError && accountId && events.length === 0 && <Card className="p-8 text-center text-sm text-muted-foreground">No events in this range.</Card>}
         </div>
       )}
     </div>

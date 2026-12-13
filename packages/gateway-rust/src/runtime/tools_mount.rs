@@ -195,6 +195,7 @@ pub fn scheduled_tool_executor(
                 consent,
                 chat_tools::ProjectToolOptions {
                     disabled_tools: disabled.into_iter().collect(),
+                    decision_db: Some(auth.worker()),
                     messenger: Some(messenger),
                     calendar,
                     terminals: chat_terminals,
@@ -399,6 +400,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         chat_tools::ProjectToolOptions {
             disabled_tools,
             proposal_db: session.project_id.as_ref().map(|_| state.auth.worker()),
+            decision_db: Some(state.auth.worker()),
             messenger: Some(state.messenger.clone()),
             calendar: Some(state.calendar.clone()),
             terminals: state.chat_terminals.clone(),

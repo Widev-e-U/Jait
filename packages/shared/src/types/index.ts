@@ -115,6 +115,7 @@ export type {
   AgentThread,
   ThreadActivityKind,
   ThreadActivity,
+  ThreadActivityPage,
   ThreadRegistrySnapshot,
   CreateThreadRequest,
   CreateThreadParams,

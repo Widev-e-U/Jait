@@ -1,4 +1,51 @@
 //! Canonical native tool names, checked against the TypeScript constants.
+use crate::{
+    providers::jait_mcp::{JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME},
+    text::js_trim,
+};
+use serde_json::{Map, Value};
+
+pub(crate) fn parse_jait_mcp_tool_reference(value: &str) -> Option<(&'static str, &str)> {
+    static NAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i-u)^(?:functions[._]|default_api:)?(?:mcp[._]+(jait_core|jait)[._]+|(jait_core|jait)[:/])([a-z0-9._-]+)$").expect("valid Jait MCP tool name pattern")
+    });
+    let mut name = js_trim(value);
+    if let Some(rest) = name.get(3..)
+        && name.as_bytes()[..3].eq_ignore_ascii_case(b"run")
+        && js_trim(rest).len() != rest.len()
+    {
+        name = js_trim(rest);
+    }
+    let matched = NAME.captures(name)?;
+    let server = matched.get(1).or_else(|| matched.get(2))?.as_str();
+    let server = if server.eq_ignore_ascii_case(JAIT_CORE_MCP_SERVER_NAME) {
+        JAIT_CORE_MCP_SERVER_NAME
+    } else {
+        JAIT_DEFERRED_MCP_SERVER_NAME
+    };
+    Some((server, matched.get(3)?.as_str()))
+}
+
+pub(crate) fn read_jait_mcp_tool_wrapper(
+    args: &Map<String, Value>,
+) -> Option<(&'static str, &str)> {
+    let server = match js_trim(args.get("server")?.as_str()?) {
+        JAIT_CORE_MCP_SERVER_NAME => JAIT_CORE_MCP_SERVER_NAME,
+        JAIT_DEFERRED_MCP_SERVER_NAME => JAIT_DEFERRED_MCP_SERVER_NAME,
+        _ => return None,
+    };
+    let name = js_trim(args.get("tool")?.as_str()?);
+    (!name.is_empty()).then_some((server, name))
+}
+
+pub(crate) fn decode_legacy_jait_mcp_tool_name(name: &str) -> String {
+    if name.contains('.') {
+        name.to_owned()
+    } else {
+        name.replace('_', ".")
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolName {
     TerminalRun,

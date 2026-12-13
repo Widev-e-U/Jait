@@ -61,12 +61,37 @@ const project = (name: number | string, lastActiveAt: string): ProjectRecord => 
 // Project 1 is the most recently active, project 12 the least.
 const gatewayProjects = Array.from({ length: 12 }, (_, index) => project(index + 1, new Date(Date.UTC(2026, 5, 30 - index)).toISOString()))
 
-const recentAgent = { id: 'release-agent', name: 'Release assistant', avatar: '', chatSessionId: 'release-chat', providerId: 'codex' }
+if (fixtureOptions.has('longHistory')) {
+  const history = (kind: 'Project' | 'Personal', projectId: string | null): ProjectSession[] =>
+    Array.from({ length: 240 }, (_, index) => {
+      const at = new Date(Date.UTC(2026, 6, 1, 0, -index)).toISOString()
+      return {
+        id: `${kind.toLowerCase()}-history-${index + 1}`,
+        projectId,
+        name: `${kind} history chat ${index + 1}`,
+        projectPath: null,
+        status: 'active',
+        createdAt: at,
+        lastActiveAt: at,
+        viewedAt: at,
+        metadata: null,
+      }
+    })
+  gatewayProjects[0].sessions = history('Project', 'project-1')
+  personalSessions.splice(0, personalSessions.length, ...history('Personal', null))
+}
+
+const recentAgent = { id: 'release-agent', name: 'Release assistant', avatar: 'Nova', chatSessionId: 'release-chat', providerId: 'codex', model: 'gpt-6.2-sol' }
+const agentChat = {
+  ...sessions('Chat with Release assistant', null)[0],
+  id: recentAgent.chatSessionId,
+  lastActiveAt: '2026-07-06T00:00:00.000Z',
+  metadata: JSON.stringify({ chat: { provider: 'opencode', model: 'previous-model' } }),
+}
 if (fixtureOptions.has('recent') || fixtureOptions.has('recentRunning')) {
   const [outside] = sessions('Outside visible projects', 'project-12')
   gatewayProjects[11].sessions = [{ ...outside, lastActiveAt: '2026-07-07T00:00:00.000Z' }]
-  const [agentChat] = sessions('Chat with Release assistant', null)
-  personalSessions.push({ ...agentChat, id: recentAgent.chatSessionId, lastActiveAt: '2026-07-06T00:00:00.000Z' })
+  personalSessions.push(agentChat)
 }
 
 export function touchGatewayProject(projectId: string, lastActiveAt: string) {
@@ -248,8 +273,10 @@ function Harness() {
           onNewPersonalSession={fixtureOptions.has('preview') ? () => setPersonalDraft(true) : undefined}
           renderAgentChats={fixtureOptions.has('sections') ? (query) => (
             <AgentChatList
-              agents={[{ id: 'release-agent', name: 'Release assistant', avatar: '', chatSessionId: 'release-chat', providerId: fixtureOptions.has('sidebarMetadata') ? 'codex' : undefined }]}
-              sessions={new Map()}
+              agents={[recentAgent]}
+              sessions={fixtureOptions.has('sidebarMetadata') ? new Map([[agentChat.id, {
+                ...agentChat, preview: null, lastActiveAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+              }]]) : new Map()}
               rooms={[]}
               query={query}
               isMobile={fixtureOptions.has('touch')}

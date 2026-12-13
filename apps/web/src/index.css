@@ -13,6 +13,7 @@
     --background: 210 18% 94%;
     --foreground: 0 0% 3.9%;
     --card: 210 18% 96%;
+    --inset-surface: var(--background);
     --card-foreground: 0 0% 3.9%;
     --popover: 210 18% 96%;
     --popover-foreground: 0 0% 3.9%;
@@ -67,6 +68,7 @@
     --background:          var(--dark-hue) var(--dark-sat) 5%;
     --foreground:          210 20% 96%;
     --card:                var(--dark-hue) var(--dark-sat) 10%;
+    --inset-surface:       var(--card);
     --card-foreground:     210 20% 96%;
     --popover:             var(--dark-hue) var(--dark-sat) 10%;
     --popover-foreground:  210 20% 96%;
@@ -363,6 +365,18 @@
 
   .ui-pill {
     @apply inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/60 px-2 py-1 text-xs font-medium text-muted-foreground;
+  }
+
+  .ui-inset-surface {
+    background-color: hsl(var(--inset-surface));
+  }
+
+  .ui-workspace-header {
+    @apply min-h-11 shrink-0 border-b bg-background;
+  }
+
+  .ui-workspace-heading {
+    @apply text-sm font-semibold leading-5;
   }
 
   .ui-panel-surface {
@@ -784,38 +798,29 @@ html.is-dragging-row-resize {
   border-radius: 4px;
   background: hsl(var(--chat-rail-marker));
   opacity: 0.75;
+  pointer-events: none;
   transform-origin: right center;
   /* Convert the target width to a unitless scale and keep the layout box fixed. */
   transform: scale(tan(atan2(var(--chat-rail-marker-width), var(--chat-rail-track-width))), var(--chat-rail-marker-height-scale));
   transition: transform 70ms var(--motion-ease-out), opacity 70ms var(--motion-ease-out);
 }
-/* Taper the wave exponentially: each ring keeps ~45% of its inner neighbour's emphasis. Hover takes priority over focus. */
-.chat-message-rail-tick:has(+ button + button + button:hover) > span,
-.chat-message-rail-tick:hover + button + button + button > span,
-.chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button + button + button:focus-visible) > span,
-.chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button + button + button > span {
+/* Taper the wave so each marker keeps about 45% of its inner neighbor's emphasis. */
+.chat-message-rail-tick[data-wave="3"] > span {
   --chat-rail-marker-width: calc(var(--chat-rail-marker-rest-width) + 0.09 * var(--chat-rail-marker-expansion));
   --chat-rail-marker-height-scale: 0.67;
   opacity: 0.8;
 }
-.chat-message-rail-tick:has(+ button + button:hover) > span,
-.chat-message-rail-tick:hover + button + button > span,
-.chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button + button:focus-visible) > span,
-.chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button + button > span {
+.chat-message-rail-tick[data-wave="2"] > span {
   --chat-rail-marker-width: calc(var(--chat-rail-marker-rest-width) + 0.2 * var(--chat-rail-marker-expansion));
   --chat-rail-marker-height-scale: 0.75;
   opacity: 0.86;
 }
-.chat-message-rail-tick:has(+ button:hover) > span,
-.chat-message-rail-tick:hover + button > span,
-.chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button:focus-visible) > span,
-.chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button > span {
+.chat-message-rail-tick[data-wave="1"] > span {
   --chat-rail-marker-width: calc(var(--chat-rail-marker-rest-width) + 0.45 * var(--chat-rail-marker-expansion));
   --chat-rail-marker-height-scale: 0.94;
   opacity: 0.94;
 }
-.chat-message-rail-tick:hover > span,
-.chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible > span {
+.chat-message-rail-tick[data-wave="0"] > span {
   --chat-rail-marker-width: var(--chat-rail-track-width);
   --chat-rail-marker-height-scale: 1.35;
   opacity: 1;
@@ -864,6 +869,10 @@ html.is-dragging-row-resize {
     animation: jait-overlay-enter var(--motion-overlay) var(--motion-ease-out);
   }
 
+  .motion-menu-enter:not([data-state='closed']) {
+    animation: jait-menu-enter var(--motion-feedback) var(--motion-ease-out);
+  }
+
   .motion-overlay[data-state='closed'],
   .motion-menu[data-state='closed'] {
     animation: jait-overlay-exit var(--motion-exit) var(--motion-ease-out) both;
@@ -887,6 +896,11 @@ html.is-dragging-row-resize {
 
 @keyframes jait-overlay-enter {
   from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes jait-menu-enter {
+  from { opacity: 0.55; }
   to { opacity: 1; }
 }
 

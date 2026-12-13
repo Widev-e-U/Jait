@@ -53,6 +53,9 @@ use crate::{
         },
     },
     text::js_trim,
+    tools::tool_names::{
+        decode_legacy_jait_mcp_tool_name, parse_jait_mcp_tool_reference, read_jait_mcp_tool_wrapper,
+    },
 };
 
 // ---------------------------------------------------------------------------
@@ -62,10 +65,7 @@ use crate::{
 /// ACP protocol version negotiated in `initialize`.
 pub const PROTOCOL_VERSION: u64 = 1;
 
-/// Name of Jait's primary MCP server, as it appears in `mcp__<server>__<tool>`.
-pub const JAIT_CORE_MCP_SERVER_NAME: &str = "jait_core";
-/// Name of Jait's deferred-tool dispatcher MCP server.
-pub const JAIT_DEFERRED_MCP_SERVER_NAME: &str = "jait";
+pub use crate::providers::jait_mcp::{JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME};
 
 /// Reference: `process.platform === "win32" ? 30_000 : 20_000`.
 pub const ACP_PROBE_TIMEOUT_MS_LINUX: u64 = 20_000;
@@ -487,12 +487,12 @@ pub fn has_tool_call_metadata(update: &Value) -> bool {
     {
         return true;
     }
-    if let Some(title) = record.get("title").and_then(Value::as_str)
-        && !js_trim(title).is_empty()
-    {
-        return true;
-    }
-    false
+    ["name", "title"].into_iter().any(|key| {
+        record
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !js_trim(value).is_empty())
+    })
 }
 
 /// Port of `firstPathFromAcpLocations`.
@@ -575,153 +575,93 @@ pub struct JaitMcpCall {
     pub args: Map<String, Value>,
 }
 
-/// Extract a normalized Jait MCP tool name from any common ACP / MCP provider
-/// title convention:
-/// - Claude Code / Codex:  `mcp__jait__file_read`, `mcp__jait_core__user_ask`
-/// - Antigravity / Gemini: `mcp_jait_file_read`, `mcp_jait_core_todo`
-/// - Dotted / namespaced:  `mcp.jait.file_read`, `jait:file_read`, `jait/file_read`
-/// - Optional prefixes:    `functions.`, `functions_`, `default_api:`
-///
-/// Mirrors `extractJaitMcpToolNameFromTitle` in `acp-provider.ts`.
-fn extract_jait_mcp_tool_name_from_title(title: &str) -> Option<String> {
-    let trimmed = js_trim(title);
-    let lower = trimmed.to_ascii_lowercase();
-    let without_ns = if lower.starts_with("functions.") || lower.starts_with("functions_") {
-        &trimmed["functions.".len()..]
-    } else if lower.starts_with("default_api:") {
-        &trimmed["default_api:".len()..]
-    } else {
-        trimmed
-    };
-    let cleaned = js_trim(without_ns);
-    if cleaned.is_empty() {
-        return None;
-    }
+pub type AcpMcpToolNameResolver = Arc<dyn Fn(Option<&str>, &str) -> String + Send + Sync>;
 
-    let cleaned_lower = cleaned.to_ascii_lowercase();
-    let prefixes = [
-        "mcp__jait_core__",
-        "mcp__jait__",
-        "mcp_jait_core_",
-        "mcp_jait_",
-        "mcp.jait_core.",
-        "mcp.jait.",
-        "jait_core:",
-        "jait:",
-        "jait_core/",
-        "jait/",
-    ];
-    for prefix in prefixes {
-        if cleaned_lower.starts_with(prefix) {
-            let rest = js_trim(&cleaned[prefix.len()..]);
-            if rest.is_empty() || rest.eq_ignore_ascii_case("startup") {
-                return None;
-            }
-            return Some(rest.replace('_', "."));
-        }
-    }
-    None
+fn legacy_tool_name(_server: Option<&str>, name: &str) -> String {
+    decode_legacy_jait_mcp_tool_name(name)
 }
 
-fn record_to_map(value: &Value) -> Option<Map<String, Value>> {
-    match value {
-        Value::Object(map) => Some(map.clone()),
-        _ => None,
-    }
-}
-
-/// Port of `getAcpJaitMcpCall`.
+/// Extract Jait calls from the provider's metadata and legacy adapter envelopes.
 pub fn get_acp_jait_mcp_call(update: &Value) -> Option<JaitMcpCall> {
-    let Value::Object(record) = update else {
+    acp_jait_mcp_call(update, &legacy_tool_name)
+}
+
+fn acp_jait_mcp_call(
+    update: &Value,
+    resolve: &dyn Fn(Option<&str>, &str) -> String,
+) -> Option<JaitMcpCall> {
+    let title = update["title"].as_str().map(js_trim).unwrap_or_default();
+    let direct = ["name", "title"]
+        .into_iter()
+        .find_map(|field| {
+            update[field]
+                .as_str()
+                .and_then(parse_jait_mcp_tool_reference)
+        })
+        .map(|(server, name)| (Some(server), name));
+    if direct.is_some_and(|(_, name)| name.eq_ignore_ascii_case("startup")) {
         return None;
-    };
-
-    let title = match record.get("title") {
-        Some(Value::String(title)) => js_trim(title).to_string(),
-        _ => String::new(),
-    };
-
-    // Direct Jait MCP tool calls (not wrapped in a deferred-tool dispatcher):
-    // ACP reports the qualified name as `title` and `rawInput` IS the tool's
-    // real arguments already, completely unwrapped. Checked first so falling
-    // through cannot overwrite a tool's own `title` argument (e.g. user.ask's).
-    if let Some(qualified_tool) = extract_jait_mcp_tool_name_from_title(&title) {
-        let args = record
-            .get("rawInput")
-            .and_then(record_to_map)
-            .unwrap_or_default();
+    }
+    let input = update["rawInput"].as_object();
+    if let Some((server, name)) = direct
+        && title != "mcp"
+    {
         return Some(JaitMcpCall {
-            tool: qualified_tool,
-            args,
+            tool: resolve(server, name),
+            args: input.cloned().unwrap_or_default(),
         });
     }
 
-    let wrapper = record_to_map(record.get("rawInput")?)?;
-
-    let server = wrapper
-        .get("server")
-        .and_then(Value::as_str)
-        .map(js_trim)
-        .unwrap_or_default();
-    let has_jait_server =
-        server == JAIT_CORE_MCP_SERVER_NAME || server == JAIT_DEFERRED_MCP_SERVER_NAME;
-
-    // Some ACP adapters (e.g. Codex) wrap MCP calls with an explicit `server`
-    // field, while others (e.g. Claude Code) omit `server` and report `title: "mcp"`.
-    if !has_jait_server && title != "mcp" {
-        return None;
-    }
-
-    let mut raw_tool = match wrapper.get("tool") {
-        Some(Value::String(tool)) => js_trim(tool).to_string(),
-        _ => String::new(),
+    let wrapper = input.and_then(|input| {
+        if let Some((server, name)) = read_jait_mcp_tool_wrapper(input) {
+            return Some((Some(server), name));
+        }
+        let name = input.get("tool").and_then(Value::as_str).map(js_trim)?;
+        if name.is_empty() {
+            return None;
+        }
+        let server_missing = match input.get("server") {
+            None | Some(Value::Null | Value::Bool(false)) => true,
+            Some(Value::Number(n)) => n.as_f64() == Some(0.0),
+            Some(Value::String(s)) => s.is_empty(),
+            _ => false,
+        };
+        (title == "mcp" && server_missing).then(|| {
+            (
+                None,
+                name.strip_prefix("jait_core_")
+                    .or_else(|| name.strip_prefix("jait_"))
+                    .unwrap_or(name),
+            )
+        })
+    });
+    let (server, name) = direct.or(wrapper)?;
+    let args = if wrapper.is_some() {
+        let raw = ["arguments", "args", "input"]
+            .into_iter()
+            .find_map(|field| input?.get(field).filter(|value| !value.is_null()));
+        match raw {
+            Some(Value::Object(args)) => args.clone(),
+            Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_default(),
+            _ => Map::new(),
+        }
+    } else {
+        input.cloned().unwrap_or_default()
     };
-    if raw_tool.is_empty() {
-        return None;
-    }
-
-    if !has_jait_server {
-        if let Some(rest) = raw_tool.strip_prefix("jait_core_") {
-            raw_tool = rest.to_string();
-        } else if let Some(rest) = raw_tool.strip_prefix("jait_") {
-            raw_tool = rest.to_string();
-        }
-    }
-    let normalized_tool = raw_tool.replace('_', ".");
-
-    let raw_args = wrapper
-        .get("arguments")
-        .or_else(|| wrapper.get("args"))
-        .or_else(|| wrapper.get("input"));
-    match raw_args {
-        Some(Value::Object(args)) => {
-            return Some(JaitMcpCall {
-                tool: normalized_tool,
-                args: args.clone(),
-            });
-        }
-        Some(Value::String(text)) => {
-            if let Ok(Value::Object(parsed)) = serde_json::from_str::<Value>(text) {
-                return Some(JaitMcpCall {
-                    tool: normalized_tool,
-                    args: parsed,
-                });
-            }
-        }
-        _ => {}
-    }
-
     Some(JaitMcpCall {
-        tool: normalized_tool,
-        args: Map::new(),
+        tool: resolve(server, name),
+        args,
     })
 }
 
 /// Port of `getAcpToolName`.
 pub fn get_acp_tool_name(update: &Value) -> String {
-    if let Some(call) = get_acp_jait_mcp_call(update) {
-        return call.tool;
-    }
+    get_acp_jait_mcp_call(update)
+        .map(|call| call.tool)
+        .unwrap_or_else(|| ordinary_acp_tool_name(update))
+}
+
+fn ordinary_acp_tool_name(update: &Value) -> String {
     let Value::Object(record) = update else {
         return "tool".to_string();
     };
@@ -753,9 +693,12 @@ pub fn get_acp_tool_name(update: &Value) -> String {
 
 /// Port of `getAcpToolArgs`.
 pub fn get_acp_tool_args(update: &Value) -> Option<Value> {
-    if let Some(call) = get_acp_jait_mcp_call(update) {
-        return Some(Value::Object(call.args));
-    }
+    get_acp_jait_mcp_call(update)
+        .map(|call| Value::Object(call.args))
+        .or_else(|| ordinary_acp_tool_args(update))
+}
+
+fn ordinary_acp_tool_args(update: &Value) -> Option<Value> {
     let Value::Object(record) = update else {
         return None;
     };
@@ -967,9 +910,10 @@ fn has_select_value(option: &Value) -> bool {
 
 /// Per-session state the mapper needs: accumulated tool calls plus the context
 /// control block that `usage_update` / `available_commands_update` mutate.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SessionUpdateMapper {
     tool_calls: HashMap<String, Value>,
+    mcp_names: Option<AcpMcpToolNameResolver>,
     provider_type: String,
     /// Mirrors `contextControls`: used tokens, context window, commands.
     pub used_tokens: Option<Value>,
@@ -989,6 +933,21 @@ impl SessionUpdateMapper {
             provider_type: provider_type.to_string(),
             ..Self::default()
         }
+    }
+
+    pub fn set_mcp_tool_name_resolver(&mut self, resolve: AcpMcpToolNameResolver) {
+        self.mcp_names = Some(resolve);
+    }
+
+    fn describe_tool(&self, update: &Value) -> (String, Value) {
+        let resolve = self.mcp_names.as_deref().unwrap_or(&legacy_tool_name);
+        if let Some(call) = acp_jait_mcp_call(update, resolve) {
+            return (call.tool, Value::Object(call.args));
+        }
+        (
+            ordinary_acp_tool_name(update),
+            ordinary_acp_tool_args(update).unwrap_or(Value::Null),
+        )
     }
 
     /// Port of `mergeToolCall`: fold a `tool_call_update` into the stored
@@ -1111,6 +1070,7 @@ impl SessionUpdateMapper {
             }
             "tool_call" => {
                 let merged = self.merge_tool_call(update);
+                let (tool, args) = self.describe_tool(&merged);
                 let call_id = update
                     .get("toolCallId")
                     .and_then(Value::as_str)
@@ -1118,14 +1078,14 @@ impl SessionUpdateMapper {
                     .to_string();
                 events.push(AcpEvent::Provider(ProviderEvent::ToolStart {
                     session_id: session_id.to_string(),
-                    tool: get_acp_tool_name(&merged),
-                    args: get_acp_tool_args(&merged).unwrap_or(Value::Null),
+                    tool: tool.clone(),
+                    args,
                     call_id: call_id.clone(),
                 }));
                 if read_update_status(update).as_deref() == Some("failed") {
                     events.push(AcpEvent::Provider(ProviderEvent::ToolResult {
                         session_id: session_id.to_string(),
-                        tool: get_acp_tool_name(&merged),
+                        tool,
                         ok: false,
                         message: read_update_message(update)
                             .unwrap_or_else(|| "Tool call failed".to_string()),
@@ -1136,6 +1096,7 @@ impl SessionUpdateMapper {
             }
             "tool_call_update" => {
                 let merged = self.merge_tool_call(update);
+                let (tool, args) = self.describe_tool(&merged);
                 let call_id = update
                     .get("toolCallId")
                     .and_then(Value::as_str)
@@ -1146,8 +1107,8 @@ impl SessionUpdateMapper {
                 if has_tool_call_metadata(update) {
                     events.push(AcpEvent::Provider(ProviderEvent::ToolStart {
                         session_id: session_id.to_string(),
-                        tool: get_acp_tool_name(&merged),
-                        args: get_acp_tool_args(&merged).unwrap_or(Value::Null),
+                        tool: tool.clone(),
+                        args,
                         call_id: call_id.clone(),
                     }));
                 }
@@ -1172,7 +1133,7 @@ impl SessionUpdateMapper {
                     };
                     events.push(AcpEvent::Provider(ProviderEvent::ToolResult {
                         session_id: session_id.to_string(),
-                        tool: get_acp_tool_name(&merged),
+                        tool,
                         ok: status.as_deref() == Some("completed"),
                         message,
                         call_id,
@@ -1827,12 +1788,14 @@ fn one_time_permission_outcome(request: &AcpPermissionRequest, approved: bool) -
 }
 
 use crate::providers::provider_isolation::{
-    AgentIsolationKind, resolve_agent_spawn_spec, stop_agent_scope, unique_scope_key,
+    AgentIsolationKind, resolve_agent_spawn_spec, stop_agent_scope, stop_agent_scope_and_wait,
+    unique_scope_key,
 };
 
 /// A live ACP child process plus its request plumbing.
 pub struct AcpTransport {
     provider_type: String,
+    mcp_names: Option<AcpMcpToolNameResolver>,
     child: Child,
     scope_unit: Option<String>,
     writer: AcpWriter,
@@ -2168,6 +2131,7 @@ impl AcpTransport {
         Ok((
             Self {
                 provider_type: config.provider_type.clone(),
+                mcp_names: None,
                 child,
                 scope_unit: spawn_spec.scope_unit,
                 writer,
@@ -2182,6 +2146,10 @@ impl AcpTransport {
             event_rx,
             cancel,
         ))
+    }
+
+    pub fn set_mcp_tool_name_resolver(&mut self, resolve: AcpMcpToolNameResolver) {
+        self.mcp_names = Some(resolve);
     }
 
     /// Take the single callback receiver before starting an in-flight request.
@@ -2248,7 +2216,6 @@ impl AcpTransport {
     /// Terminate the child; bounded so a wedged agent cannot hang shutdown.
     pub async fn shutdown(&mut self) {
         self.cancel.cancel();
-        stop_agent_scope(self.scope_unit.as_deref());
         // `id()` is `None` once the child is reaped, so the group id cannot have been
         // reused: an unreaped child (even a zombie) keeps its pid, and with it the pgid.
         #[cfg(unix)]
@@ -2258,11 +2225,13 @@ impl AcpTransport {
                 libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
             }
         }
-        let _ = tokio::time::timeout(Duration::from_millis(ACP_PROBE_CLOSE_TIMEOUT_MS), async {
-            let _ = self.child.kill().await;
-            let _ = self.child.wait().await;
-        })
-        .await;
+        let child =
+            tokio::time::timeout(Duration::from_millis(ACP_PROBE_CLOSE_TIMEOUT_MS), async {
+                let _ = self.child.kill().await;
+                let _ = self.child.wait().await;
+            });
+        let (_, _) = tokio::join!(child, stop_agent_scope_and_wait(self.scope_unit.as_deref()));
+        self.scope_unit = None;
         // Descendants can inherit the pipes after the direct child exits. Do not
         // leave their readers running after explicit shutdown, and wake anyone
         // observing the connection's closed state.
@@ -2313,6 +2282,7 @@ pub struct AcpSessionOwner {
 pub struct AcpTurnSettlement {
     pub turn_id: String,
     pub result: Result<Value, String>,
+    pub(crate) connection_lost: bool,
 }
 
 #[derive(Debug)]
@@ -2526,6 +2496,13 @@ enum OwnerControl {
     },
 }
 
+fn fences_prompt_retry(event: &AcpEvent) -> bool {
+    // These updates report session state. They neither answer the prompt nor
+    // tell the user that an action took place.
+    !matches!(event, AcpEvent::Provider(ProviderEvent::Activity { kind, .. }) if matches!(kind.as_str(),
+        "available_commands_update" | "usage_update" | "session_info_update" | "current_mode_update" | "config_option_update"))
+}
+
 impl AcpSessionOwner {
     /// Start one prompt on an initialized transport and established ACP session.
     /// Event consumers must keep up; overflow terminates the turn and child.
@@ -2600,7 +2577,11 @@ impl AcpSessionOwner {
         let task_stop = stop.clone();
         let task = tokio::spawn(async move {
             let mut mapper = SessionUpdateMapper::for_provider(&transport.provider_type);
+            mapper.mcp_names = transport.mcp_names.take();
             let mut retry_attempt: u32 = 0;
+            let mut connection_lost = false;
+            let mut callbacks_closed = false;
+            let closed = transport.closed.subscribe();
             let result = 'attempts: loop {
                 let mut forwarded_events: usize = 0;
                 let mut steering_started = false;
@@ -2733,8 +2714,8 @@ impl AcpSessionOwner {
                 };
                 // A prompt can fail before producing anything: provider
                 // overload, a dropped socket, or a 429. Retry exactly like the
-                // reference: only when nothing was forwarded yet, the failure
-                // classifies as retryable, and the turn is still live.
+                // reference before any answer or tool output. An admitted
+                // consent request or a user interrupt also fences replay.
                 let error = match attempt {
                     Ok(value) => break 'attempts Ok(value),
                     Err(error) => error,
@@ -2782,7 +2763,11 @@ impl AcpSessionOwner {
             let _ = tokio::time::timeout(Duration::from_secs(1), approvals.cancel_all()).await;
             drop(approvals);
             transport.shutdown().await;
-            AcpTurnSettlement { turn_id, result }
+            AcpTurnSettlement {
+                turn_id,
+                result,
+                connection_lost,
+            }
         });
         Ok((
             Self {
@@ -2977,6 +2962,26 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn cancelled_turn_sends_no_allow_frame_to_provider() {
+        if std::env::var("JAIT_AGENT_ISOLATION").ok().as_deref() != Some("0") {
+            // The recorder must read through EOF. A systemd scope stops all
+            // its processes together, including the recorder's own session.
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "providers::acp_provider::tests::cancelled_turn_sends_no_allow_frame_to_provider",
+                ])
+                .env("JAIT_AGENT_ISOLATION", "0")
+                .output()
+                .await
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{stderr}"
+            );
+            return;
+        }
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/acp-frame-tests")
             .join(uuid::Uuid::new_v4().to_string());

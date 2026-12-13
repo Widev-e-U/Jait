@@ -1,12 +1,29 @@
 use crate::{config::GatewayConfig, health::HealthState, routes};
-use axum::{Json, Router, extract::State, routing::get};
-use std::{
-    future::{Future, IntoFuture},
-    io,
-    net::SocketAddr,
-    time::Duration,
+use axum::{Json, Router, extract::State, routing::get, serve::Listener};
+use hyper_util::{rt::TokioIo, service::TowerToHyperService};
+use std::{future::Future, io, net::SocketAddr, time::Duration};
+use tokio::{
+    net::{TcpListener, TcpSocket, TcpStream},
+    sync::watch,
+    task::JoinSet,
 };
-use tokio::net::{TcpListener, TcpSocket};
+
+const HTTP_DRAIN_GRACE: Duration = Duration::from_secs(1);
+
+async fn serve_connection(stream: TcpStream, router: Router, mut shutdown: watch::Receiver<()>) {
+    let service = TowerToHyperService::new(router);
+    let connection = hyper::server::conn::http1::Builder::new()
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades();
+    tokio::pin!(connection);
+    tokio::select! {
+        _ = &mut connection => {}
+        _ = shutdown.changed() => {
+            connection.as_mut().graceful_shutdown();
+            let _ = connection.await;
+        }
+    }
+}
 
 /// Binds the loopback listener with `SO_REUSEADDR` so a restarted gateway can
 /// reclaim its address while connections from the previous instance are still
@@ -297,22 +314,32 @@ impl Gateway {
         self,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> io::Result<()> {
-        let (draining, mut drain_started) = tokio::sync::oneshot::channel();
-        let server = axum::serve(self.listener, self.router)
-            .with_graceful_shutdown(async move {
-                shutdown.await;
-                let _ = draining.send(());
-            })
-            .into_future();
-        tokio::pin!(server);
-        // Graceful drain has a ceiling so idle keepalives cannot wedge shutdown.
-        tokio::select! {
-            result = &mut server => result,
-            _ = &mut drain_started => {
-                tokio::time::timeout(Duration::from_secs(5), &mut server).await
-                    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "gateway drain exceeded five seconds"))?
+        let Self {
+            mut listener,
+            router,
+        } = self;
+        let (draining, _) = watch::channel(());
+        let mut connections = JoinSet::new();
+        tokio::pin!(shutdown);
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => break,
+                _ = connections.join_next(), if !connections.is_empty() => {},
+                (stream, _) = Listener::accept(&mut listener) => {
+                    connections.spawn(serve_connection(stream, router.clone(), draining.subscribe()));
+                }
             }
         }
+        drop(listener);
+        draining.send_replace(());
+        let drain = async { while connections.join_next().await.is_some() {} };
+        if tokio::time::timeout(HTTP_DRAIN_GRACE, drain).await.is_err() {
+            // Aborting the connection tasks drops active HTTP sockets even when
+            // a handler is waiting for the application to finish its response.
+            connections.shutdown().await;
+        }
+        Ok(())
     }
 }
 async fn health_response(State(health): State<HealthState>) -> Json<serde_json::Value> {
@@ -326,6 +353,66 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+
+    #[tokio::test]
+    async fn shutdown_gives_active_http_requests_one_second_before_closing_the_socket() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            sync::Notify,
+        };
+
+        let admitted = Arc::new(Notify::new());
+        let router = Router::new().route(
+            "/stall",
+            get({
+                let admitted = admitted.clone();
+                move || {
+                    let admitted = admitted.clone();
+                    async move {
+                        admitted.notify_one();
+                        std::future::pending::<&'static str>().await
+                    }
+                }
+            }),
+        );
+        let gateway = Gateway::bind_router(
+            GatewayConfig {
+                address: "127.0.0.1:0".parse().unwrap(),
+                allow_non_loopback: false,
+            },
+            router,
+        )
+        .await
+        .unwrap();
+        let address = gateway.local_addr().unwrap();
+        let (stop, finished) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(gateway.serve(async move {
+            let _ = finished.await;
+        }));
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client
+            .write_all(b"GET /stall HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), admitted.notified())
+            .await
+            .unwrap();
+        let started = tokio::time::Instant::now();
+        stop.send(()).unwrap();
+        let read = tokio::time::timeout(Duration::from_secs(4), client.read(&mut [0; 1]))
+            .await
+            .unwrap();
+        assert!(
+            matches!(read, Ok(0))
+                || read.is_err_and(|error| error.kind() == io::ErrorKind::ConnectionReset)
+        );
+        assert!(started.elapsed() >= HTTP_DRAIN_GRACE);
+        tokio::time::timeout(Duration::from_secs(1), server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn opt_in_thread_routes_preserve_authentication() {

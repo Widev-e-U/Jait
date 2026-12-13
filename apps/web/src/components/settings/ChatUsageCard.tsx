@@ -99,8 +99,8 @@ export function ChatUsageCard({ token, title }: { token: string | null; title: R
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h2 className="text-base font-medium">{title}</h2>
         <div role="group" aria-label="Chat usage period" className="flex flex-wrap gap-1">
-          <Button size="sm" variant={period === 'month' ? 'secondary' : 'ghost'} aria-pressed={period === 'month'} onClick={() => setPeriod('month')}>30 days</Button>
-          <Button size="sm" variant={period === 'year' ? 'secondary' : 'ghost'} aria-pressed={period === 'year'} onClick={() => setPeriod('year')}>12 months</Button>
+          <Button size="sm" variant={period === 'month' ? 'selected' : 'ghost'} aria-pressed={period === 'month'} onClick={() => setPeriod('month')}>30 days</Button>
+          <Button size="sm" variant={period === 'year' ? 'selected' : 'ghost'} aria-pressed={period === 'year'} onClick={() => setPeriod('year')}>12 months</Button>
         </div>
       </div>
       {history ? (

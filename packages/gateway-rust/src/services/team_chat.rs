@@ -350,8 +350,32 @@ pub trait TeamChatStore {
     fn insert_message(&mut self, room_id: &str, client_key: &str, message: &TeamRoomMessage);
     fn message_by_client_key(&self, room_id: &str, client_key: &str) -> Option<TeamRoomMessage>;
     fn messages(&self, room_id: &str) -> Vec<TeamRoomMessage>;
+    /// Return at most `count` messages in newest-first insertion order.
+    fn newest_messages(
+        &self,
+        room_id: &str,
+        before: Option<&str>,
+        count: usize,
+    ) -> Vec<TeamRoomMessage> {
+        let mut messages = self.messages(room_id);
+        if let Some(before) = before {
+            let Some(index) = messages.iter().position(|message| message.id == before) else {
+                return Vec::new();
+            };
+            messages.truncate(index);
+        }
+        messages.into_iter().rev().take(count).collect()
+    }
     fn insert_delivery(&mut self, delivery: &TeamDelivery);
     fn deliveries(&self, room_id: &str) -> Vec<TeamDelivery>;
+    fn page_deliveries(&self, room_id: &str, messages: &[&str]) -> Vec<TeamDelivery> {
+        self.deliveries(room_id)
+            .into_iter()
+            .filter(|delivery| {
+                delivery.status == "running" || messages.contains(&delivery.message_id.as_str())
+            })
+            .collect()
+    }
     /// Adapters without durable delivery lookup deny work-context resolution.
     fn latest_delivery_for_session(&self, _session_id: &str) -> Option<TeamDelivery> {
         None
@@ -930,6 +954,22 @@ impl<'a> TeamChatService<'a> {
         Ok(self.store.messages(room_id))
     }
 
+    pub(crate) fn history_page(
+        &self,
+        user_id: &str,
+        room_id: &str,
+        limit: usize,
+        before: Option<&str>,
+    ) -> TeamChatResult<(Vec<TeamRoomMessage>, bool)> {
+        self.get(user_id, room_id)?;
+        let limit = limit.min(100);
+        let mut newest = self.store.newest_messages(room_id, before, limit + 1);
+        let has_more = newest.len() > limit;
+        newest.truncate(limit);
+        newest.reverse();
+        Ok((newest, has_more))
+    }
+
     pub fn history_after(
         &self,
         user_id: &str,
@@ -956,18 +996,33 @@ impl<'a> TeamChatService<'a> {
 
     pub fn deliveries(&self, user_id: &str, room_id: &str) -> TeamChatResult<Vec<TeamDelivery>> {
         self.get(user_id, room_id)?;
-        Ok(self
-            .store
-            .deliveries(room_id)
-            .into_iter()
-            .map(|mut delivery| {
-                if let Some(thread) = self.owned_thread(user_id, &delivery.session_id) {
-                    delivery.thread_id = Some(thread.id);
-                    delivery.thread_status = Some(thread.status);
-                }
-                delivery
-            })
-            .collect())
+        Ok(self.with_delivery_threads(user_id, self.store.deliveries(room_id)))
+    }
+
+    pub(crate) fn page_deliveries(
+        &self,
+        user_id: &str,
+        room_id: &str,
+        messages: &[&str],
+    ) -> TeamChatResult<Vec<TeamDelivery>> {
+        self.get(user_id, room_id)?;
+        Ok(self.with_delivery_threads(user_id, self.store.page_deliveries(room_id, messages)))
+    }
+
+    fn with_delivery_threads(
+        &self,
+        user_id: &str,
+        mut deliveries: Vec<TeamDelivery>,
+    ) -> Vec<TeamDelivery> {
+        for delivery in &mut deliveries {
+            if self.profiles.thread_owner(&delivery.session_id).as_deref() == Some(user_id)
+                && let Some(thread) = self.profiles.thread_by_id(&delivery.session_id)
+            {
+                delivery.thread_id = Some(thread.id);
+                delivery.thread_status = Some(thread.status);
+            }
+        }
+        deliveries
     }
 
     /// Resolves the `teamWork` provenance blob of a work chat.

@@ -1,9 +1,12 @@
 //! Owner-scoped usage from retained assistant context flow.
-use crate::db::worker::OperationError;
+use crate::{
+    contracts::ecmascript_json::{JsonDocument, JsonValue},
+    db::worker::OperationError,
+    text::parse_js_number_string,
+};
 use chrono::{DateTime, Datelike, Days, Months, Utc};
 use rusqlite::{Connection, params};
 use serde::Serialize;
-use serde_json::Value;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Period {
@@ -35,7 +38,10 @@ pub(crate) struct History {
 }
 
 impl History {
-    fn add_reply(&mut self, date: &str, metrics: &[Value]) {
+    fn add_reply(&mut self, date: &str, document: &JsonDocument) {
+        let JsonValue::Array(metrics) = &document.nodes[document.root] else {
+            return;
+        };
         let Ok(index) = self
             .buckets
             .binary_search_by(|bucket| bucket.date.as_str().cmp(date))
@@ -47,25 +53,27 @@ impl History {
         let mut amount = 0.0;
         let currency = metrics
             .first()
-            .and_then(|first| first["cost"]["currency"].as_str());
+            .and_then(|first| document.field(*first, "cost"))
+            .and_then(|cost| document.field(cost, "currency"))
+            .and_then(|currency| document.string(currency))
+            .filter(|currency| {
+                currency.0.len() == 3 && currency.0.iter().all(|c| (65..=90).contains(c))
+            });
         let bucket = &mut self.buckets[index];
-        for usage in metrics {
-            let Some(tokens) = positive_tokens(usage) else {
+        for &usage in metrics {
+            let Some(tokens) = positive_tokens(document, usage) else {
                 priced = false;
                 continue;
             };
             has_tokens = true;
-            if usage["tokenUsageEstimated"] == true {
+            let estimated = document.field(usage, "tokenUsageEstimated");
+            if estimated.is_some_and(|id| truthy(&document.nodes[id])) {
                 bucket.estimated_tokens += tokens;
             } else {
                 bucket.reported_tokens += tokens;
             }
-            let cost = &usage["cost"];
-            if let Some(value) = cost["amount"]
-                .as_f64()
-                .filter(|value| value.is_finite() && *value >= 0.0)
-                && cost["basis"] == "configured-rates"
-                && cost["currency"].as_str() == currency
+            if let Some(value) =
+                priced_amount(document, usage, currency.map(|code| code.0.as_slice()))
             {
                 amount += value;
             } else {
@@ -76,17 +84,14 @@ impl History {
             return;
         }
         self.tracked_replies += 1;
-        if priced
-            && let Some(currency) = currency.filter(|code| {
-                code.len() == 3 && code.bytes().all(|byte| byte.is_ascii_uppercase())
-            })
-        {
+        if priced && let Some(currency) = currency {
+            let currency = String::from_utf16_lossy(&currency.0);
             if let Some(cost) = self.costs.iter_mut().find(|cost| cost.currency == currency) {
                 cost.amount += amount;
                 cost.replies += 1;
             } else {
                 self.costs.push(Cost {
-                    currency: currency.to_owned(),
+                    currency,
                     amount,
                     replies: 1,
                 });
@@ -95,30 +100,63 @@ impl History {
     }
 }
 
-fn positive_tokens(usage: &Value) -> Option<f64> {
-    let total = &usage["totalTokens"];
-    let tokens = if total.is_null() {
-        numeric_counter(usage.get("promptTokens")?)?
-            + numeric_counter(usage.get("completionTokens")?)?
-    } else {
-        total.as_f64()?
+fn priced_amount(document: &JsonDocument, usage: usize, currency: Option<&[u16]>) -> Option<f64> {
+    let cost = document.field(usage, "cost")?;
+    let actual_currency = document.string(document.field(cost, "currency")?)?;
+    let basis = document.string(document.field(cost, "basis")?)?;
+    let value = document.number(document.field(cost, "amount")?)?;
+    (actual_currency.0.as_slice() == currency?
+        && basis
+            .0
+            .iter()
+            .copied()
+            .eq("configured-rates".encode_utf16())
+        && value.is_finite()
+        && value >= 0.0)
+        .then_some(value)
+}
+
+fn truthy(value: &JsonValue) -> bool {
+    match value {
+        JsonValue::Null => false,
+        JsonValue::Boolean(value) => *value,
+        JsonValue::Number(value) => *value != 0.0 && !value.is_nan(),
+        JsonValue::String(value) => !value.0.is_empty(),
+        JsonValue::Array(_) | JsonValue::Object(_) => true,
+    }
+}
+
+fn positive_tokens(document: &JsonDocument, usage: usize) -> Option<f64> {
+    let tokens = match document.field(usage, "totalTokens") {
+        Some(id) if !matches!(document.nodes[id], JsonValue::Null) => document.number(id)?,
+        _ => {
+            numeric_counter(document, document.field(usage, "promptTokens")?)?
+                + numeric_counter(document, document.field(usage, "completionTokens")?)?
+        }
     };
     (tokens > 0.0 && tokens <= 9_007_199_254_740_991.0 && tokens.fract() == 0.0).then_some(tokens)
 }
 
-fn numeric_counter(value: &Value) -> Option<f64> {
-    match value {
-        Value::Null => Some(0.0),
-        Value::Bool(value) => Some(f64::from(u8::from(*value))),
-        Value::String(value) => {
-            let value = crate::text::js_trim(value);
-            if value.is_empty() {
-                Some(0.0)
-            } else {
-                value.parse().ok()
+// Number(array) parses its comma-joined string. Only an empty or single-item
+// array can produce a numeric string. Array members stringify booleans and
+// objects, and leave nulls empty.
+fn numeric_counter(document: &JsonDocument, mut id: usize) -> Option<f64> {
+    let mut array_member = false;
+    loop {
+        match &document.nodes[id] {
+            JsonValue::Null => return Some(0.0),
+            JsonValue::Boolean(value) if !array_member => return Some(f64::from(u8::from(*value))),
+            JsonValue::Number(value) => return Some(*value),
+            JsonValue::String(value) => {
+                return Some(parse_js_number_string(&String::from_utf16(&value.0).ok()?));
             }
+            JsonValue::Array(values) if values.is_empty() => return Some(0.0),
+            JsonValue::Array(values) if values.len() == 1 => {
+                id = values[0];
+                array_member = true;
+            }
+            _ => return None,
         }
-        _ => value.as_f64(),
     }
 }
 
@@ -174,8 +212,10 @@ pub(crate) fn load(
             date.push_str("-01");
         }
         if let Some(usage) = row.get::<_, Option<String>>(1)? {
-            let metrics: Vec<Value> = serde_json::from_str(&usage)?;
-            history.add_reply(&date, &metrics);
+            // SQLite preserves valid JSON with numbers outside the finite f64
+            // range and lone UTF-16 surrogates. Match JSON.parse for stored rows.
+            let document = JsonDocument::parse(&usage)?;
+            history.add_reply(&date, &document);
         }
     }
     Ok(history)

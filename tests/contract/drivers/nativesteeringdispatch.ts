@@ -24,9 +24,10 @@ export async function dispatch(call: any) {
   const results = [];
   for (const test of call.cases) {
     const queue = new SteeringController(), events: any[] = [], pauses: any[] = [], snapshots: any[] = [];
+    if (test.retainHead) queue.consume = () => false;
     const held: any[] = []; let next = 0;
-    const deliver = (message: string) => {
-      events.push({ deliver: message });
+    const deliver = (message: string, pending: unknown) => {
+      events.push({ deliver: message, pending: structuredClone(pending) });
       const response = test.responses?.[next++] ?? true;
       if (response === 'hold') return new Promise<boolean>((resolve, reject) => held.push({ resolve, reject }));
       if (response && typeof response === 'object') return Promise.reject('error' in response ? Error(response.error) : response.thrown);

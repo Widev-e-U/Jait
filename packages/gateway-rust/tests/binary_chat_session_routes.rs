@@ -534,7 +534,15 @@ async fn chat_usage_reports_owner_history_from_retained_context_flow() {
     let timestamp = format!("{day}T12:00:00.000Z");
     let db = gateway.db();
     let priced = json!({"usageSummary":{"totalTokens":32,"cost":{"amount":0.125,"currency":"USD","basis":"configured-rates"}}, "rounds":[{"metrics":{"totalTokens":999}}]});
-    let older = json!({"rounds":[{"metrics":{"promptTokens":11,"completionTokens":7,"tokenUsageEstimated":true}}, {}]});
+    let older = json!({"rounds": [
+        {"metrics": {"promptTokens": "0x0b", "completionTokens": [7], "tokenUsageEstimated": "false"}},
+        {"metrics": {"promptTokens": true, "completionTokens": "0b100", "tokenUsageEstimated": ""}},
+        {"metrics": {"totalTokens": 2, "tokenUsageEstimated": []}},
+        {"metrics": {"promptTokens": [true], "completionTokens": 900}},
+        {"metrics": {"totalTokens": "999", "promptTokens": 400, "completionTokens": 500}},
+        {"metrics": {"totalTokens": 9_007_199_254_740_992_u64}},
+        {},
+    ]});
     for (id, session, role, flow, at) in [
         (
             "priced",
@@ -596,8 +604,8 @@ async fn chat_usage_reports_owner_history_from_retained_context_flow() {
     let buckets = month["buckets"].as_array().unwrap();
     assert_eq!(buckets.len(), 30);
     let bucket = buckets.iter().find(|bucket| bucket["date"] == day).unwrap();
-    assert_eq!(bucket["reportedTokens"].as_f64(), Some(32.0));
-    assert_eq!(bucket["estimatedTokens"].as_f64(), Some(18.0));
+    assert_eq!(bucket["reportedTokens"].as_f64(), Some(37.0));
+    assert_eq!(bucket["estimatedTokens"].as_f64(), Some(20.0));
     assert_eq!(month["trackedReplies"], 2);
     assert_eq!(
         month["costs"],
@@ -620,9 +628,18 @@ async fn chat_usage_reports_owner_history_from_retained_context_flow() {
         .iter()
         .find(|bucket| bucket["date"] == format!("{}-01", &day[..7]))
         .unwrap();
-    assert_eq!(bucket["reportedTokens"].as_f64(), Some(32.0));
+    assert_eq!(bucket["reportedTokens"].as_f64(), Some(37.0));
+    assert_eq!(bucket["estimatedTokens"].as_f64(), Some(20.0));
     let (status, other) = call(&client, &base, Some(&intruder), "GET", usage, Value::Null).await;
     assert_eq!(status, 200);
+    let other_bucket = other["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|bucket| bucket["date"] == day)
+        .unwrap();
+    assert_eq!(other_bucket["reportedTokens"].as_f64(), Some(5.0));
+    assert_eq!(other_bucket["estimatedTokens"].as_f64(), Some(20.0));
     assert_eq!(other["trackedReplies"], 1);
     assert_eq!(other["costs"], json!([]));
     assert_eq!(

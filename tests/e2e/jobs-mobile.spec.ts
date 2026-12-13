@@ -1,34 +1,52 @@
 import { expect, test } from '@playwright/test'
 
-for (const width of [320, 390]) {
-  test(`jobs fit and controls work at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 })
-    await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
-    const job = { id: 'test', name: 'A very long scheduled job name for checking mobile layouts', cron_expression: '0 * * * *', job_type: 'system_job', enabled: true, prompt: null, provider: null, model: null }
-    await page.route('**/api/jobs**', async route => {
-      const url = new URL(route.request().url())
-      if (url.pathname.endsWith('/runs')) return route.fulfill({ json: [] })
-      if (url.pathname.endsWith('/test') && route.request().method() === 'PATCH') {
-        Object.assign(job, route.request().postDataJSON())
-        return route.fulfill({ json: job })
-      }
-      return route.fulfill({ json: { items: [job], total: 1, page: 1, size: 20 } })
-    })
-    await page.goto('/src/e2e-fixtures/jobs-mobile.html')
-    const row = page.getByTestId('job-row-test')
-    await expect(row).toBeVisible()
-    await expect(row.getByText(job.cron_expression)).toBeVisible()
-    await expect(row.getByText(/Next run/)).toBeVisible()
-    await expect(row.getByRole('button', { name: /Run job/ })).toBeVisible()
-    await expect(row.getByRole('button', { name: /View history/ })).toBeVisible()
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-    await row.getByRole('switch').click()
-    await expect(row.getByRole('switch')).not.toBeChecked()
-    await expect(row.getByRole('button', { name: /Run job/ })).toBeDisabled()
-  })
-}
+test.describe('Jobs on touch screens', () => {
+  test.use({ hasTouch: true })
 
+  for (const width of [320, 390]) {
+    test(`jobs fit and controls work at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+      const job = { id: 'test', name: 'A very long scheduled job name for checking mobile layouts', cron_expression: '0 * * * *', job_type: 'system_job', enabled: true, prompt: null, provider: null, model: null }
+      await page.route('**/api/jobs**', async route => {
+        const url = new URL(route.request().url())
+        if (url.pathname.endsWith('/runs')) {
+          return route.fulfill({ json: [{ id: 'previous', status: 'failed', started_at: '2026-10-16T11:00:00Z' }] })
+        }
+        if (url.pathname.endsWith('/trigger')) {
+          return route.fulfill({ json: { id: 'latest', status: 'running', started_at: '2026-10-16T12:00:00Z' } })
+        }
+        if (url.pathname.endsWith('/test') && route.request().method() === 'PATCH') {
+          Object.assign(job, route.request().postDataJSON())
+          return route.fulfill({ json: job })
+        }
+        return route.fulfill({ json: { items: [job], total: 1, page: 1, size: 20 } })
+      })
+      await page.goto('/src/e2e-fixtures/jobs-mobile.html')
+      const row = page.getByTestId('job-row-test')
+      await expect(row).toBeVisible()
+      await expect(row.getByText(job.cron_expression)).toBeVisible()
+      await expect(row.getByText(/Next run/)).toBeVisible()
+      await expect(row.getByText('Last run', { exact: true })).toBeVisible()
+      await expect(row.getByText('Failed', { exact: true })).toBeVisible()
+      const runNow = row.getByRole('button', { name: /Run job/ })
+      await expect(runNow).toBeVisible()
+      await expect(row.getByRole('button', { name: /View history/ })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+      for (const action of await row.getByRole('button').all()) {
+        const target = await action.boundingBox()
+        expect(target?.height).toBeGreaterThanOrEqual(44)
+        expect(target?.width).toBeGreaterThanOrEqual(44)
+      }
+      await runNow.tap()
+      await expect(row.getByText('Running', { exact: true })).toBeVisible()
+      await row.getByRole('switch').tap()
+      await expect(row.getByRole('switch')).not.toBeChecked()
+      await expect(runNow).toBeDisabled()
+    })
+  }
+})
 
 test('direct job and run links reach a job outside the list page', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
@@ -92,3 +110,36 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(trigger).toBeFocused()
   })
 }
+
+test('jobs stay usable while run history loads and keep a newer manual run', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+  const job = { id: 'report', name: 'Report delivery', cron_expression: '0 * * * *', job_type: 'system_job', enabled: true }
+  const oldRun = { id: 'old', status: 'failed', started_at: '2026-10-16T11:00:00Z' }
+  let releaseHistory: () => void = () => {}
+  const historyReady = new Promise<void>(resolve => { releaseHistory = resolve })
+  await page.route('**/api/jobs**', async route => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname === '/api/jobs/report/runs') {
+      await historyReady
+      return route.fulfill({ json: [oldRun] })
+    }
+    if (pathname === '/api/jobs/report/trigger') {
+      return route.fulfill({ json: { id: 'new', status: 'running', started_at: '2026-10-16T12:00:00Z' } })
+    }
+    if (pathname === '/api/jobs/backup/runs') return route.fulfill({ json: [{ ...oldRun, status: 'completed' }] })
+    return route.fulfill({ json: { items: [job, { ...job, id: 'backup', name: 'Back up reports' }], total: 21, page: 1, size: 20 } })
+  })
+  try {
+    await page.goto('/src/e2e-fixtures/jobs-mobile.html')
+    await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeEnabled()
+    const row = page.getByTestId('job-row-report')
+    await row.getByRole('button', { name: /Run job/ }).click()
+    await expect(row.getByText('Running', { exact: true })).toBeVisible()
+    releaseHistory()
+    await expect(page.getByTestId('job-row-backup').getByText('Succeeded', { exact: true })).toBeVisible()
+    await expect(row.getByText('Running', { exact: true })).toBeVisible()
+  } finally {
+    releaseHistory()
+  }
+})

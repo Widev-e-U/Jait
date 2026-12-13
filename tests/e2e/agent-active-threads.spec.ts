@@ -21,7 +21,7 @@ test('agent chat shows its active threads sidecard and opens a thread on click',
   expect(opened).toBe('fixture-thread-1')
 })
 
-test('agent active threads collapse to a chip on a phone-sized panel', async ({ page }) => {
+test('agent active threads fill the same width when expanded on a phone-sized panel', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/src/e2e-fixtures/agent-composer-lurk.html?docked&threads')
 
@@ -31,8 +31,11 @@ test('agent active threads collapse to a chip on a phone-sized panel', async ({ 
   await expect(page.getByTestId('agent-active-threads-card')).toHaveCount(0)
   await page.screenshot({ path: path.join(shots, 'agent-active-threads-mobile-chip.png') })
 
+  const collapsedBounds = await chip.boundingBox()
   await chip.click()
-  await expect(page.getByTestId('agent-active-threads-card')).toBeVisible()
+  const card = page.getByTestId('agent-active-threads-card')
+  await expect(card).toBeVisible()
+  expect(await card.boundingBox()).toMatchObject({ x: collapsedBounds!.x, width: collapsedBounds!.width })
   await expect(page.getByRole('button', { name: /Release readiness/ })).toBeVisible()
   await expect(page.getByText('Loading chat…')).toBeHidden()
   await page.screenshot({ path: path.join(shots, 'agent-active-threads-mobile.png') })

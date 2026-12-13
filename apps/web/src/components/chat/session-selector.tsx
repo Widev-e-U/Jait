@@ -34,6 +34,7 @@ import { getProjectRepository } from '@/lib/project-repositories'
 import { AgentAvatar } from '@/components/manager/agent-avatar'
 import { TeamAvatar } from '@/components/manager/team-avatar'
 import { SessionRow, isSessionUnread } from '@/components/chat/session-row'
+import { SidebarChatRows } from '@/components/chat/sidebar-chat-rows'
 import { SidebarSectionToggle, useSidebarSection } from '@/components/chat/sidebar-section'
 import { formatAgo } from '@/lib/relative-time'
 import { sessionSidebarBranches } from '@/lib/session-sidebar-branches'
@@ -162,6 +163,7 @@ function getProjectReorderPosition(
 
 /** An open project lists its 10 newest chats; each "Show older" adds 10 more. */
 const PROJECT_SESSIONS_PAGE_SIZE = 10
+const EMPTY_PROJECT_SESSIONS: ProjectSession[] = []
 /** Chats shown before "Show older" — long enough to scroll, short enough to scan. */
 const PERSONAL_SESSIONS_LIMIT = 20
 const SIDEBAR_HEADER_ACTION = 'rounded p-1.5 text-muted-foreground hover:bg-muted disabled:opacity-50 disabled:hover:bg-transparent'
@@ -318,13 +320,13 @@ export function SessionSelector({
   const [searchQuery, setSearchQuery] = useUrlSearchState('chat', view === 'projects' ? 'projectsQ' : 'q')
   const [statusFilter, setStatusFilter] = useState<'all' | 'unread' | 'running' | 'attention'>('all')
   const revealUnreadProjects = statusFilter === 'unread'
-  const getProjectChatStatus = (session: ProjectSession): ProjectChatStatus | null => {
+  const getProjectChatStatus = useCallback((session: ProjectSession): ProjectChatStatus | null => {
     const loopStatus = readChatLoop(session.metadata)?.status
     if (approvalSessionIds?.has(session.id) || questionSessionIds?.has(session.id) || loopStatus === 'waiting') return 'waiting'
     if (streamingSessionIds?.has(session.id) || loopStatus === 'running') return 'running'
     if (parseSessionChatError(session.metadata) || loopStatus === 'error') return 'error'
     return isSessionUnread(session) ? 'unread' : null
-  }
+  }, [approvalSessionIds, questionSessionIds, streamingSessionIds])
   const isRunning = useCallback((session: ProjectSession) => {
     const loopStatus = readChatLoop(session.metadata)?.status
     return !approvalSessionIds?.has(session.id) && !questionSessionIds?.has(session.id)
@@ -640,6 +642,7 @@ export function SessionSelector({
       else onMoveProject?.(action.projectId, action.to)
     },
   })
+  const touchDragSessionId = touchDrag.active?.source.kind === 'session' ? touchDrag.active.source.id : undefined
   const touchHandle = (source: TouchSource) => !isMobile ? (
     <span aria-hidden className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center text-muted-foreground/50 group-hover:text-muted-foreground active:cursor-grabbing">
       <GripVertical className="h-3.5 w-3.5" />
@@ -808,15 +811,18 @@ export function SessionSelector({
   const holdActiveChat = activeSessionId === heldSessionId || (activeChat && hasPriority(activeChat))
   const nextHeldSessionId = holdActiveChat ? activeSessionId ?? null : null
   if (nextHeldSessionId !== heldSessionId) setHeldSessionId(nextHeldSessionId)
-  const chatPriority = (session: ProjectSession) => {
+  const chatPriority = useCallback((session: ProjectSession) => {
     if (isRunning(session)) return { rank: 3, time: session.createdAt }
     const time = session.lastActiveAt || session.createdAt
     if (questionSessionIds?.has(session.id)) return { rank: 2, time }
     if (session.id === nextHeldSessionId || isSessionUnread(session)) return { rank: 1, time }
     return null
-  }
+  }, [isRunning, nextHeldSessionId, questionSessionIds])
 
-  const personalOrderIds = orderedPersonalSessions.filter((session) => chatPriority(session) === null).map((session) => session.id)
+  const personalOrderIds = useMemo(
+    () => orderedPersonalSessions.filter((session) => chatPriority(session) === null).map((session) => session.id),
+    [orderedPersonalSessions, chatPriority],
+  )
   const filteredPersonalSessions = useMemo(() => {
     const sessions = normalizedSearchQuery ? [...displayedPersonalSessions].sort(newestChatFirst) : orderedPersonalSessions
     return sessions.filter((session) => matchesStatus(session) && (
@@ -824,12 +830,12 @@ export function SessionSelector({
         .some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
     ))
   }, [displayedPersonalSessions, orderedPersonalSessions, normalizedSearchQuery, onSearch, matchesStatus])
-  const { rows: recentPersonalSessions, hasOlder: hasOlderPersonalSessions } = sessionSidebarBranches(
-    filteredPersonalSessions,
-    normalizedSearchQuery ? undefined : visiblePersonalSessions,
-    normalizedSearchQuery ? undefined : manualOrder['sessions:personal'],
-    showChatBranchesExpanded ? undefined : collapsedChats,
-    chatPriority,
+  const personalSessionLimit = normalizedSearchQuery ? undefined : visiblePersonalSessions
+  const personalSessionOrder = normalizedSearchQuery ? undefined : manualOrder['sessions:personal']
+  const personalCollapsedChats = showChatBranchesExpanded ? undefined : collapsedChats
+  const { rows: recentPersonalSessions, hasOlder: hasOlderPersonalSessions } = useMemo(
+    () => sessionSidebarBranches(filteredPersonalSessions, personalSessionLimit, personalSessionOrder, personalCollapsedChats, chatPriority),
+    [filteredPersonalSessions, personalSessionLimit, personalSessionOrder, personalCollapsedChats, chatPriority],
   )
   sessionOrderIdsRef.current.set('sessions:personal', personalOrderIds)
   // personalOrderIds always covers the full personal list, search or not.
@@ -839,39 +845,44 @@ export function SessionSelector({
   const projectSessionOrder = normalizedSearchQuery ? undefined : manualOrder[projectSessionOrderKey]
   const activeProjectChatStatus = projectChatFilter?.projectId === expandedProject?.id ? projectChatFilter?.status : undefined
   const showProjectChatBranchesExpanded = showChatBranchesExpanded || !!activeProjectChatStatus
-  const expandedProjectSessions = (searchMatchesProject || activeProjectChatStatus ? fullExpandedProject : undefined)?.sessions ?? expandedProject?.sessions ?? []
-  const projectSessionsByCreation = [...expandedProjectSessions].sort(newestChatFirst)
-  const orderedProjectSessions = orderSidebarItems(projectSessionsByCreation, projectSessionOrder)
-  const orderedProjectSessionIds = orderedProjectSessions.filter((session) => chatPriority(session) === null).map((session) => session.id)
+  const expandedProjectSessions = (searchMatchesProject || activeProjectChatStatus ? fullExpandedProject : undefined)?.sessions
+    ?? expandedProject?.sessions ?? EMPTY_PROJECT_SESSIONS
+  const orderedProjectSessions = useMemo(
+    () => orderSidebarItems([...expandedProjectSessions].sort(newestChatFirst), projectSessionOrder),
+    [expandedProjectSessions, projectSessionOrder],
+  )
+  const orderedProjectSessionIds = useMemo(
+    () => orderedProjectSessions.filter((session) => chatPriority(session) === null).map((session) => session.id),
+    [orderedProjectSessions, chatPriority],
+  )
+  // Use the full list for "Move chat to top", including when search shows
+  // just a subset of a loaded project.
+  const fullProjectSessions = fullExpandedProject?.sessions ?? expandedProject?.sessions ?? EMPTY_PROJECT_SESSIONS
+  const fullProjectSessionOrder = manualOrder[projectSessionOrderKey]
+  const fullOrderedProjectSessionIds = useMemo(() => {
+    if (fullProjectSessions === expandedProjectSessions && fullProjectSessionOrder === projectSessionOrder) {
+      return orderedProjectSessionIds
+    }
+    return orderSidebarItems([...fullProjectSessions].sort(newestChatFirst), fullProjectSessionOrder)
+      .filter((session) => chatPriority(session) === null).map((session) => session.id)
+  }, [fullProjectSessions, expandedProjectSessions, fullProjectSessionOrder, projectSessionOrder, orderedProjectSessionIds, chatPriority])
   if (expandedProject) {
-    // Order ids always describe the project's full list (with the saved
-    // manual order applied), even while a search is showing only the
-    // matching chats — "Move chat to top" acts on that full list. When the
-    // full project record is not loaded yet the ids are only the search
-    // subset, which is marked incomplete so the move only touches the
-    // saved order instead of reordering by the subset.
-    const fullProjectSessions = fullExpandedProject?.sessions ?? expandedProject.sessions
-    const fullOrderedProjectSessionIds = orderSidebarItems(
-      [...fullProjectSessions].sort(newestChatFirst),
-      manualOrder[projectSessionOrderKey],
-    ).filter((session) => chatPriority(session) === null).map((session) => session.id)
     sessionOrderIdsRef.current.set(projectSessionOrderKey, fullOrderedProjectSessionIds)
     if (fullExpandedProject) sessionOrderCompleteRef.current.add(projectSessionOrderKey)
     else sessionOrderCompleteRef.current.delete(projectSessionOrderKey)
   }
-  const filteredProjectSessions = orderedProjectSessions.filter((session) => {
+  const filteredProjectSessions = useMemo(() => orderedProjectSessions.filter((session) => {
     if (activeProjectChatStatus) return getProjectChatStatus(session) === activeProjectChatStatus
     return matchesStatus(session) && (
       !normalizedSearchQuery || searchMatchesProject || !!onSearch || [session.name, session.projectPath].some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
     )
-  })
+  }), [orderedProjectSessions, activeProjectChatStatus, getProjectChatStatus, matchesStatus, normalizedSearchQuery, searchMatchesProject, onSearch])
   const projectSessionLimit = (expandedProject && visibleSessionsByProject[expandedProject.id]) ?? PROJECT_SESSIONS_PAGE_SIZE
-  const { rows: recentProjectSessions, hasOlder: hasOlderProjectSessions } = sessionSidebarBranches(
-    filteredProjectSessions,
-    normalizedSearchQuery ? undefined : projectSessionLimit,
-    projectSessionOrder,
-    showProjectChatBranchesExpanded ? undefined : collapsedChats,
-    chatPriority,
+  const projectSearchLimit = normalizedSearchQuery ? undefined : projectSessionLimit
+  const projectCollapsedChats = showProjectChatBranchesExpanded ? undefined : collapsedChats
+  const { rows: recentProjectSessions, hasOlder: hasOlderProjectSessions } = useMemo(
+    () => sessionSidebarBranches(filteredProjectSessions, projectSearchLimit, projectSessionOrder, projectCollapsedChats, chatPriority),
+    [filteredProjectSessions, projectSearchLimit, projectSessionOrder, projectCollapsedChats, chatPriority],
   )
   const getProjectRow = useCallback((projectId: string) => (
     sidebarScrollRef.current?.querySelector(`[data-dnd-key="${CSS.escape(`project:${projectId}`)}"]`)
@@ -1005,7 +1016,7 @@ export function SessionSelector({
                       session={(agent || room) ? { ...session, name: label } : session}
                       avatar={room ? (room.members.length ? <TeamAvatar members={room.members} size={24} className="shrink-0" /> : <MessagesSquare aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />) : (agent && <AgentAvatar avatar={agent.avatar} running={running} className="size-6 shrink-0" />)}
                       fallbackLabel={room ? 'Team chat' : session.projectId ? 'Project chat' : 'Personal chat'}
-                      fallbackProvider={agent?.providerId ? { provider: agent.providerId, model: agent.model ?? null, reasoningEffort: null } : undefined}
+                      providerSelection={agent?.providerId ? { provider: agent.providerId, model: agent.model ?? null, reasoningEffort: null } : undefined}
                       isActive={room ? activeTeamRoomId === room.id : activeSessionId === session.id}
                       isStreaming={running}
                       isWaitingForApproval={approvalSessionIds?.has(session.id)}
@@ -1460,7 +1471,7 @@ export function SessionSelector({
                               />
                             </DropdownMenuTrigger>
                           )}
-                          <DropdownMenuContent align="end" side="right" className="min-w-[10rem]">
+                          <DropdownMenuContent align="end" side="right" className="motion-menu-enter min-w-[10rem]">
                             {onNewChatInProject && (
                               <DropdownMenuItem className="gap-2" disabled={offline}
                                 onSelect={() => { onDismiss?.(); onNewChatInProject(project.id) }}>
@@ -1588,57 +1599,66 @@ export function SessionSelector({
                             {showProjectChatBranchesExpanded ? 'No matching chats.' : 'No chats yet.'}
                           </p>
                         )}
-                        {recentProjectSessions.map(({ session, depth, hasChildren }) => {
-                          const isActiveSession = openSessionIds?.has(session.id) ?? (isActiveProject && session.id === activeSessionId)
-                          const isStreaming = streamingSessionIds?.has(session.id) ?? false
-                          touchTargetsRef.current.set(`session:${session.id}`, { kind: 'session', id: session.id, projectId: project.id, ids: orderedProjectSessionIds })
-                          return (
-                            <SessionRow
-                              key={session.id}
-                              dndKey={`session:${session.id}`}
-                              dragHandle={touchHandle({ kind: 'session', id: session.id, projectId: project.id, streaming: isStreaming, label: session.name || 'chat' })}
-                              session={session}
-                              branchDepth={depth}
-                              branchCollapsed={collapsedChats.has(session.id)}
-                              onToggleBranch={hasChildren && !showProjectChatBranchesExpanded ? () => toggleChatBranch(session.id) : undefined}
-                              isActive={isActiveSession}
-                              isStreaming={isStreaming}
-                              isWaitingForApproval={approvalSessionIds?.has(session.id)}
-                              isAwaitingAnswer={questionSessionIds?.has(session.id)}
-                              wait={waitBySessionId?.get(session.id)}
-                              dragProps={{
-                                ...sessionOrderProps(session.id, project.id, orderedProjectSessionIds),
-                                draggable: !isMobile,
-                                onDragStart: (e) => {
-                                  e.dataTransfer.effectAllowed = 'copyMove'
-                                  if (onMoveSession && !isStreaming) e.dataTransfer.setData(JAIT_SESSION_MOVE_MIME, session.id)
-                                  e.dataTransfer.setData(
-                                    JAIT_CHAT_REF_MIME,
-                                    JSON.stringify(buildChatDragPayload(session.id, session.name || undefined)),
-                                  )
-                                  setDragImageRow(e, 'chat', session.name || 'Untitled session')
-                                  dragSessionRef.current = { sessionId: session.id, sourceProjectId: project.id }
-                                },
-                                onDragEnd: () => {
-                                  dragSessionRef.current = null
-                                  setOrderTarget(null)
-                                },
-                              }}
-                              onRowClick={() => {
-                                if (consumedByLongPress()) return
-                                onDismiss?.()
-                                if (!isActiveSession) onSelectProjectSession?.(project.id, session.id)
-                              }}
-                              onRowContextMenu={(event) => {
-                                if (!hasSessionContextMenu) return
-                                event.preventDefault()
-                                event.stopPropagation()
-                                openSessionContextMenu(event.clientX, event.clientY, session.id, project.id)
-                              }}
-                              longPressProps={longPressHandlers(session.id, project.id)}
-                            />
-                          )
-                        })}
+                        <SidebarChatRows
+                          rows={recentProjectSessions}
+                          scrollRef={sidebarScrollRef}
+                          touchDragSessionId={touchDragSessionId}
+                          allRowsFocusable={isMobile}
+                          branchToggles={!showProjectChatBranchesExpanded}
+                          revealSessionId={activeProjectId === project.id ? activeSessionId ?? null : null}
+                          hidden={projectsSection.contentProps.hidden}
+                          renderRow={({ session, depth, hasChildren }) => {
+                            const isActiveSession = openSessionIds?.has(session.id) ?? (isActiveProject && session.id === activeSessionId)
+                            const isStreaming = streamingSessionIds?.has(session.id) ?? false
+                            touchTargetsRef.current.set(`session:${session.id}`, { kind: 'session', id: session.id, projectId: project.id, ids: orderedProjectSessionIds })
+                            return (
+                              <SessionRow
+                                key={session.id}
+                                dndKey={`session:${session.id}`}
+                                dragHandle={touchHandle({ kind: 'session', id: session.id, projectId: project.id, streaming: isStreaming, label: session.name || 'chat' })}
+                                session={session}
+                                branchDepth={depth}
+                                branchCollapsed={collapsedChats.has(session.id)}
+                                onToggleBranch={hasChildren && !showProjectChatBranchesExpanded ? () => toggleChatBranch(session.id) : undefined}
+                                isActive={isActiveSession}
+                                isStreaming={isStreaming}
+                                isWaitingForApproval={approvalSessionIds?.has(session.id)}
+                                isAwaitingAnswer={questionSessionIds?.has(session.id)}
+                                wait={waitBySessionId?.get(session.id)}
+                                dragProps={{
+                                  ...sessionOrderProps(session.id, project.id, orderedProjectSessionIds),
+                                  draggable: !isMobile,
+                                  onDragStart: (e) => {
+                                    e.dataTransfer.effectAllowed = 'copyMove'
+                                    if (onMoveSession && !isStreaming) e.dataTransfer.setData(JAIT_SESSION_MOVE_MIME, session.id)
+                                    e.dataTransfer.setData(
+                                      JAIT_CHAT_REF_MIME,
+                                      JSON.stringify(buildChatDragPayload(session.id, session.name || undefined)),
+                                    )
+                                    setDragImageRow(e, 'chat', session.name || 'Untitled session')
+                                    dragSessionRef.current = { sessionId: session.id, sourceProjectId: project.id }
+                                  },
+                                  onDragEnd: () => {
+                                    dragSessionRef.current = null
+                                    setOrderTarget(null)
+                                  },
+                                }}
+                                onRowClick={() => {
+                                  if (consumedByLongPress()) return
+                                  onDismiss?.()
+                                  if (!isActiveSession) onSelectProjectSession?.(project.id, session.id)
+                                }}
+                                onRowContextMenu={(event) => {
+                                  if (!hasSessionContextMenu) return
+                                  event.preventDefault()
+                                  event.stopPropagation()
+                                  openSessionContextMenu(event.clientX, event.clientY, session.id, project.id)
+                                }}
+                                longPressProps={longPressHandlers(session.id, project.id)}
+                              />
+                            )
+                          }}
+                        />
                         {hasOlderProjectSessions && (
                           <button
                             type="button"
@@ -1727,42 +1747,49 @@ export function SessionSelector({
                     {view === 'chats' && normalizedSearchQuery && !searchLoading && filteredPersonalSessions.length === 0 && (
                       <p className="py-4 text-center text-xs text-muted-foreground">No matching personal chats.</p>
                     )}
-                    {recentPersonalSessions.map(({ session, depth, hasChildren }) => {
-                      const isActive = openSessionIds?.has(session.id) ?? (activeProjectId === null && session.id === activeSessionId)
-                      const isStreaming = streamingSessionIds?.has(session.id) ?? false
-                  touchTargetsRef.current.set(`session:${session.id}`, { kind: 'session', id: session.id, projectId: null, ids: personalOrderIds })
-                  return (
-                    <SessionRow
-                      key={session.id}
-                      dndKey={`session:${session.id}`}
-                      dragHandle={touchHandle({ kind: 'session', id: session.id, projectId: null, streaming: isStreaming, label: session.name || 'chat' })}
-                      session={session}
-                      branchDepth={depth}
-                      branchCollapsed={collapsedChats.has(session.id)}
-                      onToggleBranch={hasChildren && !showChatBranchesExpanded ? () => toggleChatBranch(session.id) : undefined}
-                      isActive={isActive}
-                      isStreaming={isStreaming}
-                      isWaitingForApproval={approvalSessionIds?.has(session.id)}
-                      isAwaitingAnswer={questionSessionIds?.has(session.id)}
-                      wait={waitBySessionId?.get(session.id)}
-                      fallbackLabel="Personal chat"
-                      dragProps={{
-                        ...sessionOrderProps(session.id, null, personalOrderIds),
-                        draggable: !isMobile,
-                        onDragStart: (e) => {
-                          e.dataTransfer.effectAllowed = 'copyMove'
-                          if (onMoveSession && !isStreaming) e.dataTransfer.setData(JAIT_SESSION_MOVE_MIME, session.id)
-                          e.dataTransfer.setData(
-                            JAIT_CHAT_REF_MIME,
-                            JSON.stringify(buildChatDragPayload(session.id, session.name || undefined)),
-                          )
-                          setDragImageRow(e, 'chat', session.name || 'Untitled session')
-                          dragSessionRef.current = { sessionId: session.id, sourceProjectId: null }
-                        },
-                        onDragEnd: () => {
-                          dragSessionRef.current = null
-                          setOrderTarget(null)
-                        },
+                    <SidebarChatRows
+                      rows={recentPersonalSessions}
+                      scrollRef={sidebarScrollRef}
+                      touchDragSessionId={touchDragSessionId}
+                      allRowsFocusable={isMobile}
+                      branchToggles={!showChatBranchesExpanded}
+                      hidden={personalSection.contentProps.hidden}
+                      renderRow={({ session, depth, hasChildren }) => {
+                        const isActive = openSessionIds?.has(session.id) ?? (activeProjectId === null && session.id === activeSessionId)
+                        const isStreaming = streamingSessionIds?.has(session.id) ?? false
+                        touchTargetsRef.current.set(`session:${session.id}`, { kind: 'session', id: session.id, projectId: null, ids: personalOrderIds })
+                        return (
+                          <SessionRow
+                            key={session.id}
+                            dndKey={`session:${session.id}`}
+                            dragHandle={touchHandle({ kind: 'session', id: session.id, projectId: null, streaming: isStreaming, label: session.name || 'chat' })}
+                            session={session}
+                            branchDepth={depth}
+                            branchCollapsed={collapsedChats.has(session.id)}
+                            onToggleBranch={hasChildren && !showChatBranchesExpanded ? () => toggleChatBranch(session.id) : undefined}
+                            isActive={isActive}
+                            isStreaming={isStreaming}
+                            isWaitingForApproval={approvalSessionIds?.has(session.id)}
+                            isAwaitingAnswer={questionSessionIds?.has(session.id)}
+                            wait={waitBySessionId?.get(session.id)}
+                            fallbackLabel="Personal chat"
+                            dragProps={{
+                              ...sessionOrderProps(session.id, null, personalOrderIds),
+                              draggable: !isMobile,
+                              onDragStart: (e) => {
+                                e.dataTransfer.effectAllowed = 'copyMove'
+                                if (onMoveSession && !isStreaming) e.dataTransfer.setData(JAIT_SESSION_MOVE_MIME, session.id)
+                                e.dataTransfer.setData(
+                                  JAIT_CHAT_REF_MIME,
+                                  JSON.stringify(buildChatDragPayload(session.id, session.name || undefined)),
+                                )
+                                setDragImageRow(e, 'chat', session.name || 'Untitled session')
+                                dragSessionRef.current = { sessionId: session.id, sourceProjectId: null }
+                              },
+                              onDragEnd: () => {
+                                dragSessionRef.current = null
+                                setOrderTarget(null)
+                              },
                       }}
                       onRowClick={() => {
                         if (consumedByLongPress()) return
@@ -1778,7 +1805,8 @@ export function SessionSelector({
                       longPressProps={longPressHandlers(session.id, null)}
                     />
                   )
-                })}
+                      }}
+                    />
                 {hasOlderPersonalSessions && (
                   <button
                     type="button"

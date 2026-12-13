@@ -10,7 +10,10 @@ agentsApi.listRepos = async () => []
 agentsApi.sendTurn = async () => {}
 agentsApi.getThread = async () => { throw new Error('no fixture thread') }
 const pending: Array<{ threadId: string; resolve: (value: ThreadActivity[]) => void }> = []
-agentsApi.getActivities = (threadId) => new Promise(resolve => pending.push({ threadId, resolve }))
+agentsApi.getActivityPage = async (threadId) => ({
+  activities: await new Promise<ThreadActivity[]>(resolve => pending.push({ threadId, resolve })),
+  olderCursor: null,
+})
 Object.assign(window, {
   activityRequests: pending,
   resolveActivity: (index: number, id: string) => pending[index]!.resolve([{ id, kind: 'message', createdAt: '2026-01-01T00:00:00Z', payload: {} } as ThreadActivity]),

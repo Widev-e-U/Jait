@@ -135,7 +135,7 @@ export function AppPageOutlet({
   if (currentView === 'messenger') {
     return <div data-desktop-panel-layout className={'flex min-h-0 flex-1 overflow-hidden ' + (isMobile ? 'pt-12' : '')}>
       <ErrorBoundary name="Messenger" variant="section" className="h-full w-full" resetKeys={[currentView, token]}>
-        <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading messenger…</div>}>
+        <Suspense fallback={<div role="status" className="p-6 text-sm text-muted-foreground">Loading messenger…</div>}>
           <MessengerPage token={token} sttProvider={sttProvider} />
         </Suspense>
       </ErrorBoundary>
@@ -143,7 +143,7 @@ export function AppPageOutlet({
   }
   if (currentView === 'pulls') {
     return (
-      <PageFrame isMobile={isMobile}>
+      <PageFrame key={currentView} isMobile={isMobile}>
         <ErrorBoundary name="Pull Requests" variant="section" className="h-full" resetKeys={[currentView, token, repositories.length]}>
           <PullRequestsPage repositories={repositories} />
         </ErrorBoundary>
@@ -153,7 +153,7 @@ export function AppPageOutlet({
 
   if (currentView === 'todo') {
     return (
-      <PageFrame isMobile={isMobile}>
+      <PageFrame key={currentView} isMobile={isMobile}>
         <ErrorBoundary name="Todo" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
           <TodoPage
             provider={chatProvider}
@@ -172,7 +172,7 @@ export function AppPageOutlet({
 
   if (currentView === 'email') {
     return (
-      <PageFrame isMobile={isMobile}>
+      <PageFrame key={currentView} isMobile={isMobile}>
         <ErrorBoundary name="Email" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
           <EmailPage isMobile={isMobile} />
         </ErrorBoundary>
@@ -182,7 +182,7 @@ export function AppPageOutlet({
 
   if (currentView === 'calendar') {
     return (
-      <PageFrame isMobile={isMobile}>
+      <PageFrame key={currentView} isMobile={isMobile}>
         <ErrorBoundary name="Calendar" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
           <CalendarPage />
         </ErrorBoundary>
@@ -192,7 +192,7 @@ export function AppPageOutlet({
 
   if (currentView === 'memory') {
     return (
-      <PageFrame isMobile={isMobile}>
+      <PageFrame key={currentView} isMobile={isMobile} mobileOffset="margin">
         <ErrorBoundary name="Memory" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
           <MemoryPage />
         </ErrorBoundary>
@@ -202,7 +202,7 @@ export function AppPageOutlet({
 
   if (currentView === 'jobs') {
     return (
-      <PageFrame isMobile={isMobile}>
+      <PageFrame key={currentView} isMobile={isMobile}>
         <ErrorBoundary name="Jobs" variant="section" className="min-h-full" resetKeys={[currentView]}>
           <JobsPage />
         </ErrorBoundary>
@@ -212,7 +212,7 @@ export function AppPageOutlet({
 
   if (currentView === 'network') {
     return (
-      <PageFrame isMobile={isMobile}>
+      <PageFrame key={currentView} isMobile={isMobile}>
         <ErrorBoundary name="Network" variant="section" className="min-h-full" resetKeys={[currentView, token, activeSessionId]}>
           <NetworkPanel token={token} sessionId={activeSessionId ?? 'default'} />
         </ErrorBoundary>
@@ -226,7 +226,7 @@ export function AppPageOutlet({
   void settingsView
 
   return (
-    <PageFrame isMobile={isMobile} mobileOffset="margin">
+    <PageFrame key={currentView} isMobile={isMobile} mobileOffset="margin">
       <ErrorBoundary name="Settings" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
         <SettingsPage
           focusNodeId={nodeSettingsTargetId}

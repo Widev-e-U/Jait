@@ -2,7 +2,7 @@ use super::{
     OperationError, SECRET_TYPE, SaveSecretParams, UserSecretService,
     voice_profile::{VoiceEmbedding, VoiceProfile},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{Engine, alphabet, engine::GeneralPurpose, engine::GeneralPurposeConfig};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,6 +12,10 @@ const MAX_START: f64 = 7200.0 - 4.0;
 const MAX_PENDING: usize = 12;
 const MAX_PROFILES: usize = 100;
 const SAMPLE_BYTES: usize = 4 * 16_000 * 2;
+const PCM_BASE64: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
+);
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +90,9 @@ impl ParticipantVoices<'_> {
         recorded_at: &str,
         candidates: &Value,
     ) -> Result<(), OperationError> {
+        if !owner.guest_enrollment_ready() {
+            return Ok(());
+        }
         let Some(candidates) = candidates
             .as_array()
             .filter(|items| items.len() <= MAX_PENDING)
@@ -181,7 +188,7 @@ fn decode_pcm(encoded: &str) -> Option<Vec<u8>> {
     if encoded.len() != SAMPLE_BYTES.div_ceil(3) * 4 {
         return None;
     }
-    let pcm = STANDARD.decode(encoded).ok()?;
+    let pcm = PCM_BASE64.decode(encoded).ok()?;
     (pcm.len() == SAMPLE_BYTES).then_some(pcm)
 }
 

@@ -443,6 +443,12 @@ pub struct RoundMetrics {
         default
     )]
     pub duration_ms: Option<u64>,
+    #[serde(
+        rename = "cachePrefixChanges",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub cache_prefix_changes: Option<crate::services::context_budget::CachePrefixChanges>,
 }
 
 /// Model/provider configuration. Unknown keys are preserved so provider-specific
@@ -722,64 +728,8 @@ fn contains_out_of_credits(lower: &str) -> bool {
 /// either delay-seconds or an HTTP date; anything unparseable yields `None` so
 /// the caller falls back to its own exponential backoff.
 pub fn parse_retry_after_ms(header: Option<&str>, now_ms: i64) -> Option<i64> {
-    let trimmed = header?.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(seconds) = trimmed.parse::<f64>()
-        && seconds.is_finite()
-    {
-        return Some(((seconds * 1000.0) as i64).max(0));
-    }
-    parse_http_date_ms(trimmed).map(|as_date| (as_date - now_ms).max(0))
-}
-
-/// Minimal `Date.parse` for the RFC 1123 / RFC 850 / asctime forms providers use
-/// for `Retry-After`. Returns epoch milliseconds.
-fn parse_http_date_ms(text: &str) -> Option<i64> {
-    // Only the numeric-looking forms are handled natively; anything else is
-    // treated as unparseable, which is what `Date.parse` returning NaN means.
-    let mut parts = text.split([' ', ',', '-']).filter(|p| !p.is_empty());
-    let first = parts.next()?;
-    // "Sun, 06 Nov 1994 08:49:37 GMT" -> day after weekday
-    let day: i64 = if first.chars().all(|c| c.is_ascii_digit()) {
-        first.parse().ok()?
-    } else {
-        parts.next()?.parse().ok()?
-    };
-    let month = parts.next()?;
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month_index = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ]
-    .iter()
-    .position(|m| month.starts_with(m))? as i64
-        + 1;
-    let time = parts.next()?;
-    let mut hms = time.split(':');
-    let hour: i64 = hms.next()?.parse().ok()?;
-    let minute: i64 = hms.next()?.parse().ok()?;
-    let second: i64 = hms.next()?.parse().ok()?;
-    Some(civil_to_epoch_ms(
-        year,
-        month_index,
-        day,
-        hour,
-        minute,
-        second,
-    ))
-}
-
-/// Days-to-civil inverse (Howard Hinnant) — avoids pulling in a date crate.
-fn civil_to_epoch_ms(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    (days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000
+    crate::providers::provider_retry::parse_retry_after_ms_at(header, now_ms)
+        .map(|delay| delay as i64)
 }
 
 /// Backoff before re-issuing a rate-limited round: the provider's own
@@ -913,24 +863,7 @@ pub fn describe_transport_error(failure: &TransportFailure) -> String {
 
 /// Whether an LLM error response indicates context-window overflow.
 pub fn is_context_overflow_error(status: u16, response_text: &str) -> bool {
-    if status != 400 && status != 413 {
-        return false;
-    }
-    let lower = response_text.to_lowercase();
-    [
-        "context length",
-        "context_length",
-        "maximum context",
-        "max context",
-        "too long",
-        "too many tokens",
-        "prompt is too long",
-        "context window",
-        "maximum number of tokens",
-        "input is too long",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
+    crate::services::model_context_limit::context_rejection(status, response_text).is_some()
 }
 
 // ── Tool-name mapping (OpenAI-safe names) ───────────────────────────────
@@ -1053,10 +986,13 @@ pub fn to_tool_schemas(schemas: &[OpenAiToolSchema]) -> Vec<OpenAiToolSchema> {
     );
     schemas
         .iter()
-        .map(|schema| {
-            let mut clone = schema.clone();
-            clone.function.name = to_openai_name(&schema.function.name);
-            clone
+        .map(|schema| OpenAiToolSchema {
+            type_: schema.type_.clone(),
+            function: ToolSchemaFunction {
+                name: to_openai_name(&schema.function.name),
+                description: schema.function.description.clone(),
+                parameters: super::tool_schema_depth::prune(&schema.function.parameters),
+            },
         })
         .collect()
 }
@@ -1894,7 +1830,20 @@ pub trait AgentRuntime: Send + Sync {
 
     /// `applyContextCaching(...)` from `services/context-cache`: mutates the
     /// outbound request body with provider cache-control markers.
-    fn apply_context_caching(&self, _body: &mut Value, _llm: &LlmConfig) {}
+    fn apply_context_caching(&self, body: &mut Value, llm: &LlmConfig) {
+        use crate::services::context_budget::{apply_context_caching, context_budget};
+        let route =
+            json!({"backend":llm.backend,"model":llm.openai_model,"sessionId":llm.session_id});
+        let configured = llm.context_budget.clone().or_else(|| {
+            self.env("JAIT_CONTEXT_BUDGET")
+                .and_then(|value| serde_json::from_str(&value).ok())
+        });
+        apply_context_caching(
+            body,
+            &route,
+            &context_budget(configured.as_ref().unwrap_or(&Value::Null)),
+        );
+    }
 
     /// `systemOneEnabled(apiKeys)` from `services/system-one`.
     fn system_one_enabled(&self) -> bool {
@@ -3015,7 +2964,7 @@ pub fn prune_history(
             "tool" => {
                 let stub = match message.evidence_reference.as_ref() {
                     Some(reference) => format!(
-                        "[tool result pruned to save context \u{2014} recoverable via context.evidence reference={reference}]"
+                        "[tool result pruned to save context \u{2014} recoverable via context.read with reference={reference}]"
                     ),
                     None => "[tool result pruned to save context]".to_string(),
                 };
@@ -3366,18 +3315,35 @@ pub fn run_agent_loop<'a>(
             .map(|s| s.function.name.clone())
             .collect();
         let require_reasoning = options.llm.require_reasoning.unwrap_or(false);
-        let llm = options.llm.clone();
+        let mut llm = options.llm.clone();
+        llm.session_id = Some(options.session_id.clone());
+        use crate::services::model_context_limit::{
+            MODEL_CONTEXT_LIMITS, context_rejection, effective_context_window, model_context_key,
+        };
+        let context_key = model_context_key(
+            llm.backend.as_deref(),
+            &llm.openai_base_url,
+            &llm.openai_model,
+            llm.openai_api_key.as_deref(),
+            options
+                .auth
+                .as_ref()
+                .and_then(|auth| auth.user_id.as_deref()),
+        );
         let checkpoint = options.tool_round_checkpoint();
 
         let mut content = String::new();
         let mut segments: Vec<MessageSegment> = Vec::new();
         let mut executed: Vec<ExecutedToolCall> = Vec::new();
         let mut context_rounds: Vec<LlmContextFlowRound> = Vec::new();
+        let mut previous_cache_prefix = None;
         let mut rounds: u64 = 0;
         let mut finish_reason: Option<String> = None;
         let mut usage: Option<Value> = None;
 
         let mut rate_limit_retries = 0usize;
+        let mut context_retries = 0usize;
+        let mut retry_input_budget = u64::MAX;
         let mut plain_text_retries = 0usize;
         let mut empty_retries = 0usize;
         let mut repetition_recoveries = 0usize;
@@ -3489,7 +3455,29 @@ pub fn run_agent_loop<'a>(
                 true,
             );
             runtime.apply_context_caching(&mut body, &llm);
+            let (prefix, cache_prefix_changes) =
+                crate::services::context_budget::compare_cache_prefix(
+                    &body,
+                    previous_cache_prefix.as_ref(),
+                );
+            previous_cache_prefix = Some(prefix);
 
+            let observed = MODEL_CONTEXT_LIMITS.observed(&context_key, runtime.now_ms());
+            let window = effective_context_window(
+                llm.context_window as f64,
+                observed.map(|entry| entry.window),
+            );
+            let schemas_for_estimate = body["tools"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let estimated_input = crate::tools::token_estimator::compute_context_usage(
+                &wire,
+                schemas_for_estimate,
+                window,
+            )["total"]
+                .as_u64()
+                .unwrap_or_default();
             let mut flow_round = LlmContextFlowRound {
                 round: rounds + 1,
                 created_at: runtime.now_iso(),
@@ -3546,15 +3534,39 @@ pub fn run_agent_loop<'a>(
                             wait_for_retry(runtime, delay).await;
                             continue;
                         }
-                        if is_context_overflow_error(status, &error_body) {
-                            observer.on_event(
-                                json!({ "type": "compaction", "reason": "context_overflow" }),
-                            );
-                            let budget =
-                                (llm.context_window as f64 * CONTEXT_COMPACT_TRIGGER_RATIO) as u64;
-                            messages = prune_history(&messages, budget, runtime);
-                            messages = repair_tool_call_history(&messages);
-                            continue 'rounds;
+                        if let Some(rejection) = context_rejection(status, &error_body) {
+                            let now = runtime.now_ms();
+                            if let Some(window) = rejection.window {
+                                MODEL_CONTEXT_LIMITS.remember(
+                                    &context_key,
+                                    now,
+                                    window,
+                                    rejection.input,
+                                    Some(estimated_input),
+                                );
+                            }
+                            if context_retries < 3 {
+                                let scale = MODEL_CONTEXT_LIMITS
+                                    .observed(&context_key, now)
+                                    .map_or(1.0, |entry| entry.scale);
+                                let scaled = estimated_input as f64 * scale;
+                                let tighter = rejection
+                                    .window
+                                    .map_or(scaled * 0.8, |window| window as f64 * 0.85);
+                                retry_input_budget = (tighter
+                                    .min(scaled * 0.9)
+                                    .min(retry_input_budget as f64 * 0.8))
+                                    as u64;
+                                if context_retries == 0 {
+                                    observer.on_event(json!({"type":"steering","hidden":true,"message":"The model rejected the context size. Retrying with a smaller request…"}));
+                                }
+                                context_retries += 1;
+                                let budget = (retry_input_budget as f64 / scale) as u64;
+                                messages = repair_tool_call_history(&prune_history(
+                                    &messages, budget, runtime,
+                                ));
+                                continue 'rounds;
+                            }
                         }
                         let message = format_llm_error(status, &error_body);
                         observer.on_event(
@@ -3600,6 +3612,8 @@ pub fn run_agent_loop<'a>(
                 }
             };
             rate_limit_retries = 0;
+            context_retries = 0;
+            retry_input_budget = u64::MAX;
             rounds += 1;
 
             flow_round.metrics = Some(RoundMetrics {
@@ -3628,6 +3642,7 @@ pub fn run_agent_loop<'a>(
                     .and_then(|v| v.as_u64()),
                 cost_usd: None,
                 duration_ms: Some((runtime.now_ms() - started) as u64),
+                cache_prefix_changes,
             });
             context_rounds.push(flow_round);
             if let Some(round_usage) = turn.usage.clone() {
@@ -5148,6 +5163,38 @@ mod tests {
     }
 
     #[test]
+    fn repeated_context_rejections_stop_after_three_retries() {
+        let runtime = FakeRuntime::new();
+        let host = FakeHost::new(
+            (0..8)
+                .map(|_| {
+                    http_error(
+                        422,
+                        "Maximum context length is 4,096. Contains 6,144 input tokens.",
+                    )
+                })
+                .collect(),
+        );
+        let tools = FakeTools::new(vec![]);
+        let observer = RecordingObserver::new();
+        let steering = SteeringController::new(1_000);
+        let mut options = base_options();
+        options.llm.openai_model = "fixture-context-rejections".into();
+        let result = run(options, &runtime, &host, &tools, &observer, &steering);
+        assert_eq!(host.call_count(), 4);
+        assert_eq!(result.status, Some(422));
+        assert_eq!(
+            observer
+                .types()
+                .iter()
+                .filter(|kind| *kind == "steering")
+                .count(),
+            1
+        );
+        assert_eq!(runtime.sleep_count(), 0);
+    }
+
+    #[test]
     fn context_overflow_detection_matches_provider_phrasings() {
         assert!(is_context_overflow_error(
             400,
@@ -5486,8 +5533,7 @@ mod tests {
         .unwrap();
         assert_eq!(runtime.estimate_tokens("abcdefgh"), 3);
         assert_eq!(runtime.estimate_message_tokens(&text), 7);
-        // The reference heuristic counts array entries, not image size.
-        assert_eq!(runtime.estimate_message_tokens(&multimodal), 5);
+        assert_eq!(runtime.estimate_message_tokens(&multimodal), 1_031);
         let serialized = runtime.serialize_tool_result_for_model(&json!({
             "ok": true, "message": "done", "data": {
                 "output": "visible", "terminalOutput": "duplicate", "terminalOutputAnsi": "ansi"

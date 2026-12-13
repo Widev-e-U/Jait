@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { JaitIntegration } from '@jait/shared'
 import { useAuth } from '@/hooks/useAuth'
 import { useMessengerConnection } from '@/components/messenger/messenger-provider'
@@ -9,7 +9,8 @@ import { INTEGRATION_ACCOUNTS_CHANGED } from '@/lib/integration-events'
 
 type Connections = Partial<Record<JaitIntegration, boolean>>
 
-const IntegrationConnections = createContext<Connections>({})
+const EMPTY_CONNECTIONS: Connections = {}
+const IntegrationConnections = createContext<Connections>(EMPTY_CONNECTIONS)
 
 export function useIntegrationConnections() {
   return useContext(IntegrationConnections)
@@ -50,8 +51,8 @@ export function IntegrationConnectionsProvider({ children }: { children: ReactNo
     }
   }, [owner])
 
-  const connections = accounts && accounts.owner === owner ? accounts.connections : {}
-  return <IntegrationConnections.Provider value={{
-    ...connections, messenger, calendar: isDeviceCalendarAvailable() || connections.calendar,
-  }}>{children}</IntegrationConnections.Provider>
+  const connections = accounts && accounts.owner === owner ? accounts.connections : EMPTY_CONNECTIONS
+  const calendar = isDeviceCalendarAvailable() || connections.calendar
+  const value = useMemo(() => ({ ...connections, messenger, calendar }), [connections, messenger, calendar])
+  return <IntegrationConnections.Provider value={value}>{children}</IntegrationConnections.Provider>
 }

@@ -81,19 +81,41 @@ describe('user question chat scoping', () => {
     expect(getActiveUserQuestion(requests, 'chat-missing')).toBeNull()
   })
 
-  it('notifies for another chat even while the app is focused', () => {
+  const agentQuestion = {
+    sessionId: 'thread-1',
+    requestedBy: 'user.ask',
+    agentNotification: { title: 'James · Input requested', link: '/threads?threadId=thread-1' },
+  }
+
+  it('notifies for a saved agent question in a background thread', () => {
     expect(shouldNotifyForUserQuestion({
-      requestSessionId: 'chat-other',
+      request: agentQuestion,
       activeSessionId: 'chat-active',
       appIsBackgrounded: false,
     })).toBe(true)
   })
 
-  it('avoids duplicate notification for the visible active chat', () => {
+  it('keeps ordinary chat questions inline even while the app is backgrounded', () => {
     expect(shouldNotifyForUserQuestion({
-      requestSessionId: 'chat-active',
+      request: { sessionId: 'chat-other', requestedBy: 'user.ask' },
       activeSessionId: 'chat-active',
+      appIsBackgrounded: true,
+    })).toBe(false)
+  })
+
+  it('avoids a second alert for the agent question already visible inline', () => {
+    expect(shouldNotifyForUserQuestion({
+      request: agentQuestion,
+      activeSessionId: agentQuestion.sessionId,
       appIsBackgrounded: false,
     })).toBe(false)
+  })
+
+  it('keeps browser handoff alerts available', () => {
+    expect(shouldNotifyForUserQuestion({
+      request: { sessionId: 'chat-other', requestedBy: 'browser.handoff' },
+      activeSessionId: 'chat-active',
+      appIsBackgrounded: false,
+    })).toBe(true)
   })
 })

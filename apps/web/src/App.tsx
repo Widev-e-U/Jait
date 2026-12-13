@@ -861,7 +861,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [])
 
   const secretInput = useSecretInputPrompt({ token, sessionId: activeSessionId, })
-  const userQuestionInput = useUserQuestionPrompt({ token, sessionId: activeSessionId, })
 
   const activeProjectRecord = useMemo(
     () => projects.find((project) => project.id === activeProjectId) ?? null,
@@ -1083,6 +1082,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setOnChangedFilesSync,
     refreshMessages,
     loadOlderMessages,
+    loadToolDetails,
     respondToApproval
   } = useChat(
     activeSessionId,
@@ -1119,6 +1119,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   // ── Automation / Manager mode state ───────────────────────────────
   const automation = useAutomation()
+  const userQuestionInput = useUserQuestionPrompt({
+    token,
+    sessionId: currentView === 'threads' ? automation.selectedThreadId
+      : currentView === 'chat' && !showTeamChats ? activeSessionId : null,
+  })
   automationRefreshRef.current = automation.refresh
   automationRefreshSelectedThreadRef.current = automation.refreshSelectedThread
   const {
@@ -3264,8 +3269,32 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // The "+" opens the same dialog the folder button used to, rather than the raw
   // file explorer. One form creates both: leave the directory empty for a
   // grouping folder, pick one for a project.
+  // Agent ids whose chat is currently being created/opened on the server.
+  // Only first-time opens need the round-trip: the sidebar already knows every
+  // previously opened agent's chatSessionId, so re-opening one must switch
+  // synchronously like a normal chat instead of waiting on the network with
+  // no visual feedback (the "clicked, nothing happened, then it switched" lag).
+  const [openingAgentIds, setOpeningAgentIds] = useState<ReadonlySet<string>>(() => new Set())
+
   const openAgentChat = async (agentId: string) => {
     const request = ++agentChatRequest.current
+    const known = agentControl.members.find(member => member.id === agentId)
+    const knownSessionId = known?.chatSessionId
+    // Agents whose chat already exists server-side (they were opened before):
+    // switch immediately, no network wait. The server-side open call in
+    // `getOrCreateProfileChat` is itself a no-op for an existing active
+    // session, so skipping it here loses nothing; the profile refresh below
+    // keeps `chatSessionId` fresh.
+    if (knownSessionId && agentChatIndex?.token === token && agentChatIndex.sessions.has(knownSessionId)) {
+      setTeamRoom('')
+      setChatPanel('')
+      setOpenedAgentChat({ token, sessionId: knownSessionId, agentId })
+      setAgentChatRevision(revision => revision + 1)
+      handleMobileChatClick()
+      await handleSelectPersonalSession(knownSessionId, () => request === agentChatRequest.current)
+      return
+    }
+    setOpeningAgentIds(current => new Set(current).add(agentId))
     try {
       const { sessionId, projectId } = await agentsApi.openPersonaChat(agentId)
       if (request !== agentChatRequest.current) return
@@ -3277,6 +3306,15 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       else await handleSelectPersonalSession(sessionId, () => request === agentChatRequest.current)
     } catch (error) {
       if (request === agentChatRequest.current) toast.error(error instanceof Error ? error.message : 'Could not open agent chat')
+    } finally {
+      if (request === agentChatRequest.current) {
+        setOpeningAgentIds(current => {
+          if (!current.has(agentId)) return current
+          const next = new Set(current)
+          next.delete(agentId)
+          return next
+        })
+      }
     }
   }
 
@@ -3379,6 +3417,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       isMobile={isMobile}
       activeAgentId={chatPersonaAgentId}
       activeRoomId={activeTeamRoomId}
+      openingAgentIds={openingAgentIds}
       onSelectAgent={id => { void openAgentChat(id) }}
       onSelectRoom={selectTeamRoom}
       onTeamChatCreated={addTeamChatRoom}
@@ -5833,6 +5872,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 aria-label="Desktop toolbar"
                 className="flex h-[var(--desktop-header-height)] shrink-0 items-center justify-end gap-2 bg-gradient-to-b from-muted/60 to-background dark:from-black"
               >
+                {teamActivity}
                 <NotificationBell className="!size-9 last:mr-4 hover:bg-muted" />
                 {hasCustomCaption && (
                   desktopPlatform === 'win32' ? (
@@ -6287,7 +6327,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       )}
                       <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
                       <DeveloperChatWorkspace
-                        teamActivity={shouldShowTeamActivityChatHeader({ isMobile, isStandaloneApp }) ? teamActivity : null}
+                        teamActivity={!showDesktopHeader && shouldShowTeamActivityChatHeader({ isMobile, isStandaloneApp }) ? teamActivity : null}
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
                         chatAgent={activeChatAgent}
                         agentActiveThreads={chatAgentActiveThreads}
@@ -6350,6 +6390,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         openingLayoutPending={activeFullStateKey !== null && !wsFullStateHydrated}
                         isMobile={isMobile}
                         loadOlderMessages={loadOlderMessages}
+                        loadHistoryToolDetails={loadToolDetails}
                         limitReached={limitReached}
                         managerThreads={managerThreads}
                         messageContents={messageContents}

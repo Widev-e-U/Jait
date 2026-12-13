@@ -99,7 +99,7 @@ fn compare(mut c: Value) {
             .unwrap()
             .clone_from(&normalize(provision.wrapper_path().to_str().unwrap(), dir));
         #[cfg(unix)]
-        let (private, executable) = {
+        let (private, private_config, executable) = {
             use std::os::unix::fs::PermissionsExt;
             (
                 (fs::metadata(provision.directory())
@@ -108,6 +108,12 @@ fn compare(mut c: Value) {
                     .mode()
                     & 0o777)
                     == 0o700,
+                (fs::metadata(provision.config_path())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777)
+                    == 0o600,
                 (fs::metadata(provision.wrapper_path())
                     .unwrap()
                     .permissions()
@@ -117,8 +123,8 @@ fn compare(mut c: Value) {
             )
         };
         #[cfg(not(unix))]
-        let (private, executable) = (true, false);
-        let mut v = json!({"env":env,"config":config,"wrapper":units(&normalize(&wrapper,dir)),"privateDirectory":private,"executable":if c["windows"]==true{Value::Null}else{json!(executable)}});
+        let (private, private_config, executable) = (true, true, false);
+        let mut v = json!({"env":env,"config":config,"wrapper":units(&normalize(&wrapper,dir)),"privateDirectory":private,"privateConfig":private_config,"executable":if c["windows"]==true{Value::Null}else{json!(executable)}});
         if c["execute"] == true {
             let out = std::process::Command::new(provision.wrapper_path())
                 .args(
@@ -205,11 +211,11 @@ fn stdio_http_sse_names_defaults_env_duplicates_and_numeric_key_order() {
      {"name":"local","transport":"stdio","command":"node","args":["server.js","literal ; $(x)"],"env":{"Z":"last","2":"numeric","A":"first"}},
      {"name":"empty","transport":"stdio","command":"node"},
      {"name":"empty-env","transport":"stdio","command":"node","args":null,"env":{}},
-     {"name":"10","transport":"http","url":"http://example.test/ten"},
+     {"name":"10","transport":"http","url":"http://example.test/ten","headers":{"Authorization":"fixture","x-fixture":"test"}},
      {"name":"2","transport":"http","url":"http://example.test/two"},
      {"name":"__proto__","transport":"http","url":"http://example.test/proto"},
      {"name":"constructor","transport":"sse","url":"http://example.test/ctor"},
-     {"name":"2","transport":"sse","url":"http://example.test/replaced"},
+     {"name":"2","transport":"sse","url":"http://example.test/replaced","headers":{}},
      {"name":"","transport":"stdio","command":"zero"},
     ]}));
 }

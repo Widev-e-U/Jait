@@ -87,9 +87,10 @@ async fn gateway_schedules_database_retention_using_host_policy() {
         ("JAIT_SEARCH_INDEX_CLEANUP_ENABLED", "false"),
         ("JAIT_RETENTION_STALE_SESSION_DAYS", "30"),
         ("JAIT_RETENTION_INITIAL_DELAY_MS", "25"),
-        ("JAIT_RETENTION_INTERVAL_MS", "25"),
+        ("JAIT_RETENTION_INTERVAL_MS", "250"),
     ]);
     let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(2)).unwrap();
     db.execute_batch(
         "INSERT INTO sessions (id, created_at, last_active_at, viewed_at) VALUES
          ('stale', '2000-01-01', '2000-01-01', NULL),
@@ -104,13 +105,31 @@ async fn gateway_schedules_database_retention_using_host_policy() {
         )
         .unwrap()
     };
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while status("stale") != "archived" {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("the scheduled retention worker should archive the stale session");
+    let wait_for_archive = |session: &'static str| async move {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while status(session) != "archived" {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("retention did not archive session {session}"));
+    };
+    wait_for_archive("stale").await;
+
+    db.execute(
+        "INSERT INTO sessions (id, created_at, last_active_at)
+         VALUES ('contended', '2000-01-01', '2000-01-01')",
+        [],
+    )
+    .unwrap();
+    let write_lock =
+        rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+    tokio::time::sleep(Duration::from_millis(650)).await;
+    assert_eq!(status("contended"), "active");
+    write_lock.rollback().unwrap();
+
+    wait_for_archive("contended").await;
     assert_eq!(status("recently-viewed"), "active");
 }
 

@@ -291,7 +291,7 @@ describe("chat loop automatic continuation", () => {
     expect(JSON.stringify(calls[0])).not.toContain("Wrong hidden task");
   });
 
-  it("restores ordinary notifications for new turns after an explicit user pause", async () => {
+  it("keeps ordinary replies quiet after an explicit loop pause", async () => {
     onTurn = () => {
       const loop = loops.get(sessionId)!;
       if (loop.status === "running") checkpointAndAsk({ revision: loop.revision, outcome: "complete", summary: "Verified", evidence: ["Passed"] });
@@ -301,9 +301,10 @@ describe("chat loop automatic continuation", () => {
     expect(publish).not.toHaveBeenCalled();
     loops.control(sessionId, "pause");
     sessionWaits.clear("question:fixture");
-    await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Explain the result" } });
-    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
-    expect(publish.mock.calls[0]?.[1]).toMatchObject({ kind: "completion", title: "Response ready", body: "" });
+    const reply = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Explain the result" } });
+    expect(reply.statusCode).toBe(200);
+    expect(reply.body).toContain('"type":"done"');
+    expect(publish).not.toHaveBeenCalled();
     expect(loops.get(sessionId)?.iteration).toBe(1);
   });
 

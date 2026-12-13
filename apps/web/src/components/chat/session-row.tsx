@@ -43,11 +43,14 @@ export interface SessionRowProps {
   avatar?: ReactNode
   asButton?: boolean
   preview?: string | null
-  fallbackProvider?: SessionChatSelection
+  /** Saved agent profile selection for the provider badge. */
+  providerSelection?: SessionChatSelection
   branchDepth?: number
   branchCollapsed?: boolean
   onToggleBranch?: () => void
   isActive: boolean
+  /** True while this row's chat is being opened (first-time agent chat) — shows a spinner and sets aria-busy. */
+  isOpening?: boolean
   isStreaming?: boolean
   isWaitingForApproval?: boolean
   /** True while the chat has an open question awaiting the user's answer. */
@@ -119,11 +122,12 @@ export function SessionRow({
   avatar,
   asButton = false,
   preview,
-  fallbackProvider,
+  providerSelection,
   branchDepth = 0,
   branchCollapsed = false,
   onToggleBranch,
   isActive,
+  isOpening = false,
   isStreaming = false,
   isWaitingForApproval = false,
   isAwaitingAnswer = false,
@@ -163,7 +167,11 @@ export function SessionRow({
   // for a generic loader/infinity icon.
   const showRunningLoop = !waitStatusIcon && !avatar && loop?.status === 'running'
   const showStreamingSpinner = !waitStatusIcon && !avatar && !showRunningLoop && loop?.status !== 'waiting' && isStreaming
-  const statusIcon = waitStatusIcon ?? (showRunningLoop ? (
+  const statusIcon = isOpening ? (
+    <span className="relative flex size-icon-sm shrink-0 items-center justify-center" role="status" aria-label="Opening chat" data-testid="session-row-opening">
+      <Loader2 className="size-icon-sm shrink-0 animate-spin text-primary" />
+    </span>
+  ) : waitStatusIcon ?? (showRunningLoop ? (
     <TooltipHint content="Goal loop running">
       <span className="relative flex size-icon-sm shrink-0 items-center justify-center" role="status" aria-label="Goal loop running" data-testid="session-row-loop">
         <span className="absolute inset-[-2px] rounded-full border border-primary/25 border-t-primary animate-spin motion-reduce:animate-none" />
@@ -230,7 +238,7 @@ export function SessionRow({
         {buttonRow && unread && <span id={`${descriptionId}-unread`} className="sr-only">Unread</span>}
         {preview && <span id={`${descriptionId}-preview`} className="block truncate text-2xs text-muted-foreground">{preview}</span>}
       </span>
-      <SessionChatIcon metadata={session.metadata ?? null} unread={unread} fallback={fallbackProvider} />
+      <SessionChatIcon metadata={session.metadata} unread={unread} providerSelection={providerSelection} />
       <span className="w-14 shrink-0 truncate text-start text-2xs tabular-nums text-muted-foreground">
         {lastActivity && (
           <time id={buttonRow ? `${descriptionId}-time` : undefined} dateTime={lastActivity}>

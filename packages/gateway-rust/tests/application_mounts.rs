@@ -5276,8 +5276,74 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
             .iter()
             .any(|m| m["content"] == "hello team")
     );
-    // The posted message queued a delivery for the unpaused agent, so the
-    // room cannot be deleted yet (TS `deleteRoom` refusal).
+    let template = &detail["messages"][0];
+    let first = template["id"].as_str().unwrap();
+    {
+        let db = jait_gateway::db::open_database(&dir.join("gateway.sqlite")).unwrap();
+        assert_eq!(db.execute(
+            "UPDATE team_room_deliveries SET status='running' WHERE room_id=?1 AND message_id=?2",
+            rusqlite::params![room, first],
+        ).unwrap(), 1);
+        // Insertions deliberately disagree with the order of the IDs.
+        for id in ["page-z", "page-a", "page-c"] {
+            let mut message = template.clone();
+            message["id"] = serde_json::json!(id);
+            message["content"] = serde_json::json!(id);
+            db.execute(
+                "INSERT INTO team_room_messages (id,room_id,client_key,data) VALUES (?1,?2,?1,?3)",
+                rusqlite::params![id, room, message.to_string()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO team_room_deliveries (id,room_id,message_id,agent_id,session_id,status)
+                 VALUES (?1,?2,?3,?4,?1,'completed')",
+                rusqlite::params![format!("delivery-{id}"), room, id, agent_id],
+            ).unwrap();
+        }
+    }
+    for (query, expected, has_more, expected_deliveries) in [
+        (
+            "limit=2.9",
+            vec!["page-a", "page-c"],
+            true,
+            vec![first, "page-a", "page-c"],
+        ),
+        (
+            "limit=0x2&before=page-a",
+            vec![first, "page-z"],
+            false,
+            vec![first, "page-z"],
+        ),
+        ("limit=2&before=absent", vec![], false, vec![first]),
+    ] {
+        let page: serde_json::Value = client
+            .get(format!("{base}/api/team-rooms/{room}?{query}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(page["hasMore"], has_more, "{query}");
+        let field = |key: &str, name: &str| {
+            page[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row[name].as_str().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(field("messages", "id"), expected, "{query}");
+        assert_eq!(
+            field("deliveries", "messageId"),
+            expected_deliveries,
+            "{query}"
+        );
+    }
+    // The room still has a running delivery and cannot be deleted.
     let refused = client
         .delete(format!("{base}/api/team-rooms/{room}"))
         .bearer_auth(&token)

@@ -353,13 +353,21 @@ mod project_tools {
             Ok(None)
         }
         fn broadcast(&self, _user_id: &str, _event: &str, _payload: Value) {}
-        fn assign_repository(
+        fn git_status(&self, _root: &str) -> Result<(Option<String>, Option<String>), String> {
+            panic!("this fixture does not probe Git status");
+        }
+        fn git_preferred_remote(
             &self,
-            _project_id: &str,
-            _repository_id: &str,
-            _user_id: &str,
+            _root: &str,
+            _branch: Option<&str>,
         ) -> Result<Option<String>, String> {
-            Ok(None)
+            panic!("this fixture does not resolve Git remotes");
+        }
+        fn git_remote_url(&self, _root: &str, _remote: &str) -> Result<Option<String>, String> {
+            panic!("this fixture does not read Git remote URLs");
+        }
+        fn git_default_branch(&self, _root: &str, _remote: Option<&str>) -> Result<String, String> {
+            panic!("this fixture does not read Git branches");
         }
     }
 

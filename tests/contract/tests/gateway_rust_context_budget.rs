@@ -67,6 +67,66 @@ fn native(c: &Value) -> Value {
             &b
         )),
         "contextbudget.price" => p::price_token_usage(&c["usage"], &c["prices"]),
+        "contextbudget.cachePrefix" => {
+            let mut previous = None;
+            let results = c["bodies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|body| {
+                    let (snapshot, changes) = p::compare_cache_prefix(body, previous.as_ref());
+                    let mut result = json!({"snapshot":snapshot});
+                    if let Some(changes) = changes {
+                        result["changes"] = json!(changes);
+                    }
+                    previous = Some(snapshot);
+                    result
+                })
+                .collect::<Vec<_>>();
+            json!(results)
+        }
+        "contextbudget.modelLimits" => {
+            use jait_gateway::services::model_context_limit::{
+                ModelContextLimits, context_rejection, effective_context_window, model_context_key,
+            };
+            let limits = ModelContextLimits::default();
+            let keys = c["routes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|case| {
+                    let route = &case["route"];
+                    model_context_key(
+                        route["backend"].as_str(),
+                        route["openaiBaseUrl"].as_str().unwrap(),
+                        route["openaiModel"].as_str().unwrap(),
+                        route["openaiApiKey"].as_str(),
+                        case["owner"].as_str(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let observed = c["timeline"].as_array().unwrap().iter().map(|case| {
+                let at = case["at"].as_i64().unwrap();
+                let key = &keys[case["key"].as_u64().unwrap() as usize];
+                if let Some(window) = case["window"].as_u64() {
+                    limits.remember(key, at, window, case["input"].as_u64(), case["estimate"].as_u64());
+                }
+                let entry = limits.observed(key, at);
+                json!({"entry":entry,"effective":effective_context_window(case["configured"].as_f64().unwrap(), entry.map(|entry| entry.window))})
+            }).collect::<Vec<_>>();
+            let rejections = c["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|case| {
+                    context_rejection(
+                        case["status"].as_u64().unwrap() as u16,
+                        case["body"].as_str().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            json!({"keys":keys,"observed":observed,"rejections":rejections})
+        }
         "contextbudget.cache" => {
             let mut body = c["body"].clone();
             p::apply_context_caching(&mut body, &c["route"], &b);
@@ -103,12 +163,11 @@ fn native(c: &Value) -> Value {
                 c["toolName"].as_str().unwrap_or(""),
             );
             let reference = projected["reference"].as_str().unwrap_or("");
-            let offset = c["offset"].as_u64().unwrap_or(0) as usize;
-            let limit = c["limit"].as_u64().unwrap_or(4000) as usize;
-            let input = json!({"reference":reference,"offset":offset,"limit":limit});
-            let mut input = input;
-            if let Some(query) = c.get("query") {
-                input["query"] = query.clone();
+            let mut input = json!({"reference":reference});
+            for field in ["offset", "limit", "query"] {
+                if let Some(value) = c.get(field) {
+                    input[field] = value.clone();
+                }
             }
             let before = store.read_tool(&input, scope, now);
             let ledger = store.snapshot(scope["sessionId"].as_str().unwrap());
@@ -439,6 +498,28 @@ fn explicit_recovery_pages_preserve_content_and_offsets_under_small_budgets() {
 }
 
 #[test]
+fn attachment_pages_and_evidence_limit_errors_match_reference() {
+    let mut cases = vec![
+        json!({"op":"contextbudget.evidence","toolName":"chat.attachment.read",
+        "budget":{"toolResultChars":1024},"scope":{"sessionId":"attachment","userId":"owner"},
+        "result":{"ok":true,"message":"Attachment","data":{"content":"🦀".repeat(2000),"nextOffset":4000}}}),
+    ];
+    cases.extend([json!(1),json!(8001),json!(-1),json!(1.5),Value::Null].into_iter().map(|limit| {
+        json!({"op":"contextbudget.evidence","scope":{"sessionId":"bounds","userId":"owner"},
+            "result":{"ok":true,"message":"Evidence"},"limit":limit})
+    }));
+    let actual = compare(cases);
+    for result in &actual[1..] {
+        assert!(
+            result["before"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Invalid limit.")
+        );
+    }
+}
+
+#[test]
 fn evidence_search_reloads_scoped_evidence_and_finds_tail_diagnostics_without_paging() {
     let scope = json!({"sessionId":"search-session","userId":"owner"});
     let result = json!({"ok":false,"message":"Command failed", "data":{"output":format!("start\n{}\nERROR: final diagnostic 🦀\nend", "noise ".repeat(1400)),"executionId":"exec-1","exitCode":1}});
@@ -455,4 +536,71 @@ fn evidence_search_reloads_scoped_evidence_and_finds_tail_diagnostics_without_pa
     assert_eq!(outputs[0]["expired"]["ok"], false);
     assert_eq!(outputs[1]["before"]["data"]["matchOffset"], Value::Null);
     assert_eq!(outputs[3]["before"]["ok"], false);
+}
+
+#[test]
+fn cache_prefix_hashes_match_typescript_for_reordering_append_edit_and_removal() {
+    let original =
+        json!({"role":"system","content":"first","10":10,"2":2,"rough":9007199254740993_u64});
+    let reordered =
+        json!({"2":2,"10":10,"role":"system","content":"first","rough":9007199254740992_u64});
+    let next = json!({"role":"user","content":"🌱"});
+    let hashes = compare(vec![json!({"op":"contextbudget.cachePrefix","bodies":[
+        {"tools":null,"messages":[original]},
+        {"messages":[reordered,next]},
+        {"tools":[{"name":"example"}],"messages":[reordered,next]},
+        {"tools":[{"name":"example"}],"messages":[reordered]},
+        {"tools":[{"name":"example"}],"messages":[{"role":"system","content":"revised"}]},
+    ]})]);
+    let states = hashes[0].as_array().unwrap();
+    assert_eq!(
+        states[1]["changes"],
+        json!({"toolsChanged":false,"previousMessagesChanged":false})
+    );
+    assert_eq!(
+        states[2]["changes"],
+        json!({"toolsChanged":true,"previousMessagesChanged":false})
+    );
+    assert_eq!(
+        states[3]["changes"],
+        json!({"toolsChanged":false,"previousMessagesChanged":true})
+    );
+    assert_eq!(
+        states[4]["changes"],
+        json!({"toolsChanged":false,"previousMessagesChanged":true})
+    );
+}
+
+#[test]
+fn model_context_limits_match_typescript_routes_reports_defensive_scope_and_expiry() {
+    let route = json!({"backend":"openai","openaiBaseUrl":"http://127.0.0.1:1/v1","openaiModel":"fixture 🌱","openaiApiKey":"test-only"});
+    let mut changed_key = route.clone();
+    changed_key["openaiApiKey"] = json!("different-fixture-key");
+    let mut implicit = route.clone();
+    implicit.as_object_mut().unwrap().shift_remove("backend");
+    let output = compare(vec![json!({"op":"contextbudget.modelLimits",
+        "routes":[{"route":route,"owner":"a"},{"route":route,"owner":"b"},{"route":changed_key,"owner":"a"},{"route":implicit}],
+        "errors":[
+            {"status":422,"body":"Maximum model context-length is 8,192. The prompt has 12,288 prompt tokens"},
+            {"status":400,"body":"Context window size\u{feff}: 4000, 3500 in the messages"},
+            {"status":413,"body":"input is too long"},{"status":400,"body":"image is too long"},
+            {"status":500,"body":"context_length"},{"status":400,"body":"context window limit = 9007199254740992"},
+            {"status":400,"body":"CONTEXT WINDOW LIMIT 2024. Contains 1024 INPUT TOKENS"},
+        ],
+        "timeline":[
+            {"at":1,"key":0,"configured":64000},
+            {"at":2,"key":0,"window":8192,"input":3200,"estimate":1000,"configured":64000},
+            {"at":3,"key":0,"window":12000,"input":2500,"estimate":1000,"configured":0},
+            {"at":4,"key":1,"configured":16000},{"at":4,"key":2,"configured":16000},
+            {"at":3_600_002,"key":0,"configured":4096},
+            {"at":3_600_003,"key":0,"configured":64000},
+            {"at":3_600_004,"key":0,"window":4000,"input":25,"estimate":50,"configured":0},
+        ],
+    })]);
+    assert_eq!(output[0]["observed"][2]["entry"]["scale"], 3.2);
+    assert!(output[0]["observed"][6]["entry"].is_null());
+    assert_eq!(
+        output[0]["rejections"][1],
+        json!({"window":4000,"input":3500})
+    );
 }

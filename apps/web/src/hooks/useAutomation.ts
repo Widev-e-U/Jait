@@ -15,7 +15,7 @@ import {
   readPersistedSelectedRepoId,
   resolveSelectedRepoIdForRepositories,
 } from '@/lib/automation-selection-storage'
-import type { NodeRegistrySnapshot, NodeState, ThreadRegistrySnapshot } from '@jait/shared'
+import type { NodeRegistrySnapshot, NodeState, ThreadActivityPage, ThreadRegistrySnapshot } from '@jait/shared'
 import {
   type RemoteProviderInfo,
   agentsApi,
@@ -46,6 +46,8 @@ import { resolveThreadPrStateFromPoll, type ThreadPrState } from '@/lib/thread-p
 export type RepositoryConnection = AutomationRepository
 
 const THREAD_LIST_LIMIT = 10
+const EMPTY_ACTIVITIES: ThreadActivity[] = []
+const EMPTY_THREAD_TODOS: TodoItem[] = []
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -72,6 +74,9 @@ function mergeActivities(
   incoming: ThreadActivity[],
 ): ThreadActivity[] {
   if (incoming.length === 0) return current
+  if (incoming.length === 1 && (!current.length || incoming[0].createdAt > current[current.length - 1].createdAt)) {
+    return [...current, incoming[0]]
+  }
   const byId = new Map(current.map((activity) => [activity.id, activity]))
   for (const activity of incoming) {
     byId.set(activity.id, activity)
@@ -79,11 +84,25 @@ function mergeActivities(
   return sortActivities([...byId.values()])
 }
 
-// Keep live updates received after a snapshot request started, while allowing
-// the snapshot to replace older cached entries and remove stale history.
-function reconcileActivitySnapshot(snapshot: ThreadActivity[], baseline: ThreadActivity[], current: ThreadActivity[]): ThreadActivity[] {
+// Keep earlier pages only when they join the latest page without a gap. A
+// reconnect can otherwise leave a hole after more than one page of missed events.
+export function reconcileActivityPage(
+  page: ThreadActivityPage,
+  baseline: ThreadActivity[],
+  current: ThreadActivity[],
+  cachedCursor?: string | null,
+): Pick<ThreadActivityPage, 'activities' | 'olderCursor'> {
+  const first = page.activities[0]
+  const overlap = first && page.olderCursor && cachedCursor !== undefined
+    ? baseline.findIndex(activity => activity.id === first.id)
+    : -1
   const before = new Map(baseline.map(activity => [activity.id, activity]))
-  return mergeActivities(sortActivities(snapshot), current.filter(activity => before.get(activity.id) !== activity))
+  const prefix = overlap >= 0 ? baseline.slice(0, overlap) : []
+  const concurrent = current.filter(activity => before.get(activity.id) !== activity)
+  return {
+    activities: mergeActivities([...prefix, ...page.activities], concurrent),
+    olderCursor: overlap >= 0 ? cachedCursor ?? null : page.olderCursor,
+  }
 }
 
 /** Extract the latest todo list from thread activities (find the last todo activity). */
@@ -177,7 +196,11 @@ export function useAutomation(enabled = true) {
   threadListLimitRef.current = threadListLimit
   const [hasMoreThreads, setHasMoreThreads] = useState(false)
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null)
-  const [activities, setActivities] = useState<ThreadActivity[]>([])
+  const [activityThreadId, setActivityThreadId] = useState<string | null>(null)
+  const [activities, setActivities] = useState<ThreadActivity[]>(EMPTY_ACTIVITIES)
+  const [olderActivityCursor, setOlderActivityCursor] = useState<string | null>(null)
+  const [loadingOlderActivities, setLoadingOlderActivities] = useState(false)
+  const [olderActivitiesError, setOlderActivitiesError] = useState(false)
   const [threadPrStates, setThreadPrStates] = useState<Record<string, ThreadPrState>>({})
   const [ghAvailable, setGhAvailable] = useState(true)
   // Providers come from the shared store, so this hook, the settings page and
@@ -197,15 +220,18 @@ export function useAutomation(enabled = true) {
   const providersLoaded = providerSnapshotLoaded || nodeRegistryLoaded
   const [loading, setLoading] = useState(false)
   const [loadingActivities, setLoadingActivities] = useState(false)
+  const [activityLoadError, setActivityLoadError] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   // Todo list per thread (extracted from todo activities)
   const threadTodosRef = useRef(new Map<string, TodoItem[]>())
-  const [selectedThreadTodos, setSelectedThreadTodos] = useState<TodoItem[]>([])
+  const [selectedThreadTodos, setSelectedThreadTodos] = useState<TodoItem[]>(EMPTY_THREAD_TODOS)
 
   // Send state
   const activityEndRef = useRef<HTMLDivElement | null>(null)
   const activityCacheRef = useRef(new Map<string, ThreadActivity[]>())
+  const activityCursorsRef = useRef(new Map<string, string | null>())
+  const olderActivityRequestRef = useRef<AbortController | null>(null)
   const hydratingThreadIdsRef = useRef(new Set<string>())
 
   const sharedRepositories = useMemo(
@@ -336,6 +362,8 @@ export function useAutomation(enabled = true) {
 
   // ── WS-driven thread event handler ────────────────────────────
 
+  const threadsRef = useRef(threads)
+  threadsRef.current = threads
   const selectedThreadIdRef = useRef(selectedThreadId)
   const activityRefreshGenerationRef = useRef(0)
   const enabledRef = useRef(enabled)
@@ -377,6 +405,8 @@ export function useAutomation(enabled = true) {
         const threadId = payload.threadId as string | undefined
         if (threadId) {
           activityCacheRef.current.delete(threadId)
+          activityCursorsRef.current.delete(threadId)
+          threadTodosRef.current.delete(threadId)
           setThreads(prev => prev.filter(t => t.id !== threadId))
           if (selectedThreadIdRef.current === threadId) setSelectedThreadId(null)
         }
@@ -417,12 +447,9 @@ export function useAutomation(enabled = true) {
           if (activity.createdAt) {
             setThreads(prev => bumpThreadProgressTime(prev, threadId, activity.createdAt))
           }
-          const nextActivities = mergeActivities(
-            activityCacheRef.current.get(threadId) ?? [],
-            [activity],
-          )
-          activityCacheRef.current.set(threadId, nextActivities)
-          if (threadId === selectedThreadIdRef.current) {
+          if (threadId === selectedThreadIdRef.current && activity.kind !== 'execution.checkpoint' && activity.kind !== 'todo') {
+            const nextActivities = mergeActivities(activityCacheRef.current.get(threadId) ?? [], [activity])
+            activityCacheRef.current.set(threadId, nextActivities)
             setActivities(nextActivities)
           }
 
@@ -499,134 +526,129 @@ export function useAutomation(enabled = true) {
     }
   }, [refreshProviders])
 
-  // Fetch activities once when selected thread changes (no polling)
+  const refreshSelectedThread = useCallback(async (signal?: AbortSignal, refreshMetadata = true) => {
+    const threadId = selectedThreadIdRef.current
+    if (!enabled || !threadId || !getAuthToken()) return
+    const generation = ++activityRefreshGenerationRef.current
+    const baseline = activityCacheRef.current.get(threadId) ?? []
+    const todoBaseline = threadTodosRef.current.get(threadId)
+    const isCurrent = () => !signal?.aborted && activityRefreshGenerationRef.current === generation
+    const needsMetadata = refreshMetadata || !threadsRef.current.some(thread => thread.id === threadId)
+    if (needsMetadata) {
+      void agentsApi.getThread(threadId).then(thread => {
+        if (!isCurrent()) return
+        setThreads(prev => prev.some(entry => entry.id === threadId)
+          ? prev.map(entry => entry.id === threadId ? thread : entry)
+          : [thread, ...prev])
+      }).catch(() => {})
+    }
+    try {
+      const page = await agentsApi.getActivityPage(threadId, undefined, signal)
+      if (!isCurrent()) return
+      const { activities: latest, olderCursor } = reconcileActivityPage(
+        page, baseline, activityCacheRef.current.get(threadId) ?? [], activityCursorsRef.current.get(threadId),
+      )
+      activityCacheRef.current.set(threadId, latest)
+      activityCursorsRef.current.set(threadId, olderCursor)
+      const currentTodos = threadTodosRef.current.get(threadId)
+      const todos = currentTodos && currentTodos !== todoBaseline
+        ? currentTodos
+        : extractTodosFromActivities(page.latestTodo ? [page.latestTodo] : page.latestTodo === null ? [] : latest)
+      threadTodosRef.current.set(threadId, todos)
+      setActivities(latest)
+      setOlderActivityCursor(olderCursor)
+      setSelectedThreadTodos(todos)
+      setActivityLoadError(false)
+    } catch {
+      if (isCurrent() && !activityCursorsRef.current.has(threadId)) setActivityLoadError(true)
+    } finally {
+      if (isCurrent()) setLoadingActivities(false)
+    }
+  }, [enabled])
+
+  const retryActivityLoad = useCallback(() => {
+    setActivityLoadError(false)
+    setLoadingActivities(true)
+    void refreshSelectedThread()
+  }, [refreshSelectedThread])
+
+  // Open the newest page on selection. A previous page can render while it refreshes.
   useEffect(() => {
+    setActivityThreadId(enabled ? selectedThreadId : null)
+    setActivityLoadError(false)
+    setOlderActivitiesError(false)
+    setLoadingOlderActivities(false)
     if (!enabled || !selectedThreadId) {
-      setActivities([])
-      setSelectedThreadTodos([])
+      setActivities(EMPTY_ACTIVITIES)
+      setSelectedThreadTodos(EMPTY_THREAD_TODOS)
+      setOlderActivityCursor(null)
       setLoadingActivities(false)
       return
     }
-
     const cached = activityCacheRef.current.get(selectedThreadId)
-    if (cached) {
-      setActivities(cached)
-      setSelectedThreadTodos(threadTodosRef.current.get(selectedThreadId) ?? extractTodosFromActivities(cached))
-      setLoadingActivities(false)
-    } else {
-      setActivities([])
-      setSelectedThreadTodos([])
-      setLoadingActivities(true)
-    }
-    let cancelled = false
-    const generation = ++activityRefreshGenerationRef.current
-    const baseline = activityCacheRef.current.get(selectedThreadId) ?? []
-    const fetchActivities = async () => {
-      if (!getAuthToken()) return
-      try {
-        const acts = await agentsApi.getActivities(selectedThreadId)
-        if (!cancelled && activityRefreshGenerationRef.current === generation) {
-          const sorted = reconcileActivitySnapshot(acts, baseline, activityCacheRef.current.get(selectedThreadId) ?? [])
-          activityCacheRef.current.set(selectedThreadId, sorted)
-          setActivities(sorted)
-          const todos = extractTodosFromActivities(sorted)
-          threadTodosRef.current.set(selectedThreadId, todos)
-          setSelectedThreadTodos(todos)
-        }
-      } catch {
-        /* ignore */
-      } finally {
-        if (!cancelled && activityRefreshGenerationRef.current === generation) setLoadingActivities(false)
-      }
-    }
-    void fetchActivities()
+    setActivities(cached ?? EMPTY_ACTIVITIES)
+    setSelectedThreadTodos(threadTodosRef.current.get(selectedThreadId) ?? EMPTY_THREAD_TODOS)
+    setOlderActivityCursor(activityCursorsRef.current.get(selectedThreadId) ?? null)
+    setLoadingActivities(!cached && Boolean(getAuthToken()))
+    const request = new AbortController()
+    void refreshSelectedThread(request.signal, false)
     return () => {
-      cancelled = true
+      request.abort()
+      olderActivityRequestRef.current?.abort()
+      olderActivityRequestRef.current = null
     }
-  }, [selectedThreadId, enabled])
+  }, [enabled, refreshSelectedThread, selectedThreadId])
 
-  // Re-fetch the currently selected thread + its activities on WS reconnect.
-  // Activities are otherwise fetched once per selection and cached, so a dropped
-  // WS (e.g. returning to a backgrounded tab) would leave the open thread stuck
-  // on a stale snapshot even though the Manager thread keeps running server-side.
-  const refreshSelectedThread = useCallback(async () => {
+  const loadOlderActivities = useCallback(async () => {
     const threadId = selectedThreadIdRef.current
-    if (!enabled || !threadId) return
-    if (!getAuthToken()) return
-    const generation = ++activityRefreshGenerationRef.current
-    const baseline = activityCacheRef.current.get(threadId) ?? []
+    if (!threadId || !olderActivityCursor || olderActivityRequestRef.current || !getAuthToken()) return
+    if (activityCursorsRef.current.get(threadId) !== olderActivityCursor) return
+    const request = new AbortController()
+    olderActivityRequestRef.current = request
+    const generation = activityRefreshGenerationRef.current
+    const isCurrent = () => !request.signal.aborted
+      && generation === activityRefreshGenerationRef.current
+      && activityCursorsRef.current.get(threadId) === olderActivityCursor
+    setLoadingOlderActivities(true)
+    setOlderActivitiesError(false)
     try {
-      const [thread, acts] = await Promise.all([
-        agentsApi.getThread(threadId).catch(() => null),
-        agentsApi.getActivities(threadId),
-      ])
-      // A selection change or newer refresh supersedes this entire response,
-      // including its cache writes (the user may have switched away and back).
-      if (activityRefreshGenerationRef.current !== generation) return
-      if (thread) {
-        setThreads(prev => prev.some(t => t.id === threadId)
-          ? prev.map(t => t.id === threadId ? thread : t)
-          : [thread, ...prev])
-      }
-      const sorted = reconcileActivitySnapshot(acts, baseline, activityCacheRef.current.get(threadId) ?? [])
-      activityCacheRef.current.set(threadId, sorted)
-      const todos = extractTodosFromActivities(sorted)
-      threadTodosRef.current.set(threadId, todos)
-      // The user may have selected a different thread while the fetch was pending.
-      if (selectedThreadIdRef.current === threadId) {
-        setActivities(sorted)
-        setSelectedThreadTodos(todos)
-      }
+      const page = await agentsApi.getActivityPage(threadId, olderActivityCursor, request.signal)
+      if (!isCurrent()) return
+      const current = activityCacheRef.current.get(threadId) ?? []
+      const loaded = new Set(current.map(activity => activity.id))
+      const next = [...page.activities.filter(activity => !loaded.has(activity.id)), ...current]
+      activityCacheRef.current.set(threadId, next)
+      activityCursorsRef.current.set(threadId, page.olderCursor)
+      setActivities(next)
+      setOlderActivityCursor(page.olderCursor)
     } catch {
-      /* keep current state if the re-fetch fails */
+      if (isCurrent()) setOlderActivitiesError(true)
     } finally {
-      if (activityRefreshGenerationRef.current === generation && selectedThreadIdRef.current === threadId) {
-        setLoadingActivities(false)
+      if (olderActivityRequestRef.current === request) {
+        olderActivityRequestRef.current = null
+        setLoadingOlderActivities(false)
       }
     }
-  }, [enabled])
+  }, [olderActivityCursor])
 
   const hydrateThreadRuntime = useCallback(async (threadId: string) => {
     if (hydratingThreadIdsRef.current.has(threadId)) return
     hydratingThreadIdsRef.current.add(threadId)
-    // A selected-thread hydration supersedes an older selection fetch. Any
-    // subsequent selection or refresh invalidates this hydration's activities.
-    const generation = threadId === selectedThreadIdRef.current
-      ? ++activityRefreshGenerationRef.current
-      : activityRefreshGenerationRef.current
-    const baseline = activityCacheRef.current.get(threadId) ?? []
     try {
-      const [thread, acts] = await Promise.all([
-        agentsApi.getThread(threadId).catch(() => null),
-        agentsApi.getActivities(threadId).catch(() => null),
-      ])
-
-      if (thread) {
-        setThreads((prev) => {
-          const exists = prev.some((entry) => entry.id === thread.id)
-          return exists
-            ? prev.map((entry) => (entry.id === thread.id ? thread : entry))
-            : [thread, ...prev]
-        })
-      }
-
-      if (acts && activityRefreshGenerationRef.current === generation) {
-        const sorted = reconcileActivitySnapshot(acts, baseline, activityCacheRef.current.get(threadId) ?? [])
-        activityCacheRef.current.set(threadId, sorted)
-        const todos = extractTodosFromActivities(sorted)
-        threadTodosRef.current.set(threadId, todos)
-        if (threadId === selectedThreadIdRef.current) {
-          setActivities(sorted)
-          setSelectedThreadTodos(todos)
+      if (threadId === selectedThreadIdRef.current) {
+        await refreshSelectedThread()
+      } else {
+        const thread = await agentsApi.getThread(threadId).catch(() => null)
+        if (thread) {
+          setThreads(prev => prev.some(entry => entry.id === threadId)
+            ? prev.map(entry => entry.id === threadId ? thread : entry)
+            : [thread, ...prev])
         }
       }
     } finally {
-      if (activityRefreshGenerationRef.current === generation && threadId === selectedThreadIdRef.current) {
-        setLoadingActivities(false)
-      }
       hydratingThreadIdsRef.current.delete(threadId)
     }
-  }, [])
+  }, [refreshSelectedThread])
 
   // Auto-scroll activities
   useEffect(() => {
@@ -1093,6 +1115,8 @@ export function useAutomation(enabled = true) {
     setHasMoreThreads(true)
   }, [])
 
+  const activityMatchesSelection = enabled && activityThreadId === selectedThreadId
+
   return {
     // Repos
     repositories,
@@ -1118,10 +1142,16 @@ export function useAutomation(enabled = true) {
     getRepositoryForThread,
     threadPrStates,
     ghAvailable,
-    activities,
-    loadingActivities,
+    activities: activityMatchesSelection ? activities : EMPTY_ACTIVITIES,
+    loadingActivities: Boolean(enabled && selectedThreadId && (!activityMatchesSelection || loadingActivities)),
+    activityLoadError: activityMatchesSelection && activityLoadError,
+    retryActivityLoad,
+    hasOlderActivities: activityMatchesSelection && olderActivityCursor !== null,
+    loadOlderActivities,
+    loadingOlderActivities: activityMatchesSelection && loadingOlderActivities,
+    olderActivitiesError: activityMatchesSelection && olderActivitiesError,
     activityEndRef,
-    selectedThreadTodos,
+    selectedThreadTodos: activityMatchesSelection ? selectedThreadTodos : EMPTY_THREAD_TODOS,
     providers,
     remoteProviders,
     loading,

@@ -147,7 +147,7 @@ pub struct AppConfig {
     /// Optional — OmniRoute serves keyless free-tier providers without one.
     pub omniroute_api_key: String,
     /// Max context window tokens (auto-detected from the model name if unset).
-    pub context_window: u32,
+    pub context_window: u64,
     /// Autonomous checkpoint interval for user-facing Jait turns.
     ///
     /// `0` uses the default 64-round interval. The loop continues after each
@@ -305,6 +305,14 @@ pub fn infer_context_window(model: &str) -> u32 {
         return 8_192;
     }
     128_000 // safe default
+}
+
+pub(crate) fn parse_context_window_override(raw: &str) -> Option<u64> {
+    let value = crate::text::parse_js_number_string(raw);
+    if !(1.0..=9_007_199_254_740_991.0).contains(&value) || value.fract() != 0.0 {
+        return None;
+    }
+    Some(value as u64)
 }
 
 /// Process-lifetime generated JWT secret (`generatedJwtSecret ??= ...`).
@@ -472,12 +480,10 @@ pub fn load_with(lookup: impl Fn(&str) -> Option<String>) -> AppConfig {
     // `inferContextWindow` is fed the *raw* `OPENAI_MODEL` (no trimming) and the
     // shared default is `gpt-4o`.
     let openai_model = string_or(lookup, "OPENAI_MODEL", "gpt-4o");
-    let context_window = match parsed_env(lookup, "CONTEXT_WINDOW") {
-        Some(value) if value != 0 => {
-            u32::try_from(value).unwrap_or_else(|_| infer_context_window(&openai_model))
-        }
-        _ => infer_context_window(&openai_model),
-    };
+    let context_window = lookup("CONTEXT_WINDOW")
+        .as_deref()
+        .and_then(parse_context_window_override)
+        .unwrap_or_else(|| u64::from(infer_context_window(&openai_model)));
 
     AppConfig {
         port: port_or(lookup, "PORT", 8000),

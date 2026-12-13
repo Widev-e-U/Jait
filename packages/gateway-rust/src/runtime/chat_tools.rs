@@ -25,12 +25,17 @@ use crate::{
         scoped_file::ScopedFileRoot,
         tool_permissions::{ConsentLevel, ToolPermission},
     },
-    services::messenger_bridge::{MessengerAbortSignal, MessengerBridge},
+    services::{
+        messenger_bridge::{MessengerAbortSignal, MessengerBridge},
+        system_one::{HttpDecisionTransport, SystemOne},
+        users::UserService,
+    },
     tools::{
         calendar::CalendarTools,
         catalog::{self, CatalogTool, NativeCatalog},
         core_io::{HostError, HostPort},
         core_jait::JaitPort,
+        decision,
         file_tools::{
             FileTool, create_file_list_tool, create_file_patch_tool, create_file_read_tool,
             create_file_stat_tool, create_file_write_tool, metadata,
@@ -456,6 +461,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
         meta_tools::search_metadata().clone(),
         project_tool_batch::definition(),
         project_skill_proposals::definition(),
+        decision::metadata().clone(),
     ]
     .into_iter()
     .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
@@ -564,9 +570,33 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub disabled_tools: HashSet<String>,
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
+    pub decision_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
     pub allowed_tools: Option<&'a HashSet<String>>,
+}
+
+async fn run_decision(
+    database: crate::db::worker::DatabaseWorker,
+    owner: String,
+    input: Value,
+) -> Value {
+    static ENGINE: std::sync::OnceLock<Option<SystemOne>> = std::sync::OnceLock::new();
+    let Some(engine) = ENGINE.get_or_init(|| {
+        HttpDecisionTransport::new(1 << 20)
+            .ok()
+            .map(|http| SystemOne::new(Arc::new(http)))
+    }) else {
+        return decision::failure("unavailable", None);
+    };
+    let Ok(keys) = database
+        .run(move |db| Ok(UserService::new(db).get_settings(&owner)?.api_keys))
+        .await
+    else {
+        return decision::failure("unavailable", None);
+    };
+    let keys = keys.into_iter().collect();
+    decision::evaluate(&input, Some(&keys), None, engine).await
 }
 
 /// The project tools, with `terminal.run` in the session's terminal when `terminals` is set.
@@ -582,6 +612,7 @@ pub(crate) fn project_tools_with_terminals(
         mut disabled_tools,
         terminals,
         proposal_db,
+        decision_db,
         messenger,
         calendar,
         allowed_tools,
@@ -624,6 +655,9 @@ pub(crate) fn project_tools_with_terminals(
             crate::tools::terminal_execution::metadata(),
             "terminal.execution",
         ));
+    }
+    if decision_db.is_some() {
+        turn_tools.push(turn_tool(decision::metadata(), "decision.evaluate"));
     }
     if calendar.is_some() {
         turn_tools.extend(
@@ -780,6 +814,30 @@ pub(crate) fn project_tools_with_terminals(
                             }
                         }));
                     }
+                }
+                if let Some(database) = decision_db {
+                    registry.register(
+                        decision::metadata().clone(),
+                        Rc::new(move |_definition, input, ctx| {
+                            let database = database.clone();
+                            let execution = ctx.capabilities.execution();
+                            let owner = execution.user_id.clone();
+                            let cancellation = execution.cancellation.clone();
+                            let input = input.value();
+                            Box::pin(async move {
+                                let result = tokio::select! {
+                                    biased;
+                                    _ = cancellation.wait_cancelled() => decision::failure("cancelled", None),
+                                    result = run_decision(database, owner, input) => result,
+                                };
+                                Ok(RegistryResult {
+                                    ok: result["ok"].clone(),
+                                    message: Utf16Text::from(result["message"].as_str().unwrap_or_default().to_owned()),
+                                    data: result.get("data").cloned(),
+                                })
+                            })
+                        }),
+                    );
                 }
                 if let (Some(db), Some(definition)) = (proposal_db, proposal_definition) {
                     registry.register(
@@ -1015,6 +1073,12 @@ pub(crate) fn project_tools_with_terminals(
             ConsentLevel::None,
             Risk::Low,
             "Render an internal Jait link",
+        ),
+        permission(
+            "decision.evaluate",
+            ConsentLevel::None,
+            Risk::Low,
+            "Evaluate bounded questions using the owner's configured model",
         ),
         permission(
             "file.stat",

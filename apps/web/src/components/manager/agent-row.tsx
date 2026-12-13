@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AgentRuntime } from '@jait/shared'
 import { CircleAlert, Loader2, Pause, Play, Square } from 'lucide-react'
 import { toast } from 'sonner'
 import { agentContinuation, agentContinuationLabel } from '@/lib/agent-continuation'
 import { Button } from '@/components/ui/button'
+import { sidePanelRowClassName } from '@/components/ui/side-panel'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { agentsApi, type AgentThread } from '@/lib/agents-api'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
@@ -20,7 +21,10 @@ export function AgentRow({ agent, depth, threads, onOpen, onChooseTask, onRefres
   onResume: (threadId: string) => Promise<void>; resumeBusy?: boolean
   onOpen: () => void; onChooseTask: () => void; onRefresh: () => void
 }) {
-  const ownThreads = threads.filter((thread) => thread.personaAgentId === agent.id || thread.id === agent.chatThreadId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const { id: agentId, chatThreadId, chatSessionId } = agent
+  const ownThreads = useMemo(() => threads
+    .filter((thread) => thread.personaAgentId === agentId || thread.id === chatThreadId)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [agentId, chatThreadId, threads])
   const latest = ownThreads[0]
   const continuation = agentContinuation(agent, ownThreads)
   const [providerSaving, setProviderSaving] = useState(false)
@@ -28,10 +32,10 @@ export function AgentRow({ agent, depth, threads, onOpen, onChooseTask, onRefres
     setProviderSaving(true)
     try { await onSaveProvider(provider, model) } finally { setProviderSaving(false) }
   }
-  const sourcesKey = JSON.stringify([
-    ...(agent.chatSessionId ? [{ kind: 'sessions', id: agent.chatSessionId }] : []),
+  const sourcesKey = useMemo(() => JSON.stringify([
+    ...(chatSessionId ? [{ kind: 'sessions', id: chatSessionId }] : []),
     ...ownThreads.filter((thread) => thread.status === 'running').map((thread) => ({ kind: 'threads', id: thread.id })),
-  ])
+  ]), [chatSessionId, ownThreads])
   const [active, setActive] = useState<ActiveSource[]>([])
   const [available, setAvailable] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -114,17 +118,17 @@ export function AgentRow({ agent, depth, threads, onOpen, onChooseTask, onRefres
     </div>
     {continuation && !running && <TooltipHint content={continuation.error ?? continuation.title}><span className="max-w-36 text-center text-[10px] text-muted-foreground">{agentContinuationLabel(continuation)}</span></TooltipHint>}
   </div>
-  return <div data-testid="agent-row" className={`group flex items-center gap-2 rounded-xl px-3 py-3 transition-colors ${running ? 'bg-primary/5' : 'hover:bg-muted/50'}`} style={{ marginLeft: `${Math.min(depth, 4) * 16}px` }}>
-    <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" aria-label={`Open ${agent.name}${available && attention ? ` · ${displayState}` : ''}`}>
-      <AgentAvatar avatar={agent.avatar} running={working} className="h-12 w-12" />
+  return <div data-testid="agent-row" className={sidePanelRowClassName(selected)} style={{ marginLeft: `${Math.min(depth, 4) * 16}px` }}>
+    <button type="button" onClick={onOpen} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:[@media(pointer:fine)]:min-h-8" aria-label={`Open ${agent.name}${available && attention ? ` · ${displayState}` : ''}`} aria-pressed={selected}>
+      <AgentAvatar avatar={agent.avatar} running={working} className="size-8" />
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2"><strong className="truncate text-sm font-semibold">{agent.name || 'Untitled agent'}</strong><span className="hidden truncate text-xs text-muted-foreground sm:inline">{agent.role || 'Agent'}</span></span>
-        <span className="mt-1 block truncate text-xs text-muted-foreground">{!available ? 'Checking activity…' : attention ? displayState : working ? active.length > 1 ? `${active.length} active runs · ${latest?.title ?? 'Agent chat'}` : active[0].kind === 'sessions' ? 'Working in chat' : ownThreads.find((thread) => thread.id === active[0].id)?.title ?? 'Working' : continuation ? agentContinuationLabel(continuation) : latest ? `Last task: ${latest.title}` : agent.role || 'Assign a task to get started'}</span>
+        <span className="flex items-center gap-2"><strong className="truncate text-compact-label font-medium">{agent.name || 'Untitled agent'}</strong><span className="hidden truncate text-xs text-muted-foreground sm:inline">{agent.role || 'Agent'}</span></span>
+        <span className="ui-meta block truncate">{!available ? 'Checking activity…' : attention ? displayState : working ? active.length > 1 ? `${active.length} active runs · ${latest?.title ?? 'Agent chat'}` : active[0].kind === 'sessions' ? 'Working in chat' : ownThreads.find((thread) => thread.id === active[0].id)?.title ?? 'Working' : continuation ? agentContinuationLabel(continuation) : latest ? `Last task: ${latest.title}` : agent.role || 'Assign a task to get started'}</span>
       </span>
     </button>
     <AgentProviderEditor agent={agent} onSave={saveProvider} />
     {working && <TooltipHint content="Elapsed time for the earliest active run"><span aria-label="Running time" className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{formatAgentElapsed(earliestAgentStart(active.map((source) => source.runtime)), now)}</span></TooltipHint>}
-    <TooltipHint content={controlTitle}><Button variant={running ? 'secondary' : 'ghost'} size="icon" className="h-9 w-9 shrink-0 rounded-full" disabled={busy || resumeBusy || providerSaving || !available} aria-label={`${action} ${agent.name}`} onClick={() => void toggle()}>
+    <TooltipHint content={controlTitle}><Button variant={running ? 'secondary' : 'ghost'} size="icon" className="shrink-0 sm:[@media(pointer:fine)]:size-8" disabled={busy || resumeBusy || providerSaving || !available} aria-label={`${action} ${agent.name}`} onClick={() => void toggle()}>
       {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : running ? <Square className="h-3.5 w-3.5" fill="currentColor" /> : failed ? <CircleAlert className="h-4 w-4 text-destructive" /> : interrupted ? <Pause className="h-4 w-4" fill="currentColor" /> : <Play className="h-4 w-4" fill="currentColor" />}
     </Button></TooltipHint>
   </div>

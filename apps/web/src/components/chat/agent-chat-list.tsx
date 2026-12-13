@@ -50,6 +50,8 @@ interface AgentChatListProps {
   query: string
   activeAgentId?: string
   activeRoomId: string | null
+  /** Agent ids whose chat is being opened on the server (first-time opens) — their rows spin while waiting. */
+  openingAgentIds?: ReadonlySet<string>
   onSelectAgent: (id: string) => void
   onSelectRoom: (id: string) => void
   /** Shows a room the user just created, which this list cannot add on its own. */
@@ -130,7 +132,7 @@ export function sortAgentsByUsageDate<T extends Pick<AgentListItem, 'id' | 'chat
 }
 
 export function AgentChatList({
-  agents, sessions, rooms, query, activeAgentId, activeRoomId, onSelectAgent, onSelectRoom, onTeamChatCreated,
+  agents, sessions, rooms, query, activeAgentId, activeRoomId, openingAgentIds, onSelectAgent, onSelectRoom, onTeamChatCreated,
   streamingSessionIds, approvalSessionIds, questionSessionIds, sessionWaits, isMobile: isMobileProp, agentThreads,
 }: AgentChatListProps) {
   const detectedMobile = useIsMobile()
@@ -357,8 +359,9 @@ export function AgentChatList({
               session={{ ...session, id: chatId, name: agent.name }}
               avatar={<AgentAvatar avatar={agent.avatar} running={running} className="size-6 shrink-0" />}
               preview={session?.preview?.replace(/\s+/g, ' ').trim()}
-              fallbackProvider={agent.providerId ? { provider: agent.providerId, model: agent.model ?? null, reasoningEffort: null } : undefined}
+              providerSelection={agent.providerId ? { provider: agent.providerId, model: agent.model ?? null, reasoningEffort: null } : undefined}
               isActive={!activeRoomId && agent.id === activeAgentId}
+              isOpening={openingAgentIds?.has(agent.id)}
               isStreaming={streamingSessionIds?.has(chatId)}
               isWaitingForApproval={approvalSessionIds?.has(chatId)}
               isAwaitingAnswer={questionSessionIds?.has(chatId)}

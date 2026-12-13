@@ -43,7 +43,7 @@ function inReadinessHook(node) {
 
 const READY_CALL = /^(?:recover|wakeLoop)$/;
 const COMPOSITION_FILES = new Set(['index.ts', 'server.ts']);
-const COMPOSITION_LIFECYCLE_CALL = /^(connectAll|syncAndLoad|ensureGraphifyRuntime)$/;
+const COMPOSITION_LIFECYCLE_CALL = /^(connectAll|syncAndLoad|ensureGraphifyRuntime|scheduleDatabaseRetention)$/;
 const DELEGATED_STARTS = new Map([
   ['index.ts', new Set(['browserSandboxManager.cleanupBrowserSandboxes'])],
   ['routes/messenger.ts', new Set(['messenger.restore'])],
@@ -127,7 +127,7 @@ const COMPOSITION_STARTS = [
   ['wakeLoop', 1, 'chatLoopRecovery'],
   ['threadReviewSync.start', 1, 'threadReviewSync'],
   ['ws.start', 1, 'wsHub'],
-  ['databaseRetention.start', 1, 'databaseRetention'],
+  ['scheduleDatabaseRetention', 1, 'databaseRetention'],
   ['diskJanitor.start', 1, 'diskJanitor'],
   ['jaitProvider.startSandboxMaintenance', 1, 'sandboxMaintenance'],
   ['channelManager.startEnabled', 1, 'channelAutoStart'],
@@ -151,7 +151,7 @@ const TIMER_SITES = [
   { key: 'services/execution-sessions.ts|ExecutionSessions', services: ['threadRecoverySweep'] },
   { key: 'scheduler/service.ts|SchedulerService.start', services: ['scheduler'] },
   { key: 'services/bridge-reauth.ts|TeamsReauthService.start', services: ['teamsReauthFlowPoll'] },
-  { key: 'services/database-retention.ts|DatabaseRetentionService.schedule', services: ['databaseRetention'] },
+  { key: 'services/database-retention-scheduler.ts|scheduleDatabaseRetention.schedule', services: ['databaseRetention'] },
   { key: 'services/disk-janitor.ts|start.tick', services: ['diskJanitor'] },
   { key: 'services/email/service.ts|EmailService.startInboxRefresh', services: ['emailInboxRefresh'] },
   { key: 'services/messenger-service.ts|Connection.start', services: ['messengerConnection'] },

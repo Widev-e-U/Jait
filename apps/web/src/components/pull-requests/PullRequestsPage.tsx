@@ -37,6 +37,7 @@ import { toast } from 'sonner'
 import { MessageResponse } from '@/components/ai-elements/message'
 import { ForgeSetupDialog } from '@/components/automation/GhSetupDialog'
 import { Badge } from '@/components/ui/badge'
+import { SidePanel, SidePanelRow } from '@/components/ui/side-panel'
 import { Button } from '@/components/ui/button'
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
@@ -158,44 +159,27 @@ function PullRequestListItem({
   const checkState = checksSummary(pullRequest.checks)
   const CheckIcon = checkState.icon
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={cn(
-        'w-full rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/40',
-        selected && 'bg-primary/15',
+    <SidePanelRow
+      label={pullRequest.title}
+      ariaLabel={`#${pullRequest.number} ${pullRequest.title}${pullRequest.isDraft ? ', draft' : ''}, ${checkState.label}`}
+      selected={selected}
+      onSelect={onSelect}
+      icon={<GitPullRequest className={cn(
+        'size-icon-sm',
+        pullRequest.state === 'MERGED'
+          ? 'text-purple-500'
+          : pullRequest.state === 'CLOSED'
+            ? 'text-red-500'
+            : 'text-green-500',
+      )} />}
+      description={`${pullRequest.isDraft ? 'Draft · ' : ''}${pullRequest.author?.login ?? 'Unknown author'} · ${formatDate(pullRequest.updatedAt)}`}
+      meta={(
+        <>
+          <span className="tabular-nums">#{pullRequest.number}</span>
+          <CheckIcon aria-hidden="true" className={cn('size-icon-xs', checkState.tone)} />
+        </>
       )}
-    >
-      <div className="flex items-start gap-2">
-        <GitPullRequest className={cn(
-          'size-icon-sm shrink-0',
-          pullRequest.state === 'MERGED'
-            ? 'text-purple-500'
-            : pullRequest.state === 'CLOSED'
-              ? 'text-red-500'
-              : 'text-green-500',
-        )} />
-        <div className="min-w-0 flex-1">
-          <div className="line-clamp-2 text-compact-label font-medium">{pullRequest.title}</div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
-            <span>#{pullRequest.number}</span>
-            <span>by {pullRequest.author?.login ?? 'unknown'}</span>
-            <span>·</span>
-            <span>{formatDate(pullRequest.updatedAt)}</span>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            {pullRequest.isDraft && <Badge variant="secondary" className="h-5">Draft</Badge>}
-            <span className={cn('inline-flex items-center gap-1 text-2xs', checkState.tone)}>
-              <CheckIcon className="size-icon-xs" />
-              {checkState.label}
-            </span>
-            <span className="text-2xs text-muted-foreground">
-              {pullRequest.changedFiles} {pullRequest.changedFiles === 1 ? 'file' : 'files'}
-            </span>
-          </div>
-        </div>
-      </div>
-    </button>
+    />
   )
 }
 
@@ -217,6 +201,9 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
   const confirm = useConfirmDialog()
   const deepLink = useMemo(parsePullRequestDeepLink, [])
   const deepLinkHandledRef = useRef(false)
+  const listPaneRef = useRef<HTMLElement>(null)
+  const detailPaneRef = useRef<HTMLElement>(null)
+  const backButtonRef = useRef<HTMLButtonElement>(null)
   const githubRepositories = useMemo(
     () => repositories.filter(isGitHubRepository),
     [repositories],
@@ -232,11 +219,13 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
   const [selectedNumber, setSelectedNumber] = useState<number | null>(null)
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
   const [detail, setDetail] = useState<PullRequestDetail | null>(null)
-  const [diff, setDiff] = useState<PullRequestDiff | null>(null)
+  const [patchResponse, setPatchResponse] = useState<{ key: string; diff: PullRequestDiff | null } | null>(null)
+  const patchKey = JSON.stringify([repositoryId, selectedNumber])
+  const patch = patchResponse?.key === patchKey ? patchResponse : null
+  const diff = patch?.diff
   const [activeTab, setActiveTab] = useState('conversation')
   const [listLoading, setListLoading] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
-  const [diffLoading, setDiffLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [action, setAction] = useState<string | null>(null)
   const [commentBody, setCommentBody] = useState('')
@@ -322,7 +311,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
   }, [refreshList])
 
   useEffect(() => {
-    setDiff(null)
+    setPatchResponse(null)
     setEditing(false)
     setResolveState('idle')
     setConflictFiles([])
@@ -332,17 +321,18 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
   }, [refreshDetail])
 
   useEffect(() => {
-    if (activeTab !== 'changes' || !repositoryId || !selectedNumber || diff || diffLoading) return
-    setDiffLoading(true)
-    pullRequestsApi.diff(repositoryId, selectedNumber)
-      .then(setDiff)
-      .catch((requestError) => {
-        toast.error('Could not load PR diff', {
-          description: requestError instanceof Error ? requestError.message : undefined,
-        })
-      })
-      .finally(() => setDiffLoading(false))
-  }, [activeTab, diff, diffLoading, repositoryId, selectedNumber])
+    if (activeTab !== 'changes' || !repositoryId || !selectedNumber || patch) return
+    const controller = new AbortController()
+    void pullRequestsApi.diff(repositoryId, selectedNumber, controller.signal).then(
+      (diff) => {
+        if (!controller.signal.aborted) setPatchResponse({ key: patchKey, diff })
+      },
+      () => {
+        if (!controller.signal.aborted) setPatchResponse({ key: patchKey, diff: null })
+      },
+    )
+    return () => controller.abort()
+  }, [activeTab, patch, patchKey, repositoryId, selectedNumber])
 
   const reloadAfterAction = useCallback(async () => {
     await refreshDetail()
@@ -498,7 +488,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
   if (!githubRepositories.length) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl items-center justify-center p-6">
-        <div className="rounded-2xl border bg-card p-8 text-center shadow-sm">
+        <div className="ui-inset-surface rounded-xl border p-8 text-center">
           <GitPullRequest className="mx-auto h-12 w-12 text-muted-foreground/50" />
           <h1 className="workspace-title mt-4">Pull Requests</h1>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -510,17 +500,14 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-muted/20">
-      <div className="shrink-0 border-b bg-background px-4 py-3 sm:px-6">
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <div className={cn('ui-workspace-header px-4 py-2 sm:px-6', mobileDetailOpen && 'hidden lg:block')}>
         <div className="mx-auto flex max-w-[1600px] flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <GitPullRequest className="size-icon-md shrink-0" />
-              <h1 className="workspace-title">Pull Requests</h1>
+              <GitPullRequest aria-hidden="true" className="size-icon-md shrink-0" />
+              <h1 className="ui-workspace-heading">Pull requests</h1>
             </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Review, discuss, approve, close, and merge without leaving Jait.
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Select
@@ -534,7 +521,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
                 setDetail(null)
               }}
             >
-              <SelectTrigger className="h-9 min-w-0 flex-1 sm:min-w-52 sm:max-w-80">
+              <SelectTrigger aria-label="Repository" className="h-9 min-w-0 flex-1 basis-full sm:min-w-52 sm:max-w-80 sm:basis-auto [@media(pointer:coarse)]:h-11">
                 <SelectValue placeholder="Choose repository" />
               </SelectTrigger>
               <SelectContent>
@@ -545,13 +532,14 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
                 ))}
               </SelectContent>
             </Select>
-            <div className="flex rounded-lg border bg-background p-0.5">
+            <div className="ui-inset-surface flex rounded-lg border p-0.5">
               {(['open', 'closed', 'merged', 'all'] as const).map((value) => (
                 <Button
                   key={value}
-                  variant={listState === value ? 'secondary' : 'ghost'}
+                  variant={listState === value ? 'selected' : 'ghost'}
+                  aria-pressed={listState === value}
                   size="sm"
-                  className="h-7 px-2 capitalize"
+                  className="h-7 px-2 capitalize [@media(pointer:coarse)]:h-11"
                   onClick={() => setListState(value)}
                 >
                   {value}
@@ -561,7 +549,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
             <Button
               variant="outline"
               size="icon"
-              className="h-9 w-9"
+              className="size-9 [@media(pointer:coarse)]:size-11"
               onClick={() => { void refreshList(); void refreshDetail() }}
               disabled={listLoading || detailLoading}
               aria-label="Refresh pull requests"
@@ -590,33 +578,54 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
       )}
 
       <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col overflow-hidden border-x bg-background lg:flex-row">
-        <aside data-desktop-side-panel aria-label="Pull requests" className={cn("min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5 lg:w-[360px] lg:flex-none lg:border-r lg:border-border/60", mobileDetailOpen && "hidden lg:block")}>
-          {listLoading && !pullRequests.length ? (
-            <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Loading pull requests
-            </div>
-          ) : pullRequests.length ? (
-            pullRequests.map((pullRequest) => (
-              <PullRequestListItem
-                key={pullRequest.number}
-                pullRequest={pullRequest}
-                selected={selectedNumber === pullRequest.number}
-                onSelect={() => { setSelectedNumber(pullRequest.number); setMobileDetailOpen(true) }}
-              />
-            ))
-          ) : (
-            <div className="p-8 text-center text-sm text-muted-foreground">
-              No {listState === 'all' ? '' : listState} pull requests found.
-            </div>
-          )}
+        <aside ref={listPaneRef} data-desktop-side-panel className={cn('flex min-h-0 flex-1 lg:w-[360px] lg:flex-none lg:border-r lg:border-border/60', mobileDetailOpen && 'hidden lg:flex')}>
+          <SidePanel label="Pull requests">
+            {listLoading && !pullRequests.length ? (
+              <div role="status" className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
+                <Loader2 aria-hidden="true" className="size-icon-md animate-spin" />
+                Loading pull requests
+              </div>
+            ) : pullRequests.length ? (
+              pullRequests.map((pullRequest) => (
+                <PullRequestListItem
+                  key={pullRequest.number}
+                  pullRequest={pullRequest}
+                  selected={selectedNumber === pullRequest.number}
+                  onSelect={() => {
+                    if (selectedNumber !== pullRequest.number) detailPaneRef.current?.scrollTo({ top: 0 })
+                    setSelectedNumber(pullRequest.number)
+                    setMobileDetailOpen(true)
+                    requestAnimationFrame(() => backButtonRef.current?.focus({ preventScroll: true }))
+                  }}
+                />
+              ))
+            ) : (
+              <div className="p-8 text-center text-sm text-muted-foreground">
+                No {listState === 'all' ? '' : listState} pull requests found.
+              </div>
+            )}
+          </SidePanel>
         </aside>
 
-        <main className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto", !mobileDetailOpen && "hidden lg:block")}>
-          <Button variant="ghost" size="sm" className="m-2 lg:hidden" onClick={() => setMobileDetailOpen(false)}><ArrowLeft className="mr-2 h-4 w-4" />Pull requests</Button>
+        <main ref={detailPaneRef} className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto', !mobileDetailOpen && 'hidden lg:block')}>
+          <div className="ui-workspace-header sticky top-0 z-10 bg-background px-2 py-1 lg:hidden">
+            <Button
+              ref={backButtonRef}
+              variant="ghost"
+              size="sm"
+              className="[@media(pointer:coarse)]:min-h-11"
+              onClick={() => {
+                setMobileDetailOpen(false)
+                requestAnimationFrame(() => listPaneRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true }))
+              }}
+            >
+              <ArrowLeft aria-hidden="true" className="size-icon-md" />
+              Pull requests
+            </Button>
+          </div>
           {detailLoading && !detail ? (
-            <div className="flex h-full min-h-72 items-center justify-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
+            <div role="status" className="flex min-h-72 items-center justify-center gap-2 text-sm text-muted-foreground">
+              <Loader2 aria-hidden="true" className="size-icon-md animate-spin" />
               Loading pull request
             </div>
           ) : !detail ? (
@@ -649,7 +658,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
                 ) : (
                   <>
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0">
+                      <div className="min-w-0 [overflow-wrap:anywhere]">
                         <div className="flex flex-wrap items-center gap-2">
                           {stateBadge(detail)}
                           <span className="text-sm text-muted-foreground">#{detail.number}</span>
@@ -823,27 +832,29 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
               </div>
 
               <Tabs value={activeTab} onValueChange={setActiveTab} className="px-4 py-4 sm:px-6">
-                <TabsList className="grid w-full grid-cols-4 sm:w-auto">
-                  <TabsTrigger value="conversation" className="gap-1.5 px-2 sm:px-3">
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Conversation</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="changes" className="gap-1.5 px-2 sm:px-3">
-                    <FileCode2 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Changes</span>
-                    <span>{detail.changedFiles}</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="checks" className="gap-1.5 px-2 sm:px-3">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Checks</span>
-                    <span>{detail.checks.length}</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="commits" className="gap-1.5 px-2 sm:px-3">
-                    <GitCommitHorizontal className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Commits</span>
-                    <span>{detail.commits.length}</span>
-                  </TabsTrigger>
-                </TabsList>
+                <div className="max-w-full overflow-x-auto p-0.5">
+                  <TabsList aria-label="Pull request details" className="h-auto w-max min-w-full justify-start sm:min-w-0">
+                    <TabsTrigger value="conversation" className="gap-1.5 px-2 text-xs sm:px-3 [@media(pointer:coarse)]:min-h-11">
+                      <MessageSquare aria-hidden="true" className="size-icon-sm" />
+                      <span>Conversation</span>
+                    </TabsTrigger>
+                    <TabsTrigger value="changes" className="gap-1.5 px-2 text-xs sm:px-3 [@media(pointer:coarse)]:min-h-11">
+                      <FileCode2 aria-hidden="true" className="size-icon-sm" />
+                      <span>Changes</span>
+                      <span>{detail.changedFiles}</span>
+                    </TabsTrigger>
+                    <TabsTrigger value="checks" className="gap-1.5 px-2 text-xs sm:px-3 [@media(pointer:coarse)]:min-h-11">
+                      <ShieldCheck aria-hidden="true" className="size-icon-sm" />
+                      <span>Checks</span>
+                      <span>{detail.checks.length}</span>
+                    </TabsTrigger>
+                    <TabsTrigger value="commits" className="gap-1.5 px-2 text-xs sm:px-3 [@media(pointer:coarse)]:min-h-11">
+                      <GitCommitHorizontal aria-hidden="true" className="size-icon-sm" />
+                      <span>Commits</span>
+                      <span>{detail.commits.length}</span>
+                    </TabsTrigger>
+                  </TabsList>
+                </div>
 
                 <TabsContent value="conversation" className="space-y-4">
                   <section className="rounded-xl border bg-card p-4">
@@ -945,12 +956,19 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
                       </div>
                     ))}
                   </div>
-                  {diffLoading ? (
-                    <div className="flex items-center justify-center gap-2 rounded-xl border p-8 text-sm text-muted-foreground">
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                  {!patch ? (
+                    <div role="status" className="flex items-center justify-center gap-2 rounded-xl border p-8 text-sm text-muted-foreground">
+                      <Loader2 aria-hidden="true" className="size-icon-md animate-spin" />
                       Loading patch
                     </div>
-                  ) : diff?.truncated ? (
+                  ) : !diff ? (
+                    <div className="ui-inset-surface flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+                      <p role="status">Could not load the patch.</p>
+                      <Button variant="outline" size="sm" className="[@media(pointer:coarse)]:min-h-11" onClick={() => setPatchResponse(null)}>
+                        Retry patch
+                      </Button>
+                    </div>
+                  ) : diff.truncated ? (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-300">
                       This patch is larger than Jait's 2 MB display limit. The file summary remains available above.
                     </div>

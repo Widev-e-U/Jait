@@ -115,7 +115,8 @@ export function ConversationBubble({
         </div>
       </div>
       <div data-messenger-bubble data-message-style={variant} data-standalone={standalone}
-        className={cn('relative col-start-1 row-start-2 min-w-0 select-text transition-colors',
+        className={cn('relative col-start-1 row-start-2 min-w-0 transition-colors',
+          frameProps?.onPointerDown && !editing ? 'select-text [@media(pointer:coarse)]:select-none' : 'select-text',
           standalone === 'emoji' ? 'border-transparent bg-transparent px-1 py-1' : [
             standalone === 'image' || albumTile ? 'p-0.5' : 'px-2.5 py-1.5',
             corner,

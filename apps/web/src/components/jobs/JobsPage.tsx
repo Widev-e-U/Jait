@@ -3,7 +3,6 @@ import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Button } from '../ui/button'
-import { Badge } from '../ui/badge'
 import { JobsTable } from './JobsTable'
 import { CreateJobDialog } from './CreateJobDialog'
 import { JobHistoryDialog } from './JobHistoryDialog'
@@ -15,6 +14,15 @@ import { TooltipHint } from '@/components/ui/tooltip'
 const api = new JobsApi()
 const DEFAULT_PAGE_SIZE = 20
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
+const RUN_REQUEST_BATCH_SIZE = 6
+
+function latestRun(current: JobRun | null | undefined, incoming: JobRun | null): JobRun | null {
+  if (!current) return incoming
+  if (!incoming) return current
+  if (Date.parse(current.started_at) > Date.parse(incoming.started_at)) return current
+  if (current.id === incoming.id && current.completed_at && !incoming.completed_at) return current
+  return incoming
+}
 
 export function JobsPage() {
   const confirm = useConfirmDialog()
@@ -73,42 +81,55 @@ export function JobsPage() {
     setRunParam('')
   }
 
-  const listRequest = useRef(0)
+  const listRequest = useRef<{ controller: AbortController; page: number; size: number } | null>(null)
   const loadJobs = useCallback(async (targetPage: number, targetSize: number) => {
-    const request = ++listRequest.current
+    listRequest.current?.controller.abort()
+    const controller = new AbortController()
+    const { signal } = controller
+    listRequest.current = { controller, page: targetPage, size: targetSize }
     setIsLoading(true)
     setListError(null)
+
+    let items: ScheduledJob[]
     try {
-      const paged = await api.listJobsPage(targetPage, targetSize, true)
-      if (request !== listRequest.current) return
-      setJobs(paged.items)
+      const paged = await api.listJobsPage(targetPage, targetSize, true, signal)
+      if (signal.aborted) return
+      items = paged.items
+      setJobs(items)
       setTotalJobs(paged.total)
       setPage(paged.page)
-      setPageSize(paged.size)
-      
-      // Load recent run for each job
-      const runsMap: Record<string, JobRun | null> = {}
-      await Promise.all(
-        paged.items.map(async (job) => {
-          try {
-            const runs = await api.getJobRuns(job.id, 1)
-            runsMap[job.id] = runs[0] || null
-          } catch {
-            runsMap[job.id] = null
-          }
-        })
-      )
-      if (request === listRequest.current) setRecentRuns(prev => ({ ...prev, ...runsMap }))
+      setPageSize(paged.size || targetSize)
     } catch (err) {
-      if (request === listRequest.current) setListError(err instanceof Error ? err.message : 'Failed to load jobs')
+      if (!signal.aborted) setListError(err instanceof Error ? err.message : 'Failed to load jobs')
+      return
     } finally {
-      if (request === listRequest.current) setIsLoading(false)
+      if (!signal.aborted) setIsLoading(false)
+    }
+
+    // Run history is supplemental. Let users work with the list while it loads.
+    for (let offset = 0; offset < items.length && !signal.aborted; offset += RUN_REQUEST_BATCH_SIZE) {
+      const batch = items.slice(offset, offset + RUN_REQUEST_BATCH_SIZE)
+      const results = await Promise.allSettled(
+        batch.map(async ({ id }) => [id, (await api.getJobRuns(id, 1, 1, signal))[0] ?? null] as const),
+      )
+      if (signal.aborted) return
+      setRecentRuns(previous => {
+        if (signal.aborted) return previous
+        const next = { ...previous }
+        for (const result of results) {
+          if (result.status !== 'fulfilled') continue
+          const [id, run] = result.value
+          next[id] = latestRun(previous[id], run)
+        }
+        return next
+      })
     }
   }, [])
 
   useEffect(() => {
-    void loadJobs(page, pageSize)
-  }, [loadJobs, page, pageSize])
+    void loadJobs(1, DEFAULT_PAGE_SIZE)
+    return () => listRequest.current?.controller.abort()
+  }, [loadJobs])
 
   const handleToggle = async (id: string, enabled: boolean) => {
     try {
@@ -149,7 +170,7 @@ export function JobsPage() {
   const handleTrigger = async (id: string) => {
     try {
       const run = await api.triggerJob(id)
-      setRecentRuns(prev => ({ ...prev, [id]: run }))
+      setRecentRuns(prev => ({ ...prev, [id]: latestRun(prev[id], run) }))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to trigger job')
     }
@@ -168,7 +189,6 @@ export function JobsPage() {
       const nextTotal = Math.max(0, totalJobs - 1)
       const nextTotalPages = Math.max(1, Math.ceil(nextTotal / pageSize))
       const nextPage = Math.min(page, nextTotalPages)
-      setPage(nextPage)
       await loadJobs(nextPage, pageSize)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete job')
@@ -176,7 +196,6 @@ export function JobsPage() {
   }
 
   const handleCreated = (_job: ScheduledJob) => {
-    setPage(1)
     void loadJobs(1, pageSize)
     setIsCreateOpen(false)
   }
@@ -196,25 +215,22 @@ export function JobsPage() {
   return (
     <div className="container mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between gap-3 sm:mb-6 sm:items-center">
+      <div className="ui-workspace-header mb-4 flex items-center justify-between gap-3 pb-2">
         <div className="min-w-0">
-          <h1 className="page-title flex items-center gap-2">
-            <Calendar className="size-icon-md shrink-0" />
+          <h1 className="ui-workspace-heading flex items-center gap-2">
+            <Calendar aria-hidden="true" className="size-icon-md shrink-0" />
             Scheduled Jobs
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Manage your automated tasks and agent schedules
-          </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <TooltipHint content="Refresh">
-          <Button variant="outline" onClick={() => void loadJobs(page, pageSize)} disabled={isLoading} className="min-w-11 shrink-0 px-3 sm:px-4" aria-label="Refresh">
+          <Button variant="outline" onClick={() => void loadJobs(page, pageSize)} disabled={isLoading} className="min-w-11 shrink-0 px-3 sm:px-4 [@media(pointer:coarse)]:h-11" aria-label="Refresh">
             <RefreshCw className={`size-icon-md ${isLoading ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">Refresh</span>
           </Button>
           </TooltipHint>
           <TooltipHint content="New Job">
-          <Button ref={newJobButton} onClick={() => setIsCreateOpen(true)} className="min-w-11 shrink-0 px-3 sm:px-4" aria-label="New Job">
+          <Button ref={newJobButton} onClick={() => setIsCreateOpen(true)} className="min-w-11 shrink-0 px-3 sm:px-4 [@media(pointer:coarse)]:h-11" aria-label="New Job">
             <Plus className="size-icon-md" />
             <span className="hidden sm:inline">New Job</span>
           </Button>
@@ -222,21 +238,13 @@ export function JobsPage() {
         </div>
       </div>
 
-      {/* Stats */}
-      {(!listError || jobs.length > 0) && <div className="mb-6 flex flex-wrap items-center gap-1.5 text-xs sm:gap-2">
-        <Badge variant="outline" className="px-2 py-0.5">
-          {totalJobs} total
-        </Badge>
-        <Badge variant="default" className="px-2 py-0.5">
-          {enabledCount} enabled
-        </Badge>
-        <Badge variant="secondary" className="px-2 py-0.5">
-          {agentTaskCount} agent tasks
-        </Badge>
-        <Badge variant="secondary" className="px-2 py-0.5">
-          {systemJobCount} system jobs
-        </Badge>
-      </div>}
+      {jobs.length > 0 && (
+        <p className="mb-3 text-xs tabular-nums text-muted-foreground">
+          {jobs.length < totalJobs && 'On this page · '}
+          {enabledCount} enabled · {agentTaskCount} {agentTaskCount === 1 ? 'agent task' : 'agent tasks'} ·{' '}
+          {systemJobCount} {systemJobCount === 1 ? 'system job' : 'system jobs'}
+        </p>
+      )}
 
       {listError && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
@@ -244,7 +252,10 @@ export function JobsPage() {
             <AlertCircle aria-hidden="true" className="mt-0.5 size-icon-md shrink-0" />
             <span>Couldn’t load jobs. {listError}</span>
           </div>
-          <Button variant="outline" size="sm" onClick={() => void loadJobs(page, pageSize)}>Retry</Button>
+          <Button variant="outline" size="sm" onClick={() => {
+            const request = listRequest.current
+            if (request) void loadJobs(request.page, request.size)
+          }}>Retry</Button>
         </div>
       )}
 
@@ -272,7 +283,7 @@ export function JobsPage() {
         </div>
       ) : jobs.length === 0 ? (
         /* Empty state */
-        <div className="rounded-lg border-2 border-dashed px-4 py-16 text-center sm:py-24">
+        <div className="ui-inset-surface rounded-xl border px-4 py-12 text-center sm:py-16">
           <Calendar className="size-6 mx-auto text-muted-foreground mb-4" />
           <h2 className="section-title mb-2">No scheduled jobs yet</h2>
           <p className="mb-4 text-sm text-muted-foreground">
@@ -309,8 +320,7 @@ export function JobsPage() {
           <Select value={String(pageSize)} onValueChange={(value) => {
             const nextSize = Number.parseInt(value, 10)
             if (!Number.isFinite(nextSize) || nextSize <= 0) return
-            setPage(1)
-            setPageSize(nextSize)
+            void loadJobs(1, nextSize)
           }}>
             <SelectTrigger id="jobs-page-size" className="h-9 w-20"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -324,7 +334,7 @@ export function JobsPage() {
               variant="outline"
               size="sm"
               disabled={page <= 1 || isLoading}
-              onClick={() => setPage(prev => Math.max(1, prev - 1))}
+              onClick={() => void loadJobs(page - 1, pageSize)}
               className="w-full sm:w-auto"
             >
               <ChevronLeft className="size-icon-md mr-1" />
@@ -337,7 +347,7 @@ export function JobsPage() {
               variant="outline"
               size="sm"
               disabled={page >= totalPages || isLoading}
-              onClick={() => setPage(prev => Math.min(totalPages, prev + 1))}
+              onClick={() => void loadJobs(page + 1, pageSize)}
               className="w-full sm:w-auto"
             >
               Next

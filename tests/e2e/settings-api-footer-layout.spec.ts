@@ -120,13 +120,69 @@ test('General settings shows daily and monthly chat usage', async ({ page }) => 
   await month.click()
   await expect(page.getByText('No cost estimates recorded for this period.')).toBeVisible()
   const card = title.locator('../..')
+  const search = page.getByRole('searchbox', { name: 'Search settings' })
+  await expect(search).toBeVisible()
   // The production shell omits the desktop sidebar on mobile.
   await page.addStyleTag({ content: '@media (max-width: 640px) { [aria-label="Workspace sidebar"] { display: none; } }' })
   await page.evaluate(() => document.documentElement.classList.remove('dark'))
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 800 })
     await expect.poll(() => card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    const searchBox = await search.boundingBox()
+    expect(searchBox!.x + searchBox!.width).toBeLessThanOrEqual(width)
   }
   await page.setViewportSize({ width: 390, height: 800 })
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/general-chat-usage-month-mobile.png') })
+})
+
+test('provider account controls fit the available Settings pane', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.addInitScript(() => localStorage.setItem('jait.navigationSidebarCollapsed', 'false'))
+  await page.route('**/api/**', route => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname === '/api/auth/me') {
+      return route.fulfill({ json: { authenticated: true, id: 'u1', username: 'tester', user: { id: 'u1', username: 'tester', role: 'admin' } } })
+    }
+    if (pathname === '/api/provider-accounts') {
+      return route.fulfill({ json: {
+        accounts: [],
+        providerTypes: [{ providerType: 'codex', name: 'Codex', description: 'Coding agent' }],
+      } })
+    }
+    return route.fulfill({ json: { env_set: {}, sources: {}, effective: {}, nodes: [], devices: [], accounts: [], policies: [], providers: [], remoteProviders: [] } })
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/settings-api-footer-layout.tsx'))
+  // Match the production shell, which hides the desktop sidebar on phones.
+  await page.addStyleTag({ content: '@media (max-width: 640px) { [aria-label="Workspace sidebar"] { display: none; } }' })
+
+  const providerType = page.getByRole('combobox', { name: 'Provider account type' })
+  const device = page.getByRole('combobox', { name: 'Provider account device' })
+  const label = page.getByRole('textbox', { name: 'Account label' })
+  const addAccount = page.getByRole('button', { name: 'Add account' })
+  const form = page.getByRole('group', { name: 'Add provider account' })
+  await expect(providerType).toHaveText('Codex')
+  await expect(addAccount).toBeDisabled()
+  await label.fill('Work')
+  await page.keyboard.press('Tab')
+  await expect(addAccount).toBeFocused()
+  await expect(addAccount).toBeEnabled()
+
+  for (const width of [1280, 810, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect.poll(() => form.evaluate(element => element.scrollWidth <= element.clientWidth), { message: `Provider account form fits at ${width}px` }).toBe(true)
+    const providerBox = (await providerType.boundingBox())!
+    const deviceBox = (await device.boundingBox())!
+    const addBox = (await addAccount.boundingBox())!
+    expect(addBox.x + addBox.width).toBeLessThanOrEqual(width)
+    if (width <= 390) {
+      expect(deviceBox.y).toBeGreaterThan(providerBox.y)
+    } else {
+      expect(deviceBox.y).toBe(providerBox.y)
+    }
+    if (width === 390) await page.evaluate(() => document.documentElement.classList.remove('dark'))
+    if (width === 390 || width === 1280) {
+      await form.locator('..').screenshot({ path: path.resolve(__dirname, `../../.jait/shots/settings-provider-accounts-${width}.png`) })
+    }
+  }
 })

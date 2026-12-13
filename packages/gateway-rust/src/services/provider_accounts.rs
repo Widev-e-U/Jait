@@ -7,8 +7,8 @@ use crate::{
     runtime::blocking::BlockingLane,
     services::{
         provider_usage::ProviderUsageService,
-        subscription_usage_fetchers::{UsageTransport, fetch_open_code_go_usage},
-        usage_refresh_cache::{RefreshOptions, UsageRefreshCache},
+        subscription_usage_fetchers::{UsageTransport, fetch_open_code_go_usage_for_refresh},
+        usage_refresh_cache::{RefreshError, RefreshOptions, UsageRefreshCache},
     },
     text::js_trim,
 };
@@ -990,7 +990,13 @@ impl ProviderAccountService {
                         service
                             .refresh_open_code_go(&account, &usage, &transport)
                             .await
-                            .map_err(|_| "OpenCode Go usage refresh failed".into())
+                            .map_err(|error| {
+                                if error.retry_at_ms().is_some() {
+                                    error
+                                } else {
+                                    "OpenCode Go usage refresh failed".into()
+                                }
+                            })
                     },
                     RefreshOptions {
                         force,
@@ -1009,7 +1015,7 @@ impl ProviderAccountService {
         account: &ProviderAccountRecord,
         usage: &ProviderUsageService,
         transport: &UsageTransport,
-    ) -> Result<(), String> {
+    ) -> Result<(), RefreshError> {
         let home = self.private_home(&account.id).await?;
         let key = self
             .files
@@ -1021,7 +1027,7 @@ impl ProviderAccountService {
         };
         let response = tokio::time::timeout(
             Duration::from_secs(10),
-            fetch_open_code_go_usage(transport, &key),
+            fetch_open_code_go_usage_for_refresh(transport, &key),
         )
         .await
         .map_err(|_| "OpenCode Go usage refresh timed out")??;
@@ -1049,7 +1055,8 @@ impl ProviderAccountService {
         }
         usage
             .record_opencode_go_usage(account.id.clone(), response)
-            .await
+            .await?;
+        Ok(())
     }
 }
 

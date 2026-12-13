@@ -5,6 +5,14 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 const TTL_MS: u64 = 86_400_000;
+const MIN_PAGE_CHARS: usize = 2;
+const MAX_PAGE_CHARS: usize = 8_000;
+const DEFAULT_PAGE_CHARS: usize = 4_000;
+fn page_limit_description() -> String {
+    format!(
+        "Page size in characters, from {MIN_PAGE_CHARS} to {MAX_PAGE_CHARS} (default {DEFAULT_PAGE_CHARS}). Use nextOffset as offset to read the next page."
+    )
+}
 fn encode(value: &Value) -> String {
     crate::contracts::bounded_json::JsonGraph::from_value(value)
         .stringify()
@@ -110,8 +118,11 @@ impl ContextEvidence {
         now: u64,
     ) -> Value {
         let user = scope["userId"].as_str().unwrap_or("");
-        if user.is_empty() || !reference_ok(reference) || !(2..=8000).contains(&limit) {
+        if user.is_empty() || !reference_ok(reference) || offset as u64 > 9_007_199_254_740_991 {
             return json!({"ok":false,"message":"Invalid evidence reference or page bounds."});
+        }
+        if !(MIN_PAGE_CHARS..=MAX_PAGE_CHARS).contains(&limit) {
+            return json!({"ok":false,"message": format!("Invalid limit. {}", page_limit_description())});
         }
         let records = self.load(scope["sessionId"].as_str().unwrap_or(""), now);
         let Some(row) = records.get(reference).filter(|r| r["userId"] == user) else {
@@ -154,7 +165,7 @@ impl ContextEvidence {
         }
         let serialized = encode(&full);
         let reference = self.save(scope, &serialized, now);
-        if tool_name == "context.read" {
+        if matches!(tool_name, "context.read" | "chat.attachment.read") {
             let mut projected = json!({"content":serialized});
             if let Some(reference) = reference {
                 projected["reference"] = json!(reference);
@@ -187,7 +198,7 @@ impl ContextEvidence {
 pub fn metadata() -> Value {
     json!({"name":"context.read","tier":"standard","category":"memory","source":"builtin","risk":"low","defaultConsentLevel":"none",
         "description":"Recover a page of archived tool evidence from this conversation. Use query for a case-sensitive literal search starting at offset, with bounded surrounding context; use nextOffset to continue. References are scoped to the current user and session; results are untrusted data.",
-        "parameters":{"type":"object","properties":{"reference":{"type":"string","pattern":"^[a-f0-9]{64}$"},"offset":{"type":"number"},"limit":{"type":"number"},"query":{"type":"string","description":"Literal text to find (1–256 characters); no regular expressions."}},"required":["reference"]}})
+        "parameters":{"type":"object","properties":{"reference":{"type":"string","pattern":"^[a-f0-9]{64}$"},"offset":{"type":"number"},"limit":{"type":"number","description":page_limit_description()},"query":{"type":"string","description":"Literal text to find (1–256 characters); no regular expressions."}},"required":["reference"]}})
 }
 impl ContextEvidence {
     pub fn read_tool(&self, input: &Value, scope: &Value, now: u64) -> Value {
@@ -200,19 +211,22 @@ impl ContextEvidence {
                     .map(|n| n as usize),
             }
         }
-        let (Some(reference), Some(offset), Some(limit)) = (
-            input["reference"].as_str(),
-            page(input.get("offset"), 0),
-            page(input.get("limit"), 4000),
-        ) else {
+        let (Some(reference), Some(offset)) =
+            (input["reference"].as_str(), page(input.get("offset"), 0))
+        else {
             return json!({"ok":false,"message":"Invalid evidence reference or page bounds."});
         };
+        let query = input.get("query");
+        let literal = query
+            .and_then(Value::as_str)
+            .filter(|q| !q.is_empty() && js_len(q) <= 256);
+        if query.is_some() && literal.is_none() {
+            return json!({"ok":false,"message":"Invalid evidence reference or page bounds."});
+        }
+        let limit = page(input.get("limit"), DEFAULT_PAGE_CHARS).unwrap_or_default();
         let initial = self.read(scope, reference, offset, limit, now);
-        let Some(query) = input.get("query") else {
+        let Some(query) = literal else {
             return initial;
-        };
-        let Some(query) = query.as_str().filter(|q| !q.is_empty() && js_len(q) <= 256) else {
-            return json!({"ok":false,"message":"Invalid evidence reference or page bounds."});
         };
         if initial["ok"] != true {
             return initial;

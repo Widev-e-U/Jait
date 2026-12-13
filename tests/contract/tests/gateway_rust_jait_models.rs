@@ -141,18 +141,20 @@ impl ModelFetchers for ScriptedFetchers {
     }
 
     fn fetch_ollama<'a>(&'a self, base_url: &'a str) -> ModelFetchFuture<'a> {
-        self.fetch_ollama_with(base_url, false)
+        self.fetch_ollama_with(base_url, false, None)
     }
 
     fn fetch_ollama_with<'a>(
         &'a self,
         base_url: &'a str,
         include_cloud: bool,
+        refresh: Option<bool>,
     ) -> ModelFetchFuture<'a> {
-        let response = self.respond(
-            "ollama",
-            vec![json!(base_url), json!({"includeCloud":include_cloud})],
-        );
+        let mut options = json!({"includeCloud":include_cloud});
+        if let Some(force) = refresh {
+            options["force"] = json!(force);
+        }
+        let response = self.respond("ollama", vec![json!(base_url), options]);
         let suspend = self.suspend;
         let completed = &self.completed;
         Box::pin(async move {
@@ -253,6 +255,7 @@ async fn configured_models(
     )]);
     let options = ListJaitModelsOptions {
         include_cloud: None,
+        refresh_ollama: None,
         config,
         api_keys: Some(&api_keys),
         fallback_models: fallback,
@@ -284,6 +287,7 @@ async fn legacy_tags_each_source_and_keeps_fixed_source_order() {
     let fallback: Vec<ProviderModelInfo> = Vec::new();
     let options = ListJaitModelsOptions {
         include_cloud: None,
+        refresh_ollama: None,
         config: &config,
         api_keys: Some(&api_keys),
         fallback_models: &fallback,
@@ -335,6 +339,7 @@ async fn legacy_trims_overrides_and_skips_sources_without_endpoints() {
     let fallback = vec![ProviderModelInfo::new("gpt-4o-mini", "GPT-4o mini")];
     let options = ListJaitModelsOptions {
         include_cloud: None,
+        refresh_ollama: None,
         config: &config,
         api_keys: Some(&api_keys),
         fallback_models: &fallback,
@@ -365,6 +370,7 @@ async fn legacy_uses_config_openai_key_when_override_absent_or_blank() {
     let fallback: Vec<ProviderModelInfo> = Vec::new();
     let options = ListJaitModelsOptions {
         include_cloud: None,
+        refresh_ollama: None,
         config: &config,
         api_keys: Some(&api_keys),
         fallback_models: &fallback,
@@ -390,6 +396,7 @@ async fn legacy_isolates_source_errors_and_uses_static_openrouter_catalogue() {
     let fallback = vec![model("fallback-openai")];
     let options = ListJaitModelsOptions {
         include_cloud: None,
+        refresh_ollama: None,
         config: &config,
         api_keys: Some(&api_keys),
         fallback_models: &fallback,
@@ -413,6 +420,7 @@ async fn legacy_empty_openrouter_catalogue_also_uses_the_static_catalogue() {
     let fallback: Vec<ProviderModelInfo> = Vec::new();
     let options = ListJaitModelsOptions {
         include_cloud: None,
+        refresh_ollama: None,
         config: &config,
         api_keys: Some(&api_keys),
         fallback_models: &fallback,
@@ -445,6 +453,7 @@ async fn legacy_starts_every_source_before_consuming_any_result() {
     let fallback: Vec<ProviderModelInfo> = Vec::new();
     let options = ListJaitModelsOptions {
         include_cloud: None,
+        refresh_ollama: None,
         config: &config,
         api_keys: Some(&api_keys),
         fallback_models: &fallback,
@@ -996,6 +1005,11 @@ fn list_vectors() -> Vec<Value> {
         let mut disabled = vectors[index].clone();
         disabled["includeCloud"] = json!(false);
         vectors.push(disabled);
+        for refresh in [true, false] {
+            let mut forced = vectors[index].clone();
+            forced["refreshOllama"] = json!(refresh);
+            vectors.push(forced);
+        }
     }
     vectors
 }
@@ -1022,6 +1036,7 @@ async fn differential_list_routing_matches_typescript() {
         let fetchers = ScriptedFetchers::new(native_script(&script_value));
         let options = ListJaitModelsOptions {
             include_cloud: payload["includeCloud"].as_bool(),
+            refresh_ollama: payload["refreshOllama"].as_bool(),
             config: &config,
             api_keys: api_keys.as_ref(),
             fallback_models: &fallback,
@@ -1142,4 +1157,61 @@ async fn differential_shared_helpers_match_typescript() {
     }
     let native = json!({"models": openrouter_static_models()});
     assert_same("openrouter static catalogue", &results[cursor], &native);
+}
+
+#[test]
+fn compatible_context_windows_follow_reference_overrides_and_ollama_limit() {
+    use jait_gateway::{
+        app_config::load_with,
+        services::jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
+    };
+
+    let cases = [
+        None,
+        Some("0"),
+        Some("3e4"),
+        Some("12abc"),
+        Some("-7"),
+        Some("0x8000"),
+        Some("8.5"),
+        Some("9007199254740991"),
+        Some("9007199254740992"),
+    ];
+    let requests = cases
+        .iter()
+        .map(|window| json!({"op":"nativejaitmodels.contextWindow","payload":{"window":window}}))
+        .collect();
+    let expected = run_driver(requests);
+    let api_keys = HashMap::from([
+        ("OPENAI_API_KEY".into(), "test-only".into()),
+        ("OLLAMA_CONTEXT_LENGTH".into(), "32768".into()),
+    ]);
+    for (window, expected) in cases.into_iter().zip(expected) {
+        let lookup = |name: &str| {
+            (name == "CONTEXT_WINDOW")
+                .then_some(window)
+                .flatten()
+                .map(str::to_owned)
+        };
+        let config = load_with(&lookup);
+        let defaults = JaitLlmConfig::from_lookup(lookup);
+        let resolve = |backend, model| {
+            resolve_jait_llm_config(ResolveJaitLlmOptions {
+                config: &defaults,
+                api_keys: &api_keys,
+                requested_model: Some(model),
+                jait_backend: Some(backend),
+                strict_model: true,
+            })
+            .unwrap()
+        };
+        let openai = resolve(JaitBackend::OpenAi, "gpt-4");
+        let ollama = resolve(JaitBackend::Ollama, "llama3");
+        assert_eq!(
+            json!({"configured":config.context_window,"compatible":openai.context_window as u64,
+            "ollama":ollama.context_window as u64,"ollamaNumCtx":ollama.num_ctx.map(|value| value as u64)}),
+            expected,
+            "window {window:?}"
+        );
+    }
 }

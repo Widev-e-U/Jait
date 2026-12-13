@@ -162,8 +162,12 @@ describe('normalizeSystemNotification', () => {
     vi.stubGlobal('window', {
       Capacitor: { Plugins: { AgentOverlay: { notify } } },
     })
-    await triggerSystemNotification({ id: 'chat-complete:session:1', title: 'Chat finished', body: 'Done' })
-    expect(notify).toHaveBeenCalledWith({ id: 'chat-complete:session:1', title: 'Chat finished', body: 'Done' })
+    const expandedBody = 'Fixed notification previews\nThe expanded Android card shows the outcome and the follow-up details.'
+    await triggerSystemNotification({
+      id: 'chat-complete:session:1', kind: 'completion', title: 'Fixed notification previews', body: '',
+      expandedBody, agentName: 'James',
+    })
+    expect(notify).toHaveBeenCalledWith({ id: 'chat-complete:session:1', kind: 'completion', title: 'James', body: expandedBody })
   })
 
   it('forwards messenger image references to the Android bridge', async () => {

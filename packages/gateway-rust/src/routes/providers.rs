@@ -376,6 +376,7 @@ pub trait ProviderRuntime: Send + Sync {
         &self,
         _id: &str,
         _user: &str,
+        _refresh_ollama: bool,
     ) -> BoxFuture<'static, Result<Vec<Value>, String>> {
         Box::pin(async { Ok(Vec::new()) })
     }
@@ -1752,6 +1753,7 @@ async fn list_models(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    uri: axum::http::Uri,
 ) -> Response {
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
@@ -1764,7 +1766,14 @@ async fn list_models(
     if runtime.info(&id, &user.id).is_none() {
         return fail(404, "Unknown provider");
     }
-    match runtime.list_models(&id, &user.id).await {
+    let mut refresh = uri
+        .query()
+        .into_iter()
+        .flat_map(|query| url::form_urlencoded::parse(query.as_bytes()))
+        .filter_map(|(name, value)| (name == "refresh").then_some(value));
+    let refresh_ollama =
+        id == "jait" && refresh.next().as_deref() == Some("true") && refresh.next().is_none();
+    match runtime.list_models(&id, &user.id, refresh_ollama).await {
         Ok(models) => {
             let mut response = ok_json(json!({
                 "models": models.into_iter().map(|model| redact_value(&model)).collect::<Vec<_>>(),

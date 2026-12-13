@@ -231,6 +231,7 @@ async fn native(test: &Value) -> Value {
                     Ok(file["realpath"].as_str().unwrap_or(p).into())
                 }
             )),
+            "cached" => json!(service.cached_status(provider)),
             "status" => outcome(service.get_status(provider, force).await),
             "update" => outcome(service.update(provider).await),
             "begin" => {
@@ -405,7 +406,7 @@ async fn versions_registry_failures_and_fixed_commands() {
 #[tokio::test]
 async fn freshness_inflight_forced_overlap_and_timer_lifecycle() {
     compare("cache",vec![
-  json!({"interval":100,"steps":[status(),status(),{"op":"advance","ms":99},status(),{"op":"advance","ms":1},status(),{"op":"status","force":true},{"op":"advance","ms":-500},status()]}),
+  json!({"interval":100,"steps":[{"op":"cached"},status(),{"op":"cached"},status(),{"op":"advance","ms":99},status(),{"op":"advance","ms":1},{"op":"cached"},status(),{"op":"status","force":true},{"op":"advance","ms":-500},status()]}),
   json!({"exec":[{"hold":"a"}],"steps":[{"op":"begin","id":"a"},{"op":"begin","id":"b"},{"op":"release","id":"a"},{"op":"wait","id":"a"},{"op":"wait","id":"b"},status()]}),
   json!({"exec":[{"hold":"a"},{"hold":"b"},{"stdout":"3.0.0"}],"steps":[{"op":"begin","id":"a"},{"op":"begin","id":"b","force":true},{"op":"release","id":"a"},{"op":"wait","id":"a"},status(),{"op":"status","force":true},{"op":"release","id":"b"},{"op":"wait","id":"b"},status()]}),
   json!({"exec":[{"hold":"a","error":"old failed"},{"hold":"b"}],"steps":[{"op":"begin","id":"a"},{"op":"begin","id":"b","force":true},{"op":"release","id":"a"},{"op":"wait","id":"a"},status(),{"op":"release","id":"b"},{"op":"wait","id":"b"}]}),

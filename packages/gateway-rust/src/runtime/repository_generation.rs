@@ -38,7 +38,7 @@ const TODOS_PROMPT: &str = "You are a senior software engineer reviewing a proje
 pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
     let auth = auth.clone();
     let lane = BlockingLane::new(NonZeroU16::new(4).unwrap());
-    let defaults = JaitLlmConfig::default();
+    let defaults = JaitLlmConfig::from_environment();
     let config = Arc::new(JaitLlmConfig {
         openai_api_key: std::env::var("OPENAI_API_KEY").unwrap_or_default(),
         openai_base_url: std::env::var("OPENAI_BASE_URL").unwrap_or(defaults.openai_base_url),

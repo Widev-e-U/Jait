@@ -249,7 +249,7 @@ impl PlanWorker {
         }
         let api_keys = settings.api_keys.into_iter().collect();
         let Ok(model) = resolve_jait_llm_config(ResolveJaitLlmOptions {
-            config: &JaitLlmConfig::default(),
+            config: &JaitLlmConfig::from_environment(),
             api_keys: &api_keys,
             requested_model: settings.selected_model.as_deref(),
             jait_backend: JaitBackend::parse(&settings.jait_backend),

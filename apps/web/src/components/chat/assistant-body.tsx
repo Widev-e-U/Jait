@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { AssistantMarkdown } from '@/components/chat/assistant-markdown'
 import { MessageContent as AIMessageContent } from '@/components/ai-elements/message'
 import { Reasoning } from '@/components/chat/reasoning'
+import { collectCodexSubAgents, type CodexSubAgentActivity } from '@/lib/codex-sub-agents'
+import { CodexSubAgentCards } from './codex-sub-agent-cards'
 import { AgentToolCallWrapper, ToolCallGroup, getTopLevelToolCalls, type ToolCallInfo } from '@/components/chat/tool-call-card'
 import type { ProviderId } from '@/lib/agents-api'
 import type { MessageSegment } from '@/hooks/useChat'
@@ -144,6 +146,34 @@ export function ProviderRetryNotice({ seg, isStreaming = false }: { seg: Provide
   )
 }
 
+interface AssistantToolCallsProps extends Pick<AssistantBodyProps,
+  'sessionId' | 'provider' | 'isStreaming' | 'threadControlThreads' | 'onOpenTerminal' |
+  'onOpenDiff' | 'renderInlineSecretPrompt' | 'onApprovalResponse' | 'onOpenPath'> {
+  calls: ToolCallInfo[]
+  collapsible?: boolean
+  subAgents?: CodexSubAgentActivity
+}
+
+export function AssistantToolCalls({
+  calls, sessionId, provider, isStreaming, collapsible, onOpenPath,
+  subAgents = collectCodexSubAgents(calls), ...toolProps
+}: AssistantToolCallsProps) {
+  const remaining = calls.filter(call => !subAgents.operationIds.has(call.callId))
+  const agentsHere = subAgents.agents.filter(agent => calls.some(call => call.callId === agent.operations[0].callId))
+  return (
+    <>
+      <CodexSubAgentCards agents={agentsHere} sessionId={sessionId} onOpenPath={onOpenPath} />
+      {remaining.length > 0 && (
+        shouldUseAgentToolCallWrapper(provider, remaining) ? (
+          <AgentToolCallWrapper provider={provider} calls={remaining} isStreaming={isStreaming} {...toolProps} />
+        ) : (
+          <ToolCallGroup calls={remaining} collapsible={collapsible} {...toolProps} />
+        )
+      )}
+    </>
+  )
+}
+
 export function AssistantBody({
   sessionId,
   segments,
@@ -167,6 +197,8 @@ export function AssistantBody({
   const hasText = segments.some((s) => s.type === 'text' && typeof s.content === 'string' && s.content.trim())
 
   const visibleToolCalls = coalesceQuestionCalls(toolCalls ?? [])
+  const renderedCallIds = new Set(segments.flatMap(seg => seg.type === 'toolGroup' && Array.isArray(seg.callIds) ? seg.callIds : []))
+  const subAgents = collectCodexSubAgents(visibleToolCalls.filter(call => renderedCallIds.has(call.callId)))
 
   return (
     <div className={cn('relative min-w-0 max-w-full select-text break-words [overflow-wrap:anywhere]', className)}>
@@ -179,30 +211,20 @@ export function AssistantBody({
           // Collapse completed tool groups that are followed by text
           const followedByText = segments.slice(i + 1).some(s => s.type === 'text' && typeof s.content === 'string' && s.content.trim())
           node = calls.length > 0 ? (
-            shouldUseAgentToolCallWrapper(provider, calls) ? (
-              <AgentToolCallWrapper
-                key={`tg-${i}`}
-                provider={provider}
-                calls={calls}
-                isStreaming={!!isStreaming && i === segments.length - 1}
-                threadControlThreads={threadControlThreads}
-                onOpenTerminal={onOpenTerminal}
-                onOpenDiff={onOpenDiff}
-                renderInlineSecretPrompt={renderInlineSecretPrompt}
-                onApprovalResponse={onApprovalResponse}
-              />
-            ) : (
-              <ToolCallGroup
-                key={`tg-${i}`}
-                calls={calls}
-                collapsible={followedByText}
-                threadControlThreads={threadControlThreads}
-                onOpenTerminal={onOpenTerminal}
-                onOpenDiff={onOpenDiff}
-                renderInlineSecretPrompt={renderInlineSecretPrompt}
-                onApprovalResponse={onApprovalResponse}
-              />
-            )
+            <AssistantToolCalls
+              sessionId={sessionId}
+              calls={calls}
+              provider={provider}
+              isStreaming={!!isStreaming && i === segments.length - 1}
+              collapsible={followedByText}
+              subAgents={subAgents}
+              threadControlThreads={threadControlThreads}
+              onOpenTerminal={onOpenTerminal}
+              onOpenDiff={onOpenDiff}
+              renderInlineSecretPrompt={renderInlineSecretPrompt}
+              onApprovalResponse={onApprovalResponse}
+              onOpenPath={onOpenPath}
+            />
           ) : null
         } else if (seg.type === 'thinking') {
           node = seg.content.trim() ? (

@@ -26,7 +26,11 @@ pub trait SteeringSource: Send + Sync {
     fn consume(&self, message: &Arc<SteeringMessage>) -> bool;
     fn on_pending(&self, listener: PendingListener) -> Unsubscribe;
 }
-pub type Deliver = Arc<dyn Fn(String) -> BoxFuture<'static, Result<bool, HostError>> + Send + Sync>;
+pub type Deliver = Arc<
+    dyn Fn(String, Arc<SteeringMessage>) -> BoxFuture<'static, Result<bool, HostError>>
+        + Send
+        + Sync,
+>;
 pub type Consumed = Arc<dyn Fn(Arc<SteeringMessage>) -> Result<(), HostError> + Send + Sync>;
 pub type Failed = Arc<dyn Fn(HostError) -> Result<(), HostError> + Send + Sync>;
 /// The host defers polling until after sendTurn has submitted the initial prompt,
@@ -182,7 +186,7 @@ impl ProviderSteeringDispatcher {
             } else {
                 format!("[STEERING] {}", message.message)
             };
-            let accepted = match (self.deliver)(prompt).await {
+            let accepted = match (self.deliver)(prompt, message.clone()).await {
                 Ok(value) => value,
                 Err(error) => {
                     (self.failed)(error)?;
@@ -195,7 +199,17 @@ impl ProviderSteeringDispatcher {
             }
             // Acknowledgement owns this object even if pause/dispose ran while
             // waiting. Disposal suppresses its late transcript notification.
-            if self.queue.consume(&message) && !self.state.lock().unwrap().disposed {
+            let removed = self.queue.consume(&message);
+            if !removed
+                && self
+                    .queue
+                    .peek()
+                    .is_some_and(|head| Arc::ptr_eq(&head, &message))
+            {
+                self.state.lock().unwrap().blocked = true;
+                break;
+            }
+            if removed && !self.state.lock().unwrap().disposed {
                 (self.consumed)(message)?;
             }
         }

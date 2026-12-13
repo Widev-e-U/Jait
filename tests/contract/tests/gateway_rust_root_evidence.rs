@@ -100,9 +100,9 @@ mod config_ts {
 
         assert_eq!(c.heartbeat_cron, "* * * * *");
         assert_eq!(c.whisper_url, "http://localhost:8178");
-        assert_eq!(c.realtime_model, "gpt-realtime");
+        assert_eq!(c.realtime_model, "gpt-realtime-2.1-mini");
         assert_eq!(c.realtime_transcribe_model, "gpt-4o-transcribe");
-        assert_eq!(c.realtime_voice, "alloy");
+        assert_eq!(c.realtime_voice, "marin");
         assert_eq!(c.voice_escalation_async_ms, 12_000);
         assert_eq!(c.voice_escalation_filler_ms, 2_500);
         assert_eq!(c.stt_prompt, app_config::DEFAULT_STT_PROMPT);
@@ -186,22 +186,35 @@ mod config_ts {
     /// `CONTEXT_WINDOW` override semantics and `inferContextWindow` branch order.
     #[test]
     fn context_window_override_and_model_inference() {
-        // Explicit non-zero override wins over model inference.
+        // A positive safe integer overrides model inference.
         let c = config_with(&[("OPENAI_MODEL", "gpt-4"), ("CONTEXT_WINDOW", "64000")]);
         assert_eq!(c.context_window, 64_000);
 
-        // `parseInt(...) || infer(...)`: a real zero is falsy -> inference.
+        // Zero selects the model default.
         let c = config_with(&[("OPENAI_MODEL", "gpt-4"), ("CONTEXT_WINDOW", "0")]);
         assert_eq!(c.context_window, 8_192);
         // NaN is falsy -> inference.
         let c = config_with(&[("OPENAI_MODEL", "gpt-4"), ("CONTEXT_WINDOW", "abc")]);
         assert_eq!(c.context_window, 8_192);
-        // Trailing garbage is tolerated by parseInt.
-        let c = config_with(&[("CONTEXT_WINDOW", "12abc")]);
-        assert_eq!(c.context_window, 12);
+        for value in ["12abc", "1.25", "-12", "9007199254740992", "Infinity"] {
+            assert_eq!(
+                config_with(&[("CONTEXT_WINDOW", value)]).context_window,
+                128_000
+            );
+        }
+        for (value, expected) in [
+            ("1e3", 1000),
+            ("0x400", 1024),
+            ("9007199254740991", 9_007_199_254_740_991),
+        ] {
+            assert_eq!(
+                config_with(&[("CONTEXT_WINDOW", value)]).context_window,
+                expected
+            );
+        }
 
         // Branch order matters: gpt-4-turbo and gpt-4o are tested before gpt-4.
-        let cases: &[(&str, u32)] = &[
+        let cases: &[(&str, u64)] = &[
             ("gpt-4o", 128_000),
             ("gpt-4.1-mini", 128_000),
             ("gpt-4-turbo", 128_000),
@@ -293,11 +306,11 @@ mod config_ts {
 
         // `?.trim() ||` (trim, blank falls back).
         let c = config_with(&[("OPENAI_REALTIME_MODEL", "   ")]);
-        assert_eq!(c.realtime_model, "gpt-realtime");
-        // config.ts:207 `OPENAI_REALTIME_VOICE ?? "alloy"` -- no trim idiom,
-        // so surrounding whitespace is preserved verbatim.
+        assert_eq!(c.realtime_model, "gpt-realtime-2.1-mini");
         let c = config_with(&[("OPENAI_REALTIME_VOICE", "  echo  ")]);
-        assert_eq!(c.realtime_voice, "  echo  ");
+        assert_eq!(c.realtime_voice, "echo");
+        let c = config_with(&[("OPENAI_REALTIME_VOICE", "   ")]);
+        assert_eq!(c.realtime_voice, "marin");
         let c = config_with(&[("OPENAI_REALTIME_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe")]);
         assert_eq!(c.realtime_transcribe_model, "gpt-4o-mini-transcribe");
 

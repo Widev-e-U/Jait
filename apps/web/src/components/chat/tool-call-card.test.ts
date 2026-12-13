@@ -396,11 +396,32 @@ describe('sub-agent activity', () => {
       status: 'success', startedAt: 1, completedAt: 2,
       result: { ok: true, message: '', data: { type: 'collabAgentToolCall', receiverThreadIds: ['child-1'], agentsStates: { 'child-1': { status: 'running', message: 'Checking files' } } } },
     } }))
-    expect(html).toContain('Sub-agent')
+    expect(html).toContain('Sub-agent started')
     expect(html).toContain('child-1')
     expect(html).toContain('running')
     expect(html).toContain('Checking files')
     expect(html).not.toContain('Agent completed')
+  })
+
+  it('shows failed waits as failures when replaying the provider-native tool name', () => {
+    const html = renderToStaticMarkup(createElement(ToolCallCard, { call: {
+      callId: 'wait-legacy', tool: 'wait_agent', args: { targets: ['child-1'] },
+      status: 'error', startedAt: 1, completedAt: 2,
+      result: { ok: false, message: 'Interrupted' },
+    } }))
+    expect(html).toContain('Sub-agent wait failed')
+    expect(html).toContain('text-red-500')
+    expect(html).not.toContain('Finished waiting for sub-agents')
+  })
+
+  it('keeps the mission label for a provider task that runs a sub-agent', () => {
+    const html = renderToStaticMarkup(createElement(ToolCallCard, { call: {
+      callId: 'task', tool: 'task', args: { description: 'Review the code' },
+      status: 'running', startedAt: 1,
+    } }))
+    expect(html).toContain('Sub-agent</span>')
+    expect(html).toContain('Review the code')
+    expect(html).not.toContain('Starting sub-agent')
   })
 
   it('keeps the delegated mission sticky when child calls appear', () => {
@@ -1246,6 +1267,17 @@ describe('AgentToolCallWrapper', () => {
     )).toBe(false)
   })
 
+  it('keeps calls that overlap a wait at the same depth unless they have an explicit parent', () => {
+    const nested = computeAgentNesting([
+      { callId: 'wait', tool: 'wait_agent', args: {}, status: 'running', startedAt: 1 },
+      { callId: 'read-1', tool: 'read', args: { path: 'a.ts' }, status: 'success', startedAt: 2, completedAt: 3 },
+      { callId: 'read-2', parentCallId: 'wait', tool: 'read', args: { path: 'b.ts' }, status: 'success', startedAt: 2, completedAt: 3 },
+    ])
+
+    expect(nested.parentSet.has('read-1')).toBe(false)
+    expect(nested.childMap.get('wait')?.map(call => call.callId)).toEqual(['read-2'])
+  })
+
   it('prefers explicit parent call ancestry when present', () => {
     const nested = computeAgentNesting([
       { callId: 'agent-1', tool: 'agent', args: { description: 'delegate task' }, status: 'success', startedAt: 1, completedAt: 10 },
@@ -1551,7 +1583,7 @@ describe('tool-card auto-collapse scroll contract', () => {
   it('closes the finished single card without announcing a toggle', () => {
     const effect = codeLines(sliceBetween(
       'The card collapses itself when the tool finishes, without a click',
-      '[backgroundWaiting, bodyKind, call.status, hasInlineSecretPrompt, inlineBody, isCodexAgentCall])',
+      '\n  }, [backgroundWaiting,',
     ))
     expect(effect.join('\n')).toContain('setOpen(false)')
     expect(effect.join('\n')).not.toContain('anchorToggle()')

@@ -80,6 +80,31 @@ export async function dispatch(call: any): Promise<unknown> {
   const action = String(call.op ?? '').replace(/^nativejaitmodels\./, '');
   const payload = call.payload ?? {};
   switch (action) {
+    case 'contextWindow': {
+      const { loadConfig } = await import('../../../packages/gateway/src/config.ts');
+      const { resolveJaitLlmConfig } = await import('../../../packages/gateway/src/services/jait-llm.ts');
+      const env = process.env;
+      const previousWindow = env.CONTEXT_WINDOW;
+      const previousModel = env.OPENAI_MODEL;
+      try {
+        env.OPENAI_MODEL = 'gpt-4o';
+        if (typeof payload.window === 'string') env.CONTEXT_WINDOW = payload.window;
+        else delete env.CONTEXT_WINDOW;
+        const config = loadConfig();
+        const apiKeys = { OPENAI_API_KEY: 'test-only', OLLAMA_CONTEXT_LENGTH: '32768' };
+        const openai = resolveJaitLlmConfig({ config, apiKeys, jaitBackend: 'openai', requestedModel: 'gpt-4' });
+        const ollama = resolveJaitLlmConfig({ config, apiKeys, jaitBackend: 'ollama', requestedModel: 'llama3' });
+        return {
+          configured: config.contextWindow, compatible: openai.contextWindow,
+          ollama: ollama.contextWindow, ollamaNumCtx: ollama.numCtx,
+        };
+      } finally {
+        if (previousWindow === undefined) delete env.CONTEXT_WINDOW;
+        else env.CONTEXT_WINDOW = previousWindow;
+        if (previousModel === undefined) delete env.OPENAI_MODEL;
+        else env.OPENAI_MODEL = previousModel;
+      }
+    }
     case 'list': {
       state.__jaitModelsScript = payload.script ?? {};
       state.__jaitModelsCalls = [];
@@ -89,6 +114,7 @@ export async function dispatch(call: any): Promise<unknown> {
         apiKeys: payload.apiKeys,
         fallbackModels: payload.fallbackModels ?? [],
         includeCloud: payload.includeCloud,
+        refreshOllama: payload.refreshOllama,
       });
       return { models, calls: state.__jaitModelsCalls };
     }

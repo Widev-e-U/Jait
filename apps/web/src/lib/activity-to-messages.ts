@@ -104,6 +104,34 @@ function extractToolResultMessage(payload: Record<string, unknown>, summary: str
   return summary
 }
 
+function applyToolResult(call: ToolCallInfo, activity: ThreadActivity, payload: Record<string, unknown>, resultData: unknown) {
+  const tool = typeof payload.tool === 'string' ? payload.tool : 'unknown'
+  const ok = typeof payload.ok === 'boolean' ? payload.ok : activity.kind === 'tool.result'
+  call.args = normalizeToolArgs(call.tool, mergeArgs(call.args, extractToolArgs(payload, tool)), asRecord(resultData) ?? undefined)
+  call.parentCallId = call.parentCallId ?? (payload.parentCallId as string | undefined)
+  call.status = ok ? 'success' : 'error'
+  call.result = {
+    ok,
+    message: extractToolResultMessage(payload, activity.summary),
+    ...(resultData !== undefined ? { data: resultData } : {}),
+  }
+  call.completedAt = new Date(activity.createdAt).getTime()
+  if (activity.detailsDeferred) {
+    call.detailsDeferred = true
+    call.detailsActivityId = activity.id
+  } else {
+    delete call.detailsDeferred
+    delete call.detailsActivityId
+  }
+}
+
+export function resolveThreadToolDetails(call: ToolCallInfo, activity: ThreadActivity): ToolCallInfo {
+  const payload = (activity.payload ?? {}) as Record<string, unknown>
+  const detail = { ...call }
+  applyToolResult(detail, activity, payload, payload.data !== undefined ? payload.data : parseJsonObject(payload.message))
+  return detail
+}
+
 export function activitiesToMessages(activities: ThreadActivity[]): ChatMessage[] {
   const messages: ChatMessage[] = []
   let current: ChatMessage | null = null
@@ -231,7 +259,6 @@ export function activitiesToMessages(activities: ThreadActivity[]): ChatMessage[
         const callId = payload.callId as string | undefined
         const tool = (payload.tool as string) ?? 'unknown'
         const ok = typeof payload.ok === 'boolean' ? payload.ok : act.kind === 'tool.result'
-        const message = extractToolResultMessage(payload, act.summary)
         const resultData = payload.data !== undefined ? payload.data : parseJsonObject(payload.message)
         let tc = callId ? toolCallMap.get(callId) : undefined
 
@@ -252,19 +279,7 @@ export function activitiesToMessages(activities: ThreadActivity[]): ChatMessage[
           currentToolGroupIds.push(synthesizedCallId)
         }
 
-        tc.args = normalizeToolArgs(
-          tc.tool,
-          mergeArgs(tc.args, extractToolArgs(payload, tool)),
-          asRecord(resultData) ?? undefined,
-        )
-        tc.parentCallId = tc.parentCallId ?? (payload.parentCallId as string | undefined)
-        tc.status = ok ? 'success' : 'error'
-        tc.result = {
-          ok,
-          message,
-          ...(resultData !== undefined ? { data: resultData } : {}),
-        }
-        tc.completedAt = new Date(act.createdAt).getTime()
+        applyToolResult(tc, act, payload, resultData)
         break
       }
 

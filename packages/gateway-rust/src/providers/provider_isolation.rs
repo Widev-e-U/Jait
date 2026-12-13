@@ -9,6 +9,9 @@
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use crate::text::js_trim;
 
 pub const SYSTEMD_RUN_PATH: &str = "/usr/bin/systemd-run";
 pub const SYSTEMCTL_PATH: &str = "/usr/bin/systemctl";
@@ -56,7 +59,7 @@ fn valid_memory_value(raw: Option<String>, fallback: &str) -> String {
     let Some(raw) = raw else {
         return fallback.to_string();
     };
-    let value = raw.trim();
+    let value = js_trim(&raw);
     let bytes = value.as_bytes();
     let (body, suffix) = match bytes.split_last() {
         Some((last, rest)) if !last.is_ascii_digit() => (rest, Some(*last)),
@@ -87,7 +90,7 @@ fn valid_slice_name(raw: Option<String>, fallback: &str) -> String {
     let Some(raw) = raw else {
         return fallback.to_string();
     };
-    let value = raw.trim();
+    let value = js_trim(&raw);
     let base = value.strip_suffix(".slice");
     let valid = base.is_some_and(|prefix| {
         !prefix.is_empty()
@@ -104,7 +107,7 @@ fn valid_slice_name(raw: Option<String>, fallback: &str) -> String {
 
 fn resolve_gateway_service_unit(raw: Option<String>) -> Option<String> {
     let raw = raw?;
-    let trimmed = raw.trim();
+    let trimmed = js_trim(&raw);
     if !is_valid_unit_chars(trimmed) {
         return None;
     }
@@ -117,8 +120,9 @@ fn resolve_gateway_service_unit(raw: Option<String>) -> Option<String> {
 
 fn sanitize_unit_segment(value: &str, max_len: usize) -> String {
     let cleaned: String = value
-        .chars()
-        .map(|ch| {
+        .encode_utf16()
+        .map(|unit| {
+            let ch = char::from_u32(u32::from(unit)).unwrap_or('-');
             if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-') {
                 ch
             } else {
@@ -174,8 +178,8 @@ pub fn resolve_agent_spawn_spec_with(
         return direct();
     }
     let jait_unit = env("JAIT_UNIT");
-    let enabled = isolation.as_deref() == Some("1")
-        || jait_unit.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let enabled =
+        isolation.as_deref() == Some("1") || jait_unit.as_deref().is_some_and(|v| !v.is_empty());
     if !enabled {
         return direct();
     }
@@ -215,27 +219,39 @@ pub fn resolve_agent_spawn_spec_with(
     }
 }
 
-/// Request non-blocking teardown of a transient agent scope so descendants that
-/// entered a separate session/process group (e.g. PTY shells) are also stopped.
-pub fn stop_agent_scope(scope_unit: Option<&str>) {
-    if std::env::consts::OS != "linux" {
-        return;
+fn scope_to_stop(scope_unit: Option<&str>) -> Option<&str> {
+    if std::env::consts::OS != "linux" || !Path::new(SYSTEMCTL_PATH).exists() {
+        return None;
     }
-    let Some(unit) = scope_unit else {
+    scope_unit.filter(|unit| unit.ends_with(".scope") && is_valid_unit_chars(unit))
+}
+
+/// Request non-blocking teardown of a transient agent scope so descendants that
+/// entered a separate session/process group are also stopped.
+pub fn stop_agent_scope(scope_unit: Option<&str>) {
+    let Some(unit) = scope_to_stop(scope_unit) else {
         return;
     };
-    if !unit.ends_with(".scope") || !is_valid_unit_chars(unit) {
-        return;
-    }
-    if !Path::new(SYSTEMCTL_PATH).exists() {
-        return;
-    }
     let _ = std::process::Command::new(SYSTEMCTL_PATH)
         .args(["--user", "stop", "--no-block", unit])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+/// Wait briefly for systemd to stop the session scope and its descendants.
+pub(crate) async fn stop_agent_scope_and_wait(scope_unit: Option<&str>) {
+    let Some(unit) = scope_to_stop(scope_unit) else {
+        return;
+    };
+    let mut stop = tokio::process::Command::new(SYSTEMCTL_PATH);
+    stop.args(["--user", "stop", unit])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let _ = tokio::time::timeout(Duration::from_secs(10), stop.status()).await;
 }
 
 #[cfg(test)]

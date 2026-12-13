@@ -92,7 +92,7 @@ export class JobsApi {
     return headers
   }
 
-  async listJobsPage(page = 1, size = 20, includeDisabled = true): Promise<PaginatedResult<ScheduledJob>> {
+  async listJobsPage(page = 1, size = 20, includeDisabled = true, signal?: AbortSignal): Promise<PaginatedResult<ScheduledJob>> {
     const params = new URLSearchParams({
       page: page.toString(),
       size: size.toString(),
@@ -101,6 +101,7 @@ export class JobsApi {
 
     const response = await fetch(`${API_URL}/api/jobs?${params}`, {
       headers: this.getHeaders(),
+      signal,
     })
 
     if (!response.ok) {
@@ -226,7 +227,7 @@ export class JobsApi {
     return response.json()
   }
 
-  async getJobRuns(jobId: string, size = 20, page = 1): Promise<JobRun[]> {
+  async getJobRuns(jobId: string, size = 20, page = 1, signal?: AbortSignal): Promise<JobRun[]> {
     const params = new URLSearchParams({
       page: page.toString(),
       size: size.toString(),
@@ -234,6 +235,7 @@ export class JobsApi {
 
     const response = await fetch(`${API_URL}/api/jobs/${encodeURIComponent(jobId)}/runs?${params}`, {
       headers: this.getHeaders(),
+      signal,
     })
 
     if (!response.ok) {

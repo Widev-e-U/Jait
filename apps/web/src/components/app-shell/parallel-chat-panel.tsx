@@ -175,6 +175,7 @@ function ParallelChatPanelImpl({
     sendMessage,
     cancelRequest,
     loadOlderMessages,
+    loadToolDetails,
     messageQueue,
     enqueueMessage,
     dequeueMessage,
@@ -481,6 +482,8 @@ function ParallelChatPanelImpl({
             thinking={message.thinking}
             thinkingDuration={message.thinkingDuration}
             toolCalls={message.toolCalls}
+            historyRowId={message.historyRowId}
+            loadHistoryToolDetails={loadToolDetails}
             segments={message.segments}
             isStreaming={isLoading && index === messages.length - 1}
             preferLlmUi
@@ -509,7 +512,7 @@ function ParallelChatPanelImpl({
           />
         )}
         <div hidden={!shouldShowNormalChatComposer(isMobile, null, editingQueue)} className="space-y-1.5">
-        <div className={`rounded-2xl border bg-background dark:bg-card overflow-hidden ${getChatComposerActiveFrameClassName()}`}>
+        <div className={`ui-inset-surface rounded-2xl border overflow-hidden ${getChatComposerActiveFrameClassName()}`}>
         <PromptInput
           {...composerContext}
           merged

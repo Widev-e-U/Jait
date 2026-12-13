@@ -180,8 +180,9 @@ export function registerProviderRoutes(
   // backend profile because requests to it are routed through the Jait provider.
   const usageRefreshCache = new UsageRefreshCache<UsageSummaryPayload>();
   const backendUsageCache = new UsageRefreshCache<{ account?: OllamaCloudAccount; error?: Error }>();
-  async function readUsageSummary(userId: string, refresh: boolean, force = false): Promise<UsageSummaryPayload> {
-    const accounts = deps.providerAccountService?.list(userId) ?? [];
+  async function readUsageSummary(userId: string, refresh: boolean, force = false, profileId?: string): Promise<UsageSummaryPayload> {
+    const matchesProfile = (id: string) => profileId === undefined || id === profileId;
+    const accounts = (deps.providerAccountService?.list(userId) ?? []).filter(account => matchesProfile(account.id));
     const quotaErrors: Record<string, string> = {};
     const settings = deps.userService?.getSettings(userId);
     const apiKeys = settings?.apiKeys ?? {};
@@ -225,10 +226,13 @@ export function registerProviderRoutes(
       goBackends.push({ id: "opencode-go", type: "opencode-go", name: "OpenCode Go", baseUrl: JAIT_BACKEND_DEFAULT_URLS["opencode-go"], apiKey: apiKeys["OPENCODE_GO_API_KEY"] });
     }
 
-    // Refresh every profile at once so a slow or failing provider cannot hold up the rest.
+    const scopedOllamaBackends = ollamaBackends.filter(backend => matchesProfile(`jait-backend:${userId}:${backend.id}`));
+    const scopedGoBackends = goBackends.filter(backend => matchesProfile(`jait-backend:${userId}:${backend.id}`));
+
     if (refresh) await Promise.all([
-      deps.providerAccountService?.refreshUsage(userId, { force }).then((errors) => { Object.assign(quotaErrors, errors); }),
-      ...ollamaBackends.map(async (backend) => {
+      accounts.length > 0 && deps.providerAccountService?.refreshUsage(userId, profileId === undefined ? { force } : { force, profileId })
+        .then((errors) => { Object.assign(quotaErrors, errors); }),
+      ...scopedOllamaBackends.map(async (backend) => {
         const id = `jait-backend:${userId}:${backend.id}`;
         const cloud = isOllamaCloudUrl(backend.baseUrl);
         const backendApiKey = "apiKey" in backend ? backend.apiKey?.trim() : undefined;
@@ -259,7 +263,7 @@ export function registerProviderRoutes(
           }
         });
       }),
-      ...goBackends.map(async (backend) => {
+      ...scopedGoBackends.map(async (backend) => {
         const id = `jait-backend:${userId}:${backend.id}`;
         const key = backend.apiKey?.trim() || apiKeys["OPENCODE_GO_API_KEY"]?.trim();
         if (!key) { quotaErrors[id] = "Connect OpenCode Go in Settings to load subscription usage."; return; }
@@ -269,13 +273,13 @@ export function registerProviderRoutes(
         });
       }),
     ]);
-    const ollamaQuotaAccountIds = ollamaBackends.map(
+    const ollamaQuotaAccountIds = scopedOllamaBackends.map(
       (backend) => `jait-backend:${userId}:${backend.id}`,
     );
     const quotaAccountIds = [
       ...accounts.map((account) => account.id),
       ...ollamaQuotaAccountIds,
-      ...goBackends.map(backend => `jait-backend:${userId}:${backend.id}`),
+      ...scopedGoBackends.map(backend => `jait-backend:${userId}:${backend.id}`),
     ];
     const quotas = deps.providerUsageService?.listForUser(quotaAccountIds) ?? [];
     const nodeNames = new Map(ws?.getNodeRegistry?.().nodes.map((node) => [node.id, node.name]));
@@ -291,7 +295,7 @@ export function registerProviderRoutes(
       providerTypeLabels,
       providerTypeIcons,
       usageSupportedTypes: REFRESHABLE_USAGE_PROVIDERS,
-      jaitBackendProfiles: [...goBackends.map(backend => ({ id: `jait-backend:${userId}:${backend.id}`, quotaAccountId: `jait-backend:${userId}:${backend.id}`, providerType: "opencode-go", providerLabel: "OpenCode Go", profileLabel: backend.name, planType: "Go" })), ...ollamaBackends.map((backend) => {
+      jaitBackendProfiles: [...scopedGoBackends.map(backend => ({ id: `jait-backend:${userId}:${backend.id}`, quotaAccountId: `jait-backend:${userId}:${backend.id}`, providerType: "opencode-go", providerLabel: "OpenCode Go", profileLabel: backend.name, planType: "Go" })), ...scopedOllamaBackends.map((backend) => {
         const quotaAccountIdValue = `jait-backend:${userId}:${backend.id}`;
         const account = ollamaAccounts.get(quotaAccountIdValue);
         const cached = quotas.find(
@@ -309,7 +313,7 @@ export function registerProviderRoutes(
       })],
     });
     await Promise.all(summary.profiles.map(async (profile) => {
-      const backend = ollamaBackends.find((item) => profile.id === `jait-backend:${userId}:${item.id}`);
+      const backend = scopedOllamaBackends.find((item) => profile.id === `jait-backend:${userId}:${item.id}`);
       if (refresh && backend && (profile.error || profile.quotas.length === 0)) {
         profile.ollamaSetup = await getOllamaUsageSetup(backend.baseUrl);
       }
@@ -344,7 +348,12 @@ export function registerProviderRoutes(
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
     reply.header("Cache-Control", "no-store");
-    const mode = (request.query as { refresh?: string } | undefined)?.refresh;
+    const { refresh: mode, profileId } = request.query as { refresh?: string; profileId?: string };
+    if (profileId !== undefined) {
+      if (typeof profileId !== "string" || !profileId) return reply.status(400).send({ error: "Invalid usage profile." });
+      const summary = await readUsageSummary(authUser.id, mode !== "0", mode === "force", profileId);
+      return summary.profiles.length ? summary : reply.status(404).send({ error: "Usage profile not found." });
+    }
     if (mode === "0") return readUsageSummary(authUser.id, false);
     // A changed account or connection must not reuse the previous configuration.
     // Only its digest is retained; credentials never enter a response/cache key.

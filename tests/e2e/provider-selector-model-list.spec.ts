@@ -82,11 +82,6 @@ const favoriteIds = ['gemma4:26b', 'agy/claude-opus-4-6-thinking']
 
 test('mobile model list keeps rows separated, favorites visible and groups collapsible', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.addInitScript((ids) => {
-    window.localStorage.setItem('jait.modelFavorites', JSON.stringify(
-      ids.map((modelId: string) => ({ provider: 'jait', modelId })),
-    ))
-  }, favoriteIds)
   await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {
     providers, remoteProviders: [],
   } }))
@@ -97,7 +92,9 @@ test('mobile model list keeps rows separated, favorites visible and groups colla
   })
   await page.route('**/api/auth/refresh', route => route.fulfill({ json: { access_token: 'layout-fixture-token' } }))
   await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'fixture', username: 'fixture' } }))
-  await page.route('**/api/settings', route => route.fulfill({ json: {} }))
+  await page.route('**/api/auth/settings', route => route.fulfill({ json: {
+    model_favorites: favoriteIds.map(modelId => ({ provider: 'jait', modelId })),
+  } }))
   await page.goto('/')
 
   const modelsList = page.getByRole('listbox', { name: 'Models', exact: true })
@@ -201,6 +198,45 @@ test('mobile model list keeps rows separated, favorites visible and groups colla
   })
 })
 
+
+test.describe('provider hold menu', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+
+  test('opens on touch without selecting the provider or menu label', async ({ browserName, page }) => {
+    test.skip(browserName !== 'chromium', 'Uses Chromium touch input to hold a finger down.')
+    await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: { providers, remoteProviders: [] } }))
+    await page.route('**/api/providers/*/models*', route => route.fulfill({ json: { models } }))
+    await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'fixture', username: 'fixture' } }))
+    await page.route('**/api/auth/settings', route => route.fulfill({ json: {} }))
+    await page.goto('/src/e2e-fixtures/index.html')
+    await page.evaluate(() => import('/src/e2e-fixtures/provider-selector-models-layout.tsx'))
+    await page.getByRole('button', { name: /^Provider Jait \(Built-in\), model/ }).tap()
+
+    const label = page.getByRole('option', { name: /Codex.*Work/ }).getByText('Codex — Work')
+    await expect(label).toBeVisible()
+    const bounds = (await label.boundingBox())!
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }],
+    })
+    const menu = page.getByRole('menu')
+    await expect(menu.getByRole('menuitem', { name: 'Refresh models' })).toBeVisible()
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(menu).toBeVisible()
+    await expect(menu).toHaveCSS('user-select', 'none')
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('')
+    await expect(menu).toHaveCSS('animation-name', 'jait-menu-enter')
+    await expect(menu).toHaveCSS('animation-duration', '0.12s')
+    await expect(menu).toHaveCSS('opacity', '1')
+    await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/provider-hold-menu.png') })
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const duration = await menu.evaluate(element => parseFloat(getComputedStyle(element).animationDuration))
+    expect(duration).toBeLessThan(0.001)
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+  })
+})
 
 test('model and reasoning selection exposes supported choices and resets incompatible effort', async ({ page }) => {
   const choices = [

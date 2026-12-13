@@ -49,12 +49,28 @@ for (const width of [390, 1280]) {
     await page.goto('/src/e2e-fixtures/email-workspace.html')
     await expect(page.getByRole('button', { name: /Welcome aboard/ })).toBeVisible()
     if (width === 390) {
-      await page.getByRole('button', { name: /Welcome aboard/ }).click()
+      let releaseMessage = () => {}
+      const pendingMessage = new Promise<void>((resolve) => { releaseMessage = resolve })
+      await page.route(/\/api\/email\/messages\/m1(?:\?|$)/, async route => {
+        await pendingMessage
+        await route.fulfill({ json: { message } })
+      }, { times: 1 })
+      const messageRow = page.getByRole('button', { name: /Welcome aboard/ })
+      const pendingResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/email/messages/m1')
+      await messageRow.click()
+      await expect(page.getByText('Loading message…', { exact: true })).toBeVisible()
+      const back = page.getByRole('button', { name: 'Back to messages' })
+      await back.click()
+      await expect(messageRow).toBeVisible()
+      releaseMessage()
+      await pendingResponse
+      await messageRow.click()
       const frame = page.frameLocator('iframe[title="Email content"]')
       await expect(frame.getByRole('heading', { name: 'Welcome aboard' })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
       expect(await frame.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-      await page.getByRole('button').filter({ has: page.locator('svg.lucide-arrow-left') }).click()
+      await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/email-reading-mobile.png'), animations: 'disabled' })
+      await back.click()
     }
     await page.getByRole('combobox', { name: 'Email account' }).click()
     await page.getByRole('option', { name: 'work@example.test' }).click()
@@ -156,4 +172,40 @@ test('mobile inbox shows cached mail while fresh mail loads', async ({ page }) =
   const frame = page.locator('iframe[title="Email content"]')
   await expect(frame).toBeVisible()
   expect((await frame.boundingBox())!.height).toBeGreaterThan(500)
+})
+
+test.describe('mobile mail navigation', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 800 } })
+
+  test('changes folders on touch and keeps the selected folder after reading', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+    const account = { id: 'personal', provider: 'gmail', email: 'alex@design.example', status: 'connected' }
+    const archived = { ...message, id: 'archived', from: 'Casey <casey@design.example>', subject: 'Design review notes', snippet: 'Notes from Wednesday’s review' }
+    await page.route('**/api/**', route => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/email/accounts') return route.fulfill({ json: { accounts: [account] } })
+      if (url.pathname === '/api/email/folders') return route.fulfill({ json: { folders: [{ id: 'archive', name: 'Archive' }, { id: 'drafts', name: 'Drafts' }] } })
+      if (url.pathname === '/api/email/messages') return route.fulfill({ json: { account, messages: url.searchParams.get('folder') === 'archive' ? [archived] : [message] } })
+      if (url.pathname === '/api/email/messages/archived') return route.fulfill({ json: { message: archived } })
+      return route.fulfill({ json: {} })
+    })
+    await page.goto('/src/e2e-fixtures/email-workspace.html')
+    await expect(page.getByRole('button', { name: /Welcome aboard/ })).toBeVisible()
+    const folder = page.getByRole('combobox', { name: 'Email folder' })
+    await expect(folder).toHaveText('Inbox')
+    await expect(folder).toHaveCSS('height', '44px')
+    await folder.tap()
+    await page.getByRole('option', { name: 'Archive', exact: true }).tap()
+    await expect(folder).toHaveText('Archive')
+    const archivedRow = page.getByRole('button', { name: /Design review notes/ })
+    await archivedRow.tap()
+    await page.getByRole('button', { name: 'Back to messages' }).tap()
+    await expect(folder).toHaveText('Archive')
+    await expect(archivedRow).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.setViewportSize({ width: 390, height: 800 })
+    await folder.tap()
+    await expect(page.getByRole('option', { name: 'Archive', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await page.screenshot({ path: path.join(shotsDir, 'mail-folders-mobile.png') })
+  })
 })

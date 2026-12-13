@@ -31,7 +31,7 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The exact surface `fetchOllamaSettingsUsage` observes: `status`, `ok`, `body.getReader()`.
+/** The exact surface `fetchOllamaSettingsUsage` observes: `status`, `ok`, `headers`, `body.getReader()`.
  *
  * A real `Response` cannot expose `reader.cancel()`: cancelling a reader whose stream is
  * already closed or errored is a no-op, so a duck-typed reader is the only way to observe
@@ -46,6 +46,7 @@ function fakeSettingsResponse(scenario: Scenario, events: string[]): unknown {
   return {
     status,
     ok: status >= 200 && status < 300,
+    headers: new Headers(),
     body: scenario.noBody
       ? null
       : {

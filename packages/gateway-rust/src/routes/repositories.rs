@@ -167,7 +167,10 @@ pub(crate) fn generation(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned),
-        supervised: body["runtimeMode"] == "supervised",
+        supervised: match purpose {
+            GenerationPurpose::Todos => body["runtimeMode"] != "full-access",
+            _ => body["runtimeMode"] == "supervised",
+        },
         existing,
     }
 }
@@ -789,6 +792,32 @@ mod tests {
         }
         auth.shutdown().await.unwrap();
     }
+    #[tokio::test]
+    async fn todo_generation_defaults_to_supervised_unless_full_access_is_explicit() {
+        let (auth, id, _, _) = fixture();
+        let repository = database(&auth, move |db| RepositoryService::new(db).get(&id))
+            .await
+            .unwrap()
+            .unwrap();
+        let owner = repository.user_id.clone().unwrap();
+        for (body, expected) in [
+            (json!({}), true),
+            (json!({"runtimeMode": "supervised"}), true),
+            (json!({"runtimeMode": "unknown"}), true),
+            (json!({"runtimeMode": "full-access"}), false),
+        ] {
+            let request = generation(
+                owner.clone(),
+                repository.clone(),
+                GenerationPurpose::Todos,
+                &body,
+                vec![],
+            );
+            assert_eq!(request.supervised, expected, "{body}");
+        }
+        auth.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn generation_cancels_on_request_drop() {
         let (auth, id, _, _) = fixture();

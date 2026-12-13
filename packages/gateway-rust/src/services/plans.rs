@@ -3,6 +3,7 @@ use super::storage::{Storage, json_text};
 use rusqlite::{Connection, OptionalExtension, params, types::Value as SqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanRecord {
@@ -50,6 +51,34 @@ fn record(r: &rusqlite::Row<'_>) -> rusqlite::Result<PlanRecord> {
     })
 }
 const COLUMNS: &str = "id,repo_id,user_id,title,status,tasks,created_at,updated_at";
+pub(crate) fn task_completion(tasks: &[Value]) -> HashMap<&str, bool> {
+    tasks
+        .iter()
+        .filter_map(|task| {
+            task["id"]
+                .as_str()
+                .map(|id| (id, task["status"] == "completed"))
+        })
+        .collect()
+}
+
+/// Standalone starts cannot bypass unfinished plan dependencies.
+pub(crate) fn unmet_dependencies<'a>(
+    task: &'a Value,
+    completion: &'a HashMap<&'a str, bool>,
+) -> impl Iterator<Item = &'a Value> {
+    let input = &task["dependsOn"];
+    let dependencies = match input {
+        Value::Array(dependencies) => dependencies.as_slice(),
+        Value::Null => &[],
+        // A corrupt saved dependency field cannot make a task ready.
+        malformed => std::slice::from_ref(malformed),
+    };
+    dependencies.iter().filter(move |id| {
+        !input.is_array() || id.as_str().and_then(|id| completion.get(id)) != Some(&true)
+    })
+}
+
 pub fn new_task_id() -> String {
     crate::db::identifiers::uuidv7().to_string()[28..].into()
 }

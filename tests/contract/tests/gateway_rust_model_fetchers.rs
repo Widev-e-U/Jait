@@ -196,6 +196,11 @@ async fn scenario(mut call: Value) {
                 peer.release(step["id"].as_str().unwrap());
                 results.push(json!("released"));
             }
+            "lookup" => results.push(json!(fetchers.cached_context_window(
+                step["url"].as_str().unwrap(),
+                step["key"].as_str().unwrap_or(""),
+                step["model"].as_str().unwrap(),
+            ))),
             "tick" => {
                 clock.store(step["now"].as_i64().unwrap(), Ordering::SeqCst);
                 results.push(json!("tick"));
@@ -272,6 +277,27 @@ async fn stale_refresh_ttl_and_failures_match_reference() {
             {"action":"tick","now":1_000_000+2*ttl+1},{"kind":kind}
         ]})).await;
     }
+}
+#[tokio::test]
+async fn forced_ollama_refresh_replaces_the_pending_read_and_keeps_its_newer_cache() {
+    scenario(json!({
+        "responses": [
+            {"hold":"old","json":{"models":[{"name":"old"}]}},
+            {"hold":"new","json":{"models":[{"name":"new"}]}},
+        ],
+        "steps": [
+            {"action":"begin","kind":"ollama","id":"old"},
+            {"action":"begin","kind":"ollama","id":"new","force":true},
+            {"action":"begin","kind":"ollama","id":"shared","force":true,"expectRequests":2},
+            {"action":"release","id":"new"},
+            {"action":"wait","id":"new"},
+            {"action":"wait","id":"shared"},
+            {"action":"release","id":"old"},
+            {"action":"wait","id":"old"},
+            {"kind":"ollama"},
+        ],
+    }))
+    .await;
 }
 #[tokio::test]
 async fn cold_requests_coalesce_and_reset_reloads() {
@@ -528,6 +554,7 @@ async fn system_transport_enforces_the_supplied_whole_request_deadline() {
         .get(HttpRequest {
             url: format!("http://{address}/slow"),
             authorization: None,
+            cache_control: None,
             timeout_ms: 30,
         })
         .await;
@@ -714,4 +741,32 @@ async fn cloud_account_and_catalogue_share_one_deadline() {
         2,
         "catalogue must be cancelled before finishing"
     );
+}
+
+#[tokio::test]
+async fn provider_context_catalogue_cache_matches_reference_keys_ttl_and_window_precedence() {
+    let url = "http://models.fixture/v1";
+    scenario(json!({
+        "responses":[
+            {"json":{"data":[{"id":"model","context_window":16000,"max_model_len":8192},{"id":"model","context_length":10000},
+              {"id":"invalid","context_length":"12000","max_model_len":0,"context_window":9_007_199_254_740_992_u64}]}},
+            {"json":{"data":[{"id":"model","context_length":4096.0}]}},
+            {"json":{"data":[{"id":"model","context_length":20000,"max_model_len":12.5}]}},
+        ],
+        "steps":[
+            {"action":"lookup","url":url,"key":"owner","model":"model"},
+            {"kind":"openai","url":url,"key":"owner"},
+            {"action":"lookup","url":format!("{url}/"),"key":"owner","model":"model"},
+            {"action":"lookup","url":url,"key":"guest","model":"model"},
+            {"action":"lookup","url":url,"key":"owner","model":"invalid"},
+            {"kind":"omniroute","url":url,"key":"owner"},
+            {"action":"lookup","url":url,"key":"owner","model":"model"},
+            {"kind":"openrouter","key":"router-first"},
+            {"action":"lookup","url":"https://openrouter.ai/api/v1/","key":"different-key","model":"model"},
+            {"action":"tick","now":1_299_999},
+            {"action":"lookup","url":url,"key":"owner","model":"model"},
+            {"action":"tick","now":1_300_000},
+            {"action":"lookup","url":url,"key":"owner","model":"model"},
+        ],
+    })).await;
 }

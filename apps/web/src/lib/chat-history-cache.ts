@@ -226,6 +226,7 @@ function chatMessageContentEqual(a: ChatMessage, b: ChatMessage): boolean {
   return (
     a.role === b.role
     && a.content === b.content
+    && a.historyRowId === b.historyRowId
     && a.thinking === b.thinking
     && a.thinkingDuration === b.thinkingDuration
     && a.hasContextFlow === b.hasContextFlow

@@ -19,10 +19,12 @@ import {
 } from '@/components/manager/manager-thread-ui'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { TooltipHint } from '@/components/ui/tooltip'
 import { inferThreadRepositoryName } from '@/lib/automation-repositories'
 import { agentsApi, type ProviderId, type RuntimeMode } from '@/lib/agents-api'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import type { ChatAttachment } from '@/hooks/useChat'
+import { resolveThreadToolDetails } from '@/lib/activity-to-messages'
 import type { UserMessageSegment } from '@/lib/user-message-segments'
 import type { ResponseStyle } from '@jait/shared'
 
@@ -161,6 +163,11 @@ export function ThreadsPage({
   // their own render-relevant inputs means only the streaming message gets a
   // new element, so React skips reconciling the rest.
   const activeThreadId = automation.selectedThread?.id ?? null
+  const loadToolDetails = useCallback(async (call: ToolCallInfo, signal: AbortSignal) => {
+    if (!activeThreadId || !call.detailsActivityId) throw new Error('Thread tool details are unavailable')
+    const activity = await agentsApi.getThreadToolDetails(activeThreadId, call.detailsActivityId, signal)
+    return resolveThreadToolDetails(call, activity)
+  }, [activeThreadId])
   const handleApprovalResponse = useCallback(async (requestId: string, approved: boolean) => {
     if (!activeThreadId) throw new Error('No thread selected')
     await agentsApi.approveToolCall(activeThreadId, requestId, approved)
@@ -193,6 +200,7 @@ export function ThreadsPage({
   const sharedRenderInputs = [
     threadProvider,
     handleApprovalResponse,
+    loadToolDetails,
     threadControlFingerprint,
     renderInlineSecretPrompt,
     onOpenMessagePath,
@@ -260,6 +268,7 @@ export function ThreadsPage({
           content={msg.content}
           contextFlow={msg.contextFlow}
           toolCalls={msg.toolCalls}
+          loadToolDetails={loadToolDetails}
           segments={msg.segments}
           isStreaming={isStreaming}
           preferLlmUi={false}
@@ -297,7 +306,6 @@ export function ThreadsPage({
     messageElementsArrayRef.current = messageElements
   }
 
-  const messageContents = useMemo(() => automationMessages.map((msg: any) => msg.content), [automationMessages])
   const composerContext = useMemo(() => ({
     availableSkills,
     availableFiles,
@@ -311,6 +319,12 @@ export function ThreadsPage({
       {automation.selectedThread ? (
         <div className={`flex flex-1 min-h-0 ${isMobile ? 'flex-col' : ''}`}>
           <div className="flex min-w-0 flex-1 flex-col min-h-0">
+            {automation.activityLoadError && (
+              <div role="alert" className={getChatColumnClassName('flex items-center justify-between gap-3 py-2 text-sm text-muted-foreground')}>
+                <span>Couldn't load thread history.</span>
+                <Button variant="outline" size="sm" className="min-h-11 md:min-h-8" onClick={automation.retryActivityLoad}>Retry</Button>
+              </div>
+            )}
             <ErrorBoundary name="Thread activity" variant="section" className={getChatTranscriptBoundaryClassName()} resetKeys={[automation.selectedThread?.id, automationMessages.length]}>
               <Conversation
                 key={automation.selectedThread?.id ?? 'manager-empty'}
@@ -320,8 +334,11 @@ export function ThreadsPage({
                 isStreaming={threadRunning}
                 loading={automation.loadingActivities}
                 loadingLabel="Loading activity"
-                messageContents={messageContents}
                 messageEstimateInputs={automationMessages}
+                hasMore={automation.hasOlderActivities}
+                onLoadMore={automation.loadOlderActivities}
+                historyRequest={automation.loadingOlderActivities ? 'earlier' : undefined}
+                historyError={automation.olderActivitiesError ? 'earlier' : undefined}
               >
                 {automationMessages.length === 0 && !automation.loadingActivities && (
                   <div className="text-center text-sm text-muted-foreground py-8">No activity yet</div>
@@ -350,7 +367,7 @@ export function ThreadsPage({
                     iconOnly={isMobile}
                   />
                 )}
-                <div className={`rounded-2xl border bg-background dark:bg-card overflow-hidden ${getChatComposerActiveFrameClassName()}`}>
+                <div className={`ui-inset-surface rounded-2xl border overflow-hidden ${getChatComposerActiveFrameClassName()}`}>
                 <div className="max-h-[40vh] overflow-y-auto divide-y divide-border [&:not(:empty)]:border-b [&:not(:empty)]:border-border">
                   {automation.selectedThreadTodos.length > 0 && (
                     <TodoList items={automation.selectedThreadTodos} merged />
@@ -412,130 +429,141 @@ export function ThreadsPage({
           </div>
         </div>
       ) : (
-        <div className={`flex flex-1 min-h-0 ${isMobile ? 'flex-col' : ''}`}>
-          <div className={`flex-1 flex flex-col min-w-0 overflow-y-auto ${isMobile ? 'pt-8' : ''}`}>
-            <div className="relative z-10 flex flex-col items-center px-3 pb-8 pt-8 sm:px-4 sm:pb-2 sm:pt-4">
-              <div className="w-full max-w-4xl">
-                <h1 className="workspace-title mb-3 text-center sm:mb-4">What do you want to build?</h1>
-                {automation.error && (
-                  <div className="flex items-center gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-400 mb-3">
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
-                    <span className="min-w-0 break-words">{automation.error}</span>
-                  </div>
-                )}
-                <ErrorBoundary name="Thread composer" variant="section" resetKeys={[automation.selectedRepo?.id, inputVersion]}>
-                  <PromptInput
-                    ref={promptInputRef}
-                    availableSkills={availableSkills}
-                    draftStateKey={`manager:${automation.selectedRepo?.id ?? 'repo-draft'}`}
-                    value={inputValueRef.current}
-                    syncKey={inputVersion}
-                    onChange={onHandleInputChange}
-                    onSubmit={onSubmit}
-                    disabled={threadComposerDisabled}
-                    controlsDisabled={automation.creating || selectedRepoOffline}
-                    placeholder={threadPlaceholder}
-                    onVoiceInput={onVoiceInput}
-                    voiceRecording={voiceRecording}
-                    voiceLevels={voiceLevels}
-                    voiceTranscribing={voiceTranscribing}
-                    onVoiceStop={onStopRecording}
-                    responseStyle={chatResponseStyle}
-                    onResponseStyleChange={onResponseStyleChange}
-                    provider={chatProvider}
-                    onProviderChange={onProviderChange}
-                    providerRuntimeMode={chatProviderRuntimeMode}
-                    onProviderRuntimeModeChange={onProviderRuntimeModeChange}
-                    reasoningEffort={chatReasoningEffort}
-                    onReasoningEffortChange={onReasoningEffortChange}
-                    cliModel={cliModel}
-                    onCliModelChange={onCliModelChange}
-                    repoRuntime={selectedRepoRuntime}
-                    onMoveToGateway={onMoveRepoToGateway}
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-pt-12">
+          <div className="relative z-10 flex flex-col items-center px-3 pb-4 pt-4 sm:px-4 sm:pb-2">
+            <div className="w-full max-w-4xl">
+              <h1 className="workspace-title mb-3 text-center sm:mb-4">What do you want to build?</h1>
+              {automation.error && (
+                <div className="flex items-center gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-400 mb-3">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span className="min-w-0 break-words">{automation.error}</span>
+                </div>
+              )}
+              <ErrorBoundary name="Thread composer" variant="section" resetKeys={[automation.selectedRepo?.id, inputVersion]}>
+                <PromptInput
+                  ref={promptInputRef}
+                  availableSkills={availableSkills}
+                  draftStateKey={`manager:${automation.selectedRepo?.id ?? 'repo-draft'}`}
+                  value={inputValueRef.current}
+                  syncKey={inputVersion}
+                  onChange={onHandleInputChange}
+                  onSubmit={onSubmit}
+                  disabled={threadComposerDisabled}
+                  controlsDisabled={automation.creating || selectedRepoOffline}
+                  placeholder={threadPlaceholder}
+                  onVoiceInput={onVoiceInput}
+                  voiceRecording={voiceRecording}
+                  voiceLevels={voiceLevels}
+                  voiceTranscribing={voiceTranscribing}
+                  onVoiceStop={onStopRecording}
+                  responseStyle={chatResponseStyle}
+                  onResponseStyleChange={onResponseStyleChange}
+                  provider={chatProvider}
+                  onProviderChange={onProviderChange}
+                  providerRuntimeMode={chatProviderRuntimeMode}
+                  onProviderRuntimeModeChange={onProviderRuntimeModeChange}
+                  reasoningEffort={chatReasoningEffort}
+                  onReasoningEffortChange={onReasoningEffortChange}
+                  cliModel={cliModel}
+                  onCliModelChange={onCliModelChange}
+                  repoRuntime={selectedRepoRuntime}
+                  onMoveToGateway={onMoveRepoToGateway}
+                />
+              </ErrorBoundary>
+              <div className={`${isMobile ? 'overflow-hidden' : 'overflow-x-auto'} px-1 pt-3`}>
+                <div className={`${isMobile ? 'flex min-w-0 items-center gap-2' : 'flex min-w-max items-center gap-2 whitespace-nowrap'}`}>
+                  <ManagerRepoPicker
+                    repositories={automation.repositories}
+                    selectedRepo={automation.selectedRepo}
+                    disabled={automation.creating}
+                    compact={isMobile}
+                    className={isMobile ? 'flex-1' : ''}
+                    tooltipSide="bottom"
+                    onSelect={onSelectRepository}
+                    onAddRepository={onAddRepository}
                   />
-                </ErrorBoundary>
-                <div className={`${isMobile ? 'overflow-hidden' : 'overflow-x-auto'} px-1 pt-3`}>
-                  <div className={`${isMobile ? 'flex min-w-0 items-center gap-2' : 'flex min-w-max items-center gap-2 whitespace-nowrap'}`}>
-                    <ManagerRepoPicker
-                      repositories={automation.repositories}
-                      selectedRepo={automation.selectedRepo}
-                      disabled={automation.creating}
-                      compact={isMobile}
-                      className={isMobile ? 'flex-1' : ''}
-                      tooltipSide="bottom"
-                      onSelect={onSelectRepository}
-                      onAddRepository={onAddRepository}
-                    />
-                  </div>
                 </div>
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto">
-              <div className="mx-auto w-full max-w-4xl">
-                <div className="sticky top-0 z-10 flex h-[35px] items-center justify-between border-b bg-background px-2.5 sm:px-3">
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium">Threads</span>
-                    <Badge variant="secondary" className="h-5 rounded-md px-1.5 text-2xs">
-                      {managerThreads.length}
-                    </Badge>
-                  </div>
-                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onRefreshThreads}>
-                    <RefreshCw className={`h-3.5 w-3.5 ${automation.loading ? 'animate-spin' : ''}`} />
-                  </Button>
-                </div>
-                <div className="px-3 py-1"><ThreadApprovalNotice /></div>
-                {managerThreads.length === 0 ? (
-                  <div className="px-4 py-8 text-center text-sm text-muted-foreground sm:py-12">No threads yet</div>
-                ) : (
-                  <div className="flex flex-col">
-                    {managerThreads.map((thread) => {
-                      const threadRepo = automation.getRepositoryForThread(thread)
-                      const repoName = threadRepo?.name ?? inferThreadRepositoryName(thread) ?? 'Unknown repo'
-                      const prState = getVisibleThreadPrState(
-                        thread,
-                        thread.id in automation.threadPrStates ? automation.threadPrStates[thread.id] : undefined,
-                      )
-                      return (
-                        <ManagerThreadListItem
-                          key={thread.id}
-                          thread={thread}
-                          repo={threadRepo}
-                          repoName={repoName}
-                          prState={prState}
-                          ghAvailable={automation.ghAvailable}
-                          onOpen={() => {
-                            onSelectThread(thread.id)
-                            onSetProjectVisible(false)
-                            onSetProjectEditorVisible(false)
-                          }}
-                          onStop={() => onStopThread(thread.id)}
-                          onDelete={async () => { onDeleteThread(thread.id) }}
-                        />
-                      )
-                    })}
-                    {automation.hasMoreThreads && (
-                      <button
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-70 sm:px-4 sm:py-2"
-                        disabled={automation.loading}
-                        onClick={automation.showMoreThreads}
-                      >
-                        {automation.loading ? <SpinnerIcon className="h-3 w-3 animate-spin" /> : null}
-                        Show more threads
-                      </button>
-                    )}
-                    {managerThreads.length > automation.threadListLimit && (
-                      <button
-                        className="px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground sm:px-4 sm:py-2"
-                        onClick={automation.showFewerThreads}
-                      >
-                        Show less
-                      </button>
-                    )}
-                  </div>
-                )}
               </div>
             </div>
           </div>
+          <section aria-labelledby="threads-list-heading" className="mx-auto w-full max-w-4xl">
+            <div className="ui-workspace-header sticky top-0 z-10 flex items-center justify-between px-2.5 sm:px-3">
+              <div className="flex items-center gap-3">
+                <h2 id="threads-list-heading" className="ui-workspace-heading">Threads</h2>
+                <Badge variant="secondary" className="h-5 rounded-md px-1.5 text-2xs">
+                  {managerThreads.length}
+                </Badge>
+              </div>
+              <TooltipHint content="Refresh threads">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 [@media(pointer:coarse)]:size-11"
+                  aria-label="Refresh threads"
+                  disabled={automation.loading}
+                  onClick={onRefreshThreads}
+                >
+                  <RefreshCw aria-hidden="true" className={`size-icon-md ${automation.loading ? 'animate-spin' : ''}`} />
+                </Button>
+              </TooltipHint>
+            </div>
+            <div className="px-3 py-1"><ThreadApprovalNotice /></div>
+            {managerThreads.length === 0 ? (
+              <div role="status" className="px-4 py-8 text-center text-sm text-muted-foreground sm:py-12">
+                {automation.loading ? 'Loading threads…' : 'No threads yet'}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-0.5 px-1.5">
+                {managerThreads.map((thread) => {
+                  const threadRepo = automation.getRepositoryForThread(thread)
+                  const repoName = threadRepo?.name ?? inferThreadRepositoryName(thread) ?? 'Unknown repo'
+                  const prState = getVisibleThreadPrState(
+                    thread,
+                    thread.id in automation.threadPrStates ? automation.threadPrStates[thread.id] : undefined,
+                  )
+                  return (
+                    <ManagerThreadListItem
+                      key={thread.id}
+                      thread={thread}
+                      repo={threadRepo}
+                      repoName={repoName}
+                      prState={prState}
+                      ghAvailable={automation.ghAvailable}
+                      onOpen={() => {
+                        onSelectThread(thread.id)
+                        onSetProjectVisible(false)
+                        onSetProjectEditorVisible(false)
+                      }}
+                      onStop={() => onStopThread(thread.id)}
+                      onDelete={async () => { onDeleteThread(thread.id) }}
+                    />
+                  )
+                })}
+                {automation.hasMoreThreads && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground [@media(pointer:coarse)]:h-11"
+                    disabled={automation.loading}
+                    onClick={automation.showMoreThreads}
+                  >
+                    {automation.loading && <SpinnerIcon aria-hidden="true" className="animate-spin" />}
+                    Show more threads
+                  </Button>
+                )}
+                {managerThreads.length > automation.threadListLimit && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground [@media(pointer:coarse)]:h-11"
+                    onClick={automation.showFewerThreads}
+                  >
+                    Show fewer threads
+                  </Button>
+                )}
+              </div>
+            )}
+          </section>
         </div>
       )}
     </div>

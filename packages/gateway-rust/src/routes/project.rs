@@ -1211,7 +1211,7 @@ async fn surface_search(
         Err(Error::Unsupported) => {
             return fail(501, "NOT_SUPPORTED", "Surface search is unavailable");
         }
-        Err(_) => return fail(404, "SURFACE_NOT_FOUND", "Surface not found"),
+        Err(_) => return fail(404, "NO_PROJECT", "No filesystem surface is running"),
     };
     if !binding.is_local() {
         return fail(

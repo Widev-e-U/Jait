@@ -11,6 +11,7 @@ pub mod project_skill_proposals;
 pub mod projects;
 
 pub mod meeting_jobs;
+pub mod meeting_notes;
 pub mod meeting_recordings;
 pub mod meeting_worker;
 pub mod plan_runs;
@@ -103,11 +104,13 @@ pub mod ollama_device_auth;
 
 pub mod provider_quota_fetchers;
 
+pub mod session_provider_availability;
 pub mod session_sql;
 
 pub mod reminders;
 
 pub mod context_budget;
+pub mod model_context_limit;
 
 pub mod chat_loops;
 

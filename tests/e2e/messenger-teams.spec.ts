@@ -201,7 +201,7 @@ test('loading earlier Teams messages keeps the conversation viewport stable', as
 })
 
 test('Unread reveals counted conversations across services and collapsed teams', async ({ page }) => {
-  await mount(page, '!bob:test')
+  await mount(page)
   const team = page.getByRole('button', { name: 'Team Engineering' })
   const channel = page.getByRole('group', { name: 'Conversation general' })
   const filters = page.getByRole('group', { name: 'Filter conversations' })

@@ -373,7 +373,7 @@ platforms and workloads explicitly.
 | Full matched application workload | Native steady RSS at most 60% of TypeScript; p95 at most 105% and p99 at most 110% of baseline |
 | Full matched startup | Native readiness at most 50% of TypeScript baseline |
 | Slow clients / overload / cancellation | Queue and byte budgets hold; no accumulating orphan processes or tasks |
-| Graceful process shutdown | Existing five-second drain ceiling; background tasks and descendants verified per domain |
+| Graceful process shutdown | Active HTTP connections close after a one-second grace period. Verify background tasks and descendants per domain. |
 
 Do not compare the tiny health-only Rust process with a fully initialized
 TypeScript gateway as proof of application-level improvement. Provider/network

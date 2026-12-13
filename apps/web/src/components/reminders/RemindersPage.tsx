@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle, Brain, ChevronLeft, ChevronRight, Copy, KeyRound, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -21,6 +21,7 @@ import { MeetingNotes } from './MeetingNotes'
 type ReminderStatusFilter = 'active' | 'archived' | 'all'
 
 const MEMORY_PAGE_SIZE = 20
+const sectionTabClassName = 'min-h-11 px-2 text-compact-label hover:bg-muted/40 data-[state=active]:bg-primary/15 data-[state=active]:shadow-none sm:[@media(pointer:fine)]:min-h-8'
 
 function parseTags(value: string | string[] | null | undefined): string[] {
   if (Array.isArray(value)) return value
@@ -83,27 +84,44 @@ export function MemoryPage() {
   const [secretLabel, setSecretLabel] = useState('')
   const [secretKey, setSecretKey] = useState('')
   const [secretValue, setSecretValue] = useState('')
-  const [isLoading, setIsLoading] = useState(true)
+  const [snapshotLoading, setSnapshotLoading] = useState(true)
+  const [secretsLoading, setSecretsLoading] = useState(true)
+  const [snapshotRefresh, setSnapshotRefresh] = useState(0)
+  const [secretsRefresh, setSecretsRefresh] = useState(0)
+  const [snapshotFailed, setSnapshotFailed] = useState(false)
+  const [secretsFailed, setSecretsFailed] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [exportCopied, setExportCopied] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const loadSnapshot = useCallback(async () => {
-    setIsLoading(true)
-    setError(null)
-    try {
-      setSnapshot(await agentsApi.getRemindersSnapshot({ status: statusFilter, limit: 200 }))
-      setSecrets(await agentsApi.listUserSecrets())
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load memory')
-    } finally {
-      setIsLoading(false)
-    }
-  }, [statusFilter])
+  const [memoryError, setMemoryError] = useState<string | null>(null)
+  const [secretError, setSecretError] = useState<string | null>(null)
+  const usesSnapshot = tab === 'memories' || tab === 'projects' || tab === 'threads'
+  const showsSecrets = tab === 'secrets'
 
   useEffect(() => {
-    if (tab !== 'meetings') void loadSnapshot()
-  }, [loadSnapshot, tab])
+    if (!usesSnapshot) return
+    const controller = new AbortController()
+    const { signal } = controller
+    setSnapshotLoading(true)
+    setSnapshotFailed(false)
+    void agentsApi.getRemindersSnapshot({ status: statusFilter, limit: 200 }, signal)
+      .then(data => { if (!signal.aborted) setSnapshot(data) })
+      .catch(() => { if (!signal.aborted) setSnapshotFailed(true) })
+      .finally(() => { if (!signal.aborted) setSnapshotLoading(false) })
+    return () => controller.abort()
+  }, [usesSnapshot, statusFilter, snapshotRefresh])
+
+  useEffect(() => {
+    if (!showsSecrets) return
+    const controller = new AbortController()
+    const { signal } = controller
+    setSecretsLoading(true)
+    setSecretsFailed(false)
+    void agentsApi.listUserSecrets({}, signal)
+      .then(data => { if (!signal.aborted) setSecrets(data) })
+      .catch(() => { if (!signal.aborted) setSecretsFailed(true) })
+      .finally(() => { if (!signal.aborted) setSecretsLoading(false) })
+    return () => controller.abort()
+  }, [showsSecrets, secretsRefresh])
 
   const projects = snapshot?.projects ?? []
   const reminders = useMemo(() => {
@@ -134,7 +152,7 @@ export function MemoryPage() {
     const content = newContent.trim()
     if (!content) return
     setIsSaving(true)
-    setError(null)
+    setMemoryError(null)
     try {
       const created = await agentsApi.createReminder({
         content,
@@ -148,7 +166,7 @@ export function MemoryPage() {
       setNewTags('')
       setShowAdd(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add memory')
+      setMemoryError(err instanceof Error ? err.message : 'Failed to add memory')
     } finally {
       setIsSaving(false)
     }
@@ -166,8 +184,8 @@ export function MemoryPage() {
         reminders: current.reminders.map((item) => item.id === reminder.id ? updated : item),
       } : current)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update memory')
-      void loadSnapshot()
+      setMemoryError(err instanceof Error ? err.message : 'Failed to update memory')
+      setSnapshotRefresh(value => value + 1)
     }
   }
 
@@ -178,16 +196,16 @@ export function MemoryPage() {
       await agentsApi.deleteReminder(id)
     } catch (err) {
       setSnapshot(previous)
-      setError(err instanceof Error ? err.message : 'Failed to delete memory')
+      setMemoryError(err instanceof Error ? err.message : 'Failed to delete memory')
     }
   }
 
   const handleAddSecret = async () => {
     const label = secretLabel.trim()
     const key = secretKey.trim()
-    if (!label || !key || !secretValue) return
+    if (secretsLoading || isSaving || !label || !key || !secretValue) return
     setIsSaving(true)
-    setError(null)
+    setSecretError(null)
     try {
       const created = await agentsApi.createUserSecret({
         type: secretType,
@@ -200,7 +218,7 @@ export function MemoryPage() {
       setSecretKey('')
       setSecretValue('')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save secret')
+      setSecretError(err instanceof Error ? err.message : 'Failed to save secret')
     } finally {
       setIsSaving(false)
     }
@@ -213,12 +231,12 @@ export function MemoryPage() {
       await agentsApi.deleteUserSecret(id)
     } catch (err) {
       setSecrets(previous)
-      setError(err instanceof Error ? err.message : 'Failed to delete secret')
+      setSecretError(err instanceof Error ? err.message : 'Failed to delete secret')
     }
   }
 
   const copyMarkdownExport = async () => {
-    setError(null)
+    setMemoryError(null)
     try {
       const markdown = await agentsApi.exportMemoryMarkdown({
         status: statusFilter,
@@ -229,38 +247,67 @@ export function MemoryPage() {
       setExportCopied(true)
       window.setTimeout(() => setExportCopied(false), 1400)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to copy memory export')
+      setMemoryError(err instanceof Error ? err.message : 'Failed to copy memory export')
     }
+  }
+
+  const refreshing = usesSnapshot ? snapshotLoading : showsSecrets && secretsLoading
+  const loadFailed = usesSnapshot ? snapshotFailed : showsSecrets && secretsFailed
+  const actionError = showsSecrets ? secretError : usesSnapshot ? memoryError : null
+
+  function refreshSection() {
+    if (showsSecrets) setSecretsRefresh(value => value + 1)
+    if (usesSnapshot) setSnapshotRefresh(value => value + 1)
+    if (tab === 'meetings') setMeetingRefresh(value => value + 1)
   }
 
   return (
     <Tabs value={tab} onValueChange={setTab} className="min-w-0">
-      <header className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="mx-auto w-full max-w-5xl space-y-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Brain className="h-6 w-6" /></span>
-              <h1 className="page-title">Memory</h1>
+      <header className="ui-workspace-header sticky top-0 z-20">
+        <div className="mx-auto w-full max-w-5xl space-y-2 px-4 py-2 sm:px-6">
+          <div className="flex min-h-11 items-center justify-between gap-4 sm:[@media(pointer:fine)]:min-h-9">
+            <div className="flex min-w-0 items-center gap-2">
+              <Brain aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
+              <h1 className="ui-workspace-heading">Memory</h1>
             </div>
-            <TooltipHint content="Refresh"><Button variant="outline" size="icon" onClick={() => tab === 'meetings' ? setMeetingRefresh(value => value + 1) : void loadSnapshot()} disabled={tab !== 'meetings' && isLoading} aria-label="Refresh"><RefreshCw className={cn('h-4 w-4', tab !== 'meetings' && isLoading && 'animate-spin')} /></Button></TooltipHint>
+            {tab !== 'biometric' && (
+              <TooltipHint content="Refresh section">
+                <Button variant="ghost" size="icon" onClick={refreshSection} disabled={refreshing} aria-label="Refresh section">
+                  <RefreshCw aria-hidden="true" className={cn(refreshing && 'animate-spin')} />
+                </Button>
+              </TooltipHint>
+            )}
           </div>
-          <TabsList aria-label="Memory sections" className="flex h-auto w-full justify-start overflow-x-auto [&>*]:shrink-0">
-            <TabsTrigger value="memories">Memories</TabsTrigger>
-            {user && <TabsTrigger value="meetings">Meetings</TabsTrigger>}
-            <TabsTrigger value="projects">Projects & chats</TabsTrigger>
-            <TabsTrigger value="threads">Threads</TabsTrigger>
-            <TabsTrigger value="secrets">Secrets</TabsTrigger>
-            {user && <TabsTrigger value="biometric">Biometric data</TabsTrigger>}
+          <TabsList aria-label="Memory sections" className="flex h-auto w-full flex-wrap justify-start gap-1 bg-transparent p-0">
+            <TabsTrigger className={sectionTabClassName} value="memories">Memories</TabsTrigger>
+            {user && <TabsTrigger className={sectionTabClassName} value="meetings">Meetings</TabsTrigger>}
+            <TabsTrigger className={sectionTabClassName} value="projects">Projects & chats</TabsTrigger>
+            <TabsTrigger className={sectionTabClassName} value="threads">Threads</TabsTrigger>
+            <TabsTrigger className={sectionTabClassName} value="secrets">Secrets</TabsTrigger>
+            {user && <TabsTrigger className={sectionTabClassName} value="biometric">Biometric data</TabsTrigger>}
           </TabsList>
         </div>
       </header>
       <div className="mx-auto w-full max-w-5xl px-4 pb-6 sm:px-6 sm:pb-8">
-        {tab !== 'meetings' && error && <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" /><span className="flex-1">{error}</span><Button variant="ghost" size="sm" onClick={() => setError(null)}>Dismiss</Button></div>}
+        {loadFailed && (
+          <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+            <AlertCircle aria-hidden="true" className="size-icon-md shrink-0" />
+            <span className="min-w-0 flex-1">{showsSecrets ? 'Could not load saved secrets.' : 'Could not load memory data.'}</span>
+            <Button variant="outline" onClick={refreshSection}>Retry</Button>
+          </div>
+        )}
+        {actionError && (
+          <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+            <AlertCircle aria-hidden="true" className="size-icon-md shrink-0" />
+            <span className="min-w-0 flex-1 break-words">{actionError}</span>
+            <Button variant="ghost" onClick={() => showsSecrets ? setSecretError(null) : setMemoryError(null)}>Dismiss</Button>
+          </div>
+        )}
         {user && <TabsContent value="meetings" className="mt-4"><MeetingNotes key={user.id} linkedId={meetingLocation.meeting} refresh={meetingRefresh} /></TabsContent>}
         {user && <TabsContent value="biometric" className="mt-6"><BiometricData key={user.id} userId={user.id} /></TabsContent>}
         <TabsContent value="memories" className="mt-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><h2 className="text-lg font-semibold">Saved memories</h2><p className="mt-1 text-sm text-muted-foreground">{isLoading && !snapshot ? 'Loading memories…' : `${reminders.length} matching${snapshot && snapshot.reminders.length >= 200 ? ' · showing up to 200' : ''}`} · Chat history is separate.</p></div>
+            <div><h2 className="text-lg font-semibold">Saved memories</h2><p className="mt-1 text-sm text-muted-foreground">{snapshot && `${reminders.length} matching${snapshot.reminders.length >= 200 ? ' · showing up to 200' : ''} · `}Chat history is separate.</p></div>
             <Button onClick={() => setShowAdd(!showAdd)}><Plus className="mr-2 h-4 w-4" />{showAdd ? 'Close' : 'Add memory'}</Button>
           </div>
           {showAdd && <Card><CardContent className="space-y-4 p-4 sm:p-5">
@@ -269,7 +316,7 @@ export function MemoryPage() {
             <Button onClick={() => void handleAdd()} disabled={isSaving || !newContent.trim()}>{isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save memory</Button>
           </CardContent></Card>}
           <div className="flex flex-col gap-2 sm:flex-row"><Input aria-label="Search memories" placeholder="Search memories…" value={search} onChange={(event) => setSearch(event.target.value)} className="sm:flex-1" /><Select value={projectFilter} onValueChange={setProjectFilter}><SelectTrigger aria-label="Filter by project" className="sm:w-48"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All projects</SelectItem>{projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.title || project.rootPath || 'Untitled project'}</SelectItem>)}</SelectContent></Select><Select value={statusFilter} onValueChange={(next) => setStatusFilter(next as ReminderStatusFilter)}><SelectTrigger aria-label="Filter by status" className="sm:w-36"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="active">Active</SelectItem><SelectItem value="archived">Archived</SelectItem><SelectItem value="all">All statuses</SelectItem></SelectContent></Select></div>
-          {isLoading && !snapshot ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div> : reminders.length === 0 ? <div className="rounded-xl border border-dashed px-4 py-16 text-center"><Brain className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h3 className="font-medium">No memories found</h3><p className="mt-1 text-sm text-muted-foreground">Try another filter or add a memory.</p></div> : <div><div className="divide-y rounded-xl border">{pagedReminders.map((reminder) => {
+          {snapshotLoading && reminders.length === 0 ? <p role="status" className="py-12 text-center text-sm text-muted-foreground">Loading memories…</p> : !snapshot || (snapshotFailed && reminders.length === 0) ? null : reminders.length === 0 ? <div className="rounded-xl border border-dashed px-4 py-16 text-center"><Brain className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h3 className="font-medium">No memories found</h3><p className="mt-1 text-sm text-muted-foreground">Try another filter or add a memory.</p></div> : <div><div className="divide-y rounded-xl border">{pagedReminders.map((reminder) => {
             const isEngineMemory = reminder.kind === 'engine'
             const project = reminder.projectId ? projectById.get(reminder.projectId) : null
             const session = reminder.sessionId ? sessionsById.get(reminder.sessionId) : null
@@ -317,7 +364,8 @@ export function MemoryPage() {
                       </CardContent>
                     </Card>
                   ))}
-                  {projects.length === 0 && (
+                  {projects.length === 0 && snapshotLoading && <p role="status" className="p-6 text-center text-sm text-muted-foreground">Loading projects and chats…</p>}
+                  {projects.length === 0 && !snapshotLoading && !snapshotFailed && (
                     <Card className="border-2 border-dashed shadow-none">
                       <CardContent className="p-6 text-center text-sm text-muted-foreground">No projects yet</CardContent>
                     </Card>
@@ -342,7 +390,8 @@ export function MemoryPage() {
                       </CardContent>
                     </Card>
                   ))}
-                  {threads.length === 0 && (
+                  {threads.length === 0 && snapshotLoading && <p role="status" className="p-6 text-center text-sm text-muted-foreground">Loading threads…</p>}
+                  {threads.length === 0 && !snapshotLoading && !snapshotFailed && (
                     <Card className="border-2 border-dashed shadow-none">
                       <CardContent className="p-6 text-center text-sm text-muted-foreground">No past threads yet</CardContent>
                     </Card>
@@ -354,39 +403,34 @@ export function MemoryPage() {
               <p className="mb-4 text-sm text-muted-foreground">Save API keys and SSH passwords here. To use an API key in chat, give Jait its key name and the destination file.</p>
               <Card>
                 <CardContent className="space-y-3 p-3">
-                  <div className="grid gap-2">
-                    <Select value={secretType} onValueChange={(type) => { setSecretType(type); setSecretValue('') }}>
-                      <SelectTrigger aria-label="Secret type"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="ssh-password">SSH password</SelectItem>
-                        <SelectItem value="api-key">API key</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <Input
-                      aria-label="Secret label"
-                      value={secretLabel}
-                      onChange={(event) => setSecretLabel(event.target.value)}
-                      placeholder="Label"
-                    />
-                    <Input
-                      aria-label="Secret key name"
-                      value={secretKey}
-                      onChange={(event) => setSecretKey(event.target.value)}
-                      placeholder={secretType === 'api-key' ? 'Key name, for example artificialanalysis' : 'SSH key, for example alice@192.0.2.10:22'}
-                    />
-                    <Input
-                      type="password"
-                      value={secretValue}
-                      onChange={(event) => setSecretValue(event.target.value)}
-                      aria-label="Secret value"
-                      autoComplete="off"
-                      placeholder={secretType === 'api-key' ? 'API key' : 'Password'}
-                    />
-                    <Button onClick={() => void handleAddSecret()} disabled={isSaving || !secretLabel.trim() || !secretKey.trim() || !secretValue}>
-                      {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
-                      Save Secret
+                  <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void handleAddSecret() }}>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="secret-type">Secret type</Label>
+                      <Select value={secretType} onValueChange={(type) => { setSecretType(type); setSecretValue('') }}>
+                        <SelectTrigger id="secret-type"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ssh-password">SSH password</SelectItem>
+                          <SelectItem value="api-key">API key</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="secret-label">Label</Label>
+                      <Input id="secret-label" value={secretLabel} onChange={(event) => setSecretLabel(event.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="secret-key">{secretType === 'api-key' ? 'Key name' : 'SSH connection'}</Label>
+                      <Input id="secret-key" value={secretKey} onChange={(event) => setSecretKey(event.target.value)} placeholder={secretType === 'api-key' ? 'reporting-api' : 'alice@192.0.2.10:22'} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="secret-value">{secretType === 'api-key' ? 'API key' : 'Password'}</Label>
+                      <Input id="secret-value" type="password" value={secretValue} onChange={(event) => setSecretValue(event.target.value)} autoComplete="off" />
+                    </div>
+                    <Button type="submit" className="justify-self-start" disabled={secretsLoading || isSaving || !secretLabel.trim() || !secretKey.trim() || !secretValue}>
+                      {isSaving ? <Loader2 aria-hidden="true" className="animate-spin" /> : <KeyRound aria-hidden="true" />}
+                      Save secret
                     </Button>
-                  </div>
+                  </form>
                   <Separator />
                   <ScrollArea className="max-h-[30rem] pr-1">
                     <div className="space-y-2">
@@ -397,16 +441,19 @@ export function MemoryPage() {
                               <div className="min-w-0">
                                 <div className="truncate text-sm font-medium">{secret.label}</div>
                                 <div className="truncate text-xs text-muted-foreground">{secret.type} · {secret.key}</div>
-                                <div className="mt-1 text-xs text-muted-foreground">Last used {formatDate(secret.lastUsedAt)}</div>
+                                <div className="mt-1 text-xs text-muted-foreground">{secret.lastUsedAt ? `Last used ${formatDate(secret.lastUsedAt)}` : 'Never used'}</div>
                               </div>
-                              <Button variant="ghost" size="sm" className="shrink-0" onClick={() => void removeSecret(secret.id)}>
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
+                              <TooltipHint content="Delete secret">
+                                <Button variant="ghost" size="icon" className="shrink-0" aria-label={`Delete ${secret.label}`} disabled={secretsLoading} onClick={() => void removeSecret(secret.id)}>
+                                  <Trash2 aria-hidden="true" />
+                                </Button>
+                              </TooltipHint>
                             </div>
                           </CardContent>
                         </Card>
                       ))}
-                      {secrets.length === 0 && (
+                      {secrets.length === 0 && secretsLoading && <p role="status" className="p-6 text-center text-sm text-muted-foreground">Loading saved secrets…</p>}
+                      {secrets.length === 0 && !secretsLoading && !secretsFailed && (
                         <Card className="border-2 border-dashed shadow-none">
                           <CardContent className="p-6 text-center text-sm text-muted-foreground">No saved secrets</CardContent>
                         </Card>

@@ -287,6 +287,7 @@ pub struct ListJaitModelsOptions<'a> {
     pub api_keys: Option<&'a HashMap<String, String>>,
     pub fallback_models: &'a [ProviderModelInfo],
     pub include_cloud: Option<bool>,
+    pub refresh_ollama: Option<bool>,
 }
 
 impl<'a> ListJaitModelsOptions<'a> {
@@ -332,15 +333,16 @@ pub trait ModelFetchers: Send + Sync {
     fn fetch_openai<'a>(&'a self, api_key: &'a str, base_url: &'a str) -> ModelFetchFuture<'a>;
     fn fetch_openrouter<'a>(&'a self, api_key: &'a str) -> ModelFetchFuture<'a>;
     fn fetch_ollama<'a>(&'a self, base_url: &'a str) -> ModelFetchFuture<'a>;
-    /// Ollama catalogue with an explicit hosted-cloud toggle.
+    /// Ollama catalogue with hosted-cloud and cache-refresh options.
     ///
-    /// Mirrors `fetchOllamaModels(url, { includeCloud })` in the reference
+    /// Mirrors `fetchOllamaModels(url, { includeCloud, force })` in the reference
     /// implementation. The default body keeps existing implementors source
     /// compatible and simply delegates to [`ModelFetchers::fetch_ollama`].
     fn fetch_ollama_with<'a>(
         &'a self,
         base_url: &'a str,
         _include_cloud: bool,
+        _refresh: Option<bool>,
     ) -> ModelFetchFuture<'a> {
         self.fetch_ollama(base_url)
     }
@@ -810,6 +812,7 @@ async fn fetch_configured_instance_models(
     fallback_models: &[ProviderModelInfo],
     fetchers: &dyn ModelFetchers,
     include_cloud: bool,
+    refresh_ollama: Option<bool>,
 ) -> Vec<ProviderModelInfo> {
     let api_key = instance.api_key.clone().unwrap_or_default();
     let outcome = if instance.backend.is_openai_compatible() {
@@ -823,7 +826,7 @@ async fn fetch_configured_instance_models(
         }
     } else if instance.backend == JaitBackend::Ollama {
         fetchers
-            .fetch_ollama_with(&instance.base_url, include_cloud)
+            .fetch_ollama_with(&instance.base_url, include_cloud, refresh_ollama)
             .await
     } else {
         fetchers.fetch_omniroute(&api_key, &instance.base_url).await
@@ -865,9 +868,16 @@ async fn list_configured_models(
     fallback_models: &[ProviderModelInfo],
     fetchers: &dyn ModelFetchers,
     include_cloud: bool,
+    refresh_ollama: Option<bool>,
 ) -> Vec<ProviderModelInfo> {
     let catalogues = instances.iter().map(|instance| {
-        fetch_configured_instance_models(instance, fallback_models, fetchers, include_cloud)
+        fetch_configured_instance_models(
+            instance,
+            fallback_models,
+            fetchers,
+            include_cloud,
+            refresh_ollama,
+        )
     });
     join_all(catalogues).await.into_iter().flatten().collect()
 }
@@ -944,7 +954,11 @@ async fn list_legacy_models(
                 return Vec::new();
             }
             match fetchers
-                .fetch_ollama_with(&url, options.include_cloud.unwrap_or(true))
+                .fetch_ollama_with(
+                    &url,
+                    options.include_cloud.unwrap_or(true),
+                    options.refresh_ollama,
+                )
                 .await
             {
                 Ok(models) => models
@@ -993,6 +1007,7 @@ pub async fn list_jait_models(
             options.fallback_models,
             fetchers,
             options.include_cloud.unwrap_or(true),
+            options.refresh_ollama,
         )
         .await;
     }

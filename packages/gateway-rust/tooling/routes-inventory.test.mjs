@@ -130,7 +130,13 @@ test('a plugin that registers itself with a prefix is a cycle and throws', () =>
 
 test('the reviewed tables cover every route and registration in the real gateway source', () => {
   const routes = gatewayRoutes(walkGatewaySource(gatewaySrc));
-  assert.equal(routes.length, 522);
+  assert.equal(routes.length, 524);
+  for (const [path, file] of [
+    ['/api/sessions/:sessionId/messages/:rowId/tool-call', 'routes/chat.ts'],
+    ['/api/threads/:id/activities/:activityId/tool-details', 'routes/threads.ts'],
+  ]) {
+    assert.deepEqual(routes.find((route) => route.method === 'GET' && route.path === path)?.files, [file]);
+  }
   for (const [method, path] of [
     ['GET', '/api/meeting-recordings/notes'],
     ['GET', '/api/meeting-recordings/notes/:id'],

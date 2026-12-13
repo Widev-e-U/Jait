@@ -27,6 +27,25 @@ impl RefreshError {
         }
     }
 
+    pub fn from_retry_after(provider: &str, header: Option<&str>, now_ms: i64) -> Self {
+        let retry_at_ms = header.and_then(|header| {
+            if !header.is_empty() && header.bytes().all(|byte| byte.is_ascii_digit()) {
+                let deadline = now_ms as f64 + header.parse::<f64>().ok()? * 1000.0;
+                deadline.is_finite().then_some(deadline as i64)
+            } else {
+                super::subscription_usage_fetchers::js_date_parse(header)
+            }
+        });
+        Self::rate_limited(
+            format!("{provider} limited usage requests (HTTP 429). Jait will retry later."),
+            retry_at_ms.unwrap_or_default(),
+        )
+    }
+
+    pub fn retry_at_ms(&self) -> Option<i64> {
+        self.retry_at_ms
+    }
+
     pub fn as_str(&self) -> &str {
         &self.message
     }
@@ -101,12 +120,8 @@ impl<T: Clone + Send + Sync + 'static> UsageRefreshCache<T> {
         let previous = entries.get(key);
         if let Some(previous) = previous {
             let timing = previous.timing.lock().unwrap();
-            let can_force = options.force
-                && timing.failures == 0
-                && timing
-                    .completed_at
-                    .is_some_and(|completed| i128::from(now) >= i128::from(completed) + 30_000);
-            if i128::from(now) < timing.next_at && !can_force {
+            if timing.completed_at.is_none() || (i128::from(now) < timing.next_at && !options.force)
+            {
                 return previous.future.clone();
             }
         }
@@ -174,7 +189,7 @@ impl<T: Clone + Send + Sync + 'static> UsageRefreshCache<T> {
                         .as_ref()
                         .and_then(|deadline| deadline(value)),
                 ),
-                Err(error) => (true, error.retry_at_ms),
+                Err(error) => (true, error.retry_at_ms()),
             };
             {
                 let mut timing = timing.lock().unwrap();
@@ -188,8 +203,9 @@ impl<T: Clone + Send + Sync + 'static> UsageRefreshCache<T> {
                 let delay = (300_000_i128 * (1_i128 << timing.failures.min(3))).min(1_800_000);
                 timing.next_at = (i128::from(completed_at) + delay)
                     .max(i128::from(retry_at.unwrap_or_default()));
+                // Publish the result while the timing lock still orders new callers.
+                let _ = send.send(result.map_err(Arc::new));
             }
-            let _ = send.send(result.map_err(Arc::new));
         });
         future
     }

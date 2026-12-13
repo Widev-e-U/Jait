@@ -53,6 +53,28 @@ fn token_estimates_count_utf16_text_json_and_ceiling_boundaries() {
     estimates(cases);
 }
 #[test]
+fn multimodal_token_cost_matches_typescript_regardless_of_image_encoding() {
+    let messages: Vec<_> = [
+        "https://example.invalid/a.png".to_owned(),
+        format!("data:image/png;base64,{}", "x".repeat(8192)),
+    ]
+    .map(|url| {
+        json!({
+            "role":"user", "content":[
+                {"type":"text","text":"😀abcdefgh"}, {"type":"image_url","image_url":{"url":url}},
+                null, {"type":"text","text":"short"}, {"type":"audio","text":"ignored"},
+                {"type":"text","text":4},
+            ],
+        })
+    })
+    .into();
+    let actual = estimates(vec![
+        json!({"messages":messages,"schemas":[],"window":4096}),
+    ]);
+    assert_eq!(actual[0]["messages"], json!([1033, 1033]));
+    assert_eq!(actual[0]["history"], 2069);
+}
+#[test]
 fn hidden_reasoning_tool_fields_and_priming_are_counted_in_the_correct_categories() {
     let messages = json!([
         {"role":"system","content":"system rules","thinking":"hidden".repeat(30)},

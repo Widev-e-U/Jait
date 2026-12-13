@@ -32,6 +32,51 @@ fn error(output: &mut Map<String, Value>, errors: &Value, account: &str) {
         output.insert("error".into(), Value::Null);
     }
 }
+fn provider_label(provider: &str, labels: &Value) -> String {
+    let known = match provider {
+        "claude-code" => Some("Claude Code"),
+        "codex" => Some("Codex"),
+        "antigravity-acp" => Some("Google Antigravity"),
+        "muse" | "muse-code" => Some("Muse Code"),
+        _ => None,
+    };
+    if let Some(label) = known.or_else(|| labels[provider].as_str()) {
+        return label.to_owned();
+    }
+
+    let cleaned = if provider
+        .as_bytes()
+        .last_chunk::<4>()
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b"-acp"))
+    {
+        &provider[..provider.len() - 4]
+    } else {
+        provider
+    };
+    let label = cleaned
+        .split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            let first = chars.next().expect("nonempty word");
+            // The reference capitalizes one UTF-16 code unit.
+            let mut capitalized = if first.len_utf16() == 1 {
+                first.to_uppercase().collect::<String>()
+            } else {
+                first.to_string()
+            };
+            capitalized.push_str(chars.as_str());
+            capitalized
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if label.is_empty() {
+        provider.to_owned()
+    } else {
+        label
+    }
+}
+
 /// Inputs follow UsageAccount/ProviderUsageSnapshot declarations. Quota objects
 /// retain all provider fields; no quota or account label normalization is applied.
 pub fn summarize_provider_usage(
@@ -81,18 +126,29 @@ pub fn summarize_provider_usage(
             .iter()
             .any(|q| q["providerType"] == "opencode-go")
         {
-            "OpenCode Go"
+            "OpenCode Go".to_owned()
         } else {
-            match provider {
-                "claude-code" => "Claude Code",
-                "codex" => "Codex",
-                "antigravity-acp" => "Google Antigravity",
-                other => other,
-            }
+            provider_label(provider, &options["providerTypeLabels"])
         };
-        let mut output=json!({"id":account["id"],"providerType":provider,"providerLabel":label,
-            "profileLabel":account["label"],"locationLabel":location,"nodeId":node_id,"nodeName":node_name,
-            "planType":plan,"quotas":account_quotas}).as_object().unwrap().clone();
+        let usage_supported = options["usageSupportedTypes"]
+            .as_array()
+            .is_some_and(|types| types.iter().any(|entry| entry == provider));
+        let mut output = json!({
+            "id": account["id"],
+            "providerType": provider,
+            "providerLabel": label,
+            "profileLabel": account["label"],
+            "locationLabel": location,
+            "nodeId": node_id,
+            "nodeName": node_name,
+            "planType": plan,
+            "iconUrl": options["providerTypeIcons"][provider],
+            "usageSupported": usage_supported,
+            "quotas": account_quotas,
+        })
+        .as_object()
+        .unwrap()
+        .clone();
         error(
             &mut output,
             &options["quotaErrors"],
@@ -106,11 +162,29 @@ pub fn summarize_provider_usage(
         .flatten()
     {
         let account = backend["quotaAccountId"].as_str().unwrap_or("");
-        let mut output=json!({"id":backend["id"],"providerType":backend["providerType"],
-            "providerLabel":backend["providerLabel"],"profileLabel":backend["profileLabel"],
-            "locationLabel":"Jait backend","nodeId":"gateway","nodeName":"Gateway","accountLabel":backend["accountLabel"],
-            "planType":backend["planType"],
-            "quotas":quotas.iter().filter(|q|q["accountId"].as_str()==Some(account)).cloned().collect::<Vec<_>>()}).as_object().unwrap().clone();
+        let provider = backend["providerType"].as_str().unwrap_or("");
+        let quotas: Vec<_> = quotas
+            .iter()
+            .filter(|quota| quota["accountId"].as_str() == Some(account))
+            .cloned()
+            .collect();
+        let mut output = json!({
+            "id": backend["id"],
+            "providerType": backend["providerType"],
+            "providerLabel": backend["providerLabel"],
+            "profileLabel": backend["profileLabel"],
+            "locationLabel": "Jait backend",
+            "nodeId": "gateway",
+            "nodeName": "Gateway",
+            "accountLabel": backend["accountLabel"],
+            "planType": backend["planType"],
+            "iconUrl": options["providerTypeIcons"][provider],
+            "usageSupported": true,
+            "quotas": quotas,
+        })
+        .as_object()
+        .unwrap()
+        .clone();
         error(&mut output, &options["quotaErrors"], account);
         profiles.push(Value::Object(output));
     }
@@ -182,6 +256,6 @@ mod tests {
         assert_eq!(profiles[2]["providerLabel"], "Codex");
         assert_eq!(profiles[2]["locationLabel"], "Remote profile");
         assert_eq!(profiles[3]["providerLabel"], "OpenCode Go");
-        assert_eq!(profiles[4]["providerLabel"], "custom-acp");
+        assert_eq!(profiles[4]["providerLabel"], "Custom");
     }
 }

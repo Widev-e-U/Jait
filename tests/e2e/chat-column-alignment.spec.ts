@@ -145,6 +145,39 @@ test('message rail hover does not animate layout dimensions', async ({ page, bro
   expect([...animatedProperties].filter(property => property === 'width' || property === 'height')).toEqual([])
 })
 
+test('message rail waits for the pointer to settle before opening each preview', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 820 })
+  await page.goto('/src/e2e-fixtures/index.html?long', { waitUntil: 'domcontentloaded' })
+  await page.evaluate(() => import('/src/e2e-fixtures/chat-column-alignment.tsx'))
+
+  const rail = page.getByRole('navigation', { name: 'Chat message navigation' })
+  const ticks = rail.getByRole('button')
+  await expect(ticks).toHaveCount(8)
+  const centers = await ticks.evaluateAll(buttons => buttons.map(button => {
+    const { x, y, width, height } = button.getBoundingClientRect()
+    return { x: x + width / 2, y: y + height / 2 }
+  }))
+  const preview = page.locator('[data-slot="tooltip-content"][data-state$="open"]')
+  const time = Date.now()
+  await page.clock.install({ time })
+  await page.clock.pauseAt(time + 1_000)
+
+  const first = centers[0]!
+  await page.mouse.move(first.x, first.y)
+  await page.clock.runFor(500)
+  await expect(preview).toContainText(/^Prompt 1:/)
+
+  // Model a slow sweep at 128px/s using the 16px spacing of the markers.
+  for (const { x, y } of centers.slice(1, 5)) {
+    await page.mouse.move(x, y)
+    await page.clock.runFor(125)
+    await expect(preview).toHaveCount(0)
+  }
+
+  await page.clock.runFor(500)
+  await expect(preview).toContainText(/^Prompt 4:/)
+})
+
 test('message rail previews user prompts and jumps across virtualized history', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 820 })
   await page.goto('/src/e2e-fixtures/index.html?long', { waitUntil: 'domcontentloaded' })

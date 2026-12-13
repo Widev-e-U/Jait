@@ -8,10 +8,12 @@ use crate::{
     },
     services::thread_recovery,
 };
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
 pub(crate) const MAX_RESTART_ATTEMPTS: i64 = 3;
-pub(crate) const RECOVERY_CONCURRENCY: usize = 4;
+pub(crate) const CHAT_RECOVERY_CONCURRENCY: usize = 2;
+pub(crate) const THREAD_RECOVERY_CONCURRENCY: usize = 4;
+const RECOVERY_INTERVAL: Duration = Duration::from_secs(15);
 pub(crate) const RECOVERY_PROMPT: &str = "The gateway process terminated during the previous turn. Continue the unfinished task from the saved conversation and current workspace state. Treat partial output and completed tool calls as progress; verify side effects before repeating actions. Check ongoing commands and existing helper threads before launching replacements. Finish the original task with a user-visible response.";
 
 /// Finish the interruption records before admitting new messages.
@@ -44,14 +46,89 @@ pub(crate) async fn prepare(auth: &AuthState, owner: Arc<dyn Send + Sync>) -> Re
 }
 
 pub(crate) async fn recover(routes: &ChatRoutes, stopped: ProcessCancellation) {
+    tokio::join!(
+        recover_periodically(&stopped, || routes.recover_interrupted_chats(&stopped)),
+        recover_periodically(&stopped, || routes.recover_interrupted_threads(&stopped)),
+    );
+}
+
+/// Start each kind immediately and skip that kind's periodic tick while its
+/// own scan is still running. Another kind can recover during a long scan.
+async fn recover_periodically<F, Sweep>(stopped: &ProcessCancellation, mut sweep: F)
+where
+    F: FnMut() -> Sweep,
+    Sweep: Future<Output = ()>,
+{
+    let mut timer = tokio::time::interval(RECOVERY_INTERVAL);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     while !stopped.is_cancelled() {
-        tokio::join!(
-            routes.recover_interrupted_chats(&stopped),
-            routes.recover_interrupted_threads(&stopped),
-        );
         tokio::select! {
-            _ = stopped.wait_cancelled() => break,
-            _ = tokio::time::sleep(Duration::from_secs(15)) => {},
+            biased;
+            _ = stopped.wait_cancelled() => return,
+            _ = timer.tick() => {},
         }
+        let active = sweep();
+        tokio::pin!(active);
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut active => break,
+                _ = timer.tick() => {},
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Notify;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_active_chat_scan_does_not_delay_thread_recovery_or_overlap_itself() {
+        let stopped = ProcessCancellation::default();
+        let finish_chat = Arc::new(Notify::new());
+        let chats = Arc::new(AtomicUsize::new(0));
+        let threads = Arc::new(AtomicUsize::new(0));
+        let worker = tokio::spawn({
+            let stopped = stopped.clone();
+            let finish_chat = finish_chat.clone();
+            let chats = chats.clone();
+            let threads = threads.clone();
+            async move {
+                tokio::join!(
+                    recover_periodically(&stopped, || async {
+                        if chats.fetch_add(1, Ordering::Relaxed) == 0 {
+                            finish_chat.notified().await;
+                        }
+                    }),
+                    recover_periodically(&stopped, || async {
+                        threads.fetch_add(1, Ordering::Relaxed);
+                    }),
+                );
+            }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(chats.load(Ordering::Relaxed), 1);
+        assert_eq!(threads.load(Ordering::Relaxed), 1);
+        for count in 2..=3 {
+            tokio::time::advance(RECOVERY_INTERVAL).await;
+            tokio::task::yield_now().await;
+            assert_eq!(chats.load(Ordering::Relaxed), 1);
+            assert_eq!(threads.load(Ordering::Relaxed), count);
+        }
+        finish_chat.notify_one();
+        tokio::task::yield_now().await;
+        assert_eq!(chats.load(Ordering::Relaxed), 1);
+        tokio::time::advance(RECOVERY_INTERVAL).await;
+        tokio::task::yield_now().await;
+        assert_eq!(chats.load(Ordering::Relaxed), 2);
+        assert_eq!(threads.load(Ordering::Relaxed), 4);
+        stopped.cancel();
+        worker.await.unwrap();
+        tokio::time::advance(RECOVERY_INTERVAL).await;
+        assert_eq!(chats.load(Ordering::Relaxed), 2);
+        assert_eq!(threads.load(Ordering::Relaxed), 4);
     }
 }

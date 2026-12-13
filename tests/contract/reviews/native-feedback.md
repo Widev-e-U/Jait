@@ -12,21 +12,21 @@ iteration is in progress. Native closures run outside registry locks. WebSocket
 transport itself remains unported; no delivery acknowledgement is promised.
 
 Usage aggregation preserves account, backend and quota order and all quota fields.
-It applies the OpenCode Go label override, Claude/Codex labels, gateway/remote
-location, first truthy plan selection, backend account/plan metadata and per-quota
-errors. Schema-valid JSON inputs are compared directly, including empty arrays,
+It applies the OpenCode Go label override, known and registry labels, readable
+fallback names, registry icons and usage availability. Codex uses the latest
+reported plan and filters stale plan windows. Other profiles keep the first
+reported plan. Backend account details, locations and per-quota errors are
+preserved. Schema-valid JSON inputs are compared directly, including empty arrays,
 orphan quotas, null/missing fields and prototype-named account ids. Ordinary
 object inherited error properties are modeled as their JSON-visible output:
 prototype methods omit the error field; __proto__ produces an empty object.
 The API takes an explicit generated-at timestamp.
 
-UsageRefreshCache shares active futures, successful freshness, automatic failure
-backoff and a 30-second manual refresh cooldown. Successful requests retain a
-five-minute freshness window; consecutive failures use ten/twenty/thirty-minute
-backoff. The reference changed during this continuation: force now bypasses
-failure backoff after the cooldown. The native implementation and vectors follow
-that current source, with its SHA recorded in native-coverage.json. The earlier
-candidate's different force behavior is preserved in feedback-first.log.
+UsageRefreshCache shares active futures. Automatic requests reuse successful
+results for five minutes and back off for ten, twenty, or thirty minutes after
+consecutive failures. A later Retry-After deadline extends that automatic
+backoff. Manual refresh joins active work and starts a fresh request after
+completion.
 
 The 1000-key bound evicts only completed expired entries. Active requests survive
 force, elapsed time, capacity cleanup and dropped waiters. Loader invocations
@@ -55,12 +55,9 @@ credit; the 181-component milestone and production replacement remain open.
 
 ## Reference refresh behavior update
 
-A later concurrent reference change removes the 30-second manual cooldown entirely.
-Force now shares only genuinely active requests and bypasses all settled freshness
-and failure backoff, including immediately repeated calls and regressed clocks.
-The native guard follows that current implementation. Three existing differential
-assertions fail before this adaptation and pass afterward; comparisons, result
-values and loader identity remain exact. Prior cooldown descriptions above record
-historical checkpoints, not the current behavior. Evidence is in
-cache-no-cooldown-before.log and cache-no-cooldown-after.log under the native
-artifact directory. No TypeScript production source was changed by this migration.
+The TypeScript reference removed the 30-second manual cooldown. The differential
+vectors cover repeated manual refreshes at the same timestamp, a regressed clock,
+and a forced retry ahead of a provider's Retry-After deadline. Separate automatic
+requests exercise the exact deadline boundary on both rejected requests and
+failure results. Earlier comparison logs are in cache-no-cooldown-before.log and
+cache-no-cooldown-after.log under the native artifact directory.

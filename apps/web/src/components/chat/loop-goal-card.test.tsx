@@ -69,8 +69,8 @@ describe('team goals', () => {
     expect(html).toContain('Waiting for maintainer')
     expect(html).toContain('active · 1 blocked')
   })
-  it('lays team milestones out vertically with a centered arrow below each step', () => {
-    const html = renderToStaticMarkup(createElement(TeamGoalCard, { roomId: 'room', goal: teamGoal, mobile: true }))
+  it('lays desktop team milestones out vertically with a centered arrow below each step', () => {
+    const html = renderTeam(teamGoal)
     expect(html).not.toContain('line-clamp-3')
     expect(html).not.toContain('overflow-x-auto')
     expect(html.match(/overflow-y-auto/g)).toHaveLength(1)

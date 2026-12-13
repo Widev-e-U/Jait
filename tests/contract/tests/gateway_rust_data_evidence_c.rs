@@ -373,21 +373,20 @@ mod db {
     #[test]
     fn migration_inventory_is_sequential_and_named() {
         let inventory = migration_inventory();
-        assert_eq!(inventory.len(), 77);
         let first = inventory
             .first()
             .map(|(id, name)| (*id as u64, name.to_string()));
         assert_eq!(first, Some((1, "baseline_schema".to_owned())));
-        let last = inventory
-            .last()
-            .map(|(id, name)| (*id as u64, name.to_string()));
-        assert_eq!(last, Some((77, "github_intake_observation".to_owned())));
+        assert_eq!(
+            inventory.get(76),
+            Some(&(77, "github_intake_observation".to_owned()))
+        );
         let third = inventory
             .get(2)
             .map(|(id, name)| (*id as u64, name.to_string()));
         assert_eq!(third, Some((3, "user_settings_disabled_tools".to_owned())));
         for (index, (id, name)) in inventory.iter().enumerate() {
-            assert_eq!(*id as u64, index as u64 + 1, "ids are 1..=77 in order");
+            assert_eq!(*id as u64, index as u64 + 1, "migration IDs are sequential");
             assert!(!name.is_empty());
             assert!(
                 name.chars()
@@ -404,11 +403,17 @@ mod db {
         // Fresh database: nothing applied yet.
         assert_eq!(schema_version(&connection), 0);
         migrate_database(&connection).expect("migrate");
-        assert_eq!(schema_version(&connection), 77);
+        assert_eq!(
+            schema_version(&connection),
+            migration_inventory().last().unwrap().0
+        );
         verify_schema(&connection).expect("verify schema after full migration");
         // Idempotent: a second full migration is a no-op.
         migrate_database(&connection).expect("re-migrate");
-        assert_eq!(schema_version(&connection), 77);
+        assert_eq!(
+            schema_version(&connection),
+            migration_inventory().last().unwrap().0
+        );
         drop(connection);
         let _ = std::fs::remove_file(&path);
     }
@@ -421,7 +426,10 @@ mod db {
         assert_eq!(schema_version(&connection), 3);
         // Resuming finishes the remaining migrations.
         migrate_database(&connection).expect("finish migrations");
-        assert_eq!(schema_version(&connection), 77);
+        assert_eq!(
+            schema_version(&connection),
+            migration_inventory().last().unwrap().0
+        );
         drop(connection);
         let _ = std::fs::remove_file(&path);
     }

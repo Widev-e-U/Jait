@@ -124,12 +124,13 @@ export class ProviderAccountService {
    * their own snapshots; asking them from here reported an error for every
    * offline or older device on each refresh.
    */
-  async refreshUsage(userId: string, options: { force?: boolean } = {}): Promise<Record<string, string>> {
+  async refreshUsage(userId: string, options: { force?: boolean; profileId?: string } = {}): Promise<Record<string, string>> {
     const usage = this.usageService;
     if (!usage) return {};
     const errors: Record<string, string> = {};
     await Promise.all(this.list(userId).map(async (account) => {
       const { id, providerType, nodeId } = account;
+      if (options.profileId !== undefined && id !== options.profileId) return;
       if (nodeId !== "gateway" || !REFRESHABLE_USAGE_PROVIDERS.has(providerType)) return;
       try {
         await this.usageRefreshCache.run(id, async () => {

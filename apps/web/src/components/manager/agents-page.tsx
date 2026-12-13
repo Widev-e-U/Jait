@@ -5,7 +5,7 @@ import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Puzzle, ArrowLeft, Clock3, ExternalLink, ListChecks, Maximize2, MessageSquare, Minimize2, Plus, Settings2, Trash2, UsersRound, Wrench, Bot } from 'lucide-react'
+import { AlertTriangle, Puzzle, ArrowLeft, Clock3, ExternalLink, ListChecks, Maximize2, MessageSquare, Minimize2, Plus, Settings2, Trash2, UsersRound, Wrench, Bot } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Conversation, Message, PromptInput } from '@/components/chat'
@@ -17,6 +17,7 @@ import { AgentRow } from './agent-row'
 import { AgentRunsOverview } from './agent-runs-overview'
 import { AgentsGraph } from './agents-graph'
 import { Button } from '@/components/ui/button'
+import { SidePanel } from '@/components/ui/side-panel'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { agentsApi, type AgentThread, type ThreadActivity } from '@/lib/agents-api'
 import { useChat, type ChatAttachment } from '@/hooks/useChat'
@@ -120,14 +121,20 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   const selected = agents.find((agent) => agent.id === selectedId) ?? null
   const current = creating ?? selected
   const skillIdsFor = (agent: PersonaAgentDraft) => (agent.usesAllSkills ?? agent.skillIds.length === 0) ? availableSkills.map((skill) => skill.id) : agent.skillIds
-  const agentThreads = selected ? threads.filter((thread) => thread.personaAgentId === selected.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : []
+  const selectedAgentId = selected?.id
+  const agentThreads = useMemo(() => selectedAgentId
+    ? threads.filter((thread) => thread.personaAgentId === selectedAgentId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    : [], [selectedAgentId, threads])
+  const listEntries = useMemo(() => organizationView === 'list' ? organizationEntries(agents) : [], [agents, organizationView])
   const activeChatThreadId = conversationThreadId ?? (selected?.chatSessionId ? null : selected?.chatThreadId) ?? null
   const activeChatSessionId = conversationThreadId ? null : selected?.chatSessionId ?? null
   const sessionChat = useChat(activeChatSessionId, token)
   const discussionThread = conversationThreadId ? agentThreads.find((thread) => thread.id === conversationThreadId) : undefined
   const legacyMessages = useMemo(() => activitiesToMessages([...chatActivities].sort((a, b) => a.createdAt.localeCompare(b.createdAt))), [chatActivities])
   const chatMessages = activeChatSessionId ? sessionChat.messages : legacyMessages
-  const latestAssistant = [...chatMessages].reverse().find((message) => message.role === 'assistant' && message.content.trim())
+  const latestAssistant = useMemo(() => [...chatMessages].reverse().find((message) => (
+    message.role === 'assistant' && message.content.trim()
+  )), [chatMessages])
   const activeChatStatus = activeChatSessionId ? (sessionChat.isLoading ? 'running' : 'idle') : chatStatus ?? agentThreads.find((thread) => thread.id === activeChatThreadId)?.status ?? null
 
   const linkedAgentId = useJaitDestination('agents.profile')?.agentId
@@ -453,14 +460,14 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   }
 
   return <section className={`${chatFullscreen && selected && tab === 'chat' ? 'fixed inset-x-0 bottom-0 top-[var(--app-content-top,0px)] z-50' : 'relative min-h-0 flex-1'} flex min-w-0 flex-col overflow-hidden bg-background`}>
-    <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3">
-      <h1 className="workspace-title flex items-center gap-2"><UsersRound className="size-icon-md shrink-0 text-muted-foreground" />Agents</h1>
-      <span className="hidden text-xs text-muted-foreground sm:inline">{agents.length} people</span>
+    <header className="ui-workspace-header flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1">
+      <h1 className="ui-workspace-heading flex items-center gap-2"><UsersRound className="size-icon-md shrink-0 text-muted-foreground" />Agents</h1>
+      <span className="hidden text-xs text-muted-foreground sm:inline">{agents.length} {agents.length === 1 ? 'agent' : 'agents'}</span>
       <div className="ml-auto flex items-center gap-1">
-        <Button size="sm" variant={organizationView === 'graph' ? 'secondary' : 'ghost'} aria-pressed={organizationView === 'graph'} onClick={() => { setOrganizationView('graph');  }}>Graph</Button>
-        <Button size="sm" variant={organizationView === 'list' ? 'secondary' : 'ghost'} aria-pressed={organizationView === 'list'} onClick={() => { setOrganizationView('list');  }}>List</Button>
+        <Button size="sm" variant={organizationView === 'graph' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'graph'} onClick={() => { setOrganizationView('graph');  }}>Graph</Button>
+        <Button size="sm" variant={organizationView === 'list' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'list'} onClick={() => { setOrganizationView('list');  }}>List</Button>
 
-        <Button size="sm" onClick={() => { setCreating({ ...newPersonaAgentDraft(), skillIds: availableSkills.map((skill) => skill.id), usesAllSkills: true }) }}><Plus className="h-4 w-4 sm:mr-1" /><span className="sr-only sm:not-sr-only">New agent</span></Button>
+        <Button size="sm" onClick={() => { setCreating({ ...newPersonaAgentDraft(), skillIds: availableSkills.map((skill) => skill.id), usesAllSkills: true }) }}><Plus aria-hidden="true" />New agent</Button>
       </div>
     </header>
     <div className="relative flex min-h-0 flex-1">
@@ -470,20 +477,49 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
         {loading && <p className="mt-8 text-center text-sm text-muted-foreground">Loading agents…</p>}
         {!loading && agents.length === 0 && <p className="mt-12 text-center text-sm text-muted-foreground">Create an agent to start a conversation or schedule work.</p>}
         <div className="flex min-h-0 min-w-0 flex-1">
-        {agents.length > 0 && <div className={'flex min-h-0 min-w-0 flex-1 flex-col'}>{organizationView === 'graph' ? <AgentsGraph onResume={resumeWork} agents={agents} threads={threads} selectedId={selectedId} onRefresh={onRefreshThreads} onSave={saveProvider} onOpen={id => { setSelectedId(id); setCreating(null); setConversationThreadId(null); setChatFullscreen(false); setTab('runs') }} onChooseTask={id => { setSelectedId(id); setCreating(null); setConversationThreadId(null); setTab('runs') }} /> : <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-4">{organizationEntries(agents).map(({ agent, depth }) => {
-          return <AgentRow onResume={resumeWork} key={agent.id} agent={agent} depth={depth} threads={threads} onSaveProvider={(provider, model) => saveProvider(agent.id, provider, model)} onOpen={() => { setSelectedId(agent.id); setConversationThreadId(null); setChatFullscreen(false); setTab('runs') }} onChooseTask={() => { setSelectedId(agent.id); setConversationThreadId(null); setTab('runs') }} onRefresh={onRefreshThreads} />
-        })}</div>}</div>}
+        {agents.length > 0 && <div className={'flex min-h-0 min-w-0 flex-1 flex-col'}>{organizationView === 'graph' ? <AgentsGraph onResume={resumeWork} agents={agents} threads={threads} selectedId={selectedId} onRefresh={onRefreshThreads} onSave={saveProvider} onOpen={id => { setSelectedId(id); setCreating(null); setConversationThreadId(null); setChatFullscreen(false); setTab('runs') }} onChooseTask={id => { setSelectedId(id); setCreating(null); setConversationThreadId(null); setTab('runs') }} /> : <SidePanel label="Agent list">{listEntries.map(({ agent, depth }) => {
+          return <AgentRow onResume={resumeWork} key={agent.id} agent={agent} depth={depth} selected={current?.id === agent.id} threads={threads} onSaveProvider={(provider, model) => saveProvider(agent.id, provider, model)} onOpen={() => { setSelectedId(agent.id); setConversationThreadId(null); setChatFullscreen(false); setTab('runs') }} onChooseTask={() => { setSelectedId(agent.id); setConversationThreadId(null); setTab('runs') }} onRefresh={onRefreshThreads} />
+        })}</SidePanel>}</div>}
 
         </div>
       </div>
     </div>
-    {current && <aside aria-label="Agent details" className={`${chatFullscreen ? 'absolute inset-0' : 'absolute inset-y-0 right-0 w-full sm:w-[min(560px,50%)]'} z-20 flex min-h-0 flex-col border-l bg-background shadow-xl`}>
-      <div className="shrink-0 border-b px-3 py-2">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2"><Button variant="ghost" size="sm" onClick={() => { setChatFullscreen(false); setCreating(null); setSelectedId(null); setConversationThreadId(null) }}><ArrowLeft className="mr-1 h-4 w-4" /> All agents</Button><div className="flex items-center gap-1">{selected && tab === 'chat' && <TooltipHint content={chatFullscreen ? 'Exit full screen' : 'Full screen chat'}><Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setChatFullscreen((value) => !value)} aria-label={chatFullscreen ? 'Exit full screen' : 'Full screen chat'}>{chatFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</Button></TooltipHint>}{selected && <Button variant="ghost" size="icon" className="h-8 w-8" disabled={busy} onClick={() => { setDeleteName(''); setDeleteOpen(true) }} aria-label="Delete agent"><Trash2 className="h-4 w-4" /></Button>}</div></div>
-        <div className="mx-auto mt-1 flex max-w-5xl items-center gap-2"><AgentAvatar avatar={current.avatar} running={activeChatStatus === 'running'} className="h-8 w-8" /><div className="min-w-0"><h2 className="truncate text-base font-semibold">{creating ? 'Create agent' : current.name}</h2><p className="truncate text-sm text-muted-foreground">{creating ? 'Set up your agent' : current.persona || 'Ask about their work or assign a task'}</p></div></div>
-        {!creating && <div className="mx-auto flex max-w-5xl justify-end"><CopyDestinationLink href={jaitDestinationHref('agents.profile', { agentId: current.id })} label="Copy agent profile link" /></div>}
-      </div>
+    {current && <aside aria-label="Agent details" className={`${chatFullscreen ? 'absolute inset-0' : 'absolute inset-y-0 right-0 w-full sm:w-[min(560px,50%)]'} z-20 flex min-h-0 flex-col border-l bg-background`}>
+      <header className="ui-workspace-header px-3 py-1.5">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-1">
+          <Button variant="ghost" size="sm" onClick={() => { setChatFullscreen(false); setCreating(null); setSelectedId(null); setConversationThreadId(null) }}>
+            <ArrowLeft aria-hidden="true" />All agents
+          </Button>
+          {selected && !creating && <div className="flex items-center gap-1">
+            <CopyDestinationLink href={jaitDestinationHref('agents.profile', { agentId: selected.id })} label="Copy agent profile link" />
+            {tab === 'chat' && <TooltipHint content={chatFullscreen ? 'Exit full screen' : 'Full screen chat'}>
+              <Button variant="ghost" size="icon" className="sm:[@media(pointer:fine)]:size-8" onClick={() => setChatFullscreen((value) => !value)} aria-label={chatFullscreen ? 'Exit full screen' : 'Full screen chat'}>
+                {chatFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+              </Button>
+            </TooltipHint>}
+            <TooltipHint content="Delete agent">
+              <Button variant="ghost" size="icon" className="sm:[@media(pointer:fine)]:size-8" disabled={busy} onClick={() => { setDeleteName(''); setDeleteOpen(true) }} aria-label="Delete agent">
+                <Trash2 aria-hidden="true" />
+              </Button>
+            </TooltipHint>
+          </div>}
+        </div>
+        <div className="mx-auto flex max-w-5xl items-center gap-2 pb-1.5 pt-1">
+          <AgentAvatar avatar={current.avatar} running={activeChatStatus === 'running'} className="size-8" />
+          <div className="min-w-0">
+            <h2 className="ui-workspace-heading break-words">{creating ? 'Create agent' : current.name}</h2>
+            {!creating && current.persona && <p className="ui-meta truncate">{current.persona}</p>}
+          </div>
+        </div>
+      </header>
       {creating ? <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6"><div className="mx-auto max-w-2xl space-y-5">
+        <aside role="note" aria-label="Agent approvals" className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <div>
+            <p className="font-medium">Agents run without asking for approval</p>
+            <p>This agent can use its available tools and run scheduled tasks without checking with you first.</p>
+          </div>
+        </aside>
         <label className="block text-sm font-medium">Name<input value={current.name} onChange={(event) => change({ name: event.target.value })} placeholder="Research assistant" className="mt-1 w-full rounded-md border bg-background px-3 py-2" /></label>
         <label className="block text-sm font-medium">Role<input value={current.role ?? ''} onChange={(event) => change({ role: event.target.value })} placeholder="Research lead" className="mt-1 w-full rounded-md border bg-background px-3 py-2" /></label>
         <label className="block text-sm font-medium">Reports to<Select value={String(current.reportsToId ?? '') || '__jait_empty_selection__'} onValueChange={(selectedValue) => {
@@ -494,13 +530,30 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           <SelectContent><SelectItem value="__jait_empty_selection__">No manager (top level)</SelectItem>{availableManagers(current.id, agents).map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}{agent.role ? ` · ${agent.role}` : ''}</SelectItem>)}</SelectContent>
         </Select></label>
         <label className="block text-sm font-medium">Role and responsibilities<textarea value={current.persona} onChange={(event) => change({ persona: event.target.value })} placeholder="Research topics, create concise reports, and explain findings" className="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" /></label>
-        <div><span className="mb-2 block text-sm font-medium">Provider and model</span><ProviderModelSelector provider={current.providerId} model={current.model ?? null} onProviderChange={(providerId) => change({ providerId, model: null })} onModelChange={(model) => change({ model })} tooltipSide="bottom" /></div>
+        <div>
+          <span className="mb-2 block text-sm font-medium">Provider and model</span>
+          <div className="flex items-center gap-1">
+            <ProviderModelSelector
+              provider={current.providerId}
+              model={current.model ?? null}
+              onProviderChange={(providerId) => change({ providerId, model: null })}
+              onModelChange={(model) => change({ model })}
+              className="min-w-0"
+              separateEffortControl
+              tooltipSide="bottom"
+            />
+          </div>
+        </div>
         <fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={current.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${current.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset>
         <details className="text-sm"><summary className="cursor-pointer py-2 text-muted-foreground">{skillIdsFor(current).length} skills selected · Customize</summary><SkillsTable skills={availableSkills} selectedIds={skillIdsFor(current)} onChange={(skillIds) => change({ skillIds, usesAllSkills: skillIds.length === availableSkills.length })} onOpenStore={() => onOpenSettings('skills')} /></details>
         <Button disabled={busy || !current.name.trim()} onClick={() => void create()}>{busy ? 'Creating…' : 'Create agent'}</Button>
       </div></div> : <>
-        <nav aria-label="Agent sections" className="mx-auto flex w-full max-w-5xl shrink-0 justify-start gap-1 overflow-x-auto px-4 py-3 sm:justify-center sm:px-6">
-          {([['runs', 'Tasks & runs', ListChecks], ['chat', 'Chat', MessageSquare], ['skills', 'Skills', Puzzle], ['tools', 'Tools', Wrench], ['profile', 'Profile', Settings2]] as const).map(([id, label, Icon]) => <Button key={id} variant={tab === id ? 'secondary' : 'ghost'} size="sm" className="shrink-0" onClick={() => { setTab(id); if (id !== 'chat') setChatFullscreen(false) }}><Icon className="mr-2 h-4 w-4" />{label}</Button>)}
+        <nav aria-label="Agent sections" className="mx-auto flex w-full max-w-5xl shrink-0 items-center gap-1 overflow-x-auto px-3 py-2">
+          {([['runs', 'Tasks & runs', ListChecks], ['chat', 'Chat', MessageSquare], ['skills', 'Skills', Puzzle], ['tools', 'Tools', Wrench], ['profile', 'Profile', Settings2]] as const).map(([id, label, Icon]) => (
+            <Button key={id} variant={tab === id ? 'selected' : 'ghost'} aria-pressed={tab === id} size="sm" className="shrink-0" onClick={() => { setTab(id); if (id !== 'chat') setChatFullscreen(false) }}>
+              <Icon aria-hidden="true" />{label}
+            </Button>
+          ))}
         </nav>
         {tab === 'chat' ? <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {discussionThread && <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-4 py-2 text-sm"><span className="truncate text-muted-foreground">Discussing {discussionThread.title}</span><Button variant="ghost" size="sm" onClick={() => setConversationThreadId(null)}>Main chat</Button></div>}
@@ -546,7 +599,27 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
             }}>
               <SelectTrigger className="h-9 min-w-0 mt-1 w-full"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="__jait_empty_selection__">No manager (top level)</SelectItem>{availableManagers(selected!.id, agents).map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}{agent.role ? ` · ${agent.role}` : ''}</SelectItem>)}</SelectContent>
-            </Select></label><div className="rounded-lg border p-3 text-sm"><strong>Direct reports</strong><p className="mt-1 text-muted-foreground">{agents.filter((agent) => agent.reportsToId === selected!.id).map((agent) => agent.name).join(', ') || 'None yet'}</p></div><label className="block text-sm font-medium">Role and responsibilities<textarea value={selected!.persona} onChange={(event) => change({ persona: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" /></label><div><span className="mb-2 block text-sm font-medium">Provider and model</span><ProviderModelSelector provider={pendingProfileProvider?.agentId === selected!.id ? pendingProfileProvider.providerId : selected!.providerId} model={pendingProfileProvider?.agentId === selected!.id ? null : (selected!.model ?? null)} reconcileSelection={false} onProviderChange={(providerId) => setPendingProfileProvider(providerId === selected!.providerId ? null : { agentId: selected!.id, providerId })} onModelChange={(model) => { const pendingId = pendingProfileProvider?.agentId === selected!.id ? pendingProfileProvider.providerId : selected!.providerId; setPendingProfileProvider(null); change({ providerId: pendingId, model }) }} tooltipSide="bottom" /></div><fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={selected!.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${selected!.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!selected!.paused} disabled={busy} onChange={(event) => void setPaused(!event.target.checked)} />Enable scheduled tasks</label><AgentGithubConnection agentId={selected!.id} agentName={selected!.name} /></div>}
+            </Select></label><div className="rounded-lg border p-3 text-sm"><strong>Direct reports</strong><p className="mt-1 text-muted-foreground">{agents.filter((agent) => agent.reportsToId === selected!.id).map((agent) => agent.name).join(', ') || 'None yet'}</p></div><label className="block text-sm font-medium">Role and responsibilities<textarea value={selected!.persona} onChange={(event) => change({ persona: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" /></label>
+            <div>
+              <span className="mb-2 block text-sm font-medium">Provider and model</span>
+              <div className="flex items-center gap-1">
+                <ProviderModelSelector
+                  provider={pendingProfileProvider?.agentId === selected!.id ? pendingProfileProvider.providerId : selected!.providerId}
+                  model={pendingProfileProvider?.agentId === selected!.id ? null : (selected!.model ?? null)}
+                  reconcileSelection={false}
+                  onProviderChange={(providerId) => setPendingProfileProvider(providerId === selected!.providerId ? null : { agentId: selected!.id, providerId })}
+                  onModelChange={(model) => {
+                    const providerId = pendingProfileProvider?.agentId === selected!.id ? pendingProfileProvider.providerId : selected!.providerId
+                    setPendingProfileProvider(null)
+                    change({ providerId, model })
+                  }}
+                  className="min-w-0"
+                  separateEffortControl
+                  tooltipSide="bottom"
+                />
+              </div>
+            </div>
+            <fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={selected!.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${selected!.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!selected!.paused} disabled={busy} onChange={(event) => void setPaused(!event.target.checked)} />Enable scheduled tasks</label><AgentGithubConnection agentId={selected!.id} agentName={selected!.name} /></div>}
         </div></div>}
       </>}
     </aside>}

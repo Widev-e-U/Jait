@@ -218,6 +218,15 @@ pub fn create_room(
 
 /// `GET /api/team-rooms/:id`
 pub fn get_room(service: &TeamChatService<'_>, user: &AuthUser, room_id: &str) -> RouteResponse {
+    room_detail(service, user, room_id, None)
+}
+
+pub(crate) fn room_detail(
+    service: &TeamChatService<'_>,
+    user: &AuthUser,
+    room_id: &str,
+    page: Option<(usize, Option<&str>)>,
+) -> RouteResponse {
     let room = match service.get(&user.id, room_id) {
         Ok(room) => room,
         Err(_) => return RouteResponse::error(404, "Team room not found."),
@@ -226,6 +235,20 @@ pub fn get_room(service: &TeamChatService<'_>, user: &AuthUser, room_id: &str) -
         Ok(members) => members,
         Err(_) => return RouteResponse::error(404, "Team room not found."),
     };
+    if let Some((limit, before)) = page {
+        let Ok((messages, has_more)) = service.history_page(&user.id, &room.id, limit, before)
+        else {
+            return RouteResponse::error(404, "Team room not found.");
+        };
+        let message_ids: Vec<_> = messages.iter().map(|message| message.id.as_str()).collect();
+        let Ok(deliveries) = service.page_deliveries(&user.id, &room.id, &message_ids) else {
+            return RouteResponse::error(404, "Team room not found.");
+        };
+        return RouteResponse::ok(json!({
+            "room": room, "members": members, "messages": messages,
+            "hasMore": has_more, "deliveries": deliveries,
+        }));
+    }
     let messages = service.history(&user.id, &room.id).unwrap_or_default();
     let deliveries = service.deliveries(&user.id, &room.id).unwrap_or_default();
     RouteResponse::ok(json!({

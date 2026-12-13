@@ -15,12 +15,17 @@ pub fn estimate_optional_json_tokens(value: Option<&Value>) -> usize {
     value.map_or(0, estimate_json_tokens)
 }
 pub fn estimate_message_tokens(message: &Value) -> usize {
-    // TypeScript's estimateTokens reads `.length`. At runtime an array thus
-    // contributes its part count, not the text or image cost. This preserves
-    // compatibility; it is not a conservative multimodal budget.
     let content_tokens = match &message["content"] {
         Value::String(text) => estimate_tokens(text),
-        Value::Array(parts) => (parts.len() as f64 / 3.7).ceil() as usize,
+        Value::Array(parts) => parts
+            .iter()
+            .map(|part| match part["type"].as_str() {
+                Some("text") => part["text"].as_str().map_or(0, estimate_tokens),
+                // Estimate the image input without counting its base64 encoding.
+                Some("image_url") => 1_024,
+                _ => 0,
+            })
+            .sum(),
         _ => 0,
     };
     let mut tokens = 4 + content_tokens;
@@ -77,17 +82,23 @@ mod multimodal_compatibility_tests {
     use super::*;
 
     #[test]
-    fn array_content_uses_part_count_like_typescript() {
+    fn array_content_counts_text_and_estimates_visual_input() {
         let parts = json!([
-            {"type": "text", "text": "a very long text that is not counted by the reference"},
+            {"type": "text", "text": "abcdefgh"},
             {"type": "image_url", "image_url": {"url": "data:image/png;base64,large"}},
-            {"type": "text", "text": "another part"},
-            {"type": "text", "text": "fourth"}
+            {"type": "text", "text": "hello"},
+            {"type": "text", "text": 42}
         ]);
         let message = json!({"role": "user", "content": parts, "thinking": "🦀"});
-        assert_eq!(estimate_message_tokens(&message), 7);
-        assert_eq!(estimate_history_tokens(std::slice::from_ref(&message)), 10);
-        assert_eq!(compute_context_usage(&[message], &[], 100.0)["history"], 7);
+        assert_eq!(estimate_message_tokens(&message), 1_034);
+        assert_eq!(
+            estimate_history_tokens(std::slice::from_ref(&message)),
+            1_037
+        );
+        assert_eq!(
+            compute_context_usage(&[message], &[], 4000.0)["history"],
+            1_034
+        );
         assert_eq!(estimate_message_tokens(&json!({"content": []})), 4);
         assert_eq!(estimate_message_tokens(&json!({"content": "🦀"})), 5);
     }

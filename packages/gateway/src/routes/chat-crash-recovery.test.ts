@@ -289,7 +289,7 @@ describe("gateway crash chat recovery", () => {
     }
   });
 
-  it("records the interruption and continues a durably marked turn on the recorded selection", async () => {
+  it("continues a durably marked turn with the saved correction and tool outcomes", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
 
@@ -312,11 +312,29 @@ describe("gateway crash chat recovery", () => {
         createdAt: "2026-08-31T08:19:00.000Z",
       },
       {
+        id: "user-correction",
+        sessionId: session.id,
+        role: "user",
+        content: "Keep the existing report format. Verify with the focused test.",
+        createdAt: "2026-08-31T08:19:00.500Z",
+      },
+      {
         id: "partial-assistant",
         sessionId: session.id,
         role: "assistant",
         content: "I have started the implementation.",
         createdAt: "2026-08-31T08:19:01.000Z",
+        // Older checkpoints can predate the contextFlow metadata.
+        toolCalls: JSON.stringify([
+          { callId: "saved-check", tool: "terminal.command", args: { command: "focused-test" },
+            ok: false, status: "error", message: "Focused test failed", data: { output: "Report format changed", exitCode: 1 } },
+          { callId: "running-call", tool: "terminal.command", args: [],
+            ok: false, status: "running", message: "Partial output" },
+          { callId: "worker-private", parentCallId: "worker", tool: "file.read", args: {},
+            ok: true, message: "Nested result stays with the worker" },
+          { callId: "memory-card", tool: "memory.search", args: {}, ok: true, message: "UI-only memory card" },
+          { callId: "skill-card", tool: "skill", args: {}, ok: true, message: "UI-only skill card" },
+        ]),
       },
     ]).run();
     sessionState.set(session.id, {
@@ -333,7 +351,16 @@ describe("gateway crash chat recovery", () => {
       },
     });
 
-    globalThis.fetch = vi.fn(async () => recoveredResponse()) as typeof fetch;
+    const providerRequests: Array<Array<{
+      role: string;
+      content: string;
+      tool_call_id?: string;
+      tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
+    }>> = [];
+    globalThis.fetch = vi.fn(async (_input, options) => {
+      providerRequests.push(JSON.parse(String(options?.body)).messages);
+      return recoveredResponse();
+    }) as typeof fetch;
     const app = await createServer(testConfig, {
       db,
       sqlite,
@@ -347,6 +374,24 @@ describe("gateway crash chat recovery", () => {
         recoverInterruptedChatTurns: () => Promise<number>;
       }).recoverInterruptedChatTurns;
       await expect(recover()).resolves.toBe(1);
+
+      const outbound = providerRequests.find(request => request.some(message => message.tool_call_id === "saved-check"));
+      expect(outbound).toBeDefined();
+      expect(outbound).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "user", content: "Keep the existing report format. Verify with the focused test." }),
+        expect.objectContaining({ role: "assistant", tool_calls: [
+          expect.objectContaining({ id: "saved-check", function: { name: "terminal_command", arguments: '{"command":"focused-test"}' } }),
+          expect.objectContaining({ id: "running-call", function: { name: "terminal_command", arguments: "{}" } }),
+        ] }),
+      ]));
+      const failedCheck = outbound?.find(message => message.tool_call_id === "saved-check");
+      expect(JSON.parse(failedCheck!.content)).toMatchObject({
+        ok: false, message: "Focused test failed", data: { exitCode: 1, output: "Report format changed" },
+        contextEvidence: { tool: "context.read", reference: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      });
+      const interruptedCall = outbound?.find(message => message.tool_call_id === "running-call");
+      expect(JSON.parse(interruptedCall!.content)).toMatchObject({ status: "unknown" });
+      expect(outbound?.some(message => message.tool_call_id === "worker-private")).toBe(false);
 
       expect(sessionState.get(session.id, ["chat.activeTurn"])["chat.activeTurn"]).toBeUndefined();
       const persisted = db

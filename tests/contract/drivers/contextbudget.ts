@@ -1,7 +1,7 @@
 import { compactProviderContext } from "../../../packages/gateway/src/providers/context-control.ts";
 /** Rust owns vectors and assertions; this bridge calls the production implementation. */
 import * as policy from '../../../packages/gateway/src/services/context-budget.ts';
-import { applyContextCaching } from '../../../packages/gateway/src/services/context-cache.ts';
+import { applyContextCaching, compareCachePrefix, type CachePrefixSnapshot } from '../../../packages/gateway/src/services/context-cache.ts';
 import { ContextEvidence } from '../../../packages/gateway/src/tools/context-evidence.ts';
 export async function dispatch(call: any): Promise<any> {
   const budget = policy.contextBudget(call.budget);
@@ -25,6 +25,20 @@ export async function dispatch(call: any): Promise<any> {
       const restored = loadContextState(scope); const denied = loadContextState({ ...scope, userId: 'other' }) ?? null;
       sqlite.close(); return { projected, page, restored, denied };
     }
+    case 'contextbudget.modelLimits': {
+      const limits = await import('../../../packages/gateway/src/services/model-context-limit.ts');
+      const keys = call.routes.map(({ route, owner }: any) => limits.modelContextKey(route, owner));
+      const original = Date.now;
+      try {
+        const observed = call.timeline.map(({ at, key, window, input, estimate, configured }: any) => {
+          Date.now = () => at;
+          if (window !== undefined) limits.rememberModelContext(keys[key], window, input, estimate);
+          const entry = limits.observedModelContext(keys[key]);
+          return { entry: entry ?? null, effective: limits.effectiveContextWindow(configured, entry?.window) };
+        });
+        return { keys, observed, rejections: call.errors.map(({ status, body }: any) => limits.contextRejection(status, body) ?? null) };
+      } finally { Date.now = original; }
+    }
     case 'contextbudget.defaults': return budget;
     case 'contextbudget.config': return policy.contextBudgetFromJson(call.text);
     case 'contextbudget.summary': return policy.boundSummaryInput(call.text, call.window);
@@ -36,6 +50,14 @@ export async function dispatch(call: any): Promise<any> {
     case 'contextbudget.plan': return policy.compactionPlan(call.input, budget);
     case 'contextbudget.commit': return policy.shouldCommitCompaction(call.before, call.after, budget);
     case 'contextbudget.price': return policy.priceTokenUsage(call.usage, call.prices) ?? null;
+    case 'contextbudget.cachePrefix': {
+      let previous: CachePrefixSnapshot | undefined;
+      return call.bodies.map((body: Record<string, unknown>) => {
+        const comparison = compareCachePrefix(body, previous);
+        previous = comparison.snapshot;
+        return comparison;
+      });
+    }
     case 'contextbudget.cache': {
       const body = structuredClone(call.body); applyContextCaching(body, call.route, budget); return body;
     }

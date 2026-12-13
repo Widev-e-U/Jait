@@ -663,6 +663,7 @@ pub async fn build_voice_catalogue(
         api_keys: options.api_keys,
         fallback_models: options.fallback_models,
         include_cloud: Some(true),
+        refresh_ollama: None,
     };
 
     let models = if let Some(list_models) = options.list_models {

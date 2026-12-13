@@ -5,12 +5,8 @@ import { ToolName } from "./tool-names.js";
 
 interface NotifyInput { title?: string; message: string; completion?: boolean }
 interface Destination {
-  link: string; agent?: NotificationAgentIdentity; completionId?: string; threadId?: string;
-  /** Saved-agent identity: agent messages are posted to the agent's direct chat instead of pushing. */
-  agentId?: string;
-  /** The saved agent's direct-chat session ("" when it has none yet and one must be created). */
-  chatSessionId?: string;
-  /** The caller already speaks inside the agent's direct chat; its replies show there directly. */
+  link: string; agent: NotificationAgentIdentity & { id: string }; completionId?: string; threadId?: string;
+  /** Replies in the agent's direct chat already have their own notification. */
   inAgentChat?: boolean;
 }
 
@@ -20,18 +16,18 @@ export function threadCompletionNotificationId(threadId: string, runStartedAt: s
 
 export interface UserNotifyDeps {
   destination(context: ToolContext, userId: string): Destination | null;
-  deliverToChat?(userId: string, agentId: string, notificationId: string, content: string, sourceThreadId?: string): { sessionId: string; content: string } | undefined;
+  deliverToChat(userId: string, agentId: string, notificationId: string, content: string, sourceThreadId?: string): { sessionId: string; content: string } | undefined;
   publish(userId: string, notification: UserNotification): boolean;
 }
 
 export function createUserNotifyTool(deps: UserNotifyDeps): ToolDefinition<NotifyInput> {
   return {
     name: ToolName.UserNotify,
-    description: "Write a one-way update to the user who owns this chat or agent run. For a saved agent, the message is posted into the agent's direct chat with the user (the chat they can open from the Agents & Team Chats list) and no push notification is sent; threads never notify automatically when they finish, so post one concise result here when the user should see it. Without a saved agent profile, the update is delivered as a Jait notification to the user's registered devices. Returns immediately without waiting for a reply. To ask a question and wait, use user.ask.",
+    description: "Send a one-way update from a saved agent to the user. Jait posts it in the agent's direct chat and notifies the user's devices. From inside that direct chat, reply normally. Threads finish silently, so send one concise result when the user should see it. To ask a question and wait for an answer, use user.ask.",
     parameters: {
       type: "object",
       properties: {
-        title: { type: "string", maxLength: 100, description: "Short title for notifications sent without an agent profile. For an agent, Jait shows the profile name as the header." },
+        title: { type: "string", maxLength: 100, description: "Optional fallback title when the agent has no display name." },
         message: { type: "string", maxLength: 800, description: "Plain-text, lock-screen-safe message. Put the key information directly in the message, without a greeting or signature. Jait links to the chat or run automatically." },
         completion: { type: "boolean", description: "Mark this as the final result of a running agent thread. Retries within the same run reuse the same message in the agent's direct chat instead of duplicating it." },
       },
@@ -50,29 +46,30 @@ export function createUserNotifyTool(deps: UserNotifyDeps): ToolDefinition<Notif
       }
       const userId = context.userId;
       const destination = userId && deps.destination(context, userId);
-      if (!userId || !destination) return { ok: false, message: "An authenticated chat or agent run is required." };
+      if (!userId || !destination) return { ok: false, message: "A saved agent's chat or thread is required. Reply in this chat to update the user." };
       const identity = notificationAgentContext(destination.agent);
       const header = identity.agentName || title;
-      if (!header) return { ok: false, message: "A title is required when sending without a named agent profile." };
+      if (!header) return { ok: false, message: "Provide a title when the agent has no display name." };
       const key = createHash("sha256").update(JSON.stringify([context.sessionId, context.actionId])).digest("hex");
       const id = (input.completion && destination.completionId) || `user-notification:${key}`;
-      const agentId = destination.agentId ?? identity.agentId;
-      // Saved agents write into their direct chat; they never push. Sending
-      // from inside that same chat needs no copy — the reply shows there.
-      const inAgentChat = Boolean(destination.inAgentChat);
-      const delivery = agentId && destination.chatSessionId !== undefined && !inAgentChat
-        ? deps.deliverToChat?.(userId, agentId, id, body, destination.threadId) : undefined;
-      if (agentId && (delivery || inAgentChat)) {
-        const link = delivery ? `/chat?sessionId=${encodeURIComponent(delivery.sessionId)}` : destination.link;
-        return { ok: true, message: delivery ? "Message posted to the agent's direct chat with the user." : "The agent's direct chat is this conversation; replies appear here.",
-          data: { id, destinationLinks: [{ href: link, label: "Open the agent's chat" }] } };
-      }
+      if (destination.inAgentChat) return {
+        ok: true, message: "The agent's direct chat is this conversation. Reply here to update the user.",
+        data: { id, destinationLinks: [{ href: destination.link, label: "Open the agent's chat" }] },
+      };
+
+      const delivery = deps.deliverToChat(userId, destination.agent.id, id, body, destination.threadId);
+      if (!delivery) return { ok: false, message: "Could not post to the agent's direct chat." };
+      const link = `/chat?sessionId=${encodeURIComponent(delivery.sessionId)}`;
+      // Use the persisted message and the same ID on retries, even if the retry supplies different text.
       const published = deps.publish(userId, {
-        id, title: header, body: delivery?.content ?? body, includeToast: true,
-        synchronized: true, link: destination.link, ...identity,
+        id, title: header, body: delivery.content, includeToast: true,
+        synchronized: true, link, ...identity,
       });
-      return { ok: true, message: published ? "Notification queued for the user's devices." : "Notification already queued.",
-        data: { id } };
+      return {
+        ok: true,
+        message: published ? "Message posted and notification queued." : "Message was already posted and its notification queued.",
+        data: { id, destinationLinks: [{ href: link, label: "Open the agent's chat" }] },
+      };
     },
   };
 }

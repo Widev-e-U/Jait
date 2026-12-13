@@ -8,23 +8,64 @@
 
 import { AgentControlService } from "./agent-control.js";
 import { sessionTeamHandoffAuthority } from "./team-handoff-authority.js";
-import { and, eq, desc, gt, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, desc, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import type { ExecutionCheckpoint } from "./execution-guard.js";
 import type { JaitDB } from "../db/connection.js";
 import { agentThreads, agentThreadActivities, personaAgents, threadRecovery, teamDeliveries } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import { limitUtf8, serializeBoundedJson } from "../lib/bounded-json.js";
+import { summarizeHistoryToolResult } from "./history-tool-summary.js";
 import type { ProviderEvent } from "../providers/contracts.js";
 import type {
   AgentRuntime,
   CreateThreadParams,
   RoutingPlan,
   ThreadActivity,
+  ThreadActivityPage,
   UpdateThreadParams,
 } from "@jait/shared/types";
 
 const MAX_ACTIVITY_PAYLOAD_BYTES = 512_000;
 const MAX_ACTIVITY_SUMMARY_BYTES = 8_000;
+const TRANSCRIPT_PAGE_SIZE = 60;
+const TRANSCRIPT_PAGE_BYTES = 1_048_576;
+
+interface ThreadActivityCursor {
+  createdAt: string;
+  rowId: number;
+}
+
+export function parseThreadActivityCursor(cursor: string): ThreadActivityCursor | undefined {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cursor)) return undefined;
+  const [createdAt, rowIdText, ...extra] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  const rowId = Number(rowIdText);
+  if (!createdAt || !Number.isFinite(Date.parse(createdAt)) || !Number.isSafeInteger(rowId) || rowId < 1 || extra.length > 0) {
+    return undefined;
+  }
+  return { createdAt, rowId };
+}
+
+function encodeThreadActivityCursor(cursor: ThreadActivityCursor): string {
+  return Buffer.from(`${cursor.createdAt}|${cursor.rowId}`).toString("base64url");
+}
+
+function decodeThreadActivity(row: typeof agentThreadActivities.$inferSelect): ThreadActivity {
+  const { id, threadId, kind, summary, payload, createdAt } = row;
+  return { id, threadId, kind, summary, payload: payload ? JSON.parse(payload) : undefined, createdAt };
+}
+
+function summarizeThreadActivity(row: typeof agentThreadActivities.$inferSelect): ThreadActivity {
+  const activity = decodeThreadActivity(row);
+  if ((activity.kind === "tool.result" || activity.kind === "tool.error") && activity.payload && typeof activity.payload === "object") {
+    const preview = summarizeHistoryToolResult(activity.payload);
+    if (preview.detailsDeferred) {
+      const { detailsDeferred, ...result } = preview;
+      return { ...activity, summary: limitUtf8(activity.summary, 1_024), payload: { ...activity.payload, ...result }, detailsDeferred };
+    }
+  }
+  return activity;
+}
+
 const TRANSIENT_ACTIVITY_KINDS = new Set([
   "thinking",
   "agent_thought_chunk",
@@ -543,15 +584,68 @@ export class ThreadService {
         ? baseQuery.limit(limit)
         : baseQuery;
 
-    const rows = query.all();
-    return rows.map((r) => ({
-      id: r.id,
-      threadId: r.threadId,
-      kind: r.kind,
-      summary: r.summary,
-      payload: r.payload ? JSON.parse(r.payload) : undefined,
-      createdAt: r.createdAt,
-    }));
+    return query.all().map(decodeThreadActivity);
+  }
+
+  getActivityPage(threadId: string, before?: ThreadActivityCursor): ThreadActivityPage {
+    const rowId = sql<number>`rowid`;
+    const filters = [
+      eq(agentThreadActivities.threadId, threadId),
+      // Recovery checkpoints and the separately loaded checklist have no transcript rows.
+      notInArray(agentThreadActivities.kind, ["execution.checkpoint", "todo"]),
+    ];
+    if (before) {
+      filters.push(sql`(${agentThreadActivities.createdAt}, rowid) < (${before.createdAt}, ${before.rowId})`);
+    }
+    const rows = this.db.select({ activity: agentThreadActivities, rowId })
+      .from(agentThreadActivities)
+      .where(and(...filters))
+      .orderBy(desc(agentThreadActivities.createdAt), desc(rowId))
+      .limit(TRANSCRIPT_PAGE_SIZE + 1)
+      .all();
+    const latestTodoRow = before ? undefined : this.db.select().from(agentThreadActivities)
+      .where(and(eq(agentThreadActivities.threadId, threadId), eq(agentThreadActivities.kind, "todo")))
+      .orderBy(desc(agentThreadActivities.createdAt), desc(rowId)).limit(1).get();
+    const latestTodo = latestTodoRow ? decodeThreadActivity(latestTodoRow) : null;
+    const activities: ThreadActivity[] = [];
+    let pageBytes = Buffer.byteLength(JSON.stringify(latestTodo)) + 128;
+    for (const { activity: row } of rows.slice(0, TRANSCRIPT_PAGE_SIZE)) {
+      const activity = summarizeThreadActivity(row);
+      pageBytes += Buffer.byteLength(JSON.stringify(activity)) + 1;
+      if (activities.length > 0 && pageBytes > TRANSCRIPT_PAGE_BYTES) break;
+      activities.push(activity);
+    }
+
+    let pageSize = activities.length;
+    // Prefer starting on a user turn so an assistant/tool group remains intact.
+    // A very large turn can still span pages without growing either response unboundedly.
+    if (rows.length > pageSize) {
+      const minTurnBoundary = Math.floor(pageSize / 2);
+      for (let index = pageSize - 1; index >= minTurnBoundary; index--) {
+        const activity = activities[index]!;
+        if (activity.kind === "message" && (activity.payload as { role?: string } | undefined)?.role === "user") {
+          pageSize = index + 1;
+          break;
+        }
+      }
+    }
+    const oldest = rows[pageSize - 1];
+    const olderCursor = oldest && rows.length > pageSize
+      ? encodeThreadActivityCursor({ createdAt: oldest.activity.createdAt, rowId: oldest.rowId })
+      : null;
+    return {
+      activities: activities.slice(0, pageSize).reverse(),
+      olderCursor,
+      ...(before ? {} : { latestTodo }),
+    };
+  }
+
+  getToolResultActivity(threadId: string, activityId: string): ThreadActivity | undefined {
+    const row = this.db.select().from(agentThreadActivities)
+      .where(and(eq(agentThreadActivities.threadId, threadId), eq(agentThreadActivities.id, activityId),
+        inArray(agentThreadActivities.kind, ["tool.result", "tool.error"])))
+      .get();
+    return row && decodeThreadActivity(row);
   }
 
   /** Task anchors are queried independently of the bounded activity tail. */

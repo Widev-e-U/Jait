@@ -27,19 +27,24 @@ pub async fn evaluate(
                 "upstream_http" => error.status,
                 _ => None,
             };
-            let base = DecisionError::new(code).message();
-            let message = match status {
-                Some(status) => format!("{base} (HTTP {status})"),
-                None => base,
-            };
-            let data = match status {
-                Some(status) => json!({"code":code,"status":status}),
-                None => json!({"code":code}),
-            };
-            json!({"ok":false,"message":message,"data":data})
+            failure(code, status)
         }
     }
 }
+
+pub(crate) fn failure(code: &'static str, status: Option<u16>) -> Value {
+    let base = DecisionError::new(code).message();
+    let message = match status {
+        Some(status) => format!("{base} (HTTP {status})"),
+        None => base,
+    };
+    let data = match status {
+        Some(status) => json!({"code":code,"status":status}),
+        None => json!({"code":code}),
+    };
+    json!({"ok":false,"message":message,"data":data})
+}
+
 async fn execute(
     input: &Value,
     keys: Option<&HashMap<String, String>>,

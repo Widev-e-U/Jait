@@ -31,11 +31,13 @@ export function AgentProviderEditor({ agent, onSave, compact = false }: {
     finally { saving.current = false; setBusy(false) }
   }
   return <div className="min-w-0" aria-label={`Provider for ${agent.name}`}>
-    <ProviderModelSelector compact={compact} provider={(pendingProvider ?? agent.providerId) as ProviderId} model={pendingProvider ? null : (agent.model ?? null)}
-      triggerLabel={`Change provider and model for ${agent.name}`} reconcileSelection={false}
-      reasoningEffort={null} disabled={busy}
-      onProviderChange={(value) => setPending(value === agent.providerId ? null : { agentId: agent.id, providerId: value })}
-      onModelChange={(value) => { void save(pendingProvider ?? agent.providerId, value) }} />
+    <div className="flex items-center gap-1">
+      <ProviderModelSelector compact={compact} className="min-w-0" provider={(pendingProvider ?? agent.providerId) as ProviderId} model={pendingProvider ? null : (agent.model ?? null)}
+        triggerLabel={`Change provider and model for ${agent.name}`} reconcileSelection={false}
+        separateEffortControl reasoningEffort={null} disabled={busy}
+        onProviderChange={(value) => setPending(value === agent.providerId ? null : { agentId: agent.id, providerId: value })}
+        onModelChange={(value) => { void save(pendingProvider ?? agent.providerId, value) }} />
+    </div>
     {busy && <span role="status" className="text-xs text-muted-foreground">Saving…</span>}
     {error && <p role="alert" className="mt-1 max-w-64 text-xs text-destructive">{error}</p>}
   </div>

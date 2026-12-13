@@ -14,6 +14,7 @@ use crate::{
     providers::{
         acp_adapter::AcpDefinition,
         acp_provider::AcpProviderConfig,
+        model_fetchers::ModelFetchers,
         openai_stream::{EventSink, OpenAiHttp, ParsedStream, StreamFailure},
         registry::ProviderRegistry,
     },
@@ -28,6 +29,7 @@ use crate::{
         chat_loops::LoopRuntime,
         jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
         jait_models::JaitBackend,
+        model_context_limit::{MODEL_CONTEXT_LIMITS, effective_context_window, model_context_key},
         sessions::SessionRecord,
         system_one::{Cancellation, HttpDecisionTransport, SystemOne},
         users::UserService,
@@ -70,6 +72,7 @@ pub struct SettingsChatFactory {
     questions: Option<crate::services::input_requests::UserQuestionService>,
     providers: Option<ProviderRegistry>,
     acp_definitions: Vec<AcpDefinition>,
+    model_fetchers: Option<ModelFetchers>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
     messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
@@ -172,6 +175,7 @@ impl SettingsChatFactory {
             questions: None,
             providers: None,
             acp_definitions: Vec::new(),
+            model_fetchers: None,
             terminals: None,
             messenger: None,
             calendar: None,
@@ -260,6 +264,11 @@ impl SettingsChatFactory {
         self
     }
 
+    pub(crate) fn with_model_fetchers(mut self, fetchers: ModelFetchers) -> Self {
+        self.model_fetchers = Some(fetchers);
+        self
+    }
+
     /// `JAIT_ACP_COMMAND`, optional `JAIT_ACP_ARGS` (JSON string array) and `JAIT_ACP_TYPE`.
     pub fn acp_from_env() -> Option<AcpProviderConfig> {
         let command = std::env::var("JAIT_ACP_COMMAND")
@@ -302,6 +311,7 @@ impl SettingsChatFactory {
                 disabled_tools,
                 terminals: self.terminals.clone(),
                 proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
+                decision_db: Some(self.auth.worker()),
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
                 allowed_tools: None,
@@ -393,6 +403,10 @@ impl SettingsChatFactory {
 
 struct Model {
     http: OpenAiHttp,
+    cache_route: Value,
+    cache_budget: Value,
+    context_window: f64,
+    context_identity: String,
     reasoning_effort: Option<String>,
     /// The turn's system prompt, which carries the response style the user chose.
     system: String,
@@ -414,7 +428,47 @@ impl TurnProvider for Model {
             if let Some(effort) = &self.reasoning_effort {
                 body["reasoning_effort"] = json!(effort);
             }
-            self.http.stream(body, cancellation, sink).await
+            crate::services::context_budget::apply_context_caching(
+                &mut body,
+                &self.cache_route,
+                &self.cache_budget,
+            );
+            let observed = MODEL_CONTEXT_LIMITS.observed(
+                &self.context_identity,
+                chrono::Utc::now().timestamp_millis(),
+            );
+            let limit =
+                effective_context_window(self.context_window, observed.map(|entry| entry.window));
+            let history = body["messages"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let tools = body["tools"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let mut usage =
+                crate::tools::token_estimator::compute_context_usage(history, tools, limit);
+            let estimated = usage["total"].as_u64();
+            if limit > 0.0 {
+                usage["type"] = json!("context_usage");
+                sink(usage).await.map_err(StreamFailure::Other)?;
+            }
+            self.http
+                .stream_observing_context(body, cancellation, sink, |rejection| {
+                    if let Some(window) = rejection.window
+                        && !cancellation.is_cancelled()
+                    {
+                        MODEL_CONTEXT_LIMITS.remember(
+                            &self.context_identity,
+                            chrono::Utc::now().timestamp_millis(),
+                            window,
+                            rejection.input,
+                            estimated,
+                        );
+                    }
+                })
+                .await
         })
     }
 }
@@ -461,7 +515,7 @@ impl ChatFactory for SettingsChatFactory {
                         .collect()
                 })
                 .filter(|tools: &HashSet<String>| !tools.is_empty());
-            let llm_defaults = JaitLlmConfig::default();
+            let llm_defaults = JaitLlmConfig::from_environment();
             let jait_backend = JaitBackend::parse(&settings.jait_backend);
             let with_acp_summary = |mut prepared: PreparedChat| {
                 // A CLI model choice belongs to the ACP agent. Summaries use the owner's
@@ -545,6 +599,21 @@ impl ChatFactory for SettingsChatFactory {
                     PrepareError::from(error)
                 }
             })?;
+            let advertised = self.model_fetchers.as_ref().and_then(|fetchers| {
+                fetchers.cached_context_window(
+                    &resolved.openai_base_url,
+                    &resolved.openai_api_key,
+                    &resolved.openai_model,
+                )
+            });
+            let context_window = effective_context_window(resolved.context_window, advertised);
+            let context_identity = model_context_key(
+                Some(resolved.backend.as_str()),
+                &resolved.openai_base_url,
+                &resolved.openai_model,
+                Some(&resolved.openai_api_key),
+                Some(&user.id),
+            );
             let (mut tools, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user.id,
                 &session.id,
@@ -554,6 +623,7 @@ impl ChatFactory for SettingsChatFactory {
                     disabled_tools: disabled_tools.clone(),
                     terminals: self.terminals.clone(),
                     proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
+                    decision_db: Some(self.auth.worker()),
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
                     allowed_tools: allowed_tools.as_ref(),
@@ -567,6 +637,13 @@ impl ChatFactory for SettingsChatFactory {
             );
             // Loop tools are mounted for every chat, as in the reference registry,
             // so a fresh chat can create its first goal (with checks) by tool call.
+            let mut system = system_prompt(selection.response_style.as_deref(), question_branch);
+            if tools.iter().any(|tool| tool.name == "decision.evaluate")
+                && crate::services::system_one::resolve_system_one(Some(&api_keys)).is_some()
+            {
+                system.push_str("\n\n");
+                system.push_str(crate::services::system_one::SYSTEM_ONE_PROMPT);
+            }
             let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops {
                 tools.extend(
                     loop_tools::metadata()
@@ -604,6 +681,15 @@ impl ChatFactory for SettingsChatFactory {
                     timeout: Duration::from_secs(180),
                 },
                 provider: Arc::new(Model {
+                    context_window,
+                    context_identity,
+                    cache_route: json!({"backend":resolved.backend,"model":resolved.openai_model,"sessionId":session.id}),
+                    cache_budget: crate::services::context_budget::context_budget(
+                        &std::env::var("JAIT_CONTEXT_BUDGET")
+                            .ok()
+                            .and_then(|raw| serde_json::from_str(&raw).ok())
+                            .unwrap_or(Value::Null),
+                    ),
                     http: OpenAiHttp::configured(
                         &resolved.openai_base_url,
                         &resolved.openai_api_key,
@@ -613,7 +699,7 @@ impl ChatFactory for SettingsChatFactory {
                     reasoning_effort: (resolved.backend != JaitBackend::Ollama)
                         .then(|| selection.reasoning_effort.clone())
                         .flatten(),
-                    system: system_prompt(selection.response_style.as_deref(), question_branch),
+                    system,
                 }),
                 tools: turn_tools,
                 notification_model: Some(resolved),

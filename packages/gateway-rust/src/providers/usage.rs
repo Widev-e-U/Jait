@@ -126,6 +126,9 @@ impl TurnUsageAccumulator {
     }
     pub fn add(&mut self, usage: ModelUsage) {
         if usage.scope == "turn" {
+            if usage.input_tokens == 0 && usage.output_tokens == 0 {
+                return;
+            }
             let id = usage.id.clone().unwrap_or_else(|| "turn".into());
             if let Some((_, previous)) = self.turns.iter_mut().find(|(key, _)| *key == id) {
                 *previous = usage;
@@ -175,7 +178,10 @@ impl TurnUsageAccumulator {
         } else {
             self.turns.iter().map(|(_, value)| value.clone()).collect()
         };
-        (!values.is_empty()).then(|| sum(&values, duration))
+        values
+            .iter()
+            .any(|usage| usage.input_tokens != 0 || usage.output_tokens != 0)
+            .then(|| sum(&values, duration))
     }
 }
 

@@ -5,7 +5,7 @@ import { JAIT_PAGES, JAIT_PAGE_IDS, isJaitPageInNavigation } from '@jait/shared'
 import type { ModeSidebarItem } from '@/components/app-shell/mode-sidebar'
 import { useAuth } from '@/hooks/useAuth'
 import { useIntegrationConnections } from '@/hooks/useIntegrationConnections'
-import { useMessengerBadge } from '@/components/messenger/messenger-provider'
+import { useMessengerUnreadCount } from '@/components/messenger/messenger-provider'
 import { UnreadChatCountContext } from '@/hooks/useUnreadChatCount'
 import type { AppView } from '@/lib/app-view'
 
@@ -31,7 +31,7 @@ function readCachedOrder(): string[] {
 
 export function useAppNavigation(currentView: AppView, onNavigate: (view: AppView) => void) {
   const connections = useIntegrationConnections()
-  const { count: messengerCount } = useMessengerBadge()
+  const messengerCount = useMessengerUnreadCount()
   const unreadChatCount = useContext(UnreadChatCountContext)
   const { settings, updateSettings } = useAuth()
   // Default order follows the registry order in JAIT_PAGES; the user's saved order

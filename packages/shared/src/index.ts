@@ -13,6 +13,7 @@ export * from "./project-tree.js";
 export * from "./code-graph.js";
 export * from "./jait-backends.js";
 export * from "./jait-mcp-tool-name.js";
+export const CHAT_HISTORY_SUMMARY_MEDIA_TYPE = "application/vnd.jait.chat-history-summary+json";
 
 export type { DesktopGatewayConfig, DesktopGatewayStatus } from "./desktop-gateway.js";
 

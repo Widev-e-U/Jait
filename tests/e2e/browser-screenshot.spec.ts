@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
+const FIXTURE = '/src/e2e-fixtures/index.html'
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
 
 test('desktop screenshot loads with authentication and expands', async ({ page }) => {
@@ -12,7 +14,7 @@ test('desktop screenshot loads with authentication and expands', async ({ page }
       ? { status: 200, contentType: 'image/png', body: PNG }
       : { status: 401, contentType: 'application/json', body: '{"detail":"login_required"}' })
   })
-  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await page.goto(FIXTURE, { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
   const image = page.getByRole('img', { name: 'Browser screenshot' })
   await expect(image).toBeVisible()
@@ -25,8 +27,37 @@ test('desktop screenshot loads with authentication and expands', async ({ page }
   expect(authorization).toHaveLength(1)
 })
 
-test('web screenshots use the existing login cookie', async ({ page, context }) => {
-  await context.addCookies([{ name: 'jait_token', value: 'cookie-test-token', url: process.env.FRONTEND_URL! }])
+test('browser recording GIF plays and can stop in the tool card', async ({ page }) => {
+  const sample = process.env.JAIT_BROWSER_GIF_SAMPLE
+  const gif = sample
+    ? await readFile(sample)
+    : Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAAKAAAAIf8LTkVUU0NBUEUyLjADAQAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICVAEAOw==', 'base64')
+  await page.route('**/api/browser/screenshot?**', async route => {
+    const request = route.request()
+    const params = new URL(request.url()).searchParams
+    expect(params.get('sessionId')).toBe('screenshot-chat')
+    expect(params.get('path')).toBe('/project/.jait/artifacts/browser-test.gif')
+    expect(request.headers().authorization).toBe('Bearer screenshot-test-token')
+    await route.fulfill({ contentType: 'image/gif', body: gif })
+  })
+  await page.goto(`${FIXTURE}?gif`, { waitUntil: 'domcontentloaded' })
+  await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
+  const image = page.getByRole('img', { name: 'Browser GIF' })
+  await expect(image).toHaveCount(0)
+  await page.getByRole('button', { name: 'Play GIF' }).click()
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  const screenshot = process.env.JAIT_BROWSER_GIF_SCREENSHOT
+  if (screenshot) {
+    await page.waitForTimeout(650) // Capture the demo after its menu enters.
+    await page.screenshot({ path: screenshot })
+  }
+  await page.getByRole('button', { name: 'Stop GIF' }).click()
+  await expect(image).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Play GIF' })).toBeVisible()
+})
+
+test('web screenshots use the existing login cookie', async ({ page, context, baseURL }) => {
+  await context.addCookies([{ name: 'jait_token', value: 'cookie-test-token', url: baseURL! }])
   await page.route('**/api/browser/screenshot?**', async (route) => {
     expect(route.request().headers().authorization).toBeUndefined()
     const headers = await route.request().allHeaders()
@@ -34,14 +65,14 @@ test('web screenshots use the existing login cookie', async ({ page, context }) 
       ? { status: 200, contentType: 'image/png', body: PNG }
       : { status: 401, body: 'login_required' })
   })
-  await page.goto('/?web', { waitUntil: 'domcontentloaded' })
+  await page.goto(`${FIXTURE}?web`, { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
   await expect.poll(() => page.getByRole('img', { name: 'Browser screenshot' }).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
 })
 
 test('missing screenshots still show unavailable', async ({ page }) => {
   await page.route('**/api/browser/screenshot?**', (route) => route.fulfill({ status: 404, body: 'not found' }))
-  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await page.goto(FIXTURE, { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
   await expect(page.getByText('Screenshot unavailable.', { exact: false })).toBeVisible()
 })
@@ -62,7 +93,7 @@ test('blob URLs are released and remote screenshots wait for consent', async ({ 
     expect(headers.referer).toBeUndefined()
     await route.fulfill({ status: 200, contentType: 'image/png', body: PNG })
   })
-  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await page.goto(FIXTURE, { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
   const image = page.getByRole('img', { name: 'Browser screenshot' })
   await expect(image).toHaveAttribute('src', /^blob:/)
@@ -104,7 +135,7 @@ test('screenshots embedded in markdown use authenticated images and links', asyn
     expect(new URL(request.url()).searchParams.get('sessionId')).toBe('screenshot-chat')
     await route.fulfill({ status: 200, contentType: 'image/png', body: PNG })
   })
-  await page.goto('/?markdown', { waitUntil: 'domcontentloaded' })
+  await page.goto(`${FIXTURE}?markdown`, { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
   for (const name of ['Markdown screenshot', 'Legacy screenshot']) {
     const image = page.getByRole('img', { name })
@@ -123,7 +154,7 @@ test('markdown contacts only the image host the user chooses', async ({ page }) 
     expect(headers.referer).toBeUndefined()
     await route.fulfill({ contentType: 'image/png', body: PNG })
   })
-  await page.goto('/?remoteMarkdown', { waitUntil: 'domcontentloaded' })
+  await page.goto(`${FIXTURE}?remoteMarkdown`, { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/browser-screenshot.tsx'))
 
   const button = page.getByRole('button', { name: 'Load image from external.test' })

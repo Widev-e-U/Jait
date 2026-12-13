@@ -9,14 +9,13 @@ import { getApiUrl } from '@/lib/gateway-url'
 const GOAL_TRANSITION = '[transition-duration:180ms] [transition-timing-function:cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none'
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
-export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horizontalMilestones = mobile, statusLabel, showEvidence, milestoneStates, ariaLabel = 'Chat loop goal' }: {
+export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, statusLabel, showEvidence, milestoneStates, ariaLabel = 'Chat loop goal' }: {
   loop: ChatLoop
   /** Scopes the saved collapsed state. */
   sessionId: string
   /** Omit for goals the viewer cannot pause or resume (e.g. team goals). */
   onControl?: (action: 'pause' | 'resume') => Promise<void>
   mobile?: boolean
-  horizontalMilestones?: boolean
   /** Replaces the loop status text, for goals with their own status vocabulary. */
   statusLabel?: string
   /** Show per-criterion evidence before completion. */
@@ -72,7 +71,7 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
   const contentRef = useRef<HTMLDivElement>(null)
   const milestoneViewportRef = useRef<HTMLDivElement>(null)
   const milestones = loop.milestones ?? loop.criteria
-  const MilestoneArrow = horizontalMilestones ? ArrowRight : ArrowDown
+  const MilestoneArrow = mobile ? ArrowRight : ArrowDown
   const completedMilestones = completed
     ? milestones.length
     : milestoneStates ? milestoneStates.filter(state => state === 'met').length : loop.completedMilestones ?? 0
@@ -159,7 +158,7 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
     const viewport = milestoneViewportRef.current
     const selected = viewport?.querySelector<HTMLElement>('[data-scroll-target]')
     if (!viewport || !selected) return
-    if (horizontalMilestones) {
+    if (mobile) {
       const viewportBounds = viewport.getBoundingClientRect()
       const selectedBounds = selected.getBoundingClientRect()
       if (selectedBounds.left < viewportBounds.left) viewport.scrollLeft += selectedBounds.left - viewportBounds.left
@@ -172,11 +171,11 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
     const selectedBounds = selected.getBoundingClientRect()
     if (selectedBounds.top < cardBounds.top) card.scrollTop += selectedBounds.top - cardBounds.top
     else if (selectedBounds.bottom > cardBounds.bottom) card.scrollTop += selectedBounds.bottom - cardBounds.bottom
-  }, [loop.id, completedMilestones, selectedIndex, horizontalMilestones])
+  }, [loop.id, completedMilestones, selectedIndex, mobile])
 
 
   return (
-    <div ref={cardRef} role="region" aria-label={ariaLabel} data-testid="loop-goal-card" tabIndex={horizontalMilestones ? undefined : 0}
+    <div ref={cardRef} role="region" aria-label={ariaLabel} data-testid="loop-goal-card" tabIndex={mobile ? undefined : 0}
       className={`pointer-events-auto relative min-h-0 w-full overflow-x-hidden overflow-y-auto overscroll-contain text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${GOAL_TRANSITION} transition-[height]`}
       style={{ height }}>
       <div ref={contentRef}>
@@ -195,28 +194,28 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, horiz
               </button>
             </div>
           </div>
-          <div ref={milestoneViewportRef} role="region" aria-label="Goal milestones" tabIndex={horizontalMilestones ? 0 : undefined}
-            className={`relative mx-auto mt-1 max-w-[var(--chat-milestones-max-width,100%)] rounded-md ${horizontalMilestones ? 'overflow-x-auto overflow-y-hidden overscroll-contain focus-visible:outline-2 focus-visible:outline-ring' : ''}`}>
-            <ol role="list" className={`flex ${horizontalMilestones ? 'w-max min-w-full' : 'flex-col'}`}>
+          <div ref={milestoneViewportRef} role="region" aria-label="Goal milestones" tabIndex={mobile ? 0 : undefined}
+            className={`relative mx-auto mt-1 max-w-[var(--chat-milestones-max-width,100%)] rounded-md ${mobile ? 'overflow-x-auto overflow-y-hidden overscroll-contain focus-visible:outline-2 focus-visible:outline-ring' : ''}`}>
+            <ol role="list" className={`flex ${mobile ? 'w-max min-w-full' : 'flex-col'}`}>
               {milestones.map((milestone, index) => {
                 const state = milestoneStates?.[index]
                 const done = state ? state === 'met' : index < completedMilestones
                 const current = state ? state === 'active' : index === completedMilestones
                 const blocked = state === 'blocked'
                 const selected = index === selectedIndex
-                return <li key={index} aria-current={current ? 'step' : undefined} className={horizontalMilestones ? 'flex grow' : 'flex w-full flex-col'}>
-                  {horizontalMilestones && index > 0 && <MilestoneArrow aria-hidden="true" className="size-3 shrink-0 self-center text-muted-foreground rtl:rotate-180" />}
+                return <li key={index} aria-current={current ? 'step' : undefined} className={mobile ? 'flex grow' : 'flex w-full flex-col'}>
+                  {mobile && index > 0 && <MilestoneArrow aria-hidden="true" className="size-3 shrink-0 self-center text-muted-foreground rtl:rotate-180" />}
                   <button type="button" data-scroll-target={selected ? '' : undefined} data-milestone-index={index} onClick={() => selectMilestone(index)}
                     aria-controls={milestoneDetailId} aria-pressed={!collapsed && selected}
-                    className={`min-h-8 rounded-md border transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${horizontalMilestones ? 'flex w-[4.75rem] grow flex-col items-center justify-center gap-1 px-0.5 py-1.5 text-center' : 'block w-full px-2.5 py-2 text-left'} ${selected ? 'border-primary/50 bg-primary/10 text-foreground hover:bg-primary/15' : blocked ? 'border-amber-500/40 bg-amber-500/10 text-foreground hover:bg-amber-500/15' : done ? 'border-border bg-muted/40 text-foreground hover:bg-muted/55' : 'border-border bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground'} ${current ? 'font-medium' : ''}`}>
-                    <span aria-hidden="true" className={`flex size-[1.125rem] shrink-0 items-center justify-center rounded-full ${horizontalMilestones ? 'self-center' : 'float-left me-2 mt-0.5 rtl:float-right'} text-[0.625rem] font-semibold leading-none ${blocked ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400' : current ? 'bg-primary text-primary-foreground' : done ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-muted'}`}>
+                    className={`min-h-8 rounded-md border transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${mobile ? 'flex w-[4.75rem] grow flex-col items-center justify-center gap-1 px-0.5 py-1.5 text-center' : 'block w-full px-2.5 py-2 text-left'} ${selected ? 'border-primary/50 bg-primary/10 text-foreground hover:bg-primary/15' : blocked ? 'border-amber-500/40 bg-amber-500/10 text-foreground hover:bg-amber-500/15' : done ? 'border-border bg-muted/40 text-foreground hover:bg-muted/55' : 'border-border bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground'} ${current ? 'font-medium' : ''}`}>
+                    <span aria-hidden="true" className={`flex size-[1.125rem] shrink-0 items-center justify-center rounded-full ${mobile ? 'self-center' : 'float-left me-2 mt-0.5 rtl:float-right'} text-[0.625rem] font-semibold leading-none ${blocked ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400' : current ? 'bg-primary text-primary-foreground' : done ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-muted'}`}>
                       {blocked ? <Ban className="size-3" /> : done ? <Check className="size-3" /> : index + 1}
                     </span>
-                    <span className={`min-w-0 leading-tight [overflow-wrap:anywhere] ${horizontalMilestones ? 'line-clamp-3' : ''}`}>
+                    <span className={`min-w-0 leading-tight [overflow-wrap:anywhere] ${mobile ? 'line-clamp-3' : ''}`}>
                       {milestone}{done && <span className="sr-only"> (completed)</span>}{blocked && <span className="sr-only"> (blocked)</span>}
                     </span>
                   </button>
-                  {!horizontalMilestones && index < milestones.length - 1 && <span aria-hidden="true" className="flex justify-center py-0.5"><MilestoneArrow className="size-3 text-muted-foreground" /></span>}
+                  {!mobile && index < milestones.length - 1 && <span aria-hidden="true" className="flex justify-center py-0.5"><MilestoneArrow className="size-3 text-muted-foreground" /></span>}
                 </li>
               })}
             </ol>

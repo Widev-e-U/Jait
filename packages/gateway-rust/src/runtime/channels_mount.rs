@@ -1533,7 +1533,8 @@ impl ProjectMcpTools {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
                     "file.read" | "file.list" | "file.stat" | "jait.catalog" | "jait.link"
-                    | "tools.list" | "tools.search" | "calendar_list" | "calendar_events" => "read",
+                    | "tools.list" | "tools.search" | "decision.evaluate" | "calendar_list"
+                    | "calendar_events" => "read",
                     "terminal.run" => "execute",
                     "user.ask" => "low",
                     name if name.starts_with("messenger.") => "read",
@@ -1668,6 +1669,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 super::chat_tools::ProjectToolOptions {
                     disabled_tools,
                     proposal_db: Some(self.auth.worker()),
+                    decision_db: Some(self.auth.worker()),
                     messenger: Some(self.messenger.clone()),
                     calendar: Some(self.calendar.clone()),
                     terminals: self.chat_terminals.clone(),

@@ -2,6 +2,41 @@ import {NotificationService} from '../../../packages/gateway/src/services/notifi
 import {UsageRateLimitError, UsageRefreshCache} from '../../../packages/gateway/src/services/usage-refresh-cache.ts';
 import {summarizeProviderUsage} from '../../../packages/gateway/src/services/usage-summary.ts';
 export async function dispatch(call:any) {
+  if (call.op === 'nativefeedback.acpRetryTrace') {
+    const { AcpProvider } = await import('../../../packages/gateway/src/providers/acp-provider.ts');
+    const { mkdtempSync, readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const fixture = fileURLToPath(new URL('../fixtures/acp-retry.mjs', import.meta.url));
+    const directory = mkdtempSync(join(call.workDir, 'reference-'));
+    const tracePath = join(directory, 'prompts');
+    const provider = new AcpProvider({
+      id: 'retry-fixture', name: 'Retry fixture', description: 'Simulated provider delays',
+      command: process.execPath, args: [fixture, call.scenario, tracePath],
+    });
+    const trace: unknown[] = [];
+    const unsubscribe = provider.onEvent(event => {
+      if (event.type === 'provider_retry') trace.push(['retry', event.reason, event.attempt, event.delayMs]);
+      else if (event.type === 'token') trace.push(['token', event.content]);
+      else if (event.type === 'activity' && event.kind === 'available_commands_update') trace.push(['commands']);
+    });
+    let id: string | undefined;
+    try {
+      const session = await provider.startSession({ threadId:'fixture', workingDirectory:directory, mode:'full-access' });
+      id = session.id;
+      let completed = true;
+      try {
+        await provider.sendTurn(id, 'Check retry sequencing');
+      } catch (error) {
+        if (call.scenario !== 'content' || !(error instanceof Error) || !error.message.includes('Rate limited')) throw error;
+        completed = false;
+      }
+      return { trace, completed, prompts: readFileSync(tracePath, 'utf8').trim().split('\n').length };
+    } finally {
+      unsubscribe();
+      if (id) await provider.stopSession(id, { awaitExit: true });
+    }
+  }
   const RealDate=Date;let now=call.now;
   globalThis.Date=class extends RealDate {
     constructor(...args:any[]){super(...(args.length?args:[now]) as [any]);}
@@ -9,10 +44,35 @@ export async function dispatch(call:any) {
   } as DateConstructor;
   try {
     if (call.op === 'nativefeedback.summary') {
-      const { nodeNames, ...options } = call.options;
+      const { nodeNames, providerTypeLabels, providerTypeIcons, usageSupportedTypes, ...options } = call.options;
       return summarizeProviderUsage(call.accounts, call.quotas, {
         ...options,
         nodeNames: new Map(Object.entries(nodeNames ?? {}) as [string, string][]),
+        providerTypeLabels: new Map(Object.entries(providerTypeLabels ?? {}) as [string, string][]),
+        providerTypeIcons: new Map(Object.entries(providerTypeIcons ?? {}) as [string, string][]),
+        usageSupportedTypes: new Set<string>(usageSupportedTypes),
+      });
+    }
+    if (call.op === 'nativefeedback.providerRetryPolicy') {
+      const retry = await import('../../../packages/gateway/src/providers/provider-retry.ts');
+      return call.cases.map((input: { status?: number; message?: string }) => {
+        const classification = retry.classifyProviderRetryableError(input);
+        const delay = classification && retry.providerRetryDelayMs(2, classification.retryAfterMs);
+        const notice = classification && retry.formatProviderRetryMessage({
+          reason: classification.reason, attempt: 2, maxAttempts: retry.MAX_PROVIDER_RETRY_ATTEMPTS,
+          delayMs: delay!, detail: classification.detail,
+        });
+        return { wait: retry.parseRetryAfterTextMs(input.message), classification, delay, notice };
+      });
+    }
+    if (call.op === 'nativefeedback.providerRetryAfter') {
+      const { parseRetryAfterMs } = await import('../../../packages/gateway/src/providers/provider-retry.ts');
+      return call.headers.map((header: string | null) => parseRetryAfterMs(header));
+    }
+    if (call.op === 'nativefeedback.retryAfter') {
+      return call.headers.map((header: string | null) => {
+        const error = new UsageRateLimitError(call.provider, header, now);
+        return { message: error.message, retryAt: error.retryAt };
       });
     }
     if(call.op==='nativefeedback.cache'){

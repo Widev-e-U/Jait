@@ -13,11 +13,12 @@ import { backgroundWaitKey, sessionWaits } from "../services/session-waits.js";
 import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
 import { createLoopTools, LOOP_TOOL_NAMES } from "../tools/loop-tools.js";
 import { getChatUsageHistory } from "../services/chat-usage-history.js";
+import { buildExternalProviderRecoveryContext, loadExternalProviderRecoveryHistory } from "../services/external-provider-recovery.js";
 import { TurnUsageAccumulator, summarizeUsage } from "../providers/usage.js";
 import { agentHaltedBody, type AgentControlService, type AgentStopResult } from "../services/agent-control.js";
 import { THREAD_BRIEFING_MESSAGE_PREFIX, type TeamChatService } from "../services/team-chat.js";
 import { rankSystemOne, systemOneEnabled, SYSTEM_ONE_PROMPT } from "../services/system-one.js";
-import { getPersonalChatNodeId, chatNotificationLink, notificationPreview, notificationAgentContext } from "@jait/shared";
+import { CHAT_HISTORY_SUMMARY_MEDIA_TYPE, getPersonalChatNodeId, chatNotificationLink, notificationPreview, notificationAgentContext } from "@jait/shared";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -52,6 +53,7 @@ import { messageContextMetadata as messageContextMetadataTable, messages as mess
 import { and, asc, desc, eq, gt, lt, ne, like, sql } from "drizzle-orm";
 import { uuidv7 } from "../db/uuidv7.js";
 import { serializePersistedToolCalls } from "../lib/persisted-tool-calls.js";
+import { summarizeHistoryToolCall } from "../services/history-tool-summary.js";
 import { persistSubAgentHistories, stripSubAgentPayloads } from "../lib/sub-agent-persistence.js";
 import { requireAuth } from "../security/http-auth.js";
 import { signAuthToken } from "../security/http-auth.js";
@@ -70,6 +72,8 @@ import {
   retryToolCall,
   buildSystemOneToolSchemas,
   fromOpenAIName,
+  toOpenAIName,
+  projectToolHistory,
   SteeringController,
   type AgentLoopEvent,
   type ExecutedToolCall,
@@ -80,6 +84,8 @@ import {
   type SteeringAttachment,
   steeringTranscriptAttachments,
 } from "../tools/agent-loop.js";
+import { serializeBoundedJson } from "../lib/bounded-json.js";
+import { contextBudgetFromJson } from "../services/context-budget.js";
 import { interventionRunResumeRegistry } from "../services/intervention-run-resume.js";
 import { backgroundCommandMonitor, type BackgroundCommandResult } from "../services/background-command-monitor.js";
 import { buildBackgroundCommandContinuationPayload, LoopSelectionRequiredError } from "../services/background-command-continuation.js";
@@ -116,6 +122,8 @@ interface ChatMessage {
   tool_call_id?: string;
   name?: string;
   uiToolCalls?: PersistedToolCall[];
+  persistedToolMessageId?: string;
+  evidenceReference?: string;
   /** Persisted segments for interleaved rendering */
   segments?: unknown[];
   /** Outbound LLM request snapshots that produced this visible response */
@@ -337,22 +345,6 @@ function writeSseChunk(reply: { raw: { write: (chunk: string) => unknown; flush?
   reply.raw.flush?.();
 }
 
-function normalizeExternalContextContent(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (content === null || content === undefined) return "";
-  try {
-    return JSON.stringify(content);
-  } catch {
-    return String(content);
-  }
-}
-
-function truncateExternalContextContent(content: string, max = 1200): string {
-  const compact = content.replace(/\s+/g, " ").trim();
-  if (compact.length <= max) return compact;
-  return `${compact.slice(0, max - 3)}...`;
-}
-
 function readChatBranchKind(metadata: string | null | undefined): unknown {
   if (!metadata) return undefined;
   try {
@@ -361,25 +353,6 @@ function readChatBranchKind(metadata: string | null | undefined): unknown {
   } catch {
     return undefined;
   }
-}
-
-function buildExternalProviderRecentContext(history: ChatMessage[], limit = 4): string | null {
-  const visibleMessages = history
-    .slice(0, -1)
-    .filter((message): message is ChatMessage & { role: "user" | "assistant" } => (
-      (message.role === "user" || message.role === "assistant")
-      && normalizeExternalContextContent(message.content).trim().length > 0
-    ))
-    .slice(-limit);
-  if (visibleMessages.length === 0) return null;
-
-  return [
-    `Recent active chat context (last ${limit} messages before this turn):`,
-    ...visibleMessages.map((message) => {
-      const roleLabel = message.role === "user" ? "User" : "Assistant";
-      return `${roleLabel}: ${truncateExternalContextContent(normalizeExternalContextContent(message.content))}`;
-    }),
-  ].join("\n");
 }
 
 export function getProviderRequestErrorMessage(error: unknown): string {
@@ -798,6 +771,72 @@ interface PersistedToolCall {
     | { type: "thinking"; content: string }
     | { type: "toolGroup"; callIds: string[] }
   >;
+}
+
+/** Restore model history from the same checkpoints used to render chat after restart. */
+function restorePersistedToolHistory(history: ChatMessage[], sessionId: string, userId: string): void {
+  const { tailToolResults } = contextBudgetFromJson(process.env.JAIT_CONTEXT_BUDGET);
+  const seen = new Set<string>();
+  // Older outcomes have a short trace pointer. Bound the total replay even on long chats.
+  const replayLimit = Math.max(32, tailToolResults);
+  let replayed = 0;
+  let detailedResults = 0;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const message = history[i]!;
+    const messageId = message.persistedToolMessageId;
+    if (!messageId) continue;
+    delete message.persistedToolMessageId;
+    const calls: OpenAIToolCall[] = [];
+    const results: ChatMessage[] = [];
+    for (const call of (message.uiToolCalls ?? []).slice().reverse()) {
+      if (replayed >= replayLimit) break;
+      if (!call || call.parentCallId || typeof call.callId !== "string" || !call.callId ||
+          seen.has(call.callId) || typeof call.tool !== "string") continue;
+      // These cards report injected context to the user. They were never model tool calls.
+      if ((call.callId.startsWith("memory-") && call.tool === "memory.search") ||
+          (call.callId.startsWith("skill-") && call.tool === "skill")) continue;
+      const name = toOpenAIName(call.tool);
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name)) continue;
+      seen.add(call.callId);
+      const detail = typeof call.message === "string" ? call.message : "";
+      const interrupted = call.status === "pending" || call.status === "running" ||
+        call.approvalState === "pending" || typeof call.ok !== "boolean";
+      const payload = { ok: call.ok === true, message: detail, data: call.data ?? call.output };
+      let projected: Pick<ChatMessage, "content" | "evidenceReference">;
+      if (interrupted) {
+        projected = { content: JSON.stringify({
+          status: "unknown",
+          message: "No completed result was saved before interruption. Check for effects before retrying.",
+        }) };
+      } else if (detailedResults < tailToolResults) {
+        projected = projectToolHistory(payload, sessionId, userId, call.tool);
+        detailedResults++;
+      } else {
+        projected = { content: serializeBoundedJson({
+          ok: payload.ok,
+          message: detail.slice(0, 512),
+          trace: {
+            tool: "chat.traces",
+            args: { chatId: sessionId, includeThreads: false, includeToolCalls: true },
+            messageId,
+            callId: call.callId,
+          },
+        }, 2_048) };
+      }
+      replayed++;
+      const args = call.args && typeof call.args === "object" && !Array.isArray(call.args) ? call.args : {};
+      calls.push({
+        id: call.callId, type: "function",
+        function: { name, arguments: serializeBoundedJson(args, 4_096) },
+      });
+      results.push({ role: "tool", ...projected, tool_call_id: call.callId, name });
+    }
+    if (calls.length > 0) {
+      // A checkpoint flattens the turn for display. Keep that visible message
+      // intact and insert its historical exchange only in the model transcript.
+      history.splice(i, 0, { role: "assistant", content: "", synthetic: true, tool_calls: calls.reverse() }, ...results.reverse());
+    }
+  }
 }
 
 const TURN_SKILL_MIN_RELEVANCE = 0.7;
@@ -1905,6 +1944,7 @@ type UIMsg = {
   content: string;
   /** Marker for a visible system notice (e.g. a background terminal command finishing). */
   systemNotice?: boolean;
+  historyRowId?: string;
   toolCalls?: unknown;
   segments?: unknown;
   contextFlow?: LlmContextFlow;
@@ -2281,7 +2321,7 @@ type PersistedUIMessageRow = Pick<
   hasMemoryProvenance: boolean | null;
 };
 
-function rowToUIMsg(sessionId: string, row: PersistedUIMessageRow, visibleIndex: number): UIMsg {
+function rowToUIMsg(sessionId: string, row: PersistedUIMessageRow, visibleIndex: number, summarizeTools: boolean): UIMsg {
   const content = typeof row.content === "string" ? row.content : String(row.content ?? "");
   // Persisted system-notice rows (background terminal commands) render as a
   // small gray line, not a user/assistant bubble.
@@ -2302,7 +2342,14 @@ function rowToUIMsg(sessionId: string, row: PersistedUIMessageRow, visibleIndex:
   if (row.role === "user" && row.authorUserId) msg.authorUserId = row.authorUserId;
   if (row.role === "user" && row.id.startsWith("user-")) msg.clientMessageId = row.id;
   if (row.toolCalls) {
-    try { msg.toolCalls = JSON.parse(row.toolCalls); } catch { /* ignore */ }
+    const calls = parsePersistedJson(row.toolCalls);
+    if (summarizeTools && row.role === "assistant" && Array.isArray(calls)) {
+      const summaries = calls.map(summarizeHistoryToolCall);
+      if (summaries.some((summary, index) => summary !== calls[index])) msg.historyRowId = row.id;
+      msg.toolCalls = summaries;
+    } else {
+      msg.toolCalls = calls;
+    }
   }
   if (row.segments) {
     try { msg.segments = JSON.parse(row.segments); } catch { /* ignore */ }
@@ -2323,7 +2370,7 @@ function hasMemoryProvenanceInContextFlow(json: string): boolean {
   return json.includes('"injectedIds":[') && !json.includes('"injectedIds":[]');
 }
 
-function parseSubAgentJson(json: string | null | undefined): unknown {
+function parsePersistedJson(json: string | null | undefined): unknown {
   if (!json) return undefined;
   try {
     return JSON.parse(json);
@@ -2370,6 +2417,16 @@ function visiblePersistedRows(sessionId: string, excludeMessageId?: string) {
     : visibleRows;
 }
 
+interface PersistedMessageWindow {
+  messages: UIMsg[];
+  total: number;
+  hasMore: boolean;
+  encodedMessages?: string[];
+}
+
+const SUMMARY_HISTORY_PAGE_BYTES = 1024 * 1024 - 1024;
+const SUMMARY_HISTORY_READ_BATCH = 4;
+
 export function persistedMessageWindow(
   db: JaitDB,
   sessionId: string,
@@ -2377,7 +2434,8 @@ export function persistedMessageWindow(
   before?: number,
   excludeMessageId?: string,
   from?: number,
-): { messages: UIMsg[]; total: number; hasMore: boolean } {
+  summarizeTools = false,
+): PersistedMessageWindow {
   const whereClause = visiblePersistedRows(sessionId, excludeMessageId);
   const totalRow = db
     .select({ count: sql<number>`count(*)` })
@@ -2389,49 +2447,62 @@ export function persistedMessageWindow(
     ? Math.floor(before)
     : total;
   const start = from !== undefined ? Math.min(from, total) : Math.max(end - limit, 0);
-  const count = end - start;
-  const fromTailOffset = total - end;
-  const scanFromTail = fromTailOffset < start;
 
-  const rows = count > 0
-    ? (() => {
-      const query = db
-        .select({
-          id: messagesTable.id,
-          role: messagesTable.role,
-          content: messagesTable.content,
-          toolCalls: messagesTable.toolCalls,
-          segments: messagesTable.segments,
-          thinking: messagesTable.thinking,
-          persona: messagesTable.persona,
-          authorUserId: messagesTable.authorUserId,
-          contextMetadataId: messageContextMetadataTable.messageId,
-          hasMemoryProvenance: messageContextMetadataTable.hasMemoryProvenance,
-        })
-        .from(messagesTable)
-        .leftJoin(messageContextMetadataTable, eq(messageContextMetadataTable.messageId, messagesTable.id))
-        .where(whereClause);
+  function readRows(rowStart: number, rowEnd: number): PersistedUIMessageRow[] {
+    if (rowStart >= rowEnd) return [];
+    const query = db
+      .select({
+        id: messagesTable.id,
+        role: messagesTable.role,
+        content: messagesTable.content,
+        toolCalls: messagesTable.toolCalls,
+        segments: messagesTable.segments,
+        thinking: messagesTable.thinking,
+        persona: messagesTable.persona,
+        authorUserId: messagesTable.authorUserId,
+        contextMetadataId: messageContextMetadataTable.messageId,
+        hasMemoryProvenance: messageContextMetadataTable.hasMemoryProvenance,
+      })
+      .from(messagesTable)
+      .leftJoin(messageContextMetadataTable, eq(messageContextMetadataTable.messageId, messagesTable.id))
+      .where(whereClause);
+    const count = rowEnd - rowStart;
+    const fromTailOffset = total - rowEnd;
+    return fromTailOffset < rowStart
+      ? query.orderBy(desc(messagesTable.createdAt), desc(messagesTable.id)).limit(count).offset(fromTailOffset).all().reverse()
+      : query.orderBy(messagesTable.createdAt, messagesTable.id).limit(count).offset(rowStart).all();
+  }
 
-      return scanFromTail
-        ? query
-          .orderBy(desc(messagesTable.createdAt), desc(messagesTable.id))
-          .limit(count)
-          .offset(fromTailOffset)
-          .all()
-          .reverse()
-        : query
-          .orderBy(messagesTable.createdAt, messagesTable.id)
-          .limit(count)
-          .offset(start)
-          .all();
-    })()
-    : [];
+  if (!summarizeTools || from !== undefined) {
+    return {
+      messages: readRows(start, end).map((row, index) => rowToUIMsg(sessionId, row, start + index, summarizeTools)),
+      total,
+      hasMore: start > 0,
+    };
+  }
 
-  return {
-    messages: rows.map((row, index) => rowToUIMsg(sessionId, row, start + index)),
-    total,
-    hasMore: start > 0,
-  };
+  // Tail/before pages need only a contiguous suffix. Read and decode it from
+  // newest to oldest in small batches. One oversized row is still returned
+  // whole so the next request can advance past it without dropping content.
+  const messages: UIMsg[] = [];
+  const encodedMessages: string[] = [];
+  let bytes = 2;
+  readHistory: for (let batchEnd = end; batchEnd > start;) {
+    const batchStart = Math.max(start, batchEnd - SUMMARY_HISTORY_READ_BATCH);
+    const rows = readRows(batchStart, batchEnd);
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const message = rowToUIMsg(sessionId, rows[index]!, batchStart + index, true);
+      const json = JSON.stringify(message);
+      const nextBytes = bytes + Buffer.byteLength(json) + Number(messages.length > 0);
+      if (messages.length > 0 && nextBytes > SUMMARY_HISTORY_PAGE_BYTES) break readHistory;
+      messages.push(message);
+      encodedMessages.push(json);
+      bytes = nextBytes;
+      if (bytes >= SUMMARY_HISTORY_PAGE_BYTES) break readHistory;
+    }
+    batchEnd = batchStart;
+  }
+  return { messages: messages.reverse(), encodedMessages: encodedMessages.reverse(), total, hasMore: end > messages.length };
 }
 
 const PROMPT_PREVIEW_LIMIT = 320;
@@ -2466,7 +2537,8 @@ function persistedStreamingMessageWindow(
   sessionId: string,
   limit: number,
   before?: number,
-): { messages: UIMsg[]; total: number; hasMore: boolean } {
+  summarizeTools = false,
+): PersistedMessageWindow {
   const liveMessages = buildVisibleHistoryMessages(
     sessionId,
     [],
@@ -2476,11 +2548,10 @@ function persistedStreamingMessageWindow(
   const activeCheckpointId = activeAssistantCheckpointIds.get(sessionId);
 
   if (typeof before === "number" && Number.isFinite(before)) {
-    const persisted = persistedMessageWindow(db, sessionId, limit, before, activeCheckpointId);
+    const persisted = persistedMessageWindow(db, sessionId, limit, before, activeCheckpointId, undefined, summarizeTools);
     return {
-      messages: persisted.messages,
+      ...persisted,
       total: persisted.total + liveMessages.length,
-      hasMore: persisted.hasMore,
     };
   }
 
@@ -2490,9 +2561,12 @@ function persistedStreamingMessageWindow(
     Math.max(limit - liveMessages.length, 0),
     undefined,
     activeCheckpointId,
+    undefined,
+    summarizeTools,
   );
   return {
     messages: [...persisted.messages, ...liveMessages],
+    ...(persisted.encodedMessages ? { encodedMessages: [...persisted.encodedMessages, ...liveMessages.map((message) => JSON.stringify(message))] } : {}),
     total: persisted.total + liveMessages.length,
     hasMore: persisted.hasMore,
   };
@@ -3782,6 +3856,8 @@ export function registerChatRoutes(
             content: r.content,
             threadBriefing: r.id.startsWith(THREAD_BRIEFING_MESSAGE_PREFIX),
             uiToolCalls,
+            persistedToolMessageId: r.role === "assistant" && uiToolCalls?.length &&
+              (!contextFlow || contextFlow.provider === "jait") ? r.id : undefined,
             segments,
             contextFlow,
             thinking: r.thinking ?? undefined,
@@ -3805,7 +3881,7 @@ export function registerChatRoutes(
     return session;
   }
 
-  function persistMessage(sessionId: string, role: string, content: string, toolCalls?: string, segments?: string, contextFlow?: string, thinking?: string, persona?: PersonaChatSnapshot, clientMessageId?: string, authorUserId?: string): void {
+  function persistMessage(sessionId: string, role: string, content: string, toolCalls?: string, segments?: string, contextFlow?: string, thinking?: string, persona?: PersonaChatSnapshot, clientMessageId?: string, authorUserId?: string): string | undefined {
     if (!db) return;
     try {
       const messageId = clientMessageId ?? randomUUID();
@@ -3826,6 +3902,7 @@ export function registerChatRoutes(
         })
         .run();
       writeMessageContextMetadata(db, messageId, contextFlow);
+      return messageId;
     } catch (err) {
       app.log.error(err, "Failed to persist message");
     }
@@ -4554,6 +4631,7 @@ export function registerChatRoutes(
     // Build user message — multimodal if attachments are present. A background
     // command notification is injected as a hidden user turn (never persisted or
     // shown as a user bubble), so every provider treats it as new work to answer.
+    let persistedUserMessageId: string | undefined;
     if (systemNotification) {
       history.push({ role: "user", content: systemNotification, synthetic: true, systemNotice });
       // Persist the short display line as a system-notice row so the gray line
@@ -4574,10 +4652,10 @@ export function registerChatRoutes(
         }
       }
       history.push({ role: "user", content: contentParts as unknown as string, segments: displaySegments, persona });
-      persistMessage(sessionId, "user", content + attachments.map((a) => ` [attached: ${a.name}]`).join(""), undefined, displaySegmentsJson, undefined, undefined, persona, clientMessageId, authUser.id);
+      persistedUserMessageId = persistMessage(sessionId, "user", content + attachments.map((a) => ` [attached: ${a.name}]`).join(""), undefined, displaySegmentsJson, undefined, undefined, persona, clientMessageId, authUser.id);
     } else {
       history.push({ role: "user", content, segments: displaySegments, persona });
-      persistMessage(sessionId, "user", content, undefined, displaySegmentsJson, undefined, undefined, persona, clientMessageId, authUser.id);
+      persistedUserMessageId = persistMessage(sessionId, "user", content, undefined, displaySegmentsJson, undefined, undefined, persona, clientMessageId, authUser.id);
     }
     if (!systemNotification && getConsumedQueueIds(sessionId).size > 0) {
       // Only save the receipt once the user turn has been recorded.
@@ -5451,12 +5529,22 @@ export function registerChatRoutes(
           content: "Recent briefing messages from your work threads, provided as conversation history:\n"
             + JSON.stringify(recentBriefings.map(message => message.content)),
         });
-        const providerHistory = recentBriefings.length ? history.filter(message => !recentBriefings.includes(message)) : history;
+        const buildRecoveryContext = (interruptedToolCalls?: PersistedToolCall[]) => {
+          const briefingContent = new Set(recentBriefings.map(message => message.content));
+          const source = db && (persistedUserMessageId || systemNotification)
+            ? loadExternalProviderRecoveryHistory(db, sessionId, persistedUserMessageId, briefingContent)
+            : { messages: history.slice(0, -1).filter(message => !recentBriefings.includes(message)) };
+          return buildExternalProviderRecoveryContext(source, {
+            workspace: cliWsRoot,
+            sessionId,
+            todoList: sessionStateService?.get(sessionId, ["todo_list"])["todo_list"],
+            questionBranch: isQuestionBranch,
+            interruptedToolCalls,
+          });
+        };
         const cliTurnContext = turnContextMessages.map((message) => message.content).join("\n\n");
         const cliTurnContent = cliTurnContext ? `${cliTurnContext}\n\nUser request:\n${cliUserContent}` : cliUserContent;
-        const recentContextBlock = isNewCliSession
-          ? buildExternalProviderRecentContext(providerHistory, isQuestionBranch ? 20 : 4)
-          : null;
+        const recentContextBlock = isNewCliSession ? buildRecoveryContext() : null;
         // A reused CLI session keeps its original system prompt. Refresh the
         // loop checkpoint on every turn so errors, pauses and resume requests
         // cannot leave the provider working with a stale or missing goal.
@@ -5641,7 +5729,7 @@ export function registerChatRoutes(
             chatMode,
             promptCtx,
           );
-          const recoveryContextBlock = buildExternalProviderRecentContext(providerHistory);
+          const recoveryContextBlock = buildRecoveryContext(cliToolCalls);
           const recoveryContent = formatExternalProviderFirstTurn(refreshedSystemPrompt, cliUserContent, recoveryContextBlock, cliTurnContext);
           const sentAt = new Date().toISOString();
           const setupContent = [
@@ -5946,6 +6034,7 @@ export function registerChatRoutes(
             }
           }
         };
+        restorePersistedToolHistory(history, sessionId, authUser.id);
         const contextRounds: LlmContextFlowRound[] = [];
         if (turnContextMessages.length > 0) {
           // Keep retrieved context before the current user request, so the
@@ -6388,7 +6477,8 @@ export function registerChatRoutes(
     const loopAtCompletion = chatLoops?.get(sessionId) ?? null;
     const isGoalLoopTurn = loopAtTurnStart?.status === "running"
       || (loopAtCompletion !== null && (loopAtCompletion.id !== loopAtTurnStart?.id || loopAtCompletion.revision !== loopAtTurnStart?.revision));
-    if ((ws || mobilePush) && !isGoalLoopTurn && !turnErrorMessage && !loopErrorMessage && !turnCancelledOrErrored && !hitMaxRounds) {
+    if (personaProfile && teamChat?.isDirectProfileChat(authUser.id, sessionId)
+      && (ws || mobilePush) && !isGoalLoopTurn && !turnErrorMessage && !loopErrorMessage && !turnCancelledOrErrored && !hitMaxRounds) {
       const queuedState = sessionStateService?.get(sessionId, ["queued_messages"]);
       if (parseQueuedChatMessages(queuedState?.queued_messages).length === 0) {
         const cli = summaryProvider;
@@ -6419,20 +6509,18 @@ export function registerChatRoutes(
           } : { llm: llmRuntime }),
         }).then((detail) => {
           if (summary.signal.aborted) return;
-          const agentIdentity = personaProfile ? {
-            id: personaProfile.id, name: personaProfile.name, avatar: personaProfile.avatar, role: personaProfile.role,
-          } : null;
           const notification = {
             id: `chat-complete:${sessionId}:${randomUUID()}`,
             replaceId: `chat-complete:${sessionId}`,
             kind: "completion" as const,
             sessionId,
             link: chatNotificationLink(sessionId, completedSession?.projectId),
-            title: detail ?? "Response ready",
+            title: detail?.title ?? "Response ready",
             body: "",
+            ...(detail ? { expandedBody: detail.expandedBody } : {}),
             level: "success" as const,
             includeToast: false,
-            ...notificationAgentContext(agentIdentity),
+            ...notificationAgentContext(personaProfile),
           };
           ws?.publishChatNotification(authUser.id, notification);
           void mobilePush?.sendChatCompleted(authUser.id, notification).catch(() => { /* best effort */ });
@@ -6809,13 +6897,11 @@ export function registerChatRoutes(
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
     const { sessionId } = request.params as { sessionId: string };
-    if (sessionService) {
-      const session = sessionService.getById(sessionId);
-      if (!session || !(session.userId === authUser.id || projectService?.canAccessSession(sessionId, authUser.id))) {
-        return reply.status(404).send({ error: "NOT_FOUND", details: "Session not found" });
-      }
+    const session = sessionService?.getById(sessionId);
+    if (sessionService && (!session || !(session.userId === authUser.id || projectService?.canAccessSession(sessionId, authUser.id)))) {
+      return reply.status(404).send({ error: "NOT_FOUND", details: "Session not found" });
     }
-    const isOwner = !sessionService || sessionService.getById(sessionId)?.userId === authUser.id;
+    const isOwner = !sessionService || session?.userId === authUser.id;
     const query = request.query as { limit?: number | string; before?: number | string; start?: string; view?: string };
     if (query.view === "prompt-index") {
       if (db) return { prompts: persistedPromptIndex(db, sessionId) };
@@ -6835,12 +6921,15 @@ export function registerChatRoutes(
         : undefined;
     const streaming = activeStreams.has(sessionId);
     const normalizedBefore = Number.isFinite(before) ? before : undefined;
-    const windowed = db
+    // Older gateways, including Rust, already accept this standard header and return full history.
+    const summarizeTools = isOwner && Boolean(sessionService) && request.headers.accept?.split(",")
+      .some((mediaType) => mediaType.split(";")[0]?.trim() === CHAT_HISTORY_SUMMARY_MEDIA_TYPE) === true;
+    const windowed: PersistedMessageWindow = db
       ? start !== undefined
-        ? persistedMessageWindow(db, sessionId, limit, undefined, activeAssistantCheckpointIds.get(sessionId), start)
+        ? persistedMessageWindow(db, sessionId, limit, undefined, activeAssistantCheckpointIds.get(sessionId), start, summarizeTools)
         : streaming
-        ? persistedStreamingMessageWindow(db, sessionId, limit, normalizedBefore)
-        : persistedMessageWindow(db, sessionId, limit, normalizedBefore)
+        ? persistedStreamingMessageWindow(db, sessionId, limit, normalizedBefore, summarizeTools)
+        : persistedMessageWindow(db, sessionId, limit, normalizedBefore, undefined, undefined, summarizeTools)
       : (() => {
           hydrateSession(sessionId);
           const history = sessionHistory.get(sessionId) ?? [];
@@ -6852,21 +6941,59 @@ export function registerChatRoutes(
     // GET .../events from this position so it never misses an event that lands
     // between the snapshot fetch and the subscription opening.
     seedSessionEventCounter(sessionId);
-    return {
+    reply.header("Cache-Control", "private, no-store");
+    const envelope = {
       sessionId,
       streaming,
       seq: sessionEventCounter.get(sessionId) ?? 0,
-      lastActiveAt: sessionService?.getById(sessionId)?.lastActiveAt,
+      lastActiveAt: session?.lastActiveAt,
       total: windowed.total,
       hasMore: windowed.hasMore,
       limit,
       ...(start === undefined ? {} : { start: Math.min(start, windowed.total), end: Math.min(start + limit, windowed.total) }),
+    };
+    if (isOwner && windowed.encodedMessages) {
+      // Reuse the exact row encoding that was measured against the page budget.
+      const header = JSON.stringify(envelope);
+      return reply.type("application/json").send(`${header.slice(0, -1)},"messages":[${windowed.encodedMessages.join(",")}]}`);
+    }
+    return {
+      ...envelope,
       // Sharing exposes the conversational text, not tool arguments/results,
       // reasoning, system notices or context and memory metadata.
       messages: isOwner ? windowed.messages : windowed.messages
         .filter(message => message.role === "user" || message.role === "assistant")
         .map(message => ({ id: message.id, role: message.role, content: message.content, ...(message.authorUserId ? { authorUserId: message.authorUserId } : {}) })),
     };
+  });
+
+  // Full tool arguments and results are visible only to the owner, just like
+  // the full transcript. Use the durable row ID because inserts and edits can
+  // change a message's position in the windowed response.
+  app.get<{
+    Params: { sessionId: string; rowId: string };
+    Querystring: { callId?: string };
+  }>("/api/sessions/:sessionId/messages/:rowId/tool-call", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    const { sessionId, rowId } = request.params;
+    const { callId } = request.query;
+    const session = sessionService?.getById(sessionId, user.id);
+    if (!db || !session || session.status === "deleted" || typeof callId !== "string" || !callId) {
+      return reply.status(404).send({ error: "NOT_FOUND" });
+    }
+    const row = db.select({ toolCalls: messagesTable.toolCalls }).from(messagesTable).where(and(
+      eq(messagesTable.id, rowId),
+      eq(messagesTable.sessionId, sessionId),
+      eq(messagesTable.role, "assistant"),
+    )).get();
+    const calls = parsePersistedJson(row?.toolCalls);
+    const toolCall: unknown = Array.isArray(calls)
+      ? calls.find((call) => call && typeof call === "object" && call.callId === callId)
+      : undefined;
+    if (!toolCall) return reply.status(404).send({ error: "NOT_FOUND" });
+    reply.header("Cache-Control", "private, no-store");
+    return { toolCall };
   });
 
   app.get<{ Params: { sessionId: string; changeId: string } }>("/api/sessions/:sessionId/changes/:changeId", async (request, reply) => {
@@ -6976,9 +7103,9 @@ export function registerChatRoutes(
         rounds: row.rounds,
         durationMs: row.durationMs,
         createdAt: row.createdAt,
-        content: parseSubAgentJson(row.content),
-        segments: parseSubAgentJson(row.segments),
-        toolCalls: parseSubAgentJson(row.toolCalls),
+        content: parsePersistedJson(row.content),
+        segments: parsePersistedJson(row.segments),
+        toolCalls: parsePersistedJson(row.toolCalls),
       },
     };
   });

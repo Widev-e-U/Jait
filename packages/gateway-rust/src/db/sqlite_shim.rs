@@ -62,13 +62,21 @@ pub enum Value {
     Blob(Vec<u8>),
 }
 
-/// One result row as an ordered map: JS objects preserve insertion order for string keys, and
-/// the drivers insert them in engine column order, which is what `Object.values(row)` (the
-/// raw-mode mapping) relies on.
+/// One result row as an ordered map in engine column order.
 pub type Row = Vec<(String, Value)>;
 
-/// `Object.values(row)` for a ported [`Row`].
-pub fn row_values(row: Row) -> Vec<Value> {
+/// `Object.values(row)` visits array-index aliases first in numeric order.
+/// The remaining fields keep their insertion order.
+pub fn row_values(mut row: Row) -> Vec<Value> {
+    row.sort_by_cached_key(|(name, _)| {
+        let canonical = (name.len() == 1 || !name.starts_with('0'))
+            && name.bytes().all(|byte| byte.is_ascii_digit());
+        if canonical {
+            name.parse().unwrap_or(u32::MAX)
+        } else {
+            u32::MAX
+        }
+    });
     row.into_iter().map(|(_, value)| value).collect()
 }
 
@@ -447,15 +455,23 @@ impl SqliteStatement {
         self.raw_mode.get()
     }
 
-    /// `stmt.all(...params)`. Raw mode maps non-empty result sets through `Object.values`;
-    /// empty result sets are returned untouched (the `rows.length === 0` guard).
+    fn raw_values(&self, row: Row) -> Vec<Value> {
+        if self.shimmed {
+            row_values(row)
+        } else {
+            row.into_iter().map(|(_, value)| value).collect()
+        }
+    }
+
+    /// `stmt.all(...params)`. The node wrapper maps non-empty raw results with `Object.values`.
+    /// Engines with native raw support keep their column order.
     pub fn all(&self, params: &[Value]) -> Result<QueryRows, EngineError> {
         let rows = self.inner.all(params)?;
         if !self.raw_mode.get() || rows.is_empty() {
             return Ok(QueryRows::Objects(rows));
         }
         Ok(QueryRows::Values(
-            rows.into_iter().map(row_values).collect(),
+            rows.into_iter().map(|row| self.raw_values(row)).collect(),
         ))
     }
 
@@ -464,7 +480,7 @@ impl SqliteStatement {
     pub fn get(&self, params: &[Value]) -> Result<Option<QueryRow>, EngineError> {
         let row = self.inner.get(params)?;
         match row {
-            Some(row) if self.raw_mode.get() => Ok(Some(QueryRow::Values(row_values(row)))),
+            Some(row) if self.raw_mode.get() => Ok(Some(QueryRow::Values(self.raw_values(row)))),
             Some(row) => Ok(Some(QueryRow::Object(row))),
             None => Ok(None),
         }
@@ -1215,6 +1231,44 @@ mod tests {
         statement.raw(Some(false));
         assert!(!statement.is_raw());
         assert_eq!(statement.all(&[]).expect("all").as_objects(), Some(&[][..]));
+    }
+
+    #[test]
+    fn numeric_column_aliases_follow_each_drivers_raw_result_order() {
+        let aliases = ["label", "10", "02", "2", "4294967295", "4294967294", "0"];
+        let row: Row = aliases
+            .iter()
+            .enumerate()
+            .map(|(index, alias)| ((*alias).to_owned(), Value::Integer(index as i64)))
+            .collect();
+        for (shimmed, expected) in [
+            (true, [6, 3, 1, 5, 0, 2, 4]),
+            (false, [0, 1, 2, 3, 4, 5, 6]),
+        ] {
+            let state = Arc::new(Mutex::new(FakeState {
+                rows: vec![row.clone()],
+                native_raw: !shimmed,
+                ..FakeState::default()
+            }));
+            let engine = Box::new(FakeDb::new(state, !shimmed));
+            let db = if shimmed {
+                SqliteDatabase::wrap_node_sqlite(engine)
+            } else {
+                SqliteDatabase::new(engine, Backend::BetterSqlite3)
+            };
+            let statement = db.prepare("SELECT aliases").unwrap();
+            let expected = expected.map(Value::Integer).to_vec();
+            assert_eq!(
+                statement.raw(None).get(&[]).unwrap(),
+                Some(QueryRow::Values(expected.clone()))
+            );
+            let rows = statement.all(&[]).unwrap();
+            assert_eq!(rows.as_values(), Some([expected].as_slice()));
+            assert_eq!(
+                statement.raw(Some(false)).get(&[]).unwrap(),
+                Some(QueryRow::Object(row.clone()))
+            );
+        }
     }
 
     #[test]

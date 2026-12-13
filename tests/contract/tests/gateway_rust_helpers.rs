@@ -160,6 +160,92 @@ fn public_action_uuid_helper_matches_timestamp_entropy_and_layout() {
     let id = jait_gateway::identifiers::uuidv7();
     assert_eq!(uuid::Uuid::parse_str(&id).unwrap().get_version_num(), 7);
 }
+#[test]
+fn published_tool_schemas_match_typescript_depth_limits_and_keep_originals() {
+    use jait_gateway::{
+        routes::mcp_server::McpToolDescriptor,
+        tools::agent_loop::{OpenAiToolSchema, to_tool_schemas},
+        voice_assistant::{
+            config::{Identity, SessionConfig, authorize},
+            tools::ToolSchema,
+        },
+    };
+
+    let mut deep = json!({
+        "description": "Keep this description",
+        "properties": {"discarded": {"type": "string"}},
+    });
+    for _ in 0..7 {
+        deep = json!({"nested": deep});
+    }
+    let shallow = json!({"type":"object","properties":{"text":{"type":"string"}}});
+    let nested = json!({
+        "type": "object",
+        "properties": {
+            "deep": deep,
+            "alternatives": {"anyOf": [{"type": "string"}, {"type": "integer"}, deep]},
+        },
+        "required": ["deep"],
+    });
+    let expected = reference(json!({
+        "op": "nativehelpers.toolSchemaDepth",
+        "schemas": [shallow, nested],
+    }));
+    assert_eq!(expected[0], shallow);
+    assert_ne!(expected[1], nested);
+    let native_tools = [
+        OpenAiToolSchema::new("fixture.shallow", "Shallow fixture", shallow.clone()),
+        OpenAiToolSchema::new("fixture.nested", "Deep fixture", nested.clone()),
+    ];
+    let advertised = to_tool_schemas(&native_tools);
+    assert_eq!(advertised[0].function.parameters, expected[0]);
+    assert_eq!(advertised[1].function.parameters, expected[1]);
+    assert_eq!(native_tools[1].function.parameters, nested);
+
+    let mcp_tool = McpToolDescriptor::from_registry_entry(
+        "fixture.nested",
+        "Fixture",
+        "Deep fixture",
+        nested.clone(),
+        "read",
+        "core",
+        true,
+    );
+    assert_eq!(mcp_tool.to_mcp_tool()["inputSchema"], expected[1]);
+    assert_eq!(mcp_tool.parameters, nested);
+
+    let voice_tools = [ToolSchema {
+        kind: "function".into(),
+        name: "fixture_nested".into(),
+        description: "Deep fixture".into(),
+        parameters: nested.clone(),
+    }];
+    let voice = authorize(
+        Some(Identity {
+            id: "fixture-owner".into(),
+            username: "fixture".into(),
+        }),
+        Default::default(),
+        &SessionConfig {
+            model: "realtime-fixture".into(),
+            transcribe_model: "transcribe-fixture".into(),
+            voice: "fixture".into(),
+            stt_prompt: String::new(),
+            server_api_key: "fixture".into(),
+            locale: "en".into(),
+            realtime_url: "wss://fixture.invalid/realtime".into(),
+            environment: Default::default(),
+        },
+        &voice_tools,
+    )
+    .unwrap_or_else(|error| panic!("voice fixture authorization failed: {error:?}"));
+    assert_eq!(
+        voice.session_update["session"]["tools"][0]["parameters"],
+        expected[1]
+    );
+    assert_eq!(voice_tools[0].parameters, nested);
+}
+
 fn continuation(mut call: Value) -> Value {
     call["op"] = json!("nativehelpers.continuation");
     let expected = reference(call.clone());

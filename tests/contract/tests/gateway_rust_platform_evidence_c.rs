@@ -573,21 +573,26 @@ mod security_index {
 //   -> packages/gateway-rust/src/voice_assistant/mod.rs
 // ---------------------------------------------------------------------------
 mod voice_assistant_service {
-    use jait_gateway::voice_assistant::{Effect, RealtimeSession};
+    use jait_gateway::voice_assistant::{Effect, RealtimeSession, TranscriptRole};
     use serde_json::json;
 
     #[tokio::test]
     async fn opening_a_session_updates_provider_announces_and_listens_once() {
         let mut session = RealtimeSession::default();
-        let effects = session.opened(json!({"type":"session.created","session":{"id":"s1"}}));
+        let update = json!({"type":"session.update","session":{"model":"fixture"}});
         assert_eq!(
-            effects,
+            session.opened(update.clone()),
+            vec![Effect::Provider(update)]
+        );
+        let acknowledgement = json!({"type":"session.updated"});
+        assert_eq!(
+            session.provider(&acknowledgement).expect("session ready"),
             vec![
-                Effect::Provider(json!({"type":"session.created","session":{"id":"s1"}})),
                 Effect::Client(json!({"type":"session.started"})),
                 Effect::Client(json!({"type":"status","status":"listening"})),
             ]
         );
+        assert!(session.provider(&acknowledgement).unwrap().is_empty());
         assert_eq!(
             session.opened(json!({"type":"session.created"})),
             Vec::<Effect>::new()
@@ -624,11 +629,14 @@ mod voice_assistant_service {
                 .expect("events before open are dropped, not rejected"),
             Vec::<Effect>::new()
         );
-        session.opened(json!({"type":"session.created"}));
+        session.opened(json!({"type":"session.update"}));
+        let audio = json!({"type":"audio","data":"AA=="});
+        assert!(session.client(&audio).unwrap().is_empty());
+        session
+            .provider(&json!({"type":"session.updated"}))
+            .unwrap();
         assert_eq!(
-            session
-                .client(&json!({"type":"audio","data":"AA=="}))
-                .expect("audio event accepted"),
+            session.client(&audio).expect("audio event accepted"),
             vec![Effect::Provider(
                 json!({"type":"input_audio_buffer.append","audio":"AA=="})
             )]
@@ -658,13 +666,17 @@ mod voice_assistant_service {
     async fn provider_transcripts_are_normalized_and_audio_deltas_switch_to_speaking() {
         let mut session = RealtimeSession::default();
         session.opened(json!({"type":"session.created"}));
+        let effects = session
+            .provider(&json!({"type":"conversation.item.input_audio_transcription.completed","transcript":"hey jade"}))
+            .expect("transcription accepted");
+        assert_eq!(effects.len(), 2);
+        assert!(matches!(&effects[0], Effect::SaveTranscript(message)
+            if message.role == TranscriptRole::User && message.content == "hey Jait"));
         assert_eq!(
-            session
-                .provider(&json!({"type":"conversation.item.input_audio_transcription.completed","transcript":"hey jade"}))
-                .expect("transcription accepted"),
-            vec![Effect::Client(
+            effects[1],
+            Effect::Client(
                 json!({"type":"transcript","role":"user","text":"hey Jait","final":true})
-            )]
+            )
         );
         assert_eq!(
             session

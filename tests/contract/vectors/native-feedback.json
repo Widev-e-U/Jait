@@ -239,6 +239,9 @@
         "quotaErrors": {
           "b": "failed"
         },
+        "providerTypeLabels": { "codex": "Registry Codex", "other": "Registry name" },
+        "providerTypeIcons": { "codex": "https://cdn.example.invalid/codex.svg", "ollama": "https://cdn.example.invalid/ollama.svg" },
+        "usageSupportedTypes": ["codex", "muse-code"],
         "jaitBackendProfiles": [
           {
             "id": "backend",
@@ -257,6 +260,23 @@
             "quotaAccountId": "absent"
           }
         ]
+      }
+    },
+    {
+      "name": "definition_fallback_and_newest_codex_plan",
+      "accounts": [
+        { "id": "muse", "providerType": "muse-code", "label": "Personal", "nodeId": "gateway" },
+        { "id": "future", "providerType": "some_new-agent-ACP", "label": "Future", "nodeId": "unknown-node" },
+        { "id": "codex", "providerType": "codex", "label": "Work", "nodeId": "gateway" }
+      ],
+      "quotas": [
+        { "accountId": "codex", "providerType": "codex", "planType": "team", "updatedAt": "2026-10-17T00:00:00.000Z" },
+        { "accountId": "codex", "providerType": "codex", "planType": "plus", "updatedAt": "2026-10-18T00:00:00.000Z" },
+        { "accountId": "codex", "providerType": "codex", "updatedAt": "2026-10-18T01:00:00.000Z" }
+      ],
+      "options": {
+        "providerTypeIcons": { "muse-code": "https://cdn.example.invalid/muse.svg" },
+        "usageSupportedTypes": ["muse-code", "codex"]
       }
     },
     {
@@ -340,7 +360,7 @@
   ],
   "cache": [
     {
-      "name": "active_freshness_force_boundary",
+      "name": "active_requests_are_shared_and_settled_requests_refresh_immediately",
       "now": 0,
       "steps": [
         {
@@ -375,12 +395,12 @@
         },
         {
           "op": "time",
-          "now": 1029999
+          "now": 1000000
         },
         {
           "op": "run",
           "key": "a",
-          "handle": "cool",
+          "handle": "immediate",
           "value": {
             "n": 2
           },
@@ -388,11 +408,11 @@
         },
         {
           "op": "await",
-          "handle": "cool"
+          "handle": "immediate"
         },
         {
           "op": "time",
-          "now": 1030000
+          "now": 1000000
         },
         {
           "op": "run",
@@ -409,7 +429,7 @@
         },
         {
           "op": "time",
-          "now": 1329999
+          "now": 1299999
         },
         {
           "op": "run",
@@ -425,7 +445,7 @@
         },
         {
           "op": "time",
-          "now": 1330000
+          "now": 1300000
         },
         {
           "op": "run",
@@ -679,7 +699,7 @@
       ]
     },
     {
-      "name": "force_respects_settled_failure_backoff",
+      "name": "force_bypasses_settled_failure_backoff",
       "now": 0,
       "steps": [
         {
@@ -693,10 +713,6 @@
           "handle": "a"
         },
         {
-          "op": "time",
-          "now": 599999
-        },
-        {
           "op": "run",
           "key": "a",
           "handle": "b",
@@ -706,10 +722,6 @@
         {
           "op": "await",
           "handle": "b"
-        },
-        {
-          "op": "time",
-          "now": 600000
         },
         {
           "op": "run",
@@ -723,10 +735,6 @@
           "handle": "c"
         },
         {
-          "op": "time",
-          "now": 1799999
-        },
-        {
           "op": "run",
           "key": "a",
           "handle": "d",
@@ -736,10 +744,6 @@
         {
           "op": "await",
           "handle": "d"
-        },
-        {
-          "op": "time",
-          "now": 1800000
         },
         {
           "op": "run",
@@ -762,8 +766,7 @@
           "op": "run",
           "key": "a",
           "handle": "limited",
-          "errorRetryAt": 3600000,
-          "force": true
+          "errorRetryAt": 3600000
         },
         {
           "op": "await",
@@ -777,8 +780,7 @@
           "op": "run",
           "key": "a",
           "handle": "too_early",
-          "value": 1,
-          "force": true
+          "value": 1
         },
         {
           "op": "await",
@@ -796,8 +798,7 @@
             "error": "quota"
           },
           "failed": true,
-          "valueRetryAt": 7200000,
-          "force": true
+          "valueRetryAt": 7200000
         },
         {
           "op": "await",
@@ -811,8 +812,7 @@
           "op": "run",
           "key": "a",
           "handle": "still_limited",
-          "value": 2,
-          "force": true
+          "value": 2
         },
         {
           "op": "await",
@@ -826,12 +826,32 @@
           "op": "run",
           "key": "a",
           "handle": "recover",
-          "value": 3,
-          "force": true
+          "value": 3
         },
         {
           "op": "await",
           "handle": "recover"
+        },
+        {
+          "op": "run",
+          "key": "manual",
+          "handle": "limited_again",
+          "errorRetryAt": 10800000
+        },
+        {
+          "op": "await",
+          "handle": "limited_again"
+        },
+        {
+          "op": "run",
+          "key": "manual",
+          "handle": "forced_recovery",
+          "value": 4,
+          "force": true
+        },
+        {
+          "op": "await",
+          "handle": "forced_recovery"
         }
       ]
     }

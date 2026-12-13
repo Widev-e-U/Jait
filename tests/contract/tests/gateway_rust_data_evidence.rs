@@ -285,7 +285,7 @@ mod outlook {
                 ("%24search".to_string(), "%22quote%22".to_string()),
                 (
                     "%24select".to_string(),
-                    "id%2CconversationId%2Csubject%2CbodyPreview%2CreceivedDateTime%2CisRead%2ChasAttachments%2Ccategories%2Cfrom%2CtoRecipients".to_string()
+                    "id%2CconversationId%2Csubject%2CbodyPreview%2CreceivedDateTime%2CisRead%2CisDraft%2Cimportance%2CparentFolderId%2Cflag%2ChasAttachments%2Ccategories%2Cfrom%2CtoRecipients".to_string()
                 ),
                 ("%24top".to_string(), "7".to_string()),
             ]

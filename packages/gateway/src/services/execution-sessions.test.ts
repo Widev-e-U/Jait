@@ -65,6 +65,30 @@ describe("execution session recovery sweeps", () => {
     expect(recover).toHaveBeenCalledTimes(1);
   });
 
+  it("continues thread recovery while a chat scan is still in flight", async () => {
+    vi.useFakeTimers();
+    const { app, fire } = fakeApp();
+    const sessions = new ExecutionSessions(app, true);
+    let finishChat!: (value: boolean) => void;
+    const chat = vi.fn(async () => false).mockImplementationOnce(() =>
+      new Promise(resolve => { finishChat = resolve; }));
+    const thread = vi.fn(async () => false);
+    sessions.register("chat", { concurrency: 2, periodic: true, pending: () => [{ id: "chat", attempts: 0 }], recover: chat });
+    sessions.register("thread", { concurrency: 4, maintain: () => {}, pending: () => [{ id: "thread", attempts: 0 }], recover: thread });
+    await fire("onReady");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(thread).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(thread).toHaveBeenCalledTimes(3);
+    finishChat(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(thread).toHaveBeenCalledTimes(4);
+    await fire("preClose");
+  });
+
   it("stops retrying once the gateway starts closing", async () => {
     vi.useFakeTimers();
     const { app, fire } = fakeApp();

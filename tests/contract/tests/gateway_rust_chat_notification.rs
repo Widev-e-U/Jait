@@ -81,7 +81,7 @@ async fn compare_generate(task: String, response: String, raw: &str, mode: &str)
         },
     )
     .await
-    .map(|v| v.0);
+    .map(|detail| json!({"title": detail.title.0, "expandedBody": detail.expanded_body}));
     assert_eq!(
         json!({"result":result,"calls":*calls.lock().unwrap(),"aborted":cancelled.load(Ordering::SeqCst)}),
         json!({"result":expected["result"],"calls":expected["calls"],"aborted":expected["aborted"]})
@@ -148,7 +148,7 @@ async fn generation_keeps_final_response_tail_and_exact_request_options() {
     compare_generate(
         "Fix login".into(),
         format!("{}Final result: fixed login", "Planning ".repeat(1000)),
-        "Summary: fixed login.",
+        "Summary: fixed login.\nVerified both sign-in methods with the test account.",
         "success",
     )
     .await;

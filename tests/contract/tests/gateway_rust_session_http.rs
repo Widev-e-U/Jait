@@ -75,6 +75,38 @@ impl SessionRuntime for Runtime {
                 .as_array()
                 .is_some_and(|a| a.iter().any(|v| v == &format!("{node}:{user}")))
     }
+    fn project_supports_provider<'a>(
+        &'a self,
+        user: &'a str,
+        provider: &'a str,
+        node: Option<&'a str>,
+    ) -> jait_gateway::routes::sessions::ProviderAvailabilityFuture<'a> {
+        use jait_gateway::services::session_provider_availability::project_supports_provider;
+        Box::pin(async move {
+            let registered = self.data["providers"].as_array().and_then(|providers| {
+                providers.iter().find(|entry| {
+                    entry["id"] == provider
+                        && entry["owner"].as_str().is_none_or(|owner| owner == user)
+                })
+            });
+            let devices = if self.data["ws"] == false {
+                &[][..]
+            } else {
+                self.data["nodes"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+            };
+            project_supports_provider(provider, node, registered, devices)
+        })
+    }
+    fn provider_state_sync(&self, _user: &str, session: &str, now: &str) {
+        if self.data["ws"] != false {
+            self.push(json!({"kind":"session","session":session,"event":{
+                "type":"ui.state-sync","sessionId":session,"timestamp":now,"payload":{"key":"chat.provider","value":"jait"},
+            }}));
+        }
+    }
     fn broadcast(&self, user: &str, event: Value) {
         if self.data["ws"] != false {
             self.push(json!({"kind":"broadcast","user":user,"event":event}));
@@ -788,4 +820,75 @@ fn title_protocol_boundaries_preserve_similar_legitimate_titles() {
         actual, expected,
         "protocol prefix boundary and ASCII case behavior"
     );
+}
+
+#[tokio::test]
+async fn moving_a_chat_reconciles_its_provider_against_the_owned_target_location() {
+    let mut seed = project("local", "owner", Some("/local"))
+        + &project("device", "owner", Some("/remote"))
+        + "UPDATE projects SET node_id='remote-node' WHERE id='device';";
+    for (id, provider) in [
+        ("a", "local-ok"),
+        ("b", "local-broken"),
+        ("c", "remote-alias"),
+        ("d", "unregistered"),
+        ("e", "remote-unavailable"),
+        ("f", "elsewhere"),
+        ("g", "foreign-adapter"),
+        ("h", "jait"),
+    ] {
+        seed += &session(id, "owner", None);
+        seed += &format!(
+            "UPDATE sessions SET metadata='{{\"chat\":{{\"provider\":\"{provider}\",\"model\":\"old\"}}}}' WHERE id='{id}';"
+        );
+    }
+    seed += r#"INSERT INTO user_settings(user_id, selected_model, updated_at) VALUES('owner', '  account-model  ', 'old');
+        INSERT INTO session_state(session_id,key,value,updated_at) VALUES
+          ('b','chat.provider','"local-broken"','old'),
+          ('b','chat.cliModels','{"jait":" saved-model ","other":"keep","null":null,"number":4}','old'),
+          ('e','chat.provider','"   "','old');"#;
+    let mut steps = Vec::new();
+    for (id, target) in [
+        ("a", "local"),
+        ("b", "local"),
+        ("c", "device"),
+        ("d", "device"),
+        ("e", "device"),
+        ("f", "device"),
+        ("g", "local"),
+        ("h", "device"),
+        ("b", "local"),
+    ] {
+        steps.push(json!({"method":"POST","path":format!("/api/sessions/{id}/move"),"user":"owner","body":{"projectId":target}}));
+    }
+    let result = scenario(&seed, json!(steps), json!({
+        "nodes":[{"id":"remote-node","providers":["aliased","unregistered","remote-unavailable","elsewhere"]}],
+        "providers":[
+            {"id":"local-ok","available":true}, {"id":"local-broken","available":false},
+            {"id":"remote-alias","available":true,"executionNodeId":"remote-node","providerType":"aliased"},
+            {"id":"remote-unavailable","available":false,"executionNodeId":"remote-node"},
+            {"id":"elsewhere","available":true,"executionNodeId":"other-node"},
+            {"id":"foreign-adapter","available":true,"owner":"other"},
+        ],
+    })).await;
+    for (index, provider, model) in [
+        (0, "local-ok", "old"),
+        (1, "jait", " saved-model "),
+        (2, "remote-alias", "old"),
+        (3, "unregistered", "old"),
+        (4, "jait", "account-model"),
+        (5, "jait", "account-model"),
+        (6, "jait", "account-model"),
+        (7, "jait", "old"),
+    ] {
+        let metadata: Value = serde_json::from_str(
+            result["results"][index]["body"]["session"]["metadata"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(metadata["chat"]["provider"], provider);
+        assert_eq!(metadata["chat"]["model"], model);
+    }
+    assert_eq!(result["results"][8]["body"]["moved"], false);
 }

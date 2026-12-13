@@ -7,6 +7,7 @@ pub mod user_ask;
 
 pub mod swarm_mailbox;
 pub mod token_estimator;
+pub(crate) mod tool_schema_depth;
 
 pub mod diagrams;
 

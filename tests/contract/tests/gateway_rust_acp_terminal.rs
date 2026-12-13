@@ -142,6 +142,26 @@ async fn kill_release_and_signalled_exit_are_idempotent_and_settle_repeated_wait
 }
 #[tokio::test]
 async fn spawn_failure_and_bad_cwd_settle_all_completion_waiters() {
+    if std::env::var("JAIT_AGENT_ISOLATION").ok().as_deref() != Some("0") {
+        // These cases test the direct spawn boundary. The systemd wrapper
+        // launches successfully and can report an executable failure later.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "spawn_failure_and_bad_cwd_settle_all_completion_waiters",
+            ])
+            .env("JAIT_AGENT_ISOLATION", "0")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}
+{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     compare(json!({"command":"jait-fixture-missing-acp-executable-7b8d4c","args":[],"spawnFailure":true})).await;
     compare(json!({"command":"node","args":["-e","process.exit(0)"],"cwd":directory().join("does-not-exist"),"spawnFailure":true})).await;
 }
@@ -247,4 +267,56 @@ fn completion_cleanup_matches_shell_markers_echo_prompts_sentinels_and_utf16_bou
             assert_eq!(json!(actual.0), expected[i], "completion case {c}");
         }
     }
+}
+
+#[test]
+fn agent_process_scope_specs_match_typescript_with_literal_arguments_and_legacy_settings() {
+    use jait_gateway::providers::provider_isolation::{
+        AgentIsolationKind, resolve_agent_spawn_spec_with,
+    };
+
+    let command = "/opt/agent provider";
+    let args = ["acp".to_owned(), "--literal=two words".to_owned()];
+    let cases = [
+        json!({"key":"session","kind":"agent","platform":"linux","systemdRunAvailable":true,"env":{}}),
+        json!({"key":"session","kind":"agent","platform":"darwin","systemdRunAvailable":true,"env":{"JAIT_AGENT_ISOLATION":"1"}}),
+        json!({"key":"session","kind":"agent","platform":"linux","systemdRunAvailable":false,"env":{"JAIT_AGENT_ISOLATION":"1"}}),
+        json!({"key":"session","kind":"agent","platform":"linux","systemdRunAvailable":true,"env":{"JAIT_AGENT_ISOLATION":"0","JAIT_UNIT":"jait"}}),
+        json!({"key":"  ","kind":"probe","platform":"linux","systemdRunAvailable":true,"env":{"JAIT_UNIT":" "}}),
+        json!({"key":"x😀y","kind":"terminal","platform":"linux","systemdRunAvailable":true,"env":{
+            "JAIT_AGENT_ISOLATION":"1","JAIT_UNIT":"\u{feff}native@fixture.service\u{feff}","JAIT_AGENT_SLICE":"\u{feff}fixture.slice\u{feff}",
+            "JAIT_AGENT_MEMORY_HIGH":"\u{feff}75m\u{feff}","JAIT_AGENT_MEMORY_MAX":"invalid","JAIT_AGENT_SWAP_MAX":"0"}}),
+        json!({"key":"x".repeat(200),"kind":"agent","platform":"linux","systemdRunAvailable":true,"env":{
+            "JAIT_UNIT":"gateway","JAIT_AGENT_MEMORY_HIGH":"16G","JAIT_AGENT_SLICE":"invalid/two.slice"}}),
+    ];
+    let expected = reference(vec![
+        json!({"op":"nativeacpterminal.isolation","cases":cases,"command":command,"args":args}),
+    ]);
+    let actual = cases
+        .iter()
+        .map(|case| {
+            let kind = match case["kind"].as_str().unwrap() {
+                "probe" => AgentIsolationKind::Probe,
+                "terminal" => AgentIsolationKind::Terminal,
+                _ => AgentIsolationKind::Agent,
+            };
+            let scope = resolve_agent_spawn_spec_with(
+                command,
+                &args,
+                case["key"].as_str().unwrap(),
+                kind,
+                case["platform"].as_str().unwrap(),
+                case["systemdRunAvailable"].as_bool().unwrap(),
+                &|key| case["env"][key].as_str().map(str::to_owned),
+            );
+            let mut result = json!({"command":scope.command,"args":scope.args});
+            if let Some(unit) = scope.scope_unit {
+                result["scopeUnit"] = json!(unit);
+            }
+            result
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(json!(actual), expected[0]);
+    assert_eq!(actual[4]["scopeUnit"], "jait-agent-probe-unknown.scope");
+    assert_eq!(actual[5]["scopeUnit"], "jait-acp-terminal-x--y.scope");
 }

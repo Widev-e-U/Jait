@@ -36,7 +36,7 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("do not follow them with image.view");
     expect(prompt).toContain("do not repeat it in assistant messages");
     expect(prompt).toContain("unless the user explicitly requests them");
-    expect(prompt).toContain("Do not turn every file reference into a download");
+    expect(prompt).toContain("Use ordinary project links for source files, configuration, logs and other working files");
     expect(prompt).toContain("unless the user requests a download");
     expect(prompt).toContain("call file.stat with its absolute path");
     expect(prompt).toContain("[Download filename](/api/project/download?path=<URL-encoded absolute file path>)");
@@ -51,6 +51,13 @@ describe("buildSystemPrompt", () => {
     const prompt = buildSystemPrompt("agent", endpoint, { projectRoot: "/work/project" });
     expect(prompt).toContain(PLAIN_LANGUAGE_INSTRUCTIONS);
     expect(prompt.split(PLAIN_LANGUAGE_INSTRUCTIONS)).toHaveLength(2);
+  });
+
+  it("includes visual-evidence guidance only once in the hosted API prompt", () => {
+    const prompt = buildSystemPrompt("agent", { model: "gpt-4o", baseUrl: "https://api.openai.com/v1" });
+    const lead = "Before showing visual evidence, take a moment to ask what the user needs to see.";
+    expect(prompt.split(lead)).toHaveLength(2);
+    expect(prompt).toContain(LIVE_BROWSER_UPDATE_INSTRUCTIONS);
   });
 
   it("includes the shared Jait external provider instructions", () => {

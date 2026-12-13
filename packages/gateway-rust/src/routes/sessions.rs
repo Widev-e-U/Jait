@@ -7,8 +7,10 @@ use crate::{
         audit::{AuditEntry, AuditWriter},
         chat_traces::ChatTracesService,
         json_state::{CONSUMED_QUEUE_IDS_KEY, SessionStateService},
-        projects::{CreateProject, ProjectService},
-        sessions::{CreateSession, SessionFilter, SessionRecord, SessionService},
+        projects::{CreateProject, ProjectRecord, ProjectService},
+        sessions::{
+            CreateSession, SessionFilter, SessionRecord, SessionService, read_session_chat_provider,
+        },
         thread_title::normalize_generated_thread_title,
         users::{UserService, UserSettings},
     },
@@ -33,6 +35,7 @@ pub struct TitleRequest {
     pub model: Option<String>,
     pub settings: Option<UserSettings>,
 }
+pub type ProviderAvailabilityFuture<'a> = Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
 pub type TitleFuture<'a> = Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
 /// Callbacks must not block. Title transport runs outside the database worker.
 /// The title adapter returns a normalized title (the TypeScript API contract).
@@ -50,6 +53,15 @@ pub trait SessionRuntime: Send + Sync {
         false
     }
     fn broadcast(&self, _user: &str, _event: Value) {}
+    fn provider_state_sync(&self, _user: &str, _session: &str, _now: &str) {}
+    fn project_supports_provider<'a>(
+        &'a self,
+        _user: &'a str,
+        provider: &'a str,
+        _node: Option<&'a str>,
+    ) -> ProviderAvailabilityFuture<'a> {
+        Box::pin(async move { provider == "jait" })
+    }
     fn hook(&self, _event: &str, _data: Value) {}
     fn title(&self, _request: TitleRequest) -> TitleFuture<'_> {
         Box::pin(async { Err("Title transport unavailable".into()) })
@@ -300,6 +312,16 @@ async fn handle(State(state): State<SessionRoutes>, request: Request) -> Respons
             .into_owned();
         return title(state, user, id, body).await;
     }
+    if method == Method::POST
+        && let Some(encoded) = path
+            .strip_prefix("/api/sessions/")
+            .and_then(|path| path.strip_suffix("/move"))
+    {
+        let id = percent_encoding::percent_decode_str(encoded)
+            .decode_utf8_lossy()
+            .into_owned();
+        return move_chat(state, user, id, body).await;
+    }
     let queued = queue_write_session(&method, &path, &body);
     let owner = user.id.clone();
     let worker = state.clone();
@@ -337,6 +359,205 @@ fn queue_write_session(method: &Method, path: &str, body: &Value) -> Option<Stri
             .into_owned(),
     )
 }
+struct ChatMove {
+    session: SessionRecord,
+    project: Option<ProjectRecord>,
+    stored: Map<String, Value>,
+}
+
+#[derive(PartialEq, Eq)]
+struct MoveProvider {
+    id: String,
+    node: Option<String>,
+}
+
+impl ChatMove {
+    fn provider(&self) -> Option<MoveProvider> {
+        let project = self.project.as_ref()?;
+        let id = self
+            .stored
+            .get("chat.provider")
+            .and_then(Value::as_str)
+            .filter(|provider| !crate::text::js_trim(provider).is_empty())
+            .map(str::to_owned)
+            .or_else(|| read_session_chat_provider(self.session.metadata.as_deref()))?;
+        (id != "jait").then(|| MoveProvider {
+            id,
+            node: project.node_id.clone(),
+        })
+    }
+}
+
+fn load_chat_move(
+    db: &rusqlite::Connection,
+    state: &SessionRoutes,
+    owner: &str,
+    id: &str,
+    target: Option<&str>,
+) -> Result<Result<ChatMove, Response>, Error> {
+    let Some(session) = SessionService::new(db).get(id, Some(owner))? else {
+        return Ok(Err(missing("Session")));
+    };
+    let project = if let Some(target) = target {
+        let Some(project) = (if state.projects {
+            ProjectService::new(db).get(target, Some(owner))?
+        } else {
+            None
+        }) else {
+            return Ok(Err(missing("Project")));
+        };
+        Some(project)
+    } else {
+        None
+    };
+    if session.project_id.as_deref() == target {
+        return Ok(Err(response(
+            200,
+            json!({
+                "ok":true, "moved":false, "session":session, "fromProjectId":target, "toProjectId":target,
+            }),
+        )));
+    }
+    let stored = if state.session_state && project.is_some() {
+        SessionStateService::new(db)
+            .get(id, Some(&["chat.provider".into(), "chat.cliModels".into()]))?
+    } else {
+        Map::new()
+    };
+    Ok(Ok(ChatMove {
+        session,
+        project,
+        stored,
+    }))
+}
+
+async fn move_chat(state: SessionRoutes, user: AuthUser, id: String, body: Value) -> Response {
+    if !matches!(body.get("projectId"), Some(Value::Null | Value::String(_))) {
+        return response(
+            400,
+            json!({"error":"VALIDATION_ERROR","details":"projectId must be a project id or null"}),
+        );
+    }
+    let target = truthy_id(body["projectId"].as_str()).map(str::to_owned);
+    // Provider probes and node discovery can await the database themselves.
+    // Re-read the owner, project and provider before committing the move.
+    for _ in 0..3 {
+        let (worker, owner, session, project) =
+            (state.clone(), user.id.clone(), id.clone(), target.clone());
+        let pending = state
+            .auth
+            .with_database(move |db| {
+                load_chat_move(db, &worker, &owner, &session, project.as_deref())
+            })
+            .await;
+        let provider = match pending {
+            Ok(Ok(pending)) => pending.provider(),
+            Ok(Err(reply)) => return reply,
+            Err(error) => return session_error(&error),
+        };
+        let fallback = if let Some(current) = &provider {
+            !state
+                .runtime
+                .project_supports_provider(&user.id, &current.id, current.node.as_deref())
+                .await
+        } else {
+            false
+        };
+        let (worker, owner, session, project) =
+            (state.clone(), user.id.clone(), id.clone(), target.clone());
+        let updated = state.auth.with_database(move |db| {
+            let transaction = db.unchecked_transaction()?;
+            let target = project.as_deref();
+            let pending = match load_chat_move(&transaction, &worker, &owner, &session, target)? {
+                Ok(pending) => pending,
+                Err(reply) => return Ok(Some(reply)),
+            };
+            if pending.provider() != provider {
+                return Ok(None);
+            }
+            let timestamp = now(&transaction, &worker)?;
+            let sessions = SessionService::with_time(&transaction, &timestamp);
+            let projects = ProjectService::with_time(&transaction, &timestamp);
+            if fallback {
+                apply_move_provider_fallback(&transaction, &worker, &sessions, &owner, &session, pending.stored, &timestamp)?;
+            }
+            let updated = sessions.move_to_project(
+                &session, target, pending.project.as_ref().and_then(|project| project.root_path.as_deref()), Some(&owner),
+            )?;
+            if let Some(target) = target {
+                projects.touch(target)?;
+            }
+            new_audit(&transaction, &timestamp, &session, "move")?;
+            transaction.commit()?;
+            if fallback {
+                worker.runtime.provider_state_sync(&owner, &session, &timestamp);
+            }
+            if let Some(target) = target {
+                ProjectService::new(db).publish_activity(target, &timestamp, worker.project_activity.as_ref());
+            }
+            let from = pending.session.project_id;
+            worker.event(&owner, "chat.moved", json!({
+                "fromProjectId":from,"toProjectId":target,"projectId":target,"sessionId":session,"session":updated,
+            }), &timestamp);
+            Ok(Some(response(200, json!({"ok":true,"moved":true,"session":updated,"fromProjectId":from,"toProjectId":target}))))
+        }).await;
+        match updated {
+            Ok(Some(reply)) => return reply,
+            Ok(None) => continue,
+            Err(error) => return session_error(&error),
+        }
+    }
+    response(
+        409,
+        json!({"error":"SESSION_CHANGED","details":"The session provider or project location changed. Try moving the session again."}),
+    )
+}
+
+fn apply_move_provider_fallback(
+    db: &rusqlite::Connection,
+    state: &SessionRoutes,
+    sessions: &SessionService<'_>,
+    owner: &str,
+    session: &str,
+    mut stored: Map<String, Value>,
+    timestamp: &str,
+) -> Result<(), Error> {
+    let mut models = stored
+        .remove("chat.cliModels")
+        .and_then(|value| match value {
+            Value::Object(object) => Some(object),
+            _ => None,
+        })
+        .unwrap_or_default();
+    models.retain(|_, value| value.is_string() || value.is_null());
+    let mut model = models
+        .get("jait")
+        .and_then(Value::as_str)
+        .filter(|value| !crate::text::js_trim(value).is_empty())
+        .map(str::to_owned);
+    if model.is_none() && state.user_settings {
+        model = UserService::new(db)
+            .get_settings(owner)?
+            .selected_model
+            .map(|value| crate::text::js_trim(&value).to_owned())
+            .filter(|value| !value.is_empty());
+    }
+    if state.session_state {
+        models.insert("jait".into(), json!(model));
+        let entries = Map::from_iter([
+            ("chat.provider".into(), json!("jait")),
+            ("chat.cliModels".into(), json!(models)),
+        ]);
+        SessionStateService::with_time(db, timestamp).set(session, &entries)?;
+    }
+    let selection = Map::from_iter([
+        ("provider".into(), json!("jait")),
+        ("model".into(), json!(model)),
+    ]);
+    sessions.update_chat_selection(session, &selection, Some(owner))?;
+    Ok(())
+}
+
 fn dispatch(
     state: &SessionRoutes,
     db: &rusqlite::Connection,
@@ -449,13 +670,6 @@ fn dispatch(
     let id = percent_encoding::percent_decode_str(encoded).decode_utf8_lossy();
     if id == "messages" && operation.is_empty() && method == Method::GET {
         return Ok(response(404, json!({"error":"Not Found"})));
-    }
-    if operation == "move" && !matches!(body.get("projectId"), Some(Value::Null | Value::String(_)))
-    {
-        return Ok(response(
-            400,
-            json!({"error":"VALIDATION_ERROR","details":"projectId must be a project id or null"}),
-        ));
     }
     if method == Method::PATCH && operation == "share" {
         let Some(shared) = body.get("sharedWithProject").and_then(Value::as_bool) else {
@@ -614,44 +828,6 @@ fn dispatch(
                 &now,
             );
             response(200, json!(sessions.get(&id, owner)?))
-        }
-        ("POST", "move") => {
-            let target = truthy_id(body["projectId"].as_str());
-            let target_project = if let Some(target) = target {
-                let p = if state.projects {
-                    projects.get(target, owner)?
-                } else {
-                    None
-                };
-                if p.is_none() {
-                    return Ok(missing("Project"));
-                }
-                p
-            } else {
-                None
-            };
-            let from = session.project_id.as_deref();
-            if from == target {
-                return Ok(response(
-                    200,
-                    json!({"ok":true,"moved":false,"session":session,"fromProjectId":from,"toProjectId":target}),
-                ));
-            }
-            let updated = sessions.move_to_project(
-                &id,
-                target,
-                target_project.as_ref().and_then(|p| p.root_path.as_deref()),
-                owner,
-            )?;
-            if let Some(target) = target {
-                projects.touch_and_publish(target, state.project_activity.as_ref())?;
-            }
-            new_audit(db, &now, &id, "move")?;
-            state.event(&user.id,"chat.moved",json!({"fromProjectId":from,"toProjectId":target,"projectId":target,"sessionId":id,"session":updated}),&now);
-            response(
-                200,
-                json!({"ok":true,"moved":true,"session":updated,"fromProjectId":from,"toProjectId":target}),
-            )
         }
         ("GET", "state") => {
             let keys = query.get("keys").filter(|v| !v.is_empty()).map(|v| {

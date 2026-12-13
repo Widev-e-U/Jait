@@ -1416,22 +1416,24 @@ export function SettingsPage({
   }, [searchQuery, activeTab])
 
 const providerAccountsCard = (
-  <Card className="space-y-4 p-5">
-    <div className="flex items-start justify-between gap-3">
-      <div>
-        <h2 className="text-base font-medium">{highlight('Provider accounts')}</h2>
-        <p className="text-sm text-muted-foreground">
-          Provider accounts are tied to the device where their CLI login exists. Other devices cannot use them.
-        </p>
-      </div>
-      <Button variant="outline" size="sm" onClick={() => { void loadProviderAccounts() }} disabled={providerAccountsLoading}>
-        {providerAccountsLoading ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1.5 h-3.5 w-3.5" />}
+  <Card className="space-y-4 p-5 [container-type:inline-size]">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+      <h2 className="text-base font-medium">{highlight('Provider accounts')}</h2>
+      <Button variant="outline" size="sm" className="[@media(pointer:coarse)]:h-11" onClick={() => { void loadProviderAccounts() }} disabled={providerAccountsLoading}>
+        {providerAccountsLoading ? <Loader2 aria-hidden className="mr-1.5 size-icon-md animate-spin" /> : <RefreshCw aria-hidden className="mr-1.5 size-icon-md" />}
         Refresh
       </Button>
+      <p className="col-span-full text-sm text-muted-foreground">
+        Provider accounts are tied to the device where their CLI login exists. Other devices cannot use them.
+      </p>
     </div>
-    <div className="grid gap-2 rounded-lg border bg-muted/20 p-3 sm:grid-cols-[minmax(10rem,0.7fr)_minmax(10rem,0.7fr)_minmax(12rem,1fr)_auto]">
+    <div
+      role="group"
+      aria-label="Add provider account"
+      className="grid grid-cols-1 gap-2 rounded-lg border ui-inset-surface p-3 [@container_(min-width:22rem)]:grid-cols-2 [@container_(min-width:40rem)]:grid-cols-[repeat(3,minmax(0,1fr))_auto]"
+    >
       <Select value={newProviderAccountType} onValueChange={setNewProviderAccountType}>
-        <SelectTrigger aria-label="Provider account type">
+        <SelectTrigger aria-label="Provider account type" className="min-w-0 [@media(pointer:coarse)]:h-11">
           <SelectValue placeholder="Choose provider" />
         </SelectTrigger>
         <SelectContent>
@@ -1443,7 +1445,7 @@ const providerAccountsCard = (
         </SelectContent>
       </Select>
       <Select value={newProviderAccountNodeId} onValueChange={setNewProviderAccountNodeId}>
-        <SelectTrigger aria-label="Provider account device">
+        <SelectTrigger aria-label="Provider account device" className="min-w-0 [@media(pointer:coarse)]:h-11">
           <SelectValue placeholder="Choose device" />
         </SelectTrigger>
         <SelectContent>
@@ -1457,20 +1459,22 @@ const providerAccountsCard = (
       <Input
         value={newProviderAccountLabel}
         onChange={(event) => setNewProviderAccountLabel(event.target.value)}
+        aria-label="Account label"
+        className="min-w-0 [@media(pointer:coarse)]:h-11"
         placeholder="Account label, e.g. Work"
         maxLength={80}
-        onKeyDown={(event) => { if (event.key === 'Enter') void handleCreateProviderAccount() }}
+        onKeyDown={(event) => { if (event.key === 'Enter' && !providerAccountMutationBusy) void handleCreateProviderAccount() }}
       />
       <Button
-        className="sm:w-auto"
+        className="h-10 sm:h-10 [@media(pointer:coarse)]:h-11"
         onClick={() => { void handleCreateProviderAccount() }}
         disabled={!newProviderAccountType || !newProviderAccountLabel.trim() || providerAccountMutationBusy}
       >
-        {providerAccountMutationBusy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Plus className="mr-1.5 h-3.5 w-3.5" />}
+        {providerAccountMutationBusy ? <Loader2 aria-hidden className="mr-1.5 size-icon-md animate-spin" /> : <Plus aria-hidden className="mr-1.5 size-icon-md" />}
         Add account
       </Button>
       {selectedProviderAccountType && (
-        <p className="text-xs text-muted-foreground sm:col-span-4">
+        <p className="col-span-full text-xs text-muted-foreground">
           {selectedProviderAccountType.description}
           {selectedProviderAccountType.distribution
             ? ` Installs on first use via ${selectedProviderAccountType.distribution}.`
@@ -1493,8 +1497,8 @@ const providerAccountsCard = (
         const configuredAccount = configuredProviderAccounts.find((account) => account.id === providerId)
         const isOpenCode = configuredAccount?.providerType === 'opencode'
         return (
-          <div key={provider.id} className="flex flex-col gap-3 rounded-lg border px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
+          <div key={provider.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3">
+            <div className="min-w-0 flex-[1_1_15rem] [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-medium">{provider.name || formatProviderLabel(provider.providerType ?? providerId)}</p>
                 <Badge variant={isSignedIn ? 'success' : 'outline'} className="text-2xs">
@@ -1552,15 +1556,15 @@ const providerAccountsCard = (
                 </div>
               )}
             </div>
-            <div className="flex w-full gap-2 sm:w-auto">
+            <div className="flex max-w-full flex-wrap items-center gap-2">
               {!isOpenCode && shouldShowProviderLoginAction(auth) && (
-                <Button className="flex-1 sm:flex-none" variant="outline" size="sm" onClick={() => { void handleProviderLogin(providerId) }} disabled={busy || providerLogoutBusy !== null}>
+                <Button className="[@media(pointer:coarse)]:h-11" variant="outline" size="sm" onClick={() => { void handleProviderLogin(providerId) }} disabled={busy || providerLogoutBusy !== null}>
                   {loginBusy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <LogIn className="mr-1.5 h-3.5 w-3.5" />}
                   Login
                 </Button>
               )}
               {auth?.logout && (
-                <Button className="flex-1 sm:flex-none" variant="outline" size="sm" onClick={() => { void handleProviderLogout(providerId) }} disabled={busy || providerLoginBusy !== null || isKnownSignedOut}>
+                <Button className="[@media(pointer:coarse)]:h-11" variant="outline" size="sm" onClick={() => { void handleProviderLogout(providerId) }} disabled={busy || providerLoginBusy !== null || isKnownSignedOut}>
                   {logoutBusy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <LogOut className="mr-1.5 h-3.5 w-3.5" />}
                   Logout
                 </Button>
@@ -1595,14 +1599,14 @@ const providerAccountsCard = (
         const busy = loginBusy || logoutBusy
         const loginInstructions = providerLoginInstructions?.providerId === provider.id ? providerLoginInstructions : null
         return (
-          <div key={`${node.nodeId}:${provider.id}`} className="flex flex-col gap-2 rounded-lg border px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
+          <div key={`${node.nodeId}:${provider.id}`} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3">
+            <div className="min-w-0 flex-[1_1_15rem] [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-medium">{provider.name ?? formatProviderLabel(provider.providerType ?? provider.id)}</p>
                 <Badge variant={isSignedIn ? 'success' : 'outline'} className="text-2xs">
                   {isSignedIn ? 'signed in' : provider.authenticated === false ? 'signed out' : 'unknown'}
                 </Badge>
-                <Badge variant="outline" className="text-2xs">{node.nodeName}</Badge>
+                <Badge variant="outline" className="max-w-full break-all text-2xs">{node.nodeName}</Badge>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 {provider.detail ?? `Available only for projects on this ${node.platform} device.`}
@@ -1626,15 +1630,15 @@ const providerAccountsCard = (
                 </div>
               )}
             </div>
-            <div className="flex w-full gap-2 sm:w-auto">
+            <div className="flex max-w-full flex-wrap items-center gap-2">
               {!isSignedIn && (
-                <Button className="flex-1 sm:flex-none" variant="outline" size="sm" onClick={() => { void handleProviderLogin(provider.id) }} disabled={busy}>
+                <Button className="[@media(pointer:coarse)]:h-11" variant="outline" size="sm" onClick={() => { void handleProviderLogin(provider.id) }} disabled={busy}>
                   {loginBusy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <LogIn className="mr-1.5 h-3.5 w-3.5" />}
                   Login
                 </Button>
               )}
               {isSignedIn && (
-                <Button className="flex-1 sm:flex-none" variant="outline" size="sm" onClick={() => { void handleProviderLogout(provider.id) }} disabled={busy}>
+                <Button className="[@media(pointer:coarse)]:h-11" variant="outline" size="sm" onClick={() => { void handleProviderLogout(provider.id) }} disabled={busy}>
                   {logoutBusy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <LogOut className="mr-1.5 h-3.5 w-3.5" />}
                   Logout
                 </Button>
@@ -1665,32 +1669,34 @@ const providerAccountsCard = (
   return (
     <div ref={settingsRootRef} className="flex min-h-full w-full flex-col">
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as SettingsTab)} className="flex min-h-full flex-1 flex-col">
-        <div className="mx-auto w-full max-w-5xl px-4 pt-4 pb-2 sm:px-6 sm:pt-6">
-          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-            <div>
-              <h1 className="page-title">Settings</h1>
-              <p className="mt-1 text-sm text-muted-foreground">
+        <header className="ui-workspace-header">
+          <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:px-6">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h1 className="ui-workspace-heading">Settings</h1>
+              <p className="ui-meta min-w-0 [overflow-wrap:anywhere]">
                 Signed in as <span className="font-medium text-foreground">{username}</span>
               </p>
             </div>
-            <div className="relative w-full md:max-w-sm">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <div className="relative w-full sm:max-w-xs">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-icon-md -translate-y-1/2 text-muted-foreground" />
               <Input
+                type="search"
+                aria-label="Search settings"
                 value={search}
                 onChange={(event) => { linkedTabRef.current = null; setSearch(event.target.value) }}
                 placeholder="Search settings..."
-                className="pl-9"
+                className="pl-9 sm:h-8"
               />
             </div>
           </div>
-        </div>
+        </header>
 
         <nav
           data-settings-header
           aria-label="Settings sections"
-          className="sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
+          className="sticky top-0 z-20 bg-background"
         >
-          <div className="mx-auto w-full max-w-5xl px-4 py-2 sm:px-6 sm:py-3">
+          <div className="mx-auto w-full max-w-5xl px-4 py-2 sm:px-6">
             <TabsList
               ref={tabsListRef}
               aria-label="Settings tabs"
@@ -2591,7 +2597,7 @@ const providerAccountsCard = (
             data-settings-api-footer
             className="sticky bottom-0 z-30 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
           >
-            <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3 sm:px-6">
+            <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 sm:px-6">
               <Button onClick={() => { void handleSave() }} disabled={saving || !isDirty || saveBlockedByJaitModels}>
                 {saving ? 'Saving...' : 'Save API settings'}
               </Button>

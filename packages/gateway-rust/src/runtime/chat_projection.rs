@@ -970,7 +970,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     );
                 }
                 // Discarded attempt deltas were filtered before projection.
-                Some("content_rollback" | "request" | "done" | "tool.approval-required") => {}
+                Some("content_rollback" | "context_usage" | "request" | "done" | "tool.approval-required") => {}
                 Some("activity" | "session.started") if frame["sessionId"] == session => {}
                 _ => return Err("Unprojected stream frame".into()),
             }
@@ -1244,7 +1244,7 @@ fn stream_tail(
                 }
             }
             // The first pass applied the rollback by identifying discarded attempts.
-            Some("content_rollback" | "request" | "done") => {}
+            Some("content_rollback" | "context_usage" | "request" | "done") => {}
             Some("activity" | "session.started") if value["sessionId"] == session => {}
             // Never advance past a frame whose UI effects we cannot reconstruct.
             _ => return Err("Unprojected stream frame".into()),

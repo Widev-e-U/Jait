@@ -126,6 +126,21 @@ impl UsageResponse {
         Self { status, body: None }
     }
 
+    fn rate_limit_error(&self, provider: &str) -> super::usage_refresh_cache::RefreshError {
+        let retry_after = match &self.body {
+            Some(UsageBody::Http(response)) => response
+                .headers()
+                .get("retry-after")
+                .and_then(|header| header.to_str().ok()),
+            _ => None,
+        };
+        super::usage_refresh_cache::RefreshError::from_retry_after(
+            provider,
+            retry_after,
+            chrono::Utc::now().timestamp_millis(),
+        )
+    }
+
     pub fn with_chunks(status: u16, chunks: Vec<Vec<u8>>) -> Self {
         Self {
             status,
@@ -286,6 +301,15 @@ pub async fn fetch_open_code_go_usage(
     transport: &UsageTransport,
     api_key: &str,
 ) -> Result<Value, String> {
+    fetch_open_code_go_usage_for_refresh(transport, api_key)
+        .await
+        .map_err(|error| error.as_str().to_owned())
+}
+
+pub(crate) async fn fetch_open_code_go_usage_for_refresh(
+    transport: &UsageTransport,
+    api_key: &str,
+) -> Result<Value, super::usage_refresh_cache::RefreshError> {
     let mut response = transport(UsageRequest {
         url: OPEN_CODE_GO_URL.to_string(),
         method: "GET",
@@ -298,12 +322,15 @@ pub async fn fetch_open_code_go_usage(
     })
     .await?;
     let status = response.status;
+    if status == 429 {
+        return Err(response.rate_limit_error("OpenCode Go"));
+    }
     if !(200..300).contains(&status) {
-        return Err(open_code_go_status_error(status));
+        return Err(open_code_go_status_error(status).into());
     }
     let text = read_text(response.body.take()).await?;
     let body: Value = if js_trim(&text).is_empty() {
-        return Err("Unexpected end of JSON input".to_string());
+        return Err("Unexpected end of JSON input".into());
     } else {
         serde_json::from_str(&text).map_err(|error| error.to_string())?
     };
@@ -317,6 +344,15 @@ pub async fn fetch_ollama_settings_usage(
     transport: &UsageTransport,
     session: &str,
 ) -> Result<Value, String> {
+    fetch_ollama_settings_usage_for_refresh(transport, session)
+        .await
+        .map_err(|error| error.as_str().to_owned())
+}
+
+pub(crate) async fn fetch_ollama_settings_usage_for_refresh(
+    transport: &UsageTransport,
+    session: &str,
+) -> Result<Value, super::usage_refresh_cache::RefreshError> {
     let cookie = normalize_ollama_session(session)?;
     let mut response = transport(UsageRequest {
         url: OLLAMA_SETTINGS_URL.to_string(),
@@ -331,13 +367,16 @@ pub async fn fetch_ollama_settings_usage(
     .await?;
     let status = response.status;
     if (300..400).contains(&status) || status == 401 || status == 403 {
-        return Err(EXPIRED_SESSION.to_string());
+        return Err(EXPIRED_SESSION.into());
+    }
+    if status == 429 {
+        return Err(response.rate_limit_error("Ollama"));
     }
     if !(200..300).contains(&status) {
-        return Err(format!("Ollama settings request failed ({status})."));
+        return Err(format!("Ollama settings request failed ({status}).").into());
     }
     let Some(mut body) = response.body.take() else {
-        return Err(EMPTY_SETTINGS.to_string());
+        return Err(EMPTY_SETTINGS.into());
     };
     let mut decoder = Utf8Stream::default();
     let mut html = String::new();
@@ -362,10 +401,8 @@ pub async fn fetch_ollama_settings_usage(
             }
         }
     };
-    match body.cancel().await {
-        Ok(()) => outcome,
-        Err(error) => Err(error),
-    }
+    body.cancel().await?;
+    outcome.map_err(Into::into)
 }
 
 fn open_code_go_status_error(status: u16) -> String {
@@ -1901,7 +1938,10 @@ mod tests {
         for (status, message) in [
             (401, OPEN_CODE_GO_REJECTED),
             (403, OPEN_CODE_GO_NO_SUBSCRIPTION),
-            (429, "OpenCode Go usage request failed (429)."),
+            (
+                429,
+                "OpenCode Go limited usage requests (HTTP 429). Jait will retry later.",
+            ),
             (500, "OpenCode Go usage request failed (500)."),
         ] {
             let (_, transport) = scripted(vec![Ok(UsageResponse::with_chunks(
@@ -2025,7 +2065,12 @@ mod tests {
                 .expect_err("rejected");
             assert_eq!(error, EXPIRED_SESSION, "{status}");
         }
-        for status in [400, 429, 500, 502] {
+        let (_, limited) = scripted(vec![Ok(UsageResponse::new(429))]);
+        assert_eq!(
+            fetch_ollama_settings_usage(&limited, "session").await,
+            Err("Ollama limited usage requests (HTTP 429). Jait will retry later.".into())
+        );
+        for status in [400, 500, 502] {
             let (_, transport) = scripted(vec![Ok(UsageResponse::with_chunks(
                 status,
                 vec![b"<html>oops</html>".to_vec()],

@@ -731,6 +731,13 @@ fn raw_property(
     }
     Ok(())
 }
+pub(crate) fn read_session_chat_provider(metadata: Option<&str>) -> Option<String> {
+    let raw = serde_json::from_str::<&RawValue>(metadata?).ok()?;
+    let mut chat = raw_chat(raw).ok()?;
+    let provider = serde_json::from_str::<String>(chat.remove("provider")?.get()).ok()?;
+    (!crate::text::js_trim(&provider).is_empty()).then_some(provider)
+}
+
 fn raw_chat(metadata: &RawValue) -> rusqlite::Result<RawObject> {
     if !metadata.get().starts_with('{') {
         return Ok(RawObject::new());

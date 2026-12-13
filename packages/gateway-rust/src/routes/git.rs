@@ -2754,7 +2754,7 @@ async fn generate_commit_message(State(state): State<GitRoutes>, request: Reques
     };
     let keys: HashMap<String, String> = settings.api_keys.into_iter().collect();
     let resolved = match resolve_jait_llm_config(ResolveJaitLlmOptions {
-        config: &JaitLlmConfig::default(),
+        config: &JaitLlmConfig::from_environment(),
         api_keys: &keys,
         requested_model: requested_model
             .as_deref()

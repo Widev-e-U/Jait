@@ -6,6 +6,8 @@ use crate::{
 use serde_json::Value;
 use std::{future::Future, time::Duration};
 pub const DETAIL_TIMEOUT_MS: u64 = 12_000;
+const DETAIL_MAX_LENGTH: usize = 160;
+const EXPANDED_BODY_MAX_LENGTH: usize = 400;
 pub const CHAT_NOTIFICATION_DETAIL_PROMPT: &str = concat!(
     "You write a one-line phone notification shown after an assistant finished a task. ",
     "Reply with ONLY that line: at most 16 words, plain text, no quotes, no markdown, no trailing period. ",
@@ -32,13 +34,18 @@ pub struct NotificationCompletionRequest {
     pub temperature: f64,
 }
 
+pub struct ChatNotificationDetail {
+    pub title: Utf16Text,
+    pub expanded_body: String,
+}
+
 pub fn normalize_notification_detail(raw: &str) -> Option<Utf16Text> {
-    let lines = raw.replace('\r', "\n");
-    let mut line = lines
-        .split('\n')
-        .map(js_trim)
-        .find(|s| !s.is_empty())
-        .unwrap_or("");
+    normalize_chat_notification(raw).map(|detail| detail.title)
+}
+
+fn normalize_chat_notification(raw: &str) -> Option<ChatNotificationDetail> {
+    let mut lines = js_trim(raw).split(['\r', '\n']);
+    let mut line = js_trim(lines.next().unwrap_or(""));
     for prefix in ["body", "detail", "summary", "notification"] {
         if line
             .get(..prefix.len())
@@ -82,24 +89,37 @@ pub fn normalize_notification_detail(raw: &str) -> Option<Utf16Text> {
             space = false;
         }
     }
-    let detail = js_trim(detail.trim_end_matches(['.', ':', ';', ',']));
-    if detail.is_empty() {
+    let title = js_trim(detail.trim_end_matches(['.', ':', ';', ',']));
+    if title.is_empty() {
         return None;
     }
-    let mut units: Vec<_> = detail.encode_utf16().collect();
-    if units.len() > 160 {
-        units.truncate(161);
+    let mut units: Vec<_> = title.encode_utf16().collect();
+    if units.len() > DETAIL_MAX_LENGTH {
+        units.truncate(DETAIL_MAX_LENGTH + 1);
         let end = units
             .iter()
             .rposition(|u| *u == 32)
             .filter(|n| *n >= 40)
-            .unwrap_or(160);
+            .unwrap_or(DETAIL_MAX_LENGTH);
         units.truncate(end);
         while units.last() == Some(&32) {
             units.pop();
         }
     }
-    Some(Utf16Text(units))
+    let details = lines
+        .flat_map(|line| line.split(js_whitespace))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !details.is_empty() {
+        detail.push('\n');
+        detail.push_str(&details);
+    }
+    let body: String = detail.chars().take(EXPANDED_BODY_MAX_LENGTH).collect();
+    Some(ChatNotificationDetail {
+        title: Utf16Text(units),
+        expanded_body: body.trim_end_matches(js_whitespace).into(),
+    })
 }
 
 /// The completion future must cancel its transport when dropped. A timeout or
@@ -107,7 +127,7 @@ pub fn normalize_notification_detail(raw: &str) -> Option<Utf16Text> {
 pub async fn generate_chat_notification_detail<F, Fut>(
     options: &NotificationOptions,
     complete: F,
-) -> Option<Utf16Text>
+) -> Option<ChatNotificationDetail>
 where
     F: FnOnce(NotificationCompletionRequest) -> Fut,
     Fut: Future<Output = Result<String, String>>,
@@ -140,7 +160,7 @@ where
         .await
         .ok()?
         .ok()?;
-    normalize_notification_detail(&raw)
+    normalize_chat_notification(&raw)
 }
 
 #[cfg(test)]

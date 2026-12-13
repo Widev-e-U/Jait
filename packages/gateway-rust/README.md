@@ -34,16 +34,35 @@ and parent pipe. It shares the regular gateway's application, settings and
 WebSocket setup. See [desktop gateway hosting](../../docs/desktop-gateway-hosting.md#native-linux-development-build)
 for packaging and lifecycle checks. The native desktop build currently requires Linux.
 
-## Native coverage ledger reconciliation — 2026-12-11
+The chat history summary media type and the thread transcript view page through
+stored activity. The gateway previews large tool responses and serves the full
+stored calls by row ID to the owning account. The existing history response
+still returns full tool bodies for callers that use it.
 
-`native-coverage.json` was reconciled on 2026-12-11: the two provider sources `providers/provider-retry.ts` and `providers/provider-login-terminal.ts` received explicit native mappings, and 62 components whose TypeScript references changed in `a6fc7ac53` were reset from verified to partial and re-hashed. Preflight (`tooling/check-native.mjs --preflight`) does **not** pass on the current tree; it exits 1. Measured numbers: 462 ledger components against 430 mapped reference paths and 501 live reference paths, 35 unknown ledger mappings, 42 missing ledger mappings, 74 gateway sources missing from the reference inventory, 3 reference sources that are missing, 62 drifted reference hashes, 3 missing validation inputs and one denominator-mismatch note (220 issues total). Treat it as a review queue, not as evidence of parity. The live component status is 259 verified, 94 partial, 29 implemented but unverified and 80 absent; the reset rows are not verified against current sources until their contract targets pass. The API inventory (`docs/api-inventory.json`) remains the route/WS/service parity checklist.
+## Native Linux desktop host
 
-Floorplan follow-up on the same reconciliation: `native-coverage.json` carries 462 component records against
-an `inventory_total` of 462, including honest ledger rows for `routes/floorplan.ts`,
-`services/floorplan.ts` and `tools/floorplan-tools.ts`. Preflight still reports those paths among its unknown
-mappings because `tests/contract/coverage.json` does not list them, and it still reports the denominator mismatch.
-Route-level floorplan parity is tracked in `docs/api-inventory.json` (20 rows, `native-tested`; see the
-floorplan section below); the missing contract/reference-inventory rows remain unfixed work, not accepted parity.
+The opt-in desktop build starts the Rust binary with the desktop state
+and parent pipe. It shares the regular gateway's application, settings and
+WebSocket setup. See [desktop gateway hosting](../../docs/desktop-gateway-hosting.md#native-linux-development-build)
+for packaging and lifecycle checks. The native desktop build currently requires Linux.
+
+## Native coverage ledger reconciliation — 2026-12-12
+
+The working ledger accounts for all 502 paths in the working reference inventory.
+It records 196 previously verified, 168 partial, 31 implemented and awaiting
+verification, and 107 absent. The TypeScript references changed after the
+recorded review for 63 previously verified components. Those rows now record
+the updated reference hash and preserve the earlier evidence with its original
+hash. Each needs review and an independent contract run against the current source.
+
+The 39 newly mapped components include 37 floorplan assets and scripts, the
+provider retry implementation, and the Unix provider login terminal. The
+floorplan viewer still uses its browser assets and the map generation pipeline
+still launches Node workers. The login terminal still needs a successful OpenCode
+login and Windows verification. The live mapping preflight passes. The committed
+reference inventory lists 430 paths and needs to be updated alongside the ledger.
+See [the API inventory](docs/api-inventory.md) for the HTTP, WebSocket and
+background service checklist.
 
 ## Provider retry notices and the login terminal ledger correction — 2026-12-11
 
@@ -64,8 +83,8 @@ Node registers at `packages/gateway/src/routes/providers.ts:766` — `GET`, `POS
 `tests/binary_providers_routes.rs::login_terminal_routes_through_the_binary`. That test passed in the recorded run of
 2026-12-11 — the file ran 12 tests, 12 passed, 0 failed — so those three rows are verified coverage rather than claimed.
 `docs/api-inventory.json` in this tree is the regenerated 526-row scan; its per-row `native-tested` mark
-means a mapped test file exists, not that every row has passed a recorded run, and the ledger preflight above
-still fails. The test covers authentication, the shared
+means a mapped test file exists, not that every row has passed a recorded run, and the mapping preflight only checks the component ledger against its reference inventory.
+The terminal test covers authentication, the shared
 404 for unknown and foreign terminals, `cache-control: no-store`, and 405 for other methods; it does not drive a real
 OpenCode login. The
 WebSocket `provider_retry` frame has no inventory row at all because the scan reads `packages/gateway/src/ws.ts` and

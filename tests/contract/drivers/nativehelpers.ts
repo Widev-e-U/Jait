@@ -1,4 +1,8 @@
 export async function dispatch(call:any){
+ if (call.op === 'nativehelpers.toolSchemaDepth') {
+  const { pruneToolSchemaDepth } = await import('../../../packages/gateway/src/tools/tool-schema-depth.ts');
+  return call.schemas.map((schema: unknown) => pruneToolSchemaDepth(schema));
+ }
  if(call.op==='nativehelpers.cron'){
   const {isValidCronExpression}=await import('../../../packages/gateway/src/scheduler/cron.ts');
   return call.values.map((v:string)=>isValidCronExpression(v));

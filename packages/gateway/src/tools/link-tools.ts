@@ -18,7 +18,7 @@ export const jaitLinkTool: ToolDefinition<{ href?: string; destination?: string;
     label: { type: "string", description: "Short user-facing link text describing what changed, e.g. View the updated team." },
   } },
   async execute(input) {
-    if (input.destination !== undefined) {
+    if (input?.destination !== undefined) {
       if (input.href !== undefined || input.search !== undefined) return { ok: false, message: "Provide a destination with its parameters or an href with optional search." };
       const href = resolveJaitDestination(input.destination, input.parameters ?? {});
       const link = parseJaitRenderedLink({ href, label: input.label });

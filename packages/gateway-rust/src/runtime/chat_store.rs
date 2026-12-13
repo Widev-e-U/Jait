@@ -402,23 +402,50 @@ impl SqliteTurnStore {
                 }
             }
             {
-                let mut statement = tx.prepare("SELECT payload,length(CAST(payload AS BLOB)) FROM session_events WHERE session_id=? AND type=? ORDER BY log_id")?;
-                let mut rows = statement.query(params![session, EVENT_TYPE])?;
+                // ACP calls live in the stream log, while gateway-executed calls already
+                // have model records. Replay only the bounded tail of provider tool frames.
+                let mut statement = tx.prepare(
+                    "WITH provider_frames AS (
+                       SELECT log_id,type,payload FROM session_events
+                       WHERE session_id=?1 AND type=?3
+                         AND json_extract(payload,'$.sessionId')=?1
+                         AND (json_extract(payload,'$.type') IN ('tool.start','tool.result','tool.output')
+                              OR (json_extract(payload,'$.type')='activity' AND json_extract(payload,'$.kind')='plan'))
+                       ORDER BY log_id DESC LIMIT 96
+                     ), history AS (
+                       SELECT log_id,type,payload FROM session_events WHERE session_id=?1 AND type=?2
+                       UNION ALL SELECT log_id,type,payload FROM provider_frames
+                     )
+                     SELECT log_id,type,payload,length(CAST(payload AS BLOB)) FROM history ORDER BY log_id"
+                )?;
+                let mut rows = statement.query(params![session, EVENT_TYPE, STREAM_EVENT_TYPE])?;
+                let mut provider = super::chat_recovery::ProviderHistory::default();
+                let mut has_request = false;
                 while let Some(row) = rows.next()? {
-                    let length: i64 = row.get(1)?;
-                    if length < 0 || length as usize > MAX_EVENT_BYTES {
+                    let length: i64 = row.get(3)?;
+                    if !(0..=MAX_EVENT_BYTES as i64).contains(&length) {
                         return Err("Stored turn event exceeds migration runtime limits".into());
                     }
-                    let payload: String = row.get(0)?;
-                    let value: Value = serde_json::from_str(&payload)?;
+                    let value: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
+                    if row.get::<_, String>(1)? == STREAM_EVENT_TYPE {
+                        if has_request {
+                            provider.observe(row.get(0)?, &value);
+                        }
+                        continue;
+                    }
                     if value["version"] != 1 {
                         return Err("Unsupported stored turn history version".into());
                     }
                     let event = serde_json::from_value(value["event"].clone())?;
+                    if matches!(event, TurnEvent::User { .. } | TurnEvent::SyntheticUser { .. }) {
+                        provider.finish_turn(&mut events);
+                        has_request = true;
+                    }
                     if !matches!(event, TurnEvent::SyntheticUser { .. }) {
                         events.push(event);
                     }
                 }
+                provider.finish_turn(&mut events);
             }
             tx.commit()?;
             Ok(events)

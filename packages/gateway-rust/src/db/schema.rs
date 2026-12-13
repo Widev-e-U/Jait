@@ -1,6 +1,6 @@
 //! Native port of `packages/gateway/src/db/schema.ts`.
 //!
-//! The TypeScript original is a pure declaration module: it builds 52 drizzle-orm
+//! The TypeScript original is a pure declaration module: it builds 58 drizzle-orm
 //! `SQLiteTable` objects through the `sqliteTable(...)` builder chain
 //! (`text`/`integer`/`real` columns with `.primaryKey()`, `.notNull()`, `.unique()`,
 //! `.default(...)`, `.references(..., { onDelete: "cascade" })` and doc comments, plus the
@@ -236,6 +236,8 @@ pub struct TableIndex {
     pub name: &'static str,
     /// Column keys the entry covers, in source order.
     pub columns: &'static [&'static str],
+    /// SQLite predicate for a partial index.
+    pub predicate: Option<&'static str>,
 }
 
 impl TableIndex {
@@ -245,6 +247,7 @@ impl TableIndex {
             kind: IndexKind::Index,
             name,
             columns,
+            predicate: None,
         }
     }
 
@@ -254,6 +257,7 @@ impl TableIndex {
             kind: IndexKind::UniqueIndex,
             name,
             columns,
+            predicate: None,
         }
     }
 
@@ -263,7 +267,13 @@ impl TableIndex {
             kind: IndexKind::PrimaryKey,
             name: "",
             columns,
+            predicate: None,
         }
+    }
+
+    pub const fn where_sql(mut self, predicate: &'static str) -> Self {
+        self.predicate = Some(predicate);
+        self
     }
 
     /// `true` for the composite-primary-key entry.
@@ -373,6 +383,21 @@ pub static PROJECTS: Table = Table {
     ],
 };
 
+/// `export const projectMembers` — SQL table `project_members`.
+pub static PROJECT_MEMBERS: Table = Table {
+    var: "projectMembers",
+    name: "project_members",
+    columns: &[
+        Column::text("projectId", "project_id").not_null(),
+        Column::text("userId", "user_id").not_null(),
+        Column::text("createdAt", "created_at").not_null(),
+    ],
+    extra: &[
+        TableIndex::primary_key(&["projectId", "userId"]),
+        TableIndex::index("idx_project_members_user", &["userId"]),
+    ],
+};
+
 /// `export const sessions` — SQL table `sessions`.
 pub static SESSIONS: Table = Table {
     var: "sessions",
@@ -381,6 +406,9 @@ pub static SESSIONS: Table = Table {
         Column::text("id", "id").primary_key(),
         Column::text("userId", "user_id").doc("UUIDv7"),
         Column::text("projectId", "project_id"),
+        Column::integer_boolean("sharedWithProject", "shared_with_project")
+            .not_null()
+            .default_boolean(false),
         Column::text("name", "name"),
         Column::text("projectPath", "project_path"),
         Column::text("createdAt", "created_at").not_null(),
@@ -409,6 +437,40 @@ pub static USERS: Table = Table {
     extra: &[TableIndex::index("idx_users_username", &["username"])],
 };
 
+/// `export const authPasskeys` — SQL table `auth_passkeys`.
+pub static AUTH_PASSKEYS: Table = Table {
+    var: "authPasskeys",
+    name: "auth_passkeys",
+    columns: &[
+        Column::text("id", "id").primary_key(),
+        Column::text("userId", "user_id")
+            .not_null()
+            .references_cascade("users", "id"),
+        Column::text("publicKey", "public_key").not_null(),
+        Column::integer("counter", "counter").not_null(),
+        Column::text("label", "label").not_null(),
+        Column::text("createdAt", "created_at").not_null(),
+    ],
+    extra: &[TableIndex::index("idx_auth_passkeys_user", &["userId"])],
+};
+
+/// `export const authOidcIdentities` — SQL table `auth_oidc_identities`.
+pub static AUTH_OIDC_IDENTITIES: Table = Table {
+    var: "authOidcIdentities",
+    name: "auth_oidc_identities",
+    columns: &[
+        Column::text("issuer", "issuer").not_null(),
+        Column::text("subject", "subject").not_null(),
+        Column::text("userId", "user_id")
+            .not_null()
+            .references_cascade("users", "id"),
+    ],
+    extra: &[
+        TableIndex::primary_key(&["issuer", "subject"]),
+        TableIndex::unique("idx_auth_oidc_issuer_user", &["issuer", "userId"]),
+    ],
+};
+
 /// `export const userSettings` — SQL table `user_settings`.
 pub static USER_SETTINGS: Table = Table {
     var: "userSettings",
@@ -420,7 +482,7 @@ pub static USER_SETTINGS: Table = Table {
         Column::text("disabledTools", "disabled_tools").doc("JSON object"),
         Column::text("sttProvider", "stt_provider").not_null().default_text("whisper").doc("JSON string[] of disabled tool names"),
         Column::text("defaultChatRuntimeMode", "default_chat_runtime_mode").not_null().default_text("supervised"),
-        Column::text("chatStreamingAction", "chat_streaming_action").not_null().default_text("queue").doc("'whisper' | 'wyoming' | 'gpt' | 'elevenlabs'"),
+        Column::text("chatStreamingAction", "chat_streaming_action").not_null().default_text("steer").doc("'whisper' | 'wyoming' | 'gpt' | 'elevenlabs'"),
         Column::text("chatProvider", "chat_provider").not_null().default_text("jait").doc("'steer' | 'queue' | 'thread'"),
         Column::text("jaitBackend", "jait_backend").not_null().default_text("openai"),
         Column::text("recentModels", "recent_models").doc("JaitBackend: 'openai' | 'openrouter' | 'ollama' | 'omniroute'"),
@@ -428,11 +490,12 @@ pub static USER_SETTINGS: Table = Table {
         Column::text("reasoningEffort", "reasoning_effort").doc("last model id picked in the UI; used by background channels (e.g. WhatsApp)"),
         Column::text("projectPickerPath", "project_picker_path").doc("'minimal' | 'low' | 'medium' | 'high' | null (only for reasoning-capable models)"),
         Column::text("projectPickerNodeId", "project_picker_node_id"),
+        Column::text("navigationOrder", "navigation_order").doc("JSON array of page IDs in the user’s preferred sidebar order."),
+        Column::text("modelFavorites", "model_favorites").doc("JSON [{ provider, modelId }] starred in the model picker, synced across devices"),
+        Column::text("modelRecents", "model_recents").doc("JSON [{ provider, modelId, at }] most recently picked models, synced across devices"),
         Column::text("lastSelectedProjectId", "last_selected_project_id").doc("Explicit \"last selected\" project/session, set only when the user picks one in the UI. Distinct from sessions.lastActiveAt, which is bumped by any activity (including background automation) and must not be used to decide what reopens on reload."),
         Column::text("lastSelectedSessionId", "last_selected_session_id"),
         Column::text("lastSelectedAt", "last_selected_at"),
-        Column::text("modelFavorites", "model_favorites").doc("JSON [{ provider, modelId }] starred in the model picker, synced across devices"),
-        Column::text("modelRecents", "model_recents").doc("JSON [{ provider, modelId, at }] most recently picked models, synced across devices"),
         Column::text("updatedAt", "updated_at").not_null(),
     ],
     extra: &[],
@@ -768,6 +831,7 @@ pub static MESSAGES: Table = Table {
         Column::text("segments", "segments").doc("JSON array of executed tool calls (nullable)"),
         Column::text("persona", "persona")
             .doc("JSON array of MessageSegment for interleaved rendering (nullable)"),
+        Column::text("authorUserId", "author_user_id").doc("Authenticated author of a user message."),
         Column::text("contextFlow", "context_flow")
             .doc("JSON server-owned identity snapshot for this turn"),
         Column::text("thinking", "thinking")
@@ -777,7 +841,8 @@ pub static MESSAGES: Table = Table {
             .doc("Chain-of-thought / reasoning content (nullable)"),
     ],
     extra: &[
-        TableIndex::index("idx_messages_session", &["sessionId", "createdAt"]),
+        TableIndex::index("idx_messages_session", &["sessionId", "createdAt", "id"]),
+        TableIndex::index("idx_messages_session_visible", &["sessionId", "createdAt", "id"]).where_sql("\"messages\".\"role\" <> 'tool' AND NOT (\"messages\".\"role\" = 'system' AND coalesce(\"messages\".\"segments\", '') = '\"inline-terminal-receipt\"')"),
         TableIndex::index("idx_messages_created_at", &["createdAt"]),
     ],
 };
@@ -962,7 +1027,7 @@ pub static AGENT_THREADS: Table = Table {
         Column::text("reasoningEffort", "reasoning_effort"),
         Column::text("runtimeMode", "runtime_mode")
             .not_null()
-            .default_text("full-access")
+            .default_text("supervised")
             .doc("Provider-specific effort (\"high\", \"xhigh\", …)"),
         Column::text("kind", "kind")
             .not_null()
@@ -1101,6 +1166,86 @@ pub static AUTOMATION_PLANS: Table = Table {
     extra: &[
         TableIndex::index("idx_automation_plans_repo", &["repoId"]),
         TableIndex::index("idx_automation_plans_user", &["userId"]),
+    ],
+};
+
+/// `export const orchestrationRuns` — SQL table `orchestration_runs`.
+pub static ORCHESTRATION_RUNS: Table = Table {
+    var: "orchestrationRuns",
+    name: "orchestration_runs",
+    columns: &[
+        Column::text("id", "id").primary_key(),
+        Column::text("planId", "plan_id"),
+        Column::text("userId", "user_id").not_null(),
+        Column::text("repoId", "repo_id"),
+        Column::text("title", "title").not_null(),
+        Column::text("status", "status").not_null(),
+        Column::integer_boolean("paused", "paused")
+            .not_null()
+            .default_boolean(false),
+        Column::integer("maxWorkers", "max_workers").not_null(),
+        Column::text("definition", "definition").not_null(),
+        Column::text("error", "error"),
+        Column::text("createdAt", "created_at").not_null(),
+        Column::text("updatedAt", "updated_at").not_null(),
+        Column::text("finishedAt", "finished_at"),
+    ],
+    extra: &[TableIndex::index(
+        "idx_orchestration_runs_owner",
+        &["userId", "createdAt"],
+    )],
+};
+
+/// `export const orchestrationTaskRuns` — SQL table `orchestration_task_runs`.
+pub static ORCHESTRATION_TASK_RUNS: Table = Table {
+    var: "orchestrationTaskRuns",
+    name: "orchestration_task_runs",
+    columns: &[
+        Column::text("runId", "run_id").not_null(),
+        Column::text("taskId", "task_id").not_null(),
+        Column::text("state", "state").not_null(),
+        Column::integer("attemptCount", "attempt_count")
+            .not_null()
+            .default_integer(0),
+        Column::text("currentAttemptId", "current_attempt_id"),
+        Column::text("lastError", "last_error"),
+        Column::text("result", "result"),
+        Column::text("verification", "verification"),
+        Column::text("agentRef", "agent_ref"),
+        Column::text("worktreeRef", "worktree_ref"),
+        Column::text("startedAt", "started_at"),
+        Column::text("finishedAt", "finished_at"),
+        Column::text("updatedAt", "updated_at").not_null(),
+    ],
+    extra: &[
+        TableIndex::primary_key(&["runId", "taskId"]),
+        TableIndex::index("idx_orchestration_task_runs_state", &["runId", "state"]),
+    ],
+};
+
+/// `export const orchestrationAttempts` — SQL table `orchestration_attempts`.
+pub static ORCHESTRATION_ATTEMPTS: Table = Table {
+    var: "orchestrationAttempts",
+    name: "orchestration_attempts",
+    columns: &[
+        Column::text("id", "id").primary_key(),
+        Column::text("runId", "run_id").not_null(),
+        Column::text("taskId", "task_id").not_null(),
+        Column::integer("attemptNo", "attempt_no").not_null(),
+        Column::text("state", "state").not_null(),
+        Column::text("agentRef", "agent_ref"),
+        Column::text("worktreeRef", "worktree_ref"),
+        Column::text("outcome", "outcome"),
+        Column::text("error", "error"),
+        Column::text("startedAt", "started_at").not_null(),
+        Column::text("finishedAt", "finished_at"),
+    ],
+    extra: &[
+        TableIndex::unique(
+            "idx_orchestration_attempts_no",
+            &["runId", "taskId", "attemptNo"],
+        ),
+        TableIndex::index("idx_orchestration_attempts_run", &["runId"]),
     ],
 };
 
@@ -1596,8 +1741,11 @@ pub static BROWSER_WORKFLOW_RUNS: Table = Table {
 /// Every table in `schema.ts` declaration order (`TABLES` is not sorted).
 pub static TABLES: &[&Table] = &[
     &PROJECTS,
+    &PROJECT_MEMBERS,
     &SESSIONS,
     &USERS,
+    &AUTH_PASSKEYS,
+    &AUTH_OIDC_IDENTITIES,
     &USER_SETTINGS,
     &PROVIDER_ACCOUNTS,
     &PROVIDER_USAGE,
@@ -1626,6 +1774,9 @@ pub static TABLES: &[&Table] = &[
     &AGENT_THREAD_ACTIVITIES,
     &AUTOMATION_REPOSITORIES,
     &AUTOMATION_PLANS,
+    &ORCHESTRATION_RUNS,
+    &ORCHESTRATION_TASK_RUNS,
+    &ORCHESTRATION_ATTEMPTS,
     &AUTOMATION_REPO_PROPOSALS,
     &NETWORK_HOSTS,
     &NODES,
@@ -1693,7 +1844,7 @@ pub struct TableRelationalConfig {
 /// Two branches of the TS function cannot fire for `schema.ts` and are therefore not modeled:
 ///
 /// * the `Object.keys(schema).length === 1 && "default" in schema` namespace unwrapping —
-///   the module has 52 exports and no `default` export;
+///   the module has 58 exports and no `default` export;
 /// * `relations` — every entry is `{}` because the module declares no `relations(...)`
 ///   call, so the field carries no information and is omitted instead of being faked;
 /// * `schema` — `Table.Symbol.Schema` is `undefined` for SQLite tables, so drizzle does not
@@ -1770,43 +1921,42 @@ mod tests {
     #[test]
     fn tables_are_declared_in_source_order() {
         let names: Vec<&str> = TABLES.iter().map(|table| table.name).collect();
-        assert_eq!(names.len(), 52);
-        // `grep -n "sqliteTable(" packages/gateway/src/db/schema.ts` → 52 declarations in this
+        assert_eq!(names.len(), 58);
+        // `grep -n "sqliteTable(" packages/gateway/src/db/schema.ts` → 58 declarations in this
         // exact order; the Rust table list mirrors the TypeScript declaration order verbatim.
         let vars_in_order: Vec<&str> = TABLES.iter().map(|table| table.var).collect();
         assert_eq!(
             vars_in_order.join(","),
-            "projects,sessions,users,userSettings,providerAccounts,providerUsage,\
-assistantProfiles,auditLog,trustLevels,consentLog,consentSessionApprovals,memories,userSecrets,\
-emailAccounts,calendarAccounts,deviceCalendarSnapshots,reminders,messages,subAgentHistory,\
-sessionEvents,messageContextMetadata,sessionState,projectState,architectureDiagrams,\
-codeGraphIndexes,personaAgents,agentThreads,threadRecovery,agentThreadActivities,\
-automationRepositories,automationPlans,automationRepoProposals,networkHosts,nodes,nodePermissions,\
-scheduledJobs,scheduledJobRuns,mobilePushRegistrations,browserSessions,browserInterventions,\
-plugins,nodeCredentials,accountInvitations,teamRooms,teamMessages,agentGithubApps,githubIntakePolicies,githubIntakeDecisions,teamDeliveries,\
-agentControl,browserWorkflows,browserWorkflowRuns"
+            "projects,projectMembers,sessions,users,authPasskeys,authOidcIdentities,userSettings,providerAccounts,\
+providerUsage,assistantProfiles,auditLog,trustLevels,consentLog,consentSessionApprovals,memories,userSecrets,\
+emailAccounts,calendarAccounts,deviceCalendarSnapshots,reminders,messages,subAgentHistory,sessionEvents,messageContextMetadata,\
+sessionState,projectState,architectureDiagrams,codeGraphIndexes,personaAgents,agentThreads,threadRecovery,agentThreadActivities,\
+automationRepositories,automationPlans,orchestrationRuns,orchestrationTaskRuns,orchestrationAttempts,automationRepoProposals,networkHosts,nodes,\
+nodePermissions,scheduledJobs,scheduledJobRuns,mobilePushRegistrations,browserSessions,browserInterventions,plugins,nodeCredentials,\
+accountInvitations,teamRooms,teamMessages,agentGithubApps,githubIntakePolicies,githubIntakeDecisions,teamDeliveries,agentControl,\
+browserWorkflows,browserWorkflowRuns"
         );
         // every export is unique, and so is every SQL name (drizzle's `tableNamesMap` keys)
         let mut vars: Vec<&str> = TABLES.iter().map(|table| table.var).collect();
         vars.sort_unstable();
         vars.dedup();
-        assert_eq!(vars.len(), 52);
+        assert_eq!(vars.len(), 58);
         let mut sql_names: Vec<&str> = names.clone();
         sql_names.sort_unstable();
         sql_names.dedup();
-        assert_eq!(sql_names.len(), 52);
+        assert_eq!(sql_names.len(), 58);
     }
 
     #[test]
     fn column_and_index_inventory_matches_source() {
         let columns = all_columns();
-        assert_eq!(columns.len(), 459);
+        assert_eq!(columns.len(), 506);
         let extra: Vec<&TableIndex> = TABLES.iter().flat_map(|table| table.extra.iter()).collect();
-        assert_eq!(extra.len(), 71);
+        assert_eq!(extra.len(), 82);
         let kind_count = |kind: IndexKind| extra.iter().filter(|entry| entry.kind == kind).count();
-        assert_eq!(kind_count(IndexKind::Index), 58);
-        assert_eq!(kind_count(IndexKind::UniqueIndex), 11);
-        assert_eq!(kind_count(IndexKind::PrimaryKey), 2);
+        assert_eq!(kind_count(IndexKind::Index), 64);
+        assert_eq!(kind_count(IndexKind::UniqueIndex), 13);
+        assert_eq!(kind_count(IndexKind::PrimaryKey), 5);
         // no table repeats its own index name
         for table in TABLES {
             let mut names: Vec<&str> = table.indexes().map(|entry| entry.name).collect();
@@ -1821,9 +1971,9 @@ agentControl,browserWorkflows,browserWorkflowRuns"
     #[test]
     fn column_modifiers_match_source() {
         let columns = all_columns();
-        assert_eq!(columns.iter().filter(|(_, c)| c.not_null).count(), 294);
+        assert_eq!(columns.iter().filter(|(_, c)| c.not_null).count(), 327);
         assert_eq!(columns.iter().filter(|(_, c)| c.unique).count(), 2);
-        assert_eq!(columns.iter().filter(|(_, c)| c.doc.is_some()).count(), 93);
+        assert_eq!(columns.iter().filter(|(_, c)| c.doc.is_some()).count(), 95);
         assert_eq!(
             columns
                 .iter()
@@ -1852,10 +2002,16 @@ agentControl,browserWorkflows,browserWorkflowRuns"
             .filter(|(_, c)| c.boolean_mode)
             .map(|(t, c)| (t.var, c.key, &c.kind, c.default))
             .collect();
-        assert_eq!(booleans.len(), 3);
+        assert_eq!(booleans.len(), 5);
         assert_eq!(
             booleans,
             vec![
+                (
+                    "sessions",
+                    "sharedWithProject",
+                    &ColumnKind::Integer,
+                    Some(ColumnDefault::Boolean(false))
+                ),
                 (
                     "messageContextMetadata",
                     "hasMemoryProvenance",
@@ -1867,6 +2023,12 @@ agentControl,browserWorkflows,browserWorkflowRuns"
                     "pending",
                     &ColumnKind::Integer,
                     Some(ColumnDefault::Boolean(true))
+                ),
+                (
+                    "orchestrationRuns",
+                    "paused",
+                    &ColumnKind::Integer,
+                    Some(ColumnDefault::Boolean(false))
                 ),
                 (
                     "agentControl",
@@ -1922,8 +2084,12 @@ agentControl,browserWorkflows,browserWorkflowRuns"
                     .map(|reference| (table.var, column.key, reference))
             })
             .collect();
-        assert_eq!(references.len(), 1);
-        let (var, key, reference) = references[0];
+        assert_eq!(references.len(), 3);
+        let (var, key, reference) = references
+            .iter()
+            .copied()
+            .find(|(var, key, _)| *var == "messageContextMetadata" && *key == "messageId")
+            .unwrap();
         assert_eq!(var, "messageContextMetadata");
         assert_eq!(key, "messageId");
         assert_eq!(
@@ -1980,7 +2146,10 @@ agentControl,browserWorkflows,browserWorkflowRuns"
         assert_eq!(
             composite,
             vec![
+                ("projectMembers", vec!["projectId", "userId"]),
+                ("authOidcIdentities", vec!["issuer", "subject"]),
                 ("sessionEvents", vec!["sessionId", "logId"]),
+                ("orchestrationTaskRuns", vec!["runId", "taskId"]),
                 ("nodePermissions", vec!["nodeId", "capability"]),
             ]
         );
@@ -2038,7 +2207,7 @@ agentControl,browserWorkflows,browserWorkflowRuns"
     #[test]
     fn namespace_order_is_ascii_sorted() {
         let ordered = namespace_order();
-        assert_eq!(ordered.len(), 52);
+        assert_eq!(ordered.len(), 58);
         let vars: Vec<&str> = ordered.iter().map(|table| table.var).collect();
         assert_eq!(vars.first().copied(), Some("accountInvitations"));
         assert_eq!(vars.last().copied(), Some("users"));
@@ -2055,8 +2224,8 @@ agentControl,browserWorkflows,browserWorkflowRuns"
     #[test]
     fn relational_config_matches_drizzle_extraction() {
         let config = relational_config();
-        assert_eq!(config.tables.len(), 52);
-        assert_eq!(config.table_names_map.len(), 52);
+        assert_eq!(config.tables.len(), 58);
+        assert_eq!(config.table_names_map.len(), 58);
 
         for table in TABLES {
             let entry = config.table(table.var).expect("config for export");

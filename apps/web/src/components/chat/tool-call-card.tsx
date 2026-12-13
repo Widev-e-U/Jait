@@ -7,7 +7,7 @@ import { MermaidToolResult } from './mermaid-tool-result'
 import { ImageViewerContent } from './image-viewer'
 import { ChatImageConsent } from './chat-image-consent'
 import { memo, useCallback, useContext, createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type UIEvent } from 'react'
-import { Shield, ShieldAlert, Terminal, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight, FileText, Globe, Monitor, Server, ExternalLink, Search, ListTodo, Network, Zap, BookOpen, Brain, Circle, HelpCircle, Code } from 'lucide-react'
+import { Shield, ShieldAlert, Terminal, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight, FileText, Globe, Monitor, Server, ExternalLink, Search, ListTodo, Network, Zap, BookOpen, Brain, Circle, HelpCircle, Code, Video } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -26,8 +26,9 @@ import { getApiUrl } from '@/lib/gateway-url'
 import { agentsApi } from '@/lib/agents-api'
 import type { ThreadActivity } from '@/lib/agents-api'
 import { cn } from '@/lib/utils'
+import { getCodexAgentStates, isCodexCollaboration, isCodexCollaborationCall, type CodexSubAgent } from '@/lib/codex-sub-agents'
 import { AssistantMarkdown } from '@/components/chat/assistant-markdown'
-import { AssistantBody } from '@/components/chat/assistant-body'
+import { AssistantBody, type AssistantBodyProps } from '@/components/chat/assistant-body'
 import { ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { NESTED_SCROLL_STYLE, useStickToBottom, type StickToBottomScroll } from '@/components/chat/use-stick-to-bottom'
 import { useToolCardToggleAnchor } from '@/components/chat/tool-card-anchor'
@@ -44,10 +45,16 @@ import { getTerminalSnapshotVersion, subscribeTerminalSnapshot, loadTerminalSnap
  * lightweight stub embedded in the parent tool-call data) can fetch their full
  * content/segments/toolCalls from the gateway on demand.
  */
-export interface SubAgentAuth { sessionId?: string | null; authToken?: string | null }
+export type LoadToolCallDetails = (call: ToolCallInfo, signal: AbortSignal) => Promise<ToolCallInfo>
+
+export interface SubAgentAuth {
+  sessionId?: string | null
+  authToken?: string | null
+  loadToolDetails?: LoadToolCallDetails
+}
 const SubAgentAuthContext = createContext<SubAgentAuth>({})
-export function SubAgentAuthProvider({ sessionId, authToken, children }: SubAgentAuth & { children: ReactNode }) {
-  const value = useMemo(() => ({ sessionId, authToken }), [sessionId, authToken])
+export function SubAgentAuthProvider({ sessionId, authToken, loadToolDetails, children }: SubAgentAuth & { children: ReactNode }) {
+  const value = useMemo(() => ({ sessionId, authToken, loadToolDetails }), [sessionId, authToken, loadToolDetails])
   return <SubAgentAuthContext.Provider value={value}>{children}</SubAgentAuthContext.Provider>
 }
 
@@ -125,6 +132,8 @@ export interface ToolCallInfo {
   approvalRequestId?: string
   approvalState?: 'pending' | 'approved' | 'rejected'
   result?: { ok: boolean; message: string; data?: unknown }
+  detailsDeferred?: boolean
+  detailsActivityId?: string
   streamingOutput?: string
   /** Live reasoning stream (sub-agent thinking), kept separate from output */
   streamingThinking?: string
@@ -170,6 +179,8 @@ const toolMeta: Record<string, { icon: typeof Terminal; label: string; color: st
   'agent.close':     { icon: Network,   label: 'Agent',       color: 'text-purple-500' },
   'agent.resume':    { icon: Network,   label: 'Agent',       color: 'text-purple-500' },
   'agent.send':      { icon: Network,   label: 'Agent',       color: 'text-purple-500' },
+  'agent.interrupt': { icon: Network,   label: 'Agent',       color: 'text-purple-500' },
+  'agent.list':      { icon: Network,   label: 'Agent',       color: 'text-purple-500' },
   'agent.run':       { icon: Network,   label: 'Agent',       color: 'text-purple-500' },
   'agent.search':    { icon: Network,   label: 'Agent',       color: 'text-purple-500' },
   'todo':            { icon: ListTodo,  label: 'Todo',        color: 'text-orange-500' },
@@ -221,9 +232,36 @@ const toolMeta: Record<string, { icon: typeof Terminal; label: string; color: st
   'browser.select':   { icon: Globe,    label: 'Select',     color: 'text-cyan-500' },
   'browser.wait':     { icon: Globe,    label: 'Wait',       color: 'text-cyan-500' },
   'browser.screenshot': { icon: Globe,  label: 'Screenshot', color: 'text-cyan-500' },
+  'browser.record': { icon: Video, label: 'Browser recording', color: 'text-cyan-500' },
   'browser.search':   { icon: Globe,    label: 'Search',     color: 'text-cyan-500' },
   'browser.fetch':    { icon: Globe,    label: 'Fetch',      color: 'text-cyan-500' },
   'preview.open':     { icon: Globe,    label: 'Preview',    color: 'text-cyan-500' },
+}
+
+interface AgentOperationLabels {
+  running: string
+  done: string
+  failed: string
+}
+
+const agentControlLabels = new Map<string, AgentOperationLabels>([
+  ['agent.wait', { running: 'Waiting for sub-agents', done: 'Finished waiting for sub-agents', failed: 'Sub-agent wait failed' }],
+  ['agent.close', { running: 'Closing sub-agent', done: 'Closed sub-agent', failed: 'Could not close sub-agent' }],
+  ['agent.resume', { running: 'Resuming sub-agent', done: 'Resumed sub-agent', failed: 'Could not resume sub-agent' }],
+  ['agent.send', { running: 'Sending to sub-agent', done: 'Sent to sub-agent', failed: 'Could not send to sub-agent' }],
+  ['agent.interrupt', { running: 'Interrupting sub-agent', done: 'Interrupted sub-agent', failed: 'Could not interrupt sub-agent' }],
+  ['agent.list', { running: 'Listing sub-agents', done: 'Listed sub-agents', failed: 'Could not list sub-agents' }],
+])
+
+const codexSpawnLabels: AgentOperationLabels = {
+  running: 'Starting sub-agent',
+  done: 'Sub-agent started',
+  failed: 'Could not start sub-agent',
+}
+
+function getAgentOperationLabels(tool: string, args: Record<string, unknown>): AgentOperationLabels | undefined {
+  if (tool === 'agent.spawn' && (isCodexCollaboration(args) || args.name === 'spawn_agent')) return codexSpawnLabels
+  return agentControlLabels.get(tool)
 }
 
 function getToolMeta(tool: string) {
@@ -340,13 +378,10 @@ export function getToolInvocationLabels(
   if (normalized === 'tools.list') {
     return { running: 'Listing tools', done: 'Listed tools' }
   }
+  const agentOperation = getAgentOperationLabels(normalized, normalizedArgs)
+  if (agentOperation) return agentOperation
   if (isAgentToolName(normalized)) {
-    const desc = truncate(displayStr(args.description ?? args.prompt ?? args.message), 60)
-    if (normalized === 'agent.spawn' && args.type === 'collabAgentToolCall') return { running: 'Starting agent', done: 'Agent started' }
-    if (normalized === 'agent.wait') return { running: 'Waiting for agents', done: 'Collected agent results' }
-    if (normalized === 'agent.close') return { running: 'Closing agent', done: 'Closed agent' }
-    if (normalized === 'agent.resume') return { running: 'Resuming agent', done: 'Resumed agent' }
-    if (normalized === 'agent.send') return { running: 'Sending to agent', done: 'Sent to agent' }
+    const desc = truncate(displayStr(normalizedArgs.description ?? normalizedArgs.prompt ?? normalizedArgs.message), 60)
     return { running: `Running agent${desc ? `: ${desc}` : ''}`, done: `Agent completed${desc ? `: ${desc}` : ''}` }
   }
   if (normalized === 'thread.control') {
@@ -1182,7 +1217,6 @@ export function getCallSummary(
     return displayStr(normalizedArgs.query)
   }
   if (isAgentToolName(normalized)) {
-    if (normalized === 'agent.wait') return displayStr(args.targets, 'waiting')
     return truncate(displayStr(args.description ?? args.prompt ?? args.message), 80)
   }
   if (normalized === 'thread.control') {
@@ -1277,6 +1311,7 @@ export function getCallSummary(
   if (normalized === 'browser.select') return `${displayStr(args.selector)} = ${displayStr(args.value)}`
   if (normalized === 'browser.wait') return `${displayStr(args.selector)} (${displayStr(args.timeoutMs, '10000')}ms)`
   if (normalized === 'browser.screenshot') return displayStr(args.path, 'auto path')
+  if (normalized === 'browser.record' && args.action === 'capture') return 'GIF'
   if (normalized === 'browser.search') return displayStr(normalizedArgs.query) || extractSiteFromText(resultMessage) || 'search'
   if (normalized === 'browser.fetch') return getUrlHost(normalizedArgs.url) ?? extractSiteFromText(resultMessage) ?? displayStr(normalizedArgs.url)
   if (normalized === 'browser.open' || normalized === 'preview.open') return displayStr(normalizedArgs.url ?? args.url ?? normalizedArgs.target ?? args.target)
@@ -2332,20 +2367,50 @@ function SubAgentMission({ args }: { args: Record<string, unknown> }) {
 
 /** Codex reports the operation and the child state separately. A completed
  * spawn operation does not mean that its child has finished. */
-function CodexAgentStates({ data }: { data: Record<string, unknown> }) {
-  if (data.type !== 'collabAgentToolCall' && data.type !== 'collab_agent_tool_call') return null
-  const states = data.agentsStates ?? data.agents_states
-  const entries = states && typeof states === 'object' && !Array.isArray(states) ? Object.entries(states) : []
-  const ids = data.receiverThreadIds ?? data.receiver_thread_ids
-  const allIds = new Set([...entries.map(([id]) => id), ...(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])])
-  if (!allIds.size) return null
-  const stateMap = Object.fromEntries(entries)
+const codexWorkerStatuses = new Map<string, { label: string; tone?: ToolCallInfo['status'] }>([
+  ['pendingInit', { label: 'Starting', tone: 'pending' }],
+  ['running', { label: 'Running', tone: 'running' }],
+  ['completed', { label: 'Completed', tone: 'success' }],
+  ['interrupted', { label: 'Interrupted' }],
+  ['errored', { label: 'Failed', tone: 'error' }],
+  ['startFailed', { label: 'Failed to start', tone: 'error' }],
+  ['shutdown', { label: 'Closed' }],
+  ['notFound', { label: 'Unavailable' }],
+])
+
+interface CodexSubAgentDetailsProps extends Pick<AssistantBodyProps, 'sessionId' | 'onOpenPath'> {
+  agent: CodexSubAgent
+}
+
+function CodexSubAgentDetails({ agent, sessionId, onOpenPath }: CodexSubAgentDetailsProps) {
+  const [showActivity, setShowActivity] = useState(false)
+
+  return (
+    <div className="space-y-2">
+      <SubAgentMission args={{ prompt: agent.task }} />
+      {agent.message && (
+        <div className="space-y-1">
+          <div className="text-xs font-medium text-muted-foreground">Last reported message</div>
+          <AssistantMarkdown sessionId={sessionId} content={agent.message} onOpenPath={onOpenPath} compact />
+        </div>
+      )}
+      {agent.id && <div className="text-xs text-muted-foreground">Codex worker ID <span className="font-mono">{agent.id}</span></div>}
+      <details onToggle={event => setShowActivity(event.currentTarget.open)}>
+        <summary className="w-fit cursor-pointer rounded-sm text-xs font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          Activity
+        </summary>
+        {showActivity && <ToolCallGroup calls={agent.operations} />}
+      </details>
+    </div>
+  )
+}
+
+function CodexAgentStates({ states }: { states: ReturnType<typeof getCodexAgentStates> }) {
+  if (!states.size) return null
   return <div className="space-y-2 px-3 py-2 text-xs" aria-label="Codex agent status">
-    {[...allIds].map(id => {
-      const state = stateMap[id]
-      const detail = state && typeof state === 'object' && !Array.isArray(state) ? state as Record<string, unknown> : {}
-      const status = typeof detail.status === 'string' ? detail.status.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ') : 'unknown'
-      const message = typeof detail.message === 'string' ? detail.message : ''
+    {[...states].map(([id, detail]) => {
+      const status = detail.status?.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ') ?? 'unknown'
+      const message = detail.message
       return <div key={id} className="rounded-md border border-border/60 bg-muted/30 p-2">
         <div className="flex flex-wrap gap-x-2 text-muted-foreground"><span>Agent {id}</span><span>· last reported: {status}</span></div>
         {message && <div className="mt-1 whitespace-pre-wrap break-words text-foreground">{message}</div>}
@@ -2607,7 +2672,7 @@ function SubAgentHistoryView({
         onScroll={history.handleScroll}
       >
         <SubAgentMission args={args} />
-        <CodexAgentStates data={data} />
+        <CodexAgentStates states={getCodexAgentStates(data)} />
         <SubAgentLiveActivity output={streamingOutput} isRunning={isRunning} />
 
         {hasSegments ? (
@@ -2712,6 +2777,9 @@ function BrowserSnapshotView({ snapshot }: { snapshot: string | null | undefined
 
 function BrowserScreenshotView({ path }: { path: string | null | undefined }) {
   const { sessionId } = useContext(SubAgentAuthContext)
+  const isGif = /\.gif$/i.test(path ?? '')
+  const [playing, setPlaying] = useState(false)
+  const label = isGif ? 'Browser GIF' : 'Browser screenshot'
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -2728,15 +2796,26 @@ function BrowserScreenshotView({ path }: { path: string | null | undefined }) {
 
   return (
     <div className="space-y-2 rounded-md bg-muted/30 p-3 text-xs">
-      {path && (
-        <div className="text-xs text-muted-foreground">Captured page</div>
-      )}
+      {isGif ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!src}
+          onClick={() => {
+            setPlaying(!playing)
+            if (playing) setLoaded(false)
+          }}
+        >
+          {playing ? 'Stop GIF' : 'Play GIF'}
+        </Button>
+      ) : path && <div className="text-xs text-muted-foreground">Captured page</div>}
       {consentHost && <ChatImageConsent host={consentHost} onLoad={() => setRequested(true)} />}
-      {src && (
-        <button type="button" aria-label="Expand browser screenshot" onClick={() => loaded && setExpanded(true)} className="group relative block w-full overflow-hidden rounded-md bg-background/90 ring-1 ring-inset ring-border/35">
+      {src && (!isGif || playing) && (
+        <button type="button" aria-label={`Expand ${label.toLowerCase()}`} onClick={() => loaded && setExpanded(true)} className="group relative block w-full overflow-hidden rounded-md bg-background/90 ring-1 ring-inset ring-border/35">
           <img
             src={src}
-            alt="Browser screenshot"
+            alt={label}
             referrerPolicy="no-referrer"
             className="max-h-80 w-full cursor-pointer object-contain transition-opacity group-hover:opacity-80"
             onLoad={() => { setLoaded(true); setFailed(false) }}
@@ -2751,12 +2830,12 @@ function BrowserScreenshotView({ path }: { path: string | null | undefined }) {
       )}
       {(!source || fetchFailed || failed) && (
         <div className="rounded bg-background p-2 text-muted-foreground">
-          Screenshot unavailable. Capture a new screenshot to try again.
+          {isGif ? 'GIF unavailable. Capture a new recording to try again.' : 'Screenshot unavailable. Capture a new screenshot to try again.'}
         </div>
       )}
       {src && expanded && (
         <Dialog open onOpenChange={(open) => !open && setExpanded(false)}>
-          <ImageViewerContent src={src} alt="Browser screenshot" />
+          <ImageViewerContent src={src} alt={label} />
         </Dialog>
       )}
     </div>
@@ -3489,7 +3568,8 @@ export function computeAgentNesting(calls: ToolCallInfo[]): {
 
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i]
-    if (!isAgentToolName(call.tool)) continue
+    const tool = normalizeTool(call.tool)
+    if (!isAgentToolName(tool) || agentControlLabels.has(tool) || isCodexCollaborationCall(call)) continue
 
     const children: ToolCallInfo[] = []
     for (let j = i + 1; j < calls.length; j++) {
@@ -3539,6 +3619,7 @@ export function getTopLevelToolCalls(calls: ToolCallInfo[]): ToolCallInfo[] {
 interface ToolCallCardProps {
   call: ToolCallInfo
   childCalls?: ToolCallInfo[]
+  codexSubAgentDetails?: CodexSubAgentDetailsProps
   threadControlThreads?: ThreadListRecord[]
   onOpenTerminal?: (terminalId: string | null) => void
   onOpenDiff?: (filePath: string) => void
@@ -4041,8 +4122,9 @@ function canonicalizeExecuteCall(call: ToolCallInfo): ToolCallInfo {
 }
 
 function ToolCallCardInner({
-  call,
+  call: sourceCall,
   childCalls,
+  codexSubAgentDetails,
   threadControlThreads,
   onOpenTerminal,
   onOpenDiff,
@@ -4052,10 +4134,21 @@ function ToolCallCardInner({
   hideTopConnector = false,
   hideBottomConnector = false,
 }: ToolCallCardProps) {
-  call = canonicalizeExecuteCall(coalesceQuestionCalls([call])[0])
+  const { sessionId, authToken, loadToolDetails } = useContext(SubAgentAuthContext)
+  const [detail, setDetail] = useState<{
+    source: ToolCallInfo
+    loader: LoadToolCallDetails
+    call?: ToolCallInfo
+  }>()
+  const currentDetail = detail?.source === sourceCall && detail.loader === loadToolDetails ? detail : undefined
+  const deferred = Boolean(sourceCall.detailsDeferred && loadToolDetails)
+  const awaitingDetail = deferred && !currentDetail?.call
+  const call = canonicalizeExecuteCall(coalesceQuestionCalls([currentDetail?.call ?? sourceCall])[0])
   const initialInline = isInlineToolCall(call)
-  const isCodexAgentCall = call.args.type === 'collabAgentToolCall' || call.args.type === 'collab_agent_tool_call'
-  const [open, setOpen] = useState(call.status === 'running' || call.status === 'pending' || initialInline || isCodexAgentCall)
+  const isCodexAgentCall = isCodexCollaboration(call.args)
+  const codexSubAgent = codexSubAgentDetails?.agent
+  const isWorker = !!codexSubAgent
+  const [open, setOpen] = useState(!isWorker && (call.status === 'running' || call.status === 'pending' || initialInline || isCodexAgentCall))
   // Cards created mid-stream (pending/running) mount open underneath the
   // streaming bottom-chaser, which pins scroll in the same frame a layout
   // change commits. Animating their height in that window is what made rows
@@ -4176,7 +4269,20 @@ function ToolCallCardInner({
     ? getTodoToolListItems(normalizedArgs, resultData)
     : []
   const effectiveOpen = hasInlineSecretPrompt ? true : open
-  const { sessionId, authToken } = useContext(SubAgentAuthContext)
+  const viewingDetail = effectiveOpen || inlineBody
+  useEffect(() => {
+    if (!viewingDetail || !deferred || !loadToolDetails || currentDetail) return
+    const controller = new AbortController()
+    void loadToolDetails(sourceCall, controller.signal).then(
+      (loaded) => {
+        if (!controller.signal.aborted) setDetail({ source: sourceCall, loader: loadToolDetails, call: loaded })
+      },
+      () => {
+        if (!controller.signal.aborted) setDetail({ source: sourceCall, loader: loadToolDetails })
+      },
+    )
+    return () => controller.abort()
+  }, [currentDetail, deferred, loadToolDetails, sourceCall, viewingDetail])
   const terminalSurfaceState = useToolTerminalSurface({
     enabled: isPersistentTerminal && (effectiveOpen || isBackgroundCall || call.status === 'running' || call.status === 'pending'),
     terminalId: structuredTerminalId,
@@ -4202,7 +4308,16 @@ function ToolCallCardInner({
   const terminalExecution = completedTerminalExecution ?? matchingTerminalExecution
   const preparingTerminal = (call.status === 'running' || call.status === 'pending') && terminalCommandTools.has(displayTool) && !!terminalCommand
     && !waitingForApproval && !terminalExecution && !displayOutput
-  const hasExpandableContent = !gatewayRequestId && bodyKind !== 'none' && !inlineBody
+  const isAgentControl = bodyKind === 'subagent' && agentControlLabels.has(displayTool)
+  const agentControlStates = isAgentControl ? getCodexAgentStates(resultData) : undefined
+  const agentControlOutput = isAgentControl
+    ? (isCodexAgentCall || isCodexCollaboration(resultData) ? [call.result?.message, call.streamingOutput] : [displayOutput])
+      .find(text => text?.trim() && !isGenericCompletion(text))?.trim()
+    : undefined
+  const hasBody = isWorker || (
+    bodyKind !== 'none' && (!isAgentControl || !!childCalls?.length || !!agentControlStates?.size || !!agentControlOutput)
+  )
+  const hasExpandableContent = !gatewayRequestId && (hasBody || deferred) && !inlineBody
   const terminalOutputOffset = resultOutputOffset ?? terminalExecution?.outputOffset ?? null
   const terminalOutputEndOffset = resolveToolTerminalOutputEndOffset(
     call,
@@ -4256,25 +4371,20 @@ function ToolCallCardInner({
     setOpen(nextOpen)
   }, [anchorToggle, hasInlineSecretPrompt])
 
-  const StatusIcon = waitingForApproval
-    ? ShieldAlert
-    : call.status === 'pending'
-      ? Loader2
-      : call.status === 'running'
-        ? Loader2
-        : call.status === 'success'
-          ? CheckCircle2
-          : XCircle
+  const workerStatus = codexSubAgent && codexWorkerStatuses.get(codexSubAgent.status ?? '')
+  const rowStatus = codexSubAgent ? workerStatus?.tone : call.status
+  const isActive = rowStatus === 'running' || rowStatus === 'pending'
+  const StatusIcon = waitingForApproval ? ShieldAlert
+    : isActive ? Loader2
+    : rowStatus === 'success' ? CheckCircle2
+    : rowStatus === 'error' ? XCircle
+    : Circle
 
-  const statusColor = waitingForApproval
-    ? 'text-amber-700 dark:text-amber-400'
-    : call.status === 'pending'
-      ? 'text-blue-400'
-      : call.status === 'running'
-        ? 'text-muted-foreground'
-        : call.status === 'success'
-          ? 'text-green-500'
-          : 'text-red-500'
+  const statusColor = waitingForApproval ? 'text-amber-700 dark:text-amber-400'
+    : rowStatus === 'pending' ? 'text-blue-400'
+    : rowStatus === 'success' ? 'text-green-500'
+    : rowStatus === 'error' ? 'text-red-500'
+    : 'text-muted-foreground'
 
   const stateClasses = waitingForApproval
     ? {
@@ -4283,17 +4393,17 @@ function ToolCallCardInner({
         connector: 'bg-amber-500/30',
         body: 'bg-amber-500/[0.04]',
       }
-    : call.status === 'error'
+    : rowStatus === 'error'
     ? {
         row: 'bg-red-500/[0.035] hover:bg-red-500/[0.06]',
         icon: 'bg-red-500/10',
         connector: 'bg-red-500/25',
         body: 'bg-red-500/[0.025]',
       }
-    : call.status === 'success'
+    : !isActive
       ? {
           row: 'bg-card/58 hover:bg-muted/42',
-          icon: 'bg-emerald-500/[0.08]',
+          icon: rowStatus === 'success' ? 'bg-emerald-500/[0.08]' : 'bg-muted',
           connector: 'bg-border/55',
           body: 'bg-card/42',
         }
@@ -4305,6 +4415,7 @@ function ToolCallCardInner({
         }
 
   useEffect(() => {
+    if (isWorker) return
     const prevStatus = prevStatusRef.current
     if (backgroundWaiting) {
       setOpen(true)
@@ -4331,7 +4442,7 @@ function ToolCallCardInner({
       setOpen(true)
     }
     prevStatusRef.current = call.status
-  }, [backgroundWaiting, bodyKind, call.status, hasInlineSecretPrompt, inlineBody, isCodexAgentCall])
+  }, [backgroundWaiting, bodyKind, call.status, hasInlineSecretPrompt, inlineBody, isCodexAgentCall, isWorker])
 
   useEffect(() => {
     if (
@@ -4368,15 +4479,20 @@ function ToolCallCardInner({
   ])
 
   useEffect(() => {
-    if (waitingForApproval || (call.status !== 'running' && call.status !== 'pending')) return
+    if (isWorker || waitingForApproval || (call.status !== 'running' && call.status !== 'pending')) return
     setNow(Date.now())
     const id = window.setInterval(() => setNow(Date.now()), 250)
     return () => window.clearInterval(id)
-  }, [call.status, waitingForApproval])
+  }, [call.status, isWorker, waitingForApproval])
 
-  const invocationLabels = getToolInvocationLabels(displayTool, normalizedArgs, call.result?.data, call.result?.message)
-  const isActive = call.status === 'running' || call.status === 'pending'
-  const invocationLabel = isActive ? invocationLabels.running : invocationLabels.done
+  const agentOperationLabels = codexSubAgent ? undefined : getAgentOperationLabels(displayTool, normalizedArgs)
+  const invocationLabels = agentOperationLabels ?? getToolInvocationLabels(displayTool, normalizedArgs, call.result?.data, call.result?.message)
+  const subAgentSummary = codexSubAgent
+    ? codexSubAgent.task ?? codexSubAgent.id
+    : summary || (isActive ? 'Working' : 'Completed')
+  const invocationLabel = call.status === 'error' && agentOperationLabels
+    ? agentOperationLabels.failed
+    : isActive ? invocationLabels.running : invocationLabels.done
   const fileSummaryActionLabel = showFileSummary
     ? getFileSummaryActionLabel(displayTool, isActive)
     : invocationLabel
@@ -4407,12 +4523,21 @@ function ToolCallCardInner({
               <TooltipHint content={summary}><span className="min-w-0 truncate text-xs text-muted-foreground">{summary}</span></TooltipHint>
             ) : null}
           </span>
-        ) : isPending ? (
+        ) : agentOperationLabels ? (
+          <span className="inline-flex min-w-0 max-w-full items-center gap-2 text-foreground">
+            <span className="truncate font-semibold">{invocationLabel}</span>
+            {summary && (
+              <TooltipHint content={summary}><span className="truncate">{summary}</span></TooltipHint>
+            )}
+          </span>
+        ) : isPending && !codexSubAgent ? (
           <PendingToolLabel tool={displayTool} args={normalizedArgs} streamingArgs={call.streamingArgs} />
-        ) : isAgentToolName(displayTool) ? (
+        ) : codexSubAgent || isAgentToolName(displayTool) ? (
           <span className="inline-flex min-w-0 max-w-full items-center gap-2">
             <span className="shrink-0 font-semibold text-foreground">Sub-agent</span>
-            <TooltipHint content={summary}><span className="truncate text-foreground">{summary || (isActive ? 'Working' : 'Completed')}</span></TooltipHint>
+            <TooltipHint content={subAgentSummary}>
+              <span className="truncate text-foreground">{subAgentSummary}</span>
+            </TooltipHint>
           </span>
         ) : isTerminal ? (
           <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-foreground">
@@ -4468,7 +4593,9 @@ function ToolCallCardInner({
       </span>
       {!waitingForApproval && (
         <span className="text-xs text-muted-foreground/60 tabular-nums shrink-0">
-          <ElapsedLabel startedAt={call.startedAt} completedAt={call.completedAt} now={now} />
+          {codexSubAgent ? workerStatus?.label ?? 'Status unknown' : (
+            <ElapsedLabel startedAt={call.startedAt} completedAt={call.completedAt} now={now} />
+          )}
         </span>
       )}
       {editDiffCounts && (editDiffCounts.insertions > 0 || editDiffCounts.deletions > 0) && (
@@ -4487,7 +4614,23 @@ function ToolCallCardInner({
     </>
   )
 
-  const bodyContent = bodyKind === 'pending' ? (
+  const bodyContent = codexSubAgentDetails ? (
+    <CodexSubAgentDetails {...codexSubAgentDetails} />
+  ) : awaitingDetail ? (
+    currentDetail ? (
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-xs">
+        <span role="alert" className="text-destructive">Could not load tool output.</span>
+        <Button type="button" size="sm" variant="outline" className="min-h-8 max-sm:min-h-11" onClick={() => setDetail(undefined)}>
+          Retry
+        </Button>
+      </div>
+    ) : (
+      <div role="status" className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+        <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        Loading tool output…
+      </div>
+    )
+  ) : bodyKind === 'pending' ? (
     <PendingToolBody tool={call.tool} streamingArgs={call.streamingArgs} scrollRef={argsScrollRef} bodyScrollRef={editBodyScrollRef} />
   ) : bodyKind === 'codeMode' ? (
     <div className="space-y-2">
@@ -4550,6 +4693,13 @@ function ToolCallCardInner({
         renderInlineSecretPrompt={renderInlineSecretPrompt}
         onApprovalResponse={onApprovalResponse}
       />
+    ) : agentControlStates ? (
+      <>
+        <CodexAgentStates states={agentControlStates} />
+        {agentControlOutput && (
+          <ToolOutputView output={agentControlOutput} tool={displayTool} isError={call.status === 'error'} isRunning={isActive} />
+        )}
+      </>
     ) : (
       <SubAgentHistoryView
         args={normalizedArgs}
@@ -4662,7 +4812,7 @@ function ToolCallCardInner({
             )}
           >
             {hasExpandableContent ? (
-              <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-2 text-left">
+              <CollapsibleTrigger className="flex min-h-6 min-w-0 flex-1 items-center gap-2 text-left">
                 <ChevronRight className={cn(
                   'h-3 w-3 shrink-0 text-muted-foreground transition-transform duration-200',
                   effectiveOpen && 'rotate-90'
@@ -4746,7 +4896,7 @@ function ToolCallCardInner({
           </div>
         </CollapsibleContent>
       )}
-      {call.result?.ok && bodyKind !== 'jaitLink' && (isJaitMcpTool || !isMcpToolName(normalizedTool)) && <ToolDestinationLinks data={call.result.data ?? call.result.message} />}
+      {!codexSubAgent && call.result?.ok && bodyKind !== 'jaitLink' && (isJaitMcpTool || !isMcpToolName(normalizedTool)) && <ToolDestinationLinks data={call.result.data ?? call.result.message} />}
       {inlineBody && (
         <div className={cn(
           'ml-8 mr-3 mb-2 rounded-md',
@@ -4947,7 +5097,7 @@ function AgentSpecialistBlock({
     <SubAgentScrollArea {...scroll} onScroll={history.handleScroll}>
       <div className="space-y-1">
         <SubAgentMission args={normalizedArgs} />
-        <CodexAgentStates data={effectiveResult} />
+        <CodexAgentStates states={getCodexAgentStates(effectiveResult)} />
         {history.hiddenCount > 0 && (
           <SubAgentLoadEarlierButton onLoad={history.requestOlder} />
         )}

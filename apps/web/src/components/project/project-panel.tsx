@@ -1186,7 +1186,7 @@ const TreeNodeRow = memo(function TreeNodeRow({
     return (
       <>
         <div
-          className={`group flex items-center gap-1.5 rounded-md px-1.5 cursor-pointer hover:bg-muted/40 active:bg-muted/40 ${
+          className={`group flex items-center gap-1.5 rounded-md px-1.5 cursor-pointer select-none [-webkit-touch-callout:none] hover:bg-muted/40 active:bg-muted/40 ${
             isMobile ? 'py-2 text-sm' : 'py-1.5 text-compact-label'
           } ${(dragOver || mobileDragTargetPath === node.path) ? 'bg-primary/15 ring-1 ring-primary/40' : ''}`}
           style={{ paddingLeft }}
@@ -1292,7 +1292,7 @@ const TreeNodeRow = memo(function TreeNodeRow({
   const matchedStatus = normStatusMap?.get(node.name) ?? normStatusMap?.get(node.path) ?? normStatusMap?.get(relPath)
   return (
     <div
-      className={`group flex items-center gap-1.5 rounded-md px-1.5 cursor-pointer ${
+      className={`group flex items-center gap-1.5 rounded-md px-1.5 cursor-pointer select-none [-webkit-touch-callout:none] ${
         isMobile ? 'py-2 text-sm' : 'py-1.5 text-compact-label'
       } ${
         isActive ? 'bg-primary/15 text-foreground' : 'hover:bg-muted/40 active:bg-muted/40'
@@ -5770,7 +5770,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
           <div className="fixed inset-0 z-50" onPointerDown={() => setFileContextMenu(null)}>
             <div
               ref={fileContextMenuRef}
-              className="ui-panel-surface absolute max-h-[70vh] w-48 overflow-auto rounded-lg border p-1 shadow-lg"
+              className={cn(
+                "ui-panel-surface absolute max-h-[70vh] w-48 select-none overflow-auto rounded-lg border p-1 shadow-lg [-webkit-touch-callout:none]",
+                fileContextMenuPosition && "motion-menu-enter",
+              )}
               style={fileContextMenuPosition ? { left: fileContextMenuPosition.left, top: fileContextMenuPosition.top } : { opacity: 0, left: fileContextMenu.x, top: fileContextMenu.y }}
               onPointerDown={(e) => e.stopPropagation()}
             >
@@ -6702,7 +6705,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
 
       {tabContextMenu && (
       <div
-        className="ui-panel-surface fixed z-50 min-w-[170px] py-1"
+        className="motion-menu-enter ui-panel-surface fixed z-50 min-w-[170px] py-1"
         style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -6751,7 +6754,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
           <div className="absolute inset-0 bg-black/30" />
           <div
             ref={fileContextMenuRef}
-            className="ui-panel-surface absolute inset-x-3 bottom-3 max-h-[70vh] overflow-auto rounded-2xl p-2"
+            className="motion-menu-enter ui-panel-surface absolute inset-x-3 bottom-3 max-h-[70vh] select-none overflow-auto rounded-2xl p-2 [-webkit-touch-callout:none]"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <div className="px-3 py-2 text-xs font-medium uppercase tracking-[0.08em] text-muted-foreground">
@@ -6868,7 +6871,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       ) : (
         <div
           ref={fileContextMenuRef}
-          className="ui-panel-surface fixed z-50 min-w-[180px] py-1"
+          className={cn(
+            "ui-panel-surface fixed z-50 min-w-[180px] select-none py-1 [-webkit-touch-callout:none]",
+            fileContextMenuPosition && "motion-menu-enter",
+          )}
           style={{
             left: fileContextMenuPosition?.left ?? fileContextMenu.x,
             top: fileContextMenuPosition?.top ?? fileContextMenu.y,

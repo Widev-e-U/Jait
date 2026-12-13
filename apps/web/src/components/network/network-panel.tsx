@@ -646,6 +646,7 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
   const [showJaitNodes, setShowJaitNodes] = useState(() => window.innerWidth >= 768)
   const containerRef = useRef<HTMLDivElement>(null)
   const graphRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined)
+  const didInitialZoom = useRef(false)
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 })
   const [topology, setTopology] = useState<TopologyResponse | null>(null)
   const [scanning, setScanning] = useState(false)
@@ -726,8 +727,11 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
       }
     })
     ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
+    return () => {
+      ro.disconnect()
+      didInitialZoom.current = false
+    }
+  }, [showServiceChecks])
 
   // Build graph data
   const graphData = useMemo(() => {
@@ -772,10 +776,15 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
     if (updatedNode !== selectedNode) setSelectedNode(updatedNode)
   }, [graphData, selectedNode, topology])
 
+  const resourceOptions = useMemo(() => {
+    const nodes = new Map(graphData.nodes.map(({ data }) => [data.id, data]))
+    for (const resource of topology?.resources ?? []) nodes.set(resource.id, resource)
+    return Array.from(nodes.values(), (node) => <option key={node.id} value={node.id}>{node.name}</option>)
+  }, [graphData, topology?.resources])
+
   // Set the initial zoom once the graph and its container are ready
-  const didInitialZoom = useRef(false)
   useEffect(() => {
-    if (didInitialZoom.current || graphData.nodes.length === 0 || !dimensions.width || !dimensions.height) return
+    if (showServiceChecks || didInitialZoom.current || graphData.nodes.length === 0 || !dimensions.width || !dimensions.height) return
     // Defer so ForceGraph2D has mounted and graphRef is populated
     const frame = requestAnimationFrame(() => {
       const fg = graphRef.current
@@ -794,7 +803,7 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
       fg.zoom(dimensions.width < 640 ? 1.2 : 3.5, 0)
     })
     return () => cancelAnimationFrame(frame)
-  }, [graphData, dimensions.width, dimensions.height])
+  }, [graphData, dimensions.width, dimensions.height, showServiceChecks])
 
   // Draw node
   const drawNode = useCallback((node: GraphNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
@@ -939,23 +948,20 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
     ? 1 + topology.devices.length + topology.meshNodes.length + topology.hosts.length + (topology.resources?.length ?? 0)
     : 0
 
-  if (showServiceChecks) return <div className="h-full flex flex-col">
-    <div className="flex items-center justify-between border-b px-4 py-3 shrink-0">
-      <h1 className="workspace-title">Network · Security assessments</h1>
-      <Button size="sm" variant="outline" onClick={() => setShowServiceChecks(false)}>Back to network</Button>
-    </div>
+  if (showServiceChecks) return <div className="flex h-full flex-col">
+    <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+      <h1 className="ui-workspace-heading">Network · Security assessments</h1>
+      <Button size="sm" variant="ghost" onClick={() => setShowServiceChecks(false)}>Back to network</Button>
+    </header>
     <SecurityWorkbench token={token ?? null} sessionId={sessionId} />
   </div>
 
   return (
-    <div className="h-full flex flex-col">
-      {topology?.inventory?.status === 'unavailable' && <div role="status" className="px-4 py-1 text-xs text-muted-foreground">Docker inventory unavailable; showing network discoveries.</div>}
-      {topology?.inventory?.truncated && <div role="status" className="px-4 py-1 text-xs text-muted-foreground">Showing the first 512 containers.</div>}
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 shrink-0">
-        <div className="flex min-w-0 items-center gap-2">
-          <Wifi className="size-icon-md shrink-0 text-primary" />
-          <h1 className="workspace-title">Network</h1>
+    <div className="flex h-full min-w-0 flex-col">
+      <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <Wifi aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
+          <h1 className="ui-workspace-heading">Network</h1>
           {deviceCount > 0 && (
             <Badge variant="secondary" className="justify-center px-1 text-2xs tabular-nums">
               {deviceCount} resources
@@ -974,47 +980,38 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
               const id = event.target.value
               if (id) setShowJaitNodes(false)
               setSelectedNode(graphData.nodes.find(node => node.id === id)?.data ?? topology?.resources?.find(resource => resource.id === id) ?? null)
-            }} className="h-7 max-w-40 rounded border bg-background px-1 text-xs">
+            }} className="ui-inset-surface h-11 max-w-44 rounded-lg border border-input px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8 sm:text-xs">
             <option value="">Inspect resource…</option>
-            {[...new Map([...graphData.nodes.map(node => node.data), ...(topology?.resources ?? [])].map(node => [node.id, node])).values()].map(node =>
-              <option key={node.id} value={node.id}>{node.name}</option>)}
+            {resourceOptions}
           </select>
           {(topology?.resources?.filter(resource => resource.category === 'sandbox').length ?? 0) > 1 &&
             <Button size="sm" variant="outline" onClick={() => { setSandboxesExpanded(value => !value); setSelectedNode(null) }}>
               {sandboxesExpanded ? 'Collapse sandboxes' : 'Expand sandboxes'}
             </Button>}
-          <Button size="sm" variant="outline" aria-pressed={showJaitNodes} onClick={() => { setShowJaitNodes(value => !value); setSelectedNode(null); setDeployIp(null) }}>Jait nodes</Button>
-          <Button size="sm" variant="outline" onClick={() => setShowServiceChecks(true)}>Security checks</Button>
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs sm:px-2.5" onClick={() => void fetchTopology()} aria-label="Refresh">
-            <RefreshCw className="h-3 w-3 sm:mr-1" />
-            <span className="hidden sm:inline">Refresh</span>
-          </Button>
+          <Button size="sm" variant={showJaitNodes ? 'selected' : 'ghost'} aria-pressed={showJaitNodes} onClick={() => { setShowJaitNodes(value => !value); setSelectedNode(null); setDeployIp(null) }}>Jait nodes</Button>
+          <Button size="sm" variant="ghost" onClick={() => setShowServiceChecks(true)}>Security checks</Button>
+          <TooltipHint content="Refresh">
+            <Button size="icon" variant="ghost" className="sm:[@media(pointer:fine)]:size-8" onClick={() => void fetchTopology()} aria-label="Refresh">
+              <RefreshCw aria-hidden="true" />
+            </Button>
+          </TooltipHint>
           <Button
             size="sm"
             variant="default"
-            className="h-7 px-2 text-xs sm:px-2.5"
             onClick={() => void handleScan()}
             disabled={scanning}
           >
-            {scanning ? (
-              <>
-                <Loader2 className="h-3 w-3 animate-spin sm:mr-1" />
-                <span className="hidden sm:inline">Scanning...</span>
-              </>
-            ) : (
-              <>
-                <Search className="h-3 w-3 sm:mr-1" />
-                <span className="hidden sm:inline">{topology?.scannedAt ? 'Rescan Network' : 'Discover Devices'}</span>
-              </>
-            )}
+            {scanning ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Search aria-hidden="true" />}
+            {scanning ? 'Scanning…' : topology?.scannedAt ? 'Rescan network' : 'Discover devices'}
           </Button>
         </div>
-      </div>
+      </header>
+      {topology?.inventory?.status === 'unavailable' && <div role="status" className="ui-meta px-4 py-1">Docker inventory unavailable; showing network discoveries.</div>}
+      {topology?.inventory?.truncated && <div role="status" className="ui-meta px-4 py-1">Showing the first 512 containers.</div>}
 
-      {/* Error */}
       {error && (
-        <div className="flex items-center gap-2 text-sm text-red-500 bg-red-500/10 px-4 py-2">
-          <X className="h-3.5 w-3.5 shrink-0" />
+        <div role="alert" className="flex items-center gap-2 bg-destructive/10 px-4 py-2 text-sm text-destructive [overflow-wrap:anywhere]">
+          <X aria-hidden="true" className="size-icon-sm shrink-0" />
           {error}
         </div>
       )}
@@ -1078,9 +1075,9 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
             backgroundColor="transparent"
           />
         ) : !topology ? (
-          <div className="flex flex-col items-center justify-center h-full gap-3">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-            <span className="text-sm text-muted-foreground">Loading network topology...</span>
+          <div role="status" className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-muted-foreground">
+            {!error && <Loader2 aria-hidden="true" className="size-6 animate-spin" />}
+            {error ? 'Refresh to try loading the network again.' : 'Loading network topology…'}
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center h-full gap-3">
@@ -1089,12 +1086,8 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
             </div>
             <div className="text-sm font-medium">No devices found</div>
             <div className="text-xs text-muted-foreground max-w-xs text-center">
-              Run a network scan to discover devices on your local network.
+              Use the toolbar to discover devices on your local network.
             </div>
-            <Button size="sm" onClick={() => void handleScan()} className="mt-2">
-              <Search className="h-3.5 w-3.5 mr-1.5" />
-              Discover Devices
-            </Button>
           </div>
         )}
 

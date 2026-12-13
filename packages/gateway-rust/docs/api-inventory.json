@@ -1,26 +1,26 @@
 {
   "summary": {
-    "httpTotal": 526,
-    "native-tested": 526,
+    "httpTotal": 528,
+    "native-tested": 528,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 721,
-    "nativeTestedDenominator": 721,
+    "nativeTested": 723,
+    "nativeTestedDenominator": 723,
     "nativeTestedPct": 100,
     "wsTotal": 159,
     "wsUpgrades": 6,
     "wsInbound": 47,
     "wsOutboundCandidates": 106,
     "wsWithoutDirectionalRustReference": 0,
-    "clientPathCandidates": 285,
+    "clientPathCandidates": 288,
     "clientOnlyRoutes": 4,
-    "rustOnlyRoutes": 26,
-    "clientRequestCalls": 445,
-    "clientNonLiteralRequestCalls": 114,
-    "clientReviewedRequestSites": 85,
+    "rustOnlyRoutes": 27,
+    "clientRequestCalls": 453,
+    "clientNonLiteralRequestCalls": 117,
+    "clientReviewedRequestSites": 86,
     "backgroundServices": 36,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 526,
+      "native-tested": 528,
       "native-untested": 0,
       "missing": 0
     },
@@ -3534,6 +3534,10 @@
         {
           "file": "tests/binary_session_routes.rs",
           "name": "session_sub_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_transcript_summary_and_owner_tool_details_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -3551,6 +3555,23 @@
         {
           "file": "tests/binary_chat_session_routes.rs",
           "name": "message_context_and_sub_agent_bodies_are_read_from_persisted_rows"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/messages/:rowId/tool-call",
+      "nodeFiles": [
+        "routes/chat.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/chat.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_transcript_summary_and_owner_tool_details_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -3959,6 +3980,27 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/:id/activities/:activityId/tool-details",
+      "nodeFiles": [
+        "routes/threads.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/threads.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -4993,7 +5035,7 @@
         "routes/auth-methods.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/auth.rs",
       "binaryTests": [
         {
@@ -5010,7 +5052,7 @@
         "routes/auth-methods.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/auth.rs",
       "binaryTests": [
         {
@@ -11477,8 +11519,8 @@
       "name": "primaryLink",
       "kind": "service",
       "nodeSites": [
-        "index.ts:185 primaryLink.start",
-        "index.ts:1771 primaryLink.start"
+        "index.ts:189 primaryLink.start",
+        "index.ts:1859 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -11495,7 +11537,7 @@
       "name": "emailInboxRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:240 emailService.startInboxRefresh",
+        "index.ts:244 emailService.startInboxRefresh",
         "services/email/service.ts:75 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11513,7 +11555,7 @@
       "name": "projectWatcher",
       "kind": "service",
       "nodeSites": [
-        "index.ts:403 projectWatcher.watch"
+        "index.ts:407 projectWatcher.watch"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11530,7 +11572,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1033 scheduler.start",
+        "index.ts:1121 scheduler.start",
         "scheduler/service.ts:305 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11565,7 +11607,7 @@
       "name": "planRunRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "server.ts:462 orchestration.recoverAfterRestart"
+        "server.ts:463 orchestration.recoverAfterRestart"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11582,7 +11624,7 @@
       "name": "teamChatRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/team-chat.ts:268 service.recover"
+        "routes/team-chat.ts:269 service.recover"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11599,7 +11641,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3110 wakeLoop"
+        "routes/chat.ts:3184 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11616,7 +11658,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1034 threadReviewSync.start",
+        "index.ts:1122 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11634,7 +11676,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1722 ws.start",
+        "index.ts:1810 ws.start",
         "ws.ts:312 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11652,8 +11694,8 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1744 databaseRetention.start",
-        "services/database-retention.ts:623 setTimeout"
+        "index.ts:1831 scheduleDatabaseRetention",
+        "services/database-retention-scheduler.ts:13 setTimeout"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11674,7 +11716,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1745 diskJanitor.start",
+        "index.ts:1833 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -11692,7 +11734,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1749 jaitProvider.startSandboxMaintenance",
+        "index.ts:1837 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:185 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11710,7 +11752,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1759 channelManager.startEnabled"
+        "index.ts:1847 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11727,7 +11769,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1347 mcpManager.connectAll"
+        "index.ts:1435 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11744,7 +11786,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1304 pluginManager.syncAndLoad"
+        "index.ts:1392 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11761,7 +11803,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1740 ensureGraphifyRuntime"
+        "index.ts:1828 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11778,7 +11820,7 @@
       "name": "previewBrowserUrlRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:359 setInterval"
+        "index.ts:363 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/preview_mount.rs",
@@ -11795,7 +11837,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1776 setInterval"
+        "index.ts:1864 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11812,7 +11854,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1841 setInterval"
+        "index.ts:1929 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11829,7 +11871,7 @@
       "name": "messengerBridgeStatusProbe",
       "kind": "service",
       "nodeSites": [
-        "server.ts:311 setInterval"
+        "server.ts:312 setInterval"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12035,7 +12077,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1750 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1838 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12086,7 +12128,7 @@
       "name": "threadRestartRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "routes/threads.ts:289 threadService.queueRestartRecovery"
+        "routes/threads.ts:290 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12118,7 +12160,7 @@
     {
       "key": "routes/providers.ts|watchProviderLogin.check",
       "sites": [
-        "routes/providers.ts:724 setTimeout"
+        "routes/providers.ts:733 setTimeout"
       ],
       "reason": "polls a single provider login until authenticated or the ten-minute deadline"
     },
@@ -12146,14 +12188,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4823 setInterval",
-        "routes/chat.ts:7025 setInterval",
-        "routes/chat.ts:7139 setInterval",
-        "routes/chat.ts:7147 setInterval",
-        "routes/chat.ts:7235 setInterval",
-        "routes/chat.ts:7269 setInterval",
-        "routes/chat.ts:7347 setInterval",
-        "routes/chat.ts:7363 setInterval"
+        "routes/chat.ts:4901 setInterval",
+        "routes/chat.ts:7152 setInterval",
+        "routes/chat.ts:7266 setInterval",
+        "routes/chat.ts:7274 setInterval",
+        "routes/chat.ts:7362 setInterval",
+        "routes/chat.ts:7396 setInterval",
+        "routes/chat.ts:7474 setInterval",
+        "routes/chat.ts:7490 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12196,7 +12238,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5697 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5785 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12218,14 +12260,14 @@
     {
       "key": "index.ts|listenWithRetryOnConflict",
       "sites": [
-        "index.ts:161 for (;;)"
+        "index.ts:165 for (;;)"
       ],
       "reason": "startup bind retry, bounded by maxWaitMs"
     },
     {
       "key": "routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages",
       "sites": [
-        "routes/threads.ts:560 while (true)"
+        "routes/threads.ts:561 while (true)"
       ],
       "reason": "drains one session queue until it is empty"
     },
@@ -12344,7 +12386,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1828 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1916 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }
@@ -14983,6 +15025,16 @@
       ]
     },
     {
+      "path": "/api/sessions/{}/messages/{}/tool-call",
+      "files": [
+        "apps/web/src/hooks/useChat.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/sessions/:sessionId/messages/:rowId/tool-call"
+      ]
+    },
+    {
       "path": "/api/sessions/{}/move",
       "files": [
         "apps/web/src/hooks/useProjects.ts"
@@ -15134,6 +15186,16 @@
       "serverPathReference": true,
       "serverRoutes": [
         "GET /api/sessions/:sessionId/messages"
+      ]
+    },
+    {
+      "path": "/api/sessions/queue-edit-fixture/messages/{}/tool-call",
+      "files": [
+        "apps/web/src/e2e-fixtures/queue-edit-workspace.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/sessions/:sessionId/messages/:rowId/tool-call"
       ]
     },
     {
@@ -15313,6 +15375,16 @@
       "serverPathReference": true,
       "serverRoutes": [
         "GET /api/threads/:id/activities"
+      ]
+    },
+    {
+      "path": "/api/threads/{}/activities/{}/tool-details",
+      "files": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/threads/:id/activities/:activityId/tool-details"
       ]
     },
     {
@@ -15625,6 +15697,11 @@
       "reason": "request helper adds the current gateway origin to project skill proposal paths"
     },
     {
+      "key": "apps/web/src/hooks/useChat.ts|useChat",
+      "count": 1,
+      "reason": "GET adds a callId query to /api/sessions/:sessionId/messages/:rowId/tool-call for a deferred transcript tool result"
+    },
+    {
       "key": "apps/web/src/hooks/use-chat-history-navigation.ts|useChatHistoryNavigation",
       "count": 1,
       "reason": "adds pagination and search to /api/sessions/:id/messages"
@@ -15876,8 +15953,8 @@
     },
     {
       "key": "apps/web/src/lib/usage-summary-store.ts|refreshUsageSummary",
-      "count": 2,
-      "reason": "local request(mode) builds ${getApiUrl()}/api/provider-usage/summary?refresh=mode in this file"
+      "count": 4,
+      "reason": "local request(mode, profileId) sends GET /api/provider-usage/summary with refresh=0 for snapshots, refresh=1 for a live summary, or refresh=force and profileId for per-profile refresh"
     },
     {
       "key": "apps/web/src/lib/version-watchdog.ts|currentBuildStamp",
@@ -15946,13 +16023,13 @@
     "ALL /preview/{}/devtools/{}/socket",
     "ALL /preview/{}/live/{}/websockify",
     "DELETE /api/plugins/scan",
+    "GET /api/architecture",
     "GET /api/consent/pending/approve",
     "GET /api/consent/pending/approve-all",
     "GET /api/consent/pending/reject",
     "GET /api/plugins/scan",
     "GET /api/projects/{}/skill-proposals",
-    "GET /api/sessions/{}/messages/{}/tool-call",
-    "GET /api/threads/{}/activities/{}/tool-details",
+    "GET /stall",
     "POST /api/agents/{}/github-app/installation-url",
     "POST /api/chat/cancel",
     "POST /api/consent/pending/approve",
@@ -15961,6 +16038,7 @@
     "POST /api/jait-todos/{}/start",
     "POST /api/jait-todos/{}/work",
     "POST /chat/completions",
-    "POST /v1/chat/completions"
+    "POST /v1/chat/completions",
+    "PUT /api/architecture"
   ]
 }

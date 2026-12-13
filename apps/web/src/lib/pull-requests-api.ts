@@ -55,10 +55,10 @@ export const pullRequestsApi = {
     return response.pullRequest
   },
 
-  diff(repoId: string, number: number): Promise<PullRequestDiff> {
+  diff(repoId: string, number: number, signal?: AbortSignal): Promise<PullRequestDiff> {
     return request<PullRequestDiff>(
       repoPath(repoId, `/${number}/diff`),
-      { headers: headers() },
+      { headers: headers(), signal },
     )
   },
 

@@ -255,7 +255,9 @@ async fn authenticated_crud_foreign_owners_null_patches_queries_and_export_match
         }
     }
     steps.extend([json!({"method":"DELETE","path":"/api/reminders/$r0","user":"owner"}),json!({"method":"DELETE","path":"/api/reminders/$r0","user":"owner"}),json!({"method":"GET","path":"/api/reminders","cookie":"owner","headers":{"origin":"https://foreign.invalid"}})]);
-    scenario(json!({"op":"nativereminderhttp.routes","steps":steps})).await;
+    let seed = "INSERT INTO projects(id,user_id,title,node_id,created_at,last_active_at)                 VALUES ('p','owner','Project','gateway','old','old');
+                INSERT INTO sessions(id,user_id,created_at,last_active_at)                 VALUES ('s','owner','old','old');";
+    scenario(json!({"op":"nativereminderhttp.routes","steps":steps,"seed":seed})).await;
 }
 #[tokio::test]
 async fn optional_dependencies_validate_owned_targets_merge_engine_records_and_preserve_call_order()

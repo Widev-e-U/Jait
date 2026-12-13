@@ -20,7 +20,7 @@ export async function dispatch(c:any){
   if(!p)return {provision:null,warnings,entries:entries()};
   const wrapper=p.env.PI_ACP_PI_COMMAND!,dir=dirname(wrapper),config=join(dir,'mcp.json');
   const text=readFileSync(wrapper,'utf8');
-  const v:any={env:{PI_ACP_PI_COMMAND:normalize(wrapper,dir)},config:JSON.parse(readFileSync(config,'utf8')),wrapper:units(normalize(text,dir)),privateDirectory:(statSync(dir).mode&0o777)===0o700,executable:c.windows?null:!!(statSync(wrapper).mode&0o100)};
+  const v:any={env:{PI_ACP_PI_COMMAND:normalize(wrapper,dir)},config:JSON.parse(readFileSync(config,'utf8')),wrapper:units(normalize(text,dir)),privateDirectory:(statSync(dir).mode&0o777)===0o700,privateConfig:(statSync(config).mode&0o777)===0o600,executable:c.windows?null:!!(statSync(wrapper).mode&0o100)};
   if(c.execute){
    const child=spawnSync(wrapper,c.args??[],{encoding:'utf8',env:{...process.env,JAIT_PI_MARKER:'expanded'}});
    v.execution={status:child.status,output:child.status===0?JSON.parse(child.stdout).map((s:string)=>normalize(s,dir)):child.stdout};

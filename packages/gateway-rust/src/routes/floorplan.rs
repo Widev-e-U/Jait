@@ -695,7 +695,7 @@ async fn resolve_llm(
         .await
         .map_err(|_| "Settings are unavailable".to_string())?;
     let api_keys: HashMap<String, String> = settings.api_keys.into_iter().collect();
-    let config = JaitLlmConfig::default();
+    let config = JaitLlmConfig::from_environment();
     // A user backend wins unless it is plain `openai`, which is the default.
     // Node: userBackend && userBackend !== "openai" ? userBackend : config.llmProvider.
     let configured = crate::app_config::load();

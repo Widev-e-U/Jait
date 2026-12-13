@@ -4,6 +4,9 @@
 //! HTTP to it, so routing, method dispatch, auth gating, status codes and body
 //! shapes are all exercised through the public `jait_gateway` API only.
 
+#[path = "../src/internal_driver.rs"]
+mod internal_driver;
+
 use serde_json::{Value, json};
 
 pub const SECRET: &str = "contract-test-secret-0123456789abcdef0123456789";
@@ -202,6 +205,72 @@ mod plans {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0]["id"], json!(id));
         server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn standalone_plan_starts_wait_for_completed_dependencies_like_typescript() {
+        let tasks = json!([
+            {"id":"first","title":"First","status":"approved"},
+            {"id":"second","title":"Second","status":"approved","dependsOn":["first","missing"]},
+            {"id":"existing","title":"Existing","status":"approved","dependsOn":["first"],"threadId":"live"},
+        ]);
+        let seed = format!(
+            "INSERT INTO automation_repositories(id,user_id,name,default_branch,local_path,created_at,updated_at) \
+             VALUES('repo-1','{OWNER}','jait','main','/fixture','old','old');\n\
+             INSERT INTO automation_plans(id,repo_id,user_id,title,status,tasks,created_at,updated_at) \
+             VALUES('p','repo-1','{OWNER}','Ordered','draft','{tasks}','old','old');"
+        );
+        let mut ready = tasks.clone();
+        ready[0]["status"] = json!("completed");
+        ready[1]["dependsOn"] = json!(["first"]);
+        let steps = json!([
+            {"method":"POST","path":"/api/plans/p/tasks/second/start"},
+            {"method":"POST","path":"/api/plans/p/tasks/existing/start"},
+            {"method":"GET","path":"/api/plans/p"},
+            {"method":"POST","path":"/api/plans/p/start"},
+            {"method":"PATCH","path":"/api/plans/p","body":{"tasks":ready}},
+            {"method":"POST","path":"/api/plans/p/tasks/second/start"},
+        ]);
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let directory = root
+            .join(".jait/artifacts/gateway-rust/plan-dependency-contract")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&directory).unwrap();
+        let call = json!({"version":1,"calls":[{
+            "op":"nativeautomation.planDependencies", "seed":seed,
+            "owner":OWNER, "now":"2026-10-18T12:00:00.000Z", "steps":steps,
+        }]});
+        let reference = tokio::task::spawn_blocking(move || {
+            internal_driver::call(&root, &directory, call, &|| false).unwrap()
+        })
+        .await
+        .unwrap();
+        let auth = auth_seeded(|db| db.execute_batch(&seed).unwrap());
+        let server = Api::start(PlanRoutes::new(auth.clone()).router(), auth).await;
+        let mut actual = Vec::new();
+        for step in steps.as_array().unwrap() {
+            let (status, body) = server
+                .send(
+                    step["method"].as_str().unwrap(),
+                    step["path"].as_str().unwrap(),
+                    Some(&server.bearer),
+                    step.get("body").cloned(),
+                )
+                .await;
+            actual.push(
+                json!({"status":status,"error":body["error"],"task":body["task"],
+                "tasks":body["tasks"],"planStatus":body["plan"]["status"]}),
+            );
+        }
+        server.stop().await;
+        assert_eq!(json!(actual), reference[0]);
+        assert_eq!(actual[0]["status"], 409);
+        assert_eq!(actual[2]["planStatus"], "draft");
+        assert_eq!(actual[3]["tasks"], json!([tasks[0]]));
+        assert_eq!(actual[5]["task"]["id"], "second");
     }
 
     #[tokio::test]
@@ -712,12 +781,12 @@ mod project {
         assert_eq!(body["error"], json!("VALIDATION_ERROR"));
         assert_eq!(body["message"], json!("mode must be files or content"));
 
-        // A non-local surface is refused even without an open project.
+        // An unknown surface cannot be used to search the local filesystem.
         let (status, body) = server
             .ok("GET", "/api/project/search?query=x&surfaceId=abc")
             .await;
-        assert_eq!(status, 501);
-        assert_eq!(body["error"], json!("NOT_SUPPORTED"));
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], json!("NO_PROJECT"));
 
         // With valid options but no project, the project guard wins.
         let (status, body) = server.ok("GET", "/api/project/search?query=x").await;
@@ -833,20 +902,71 @@ mod project {
     }
 
     #[tokio::test]
-    async fn filesystem_surface_operations_are_not_wired_yet() {
+    async fn local_filesystem_edits_can_be_restored_or_accepted() {
         let root = temp_root("surface");
+        let file = std::path::Path::new(&root).join("tracked.txt");
+        std::fs::write(&file, "original").unwrap();
         let server = api_with_project(&root).await;
-        for op in ["backup", "undo", "undo-all", "apply-diff"] {
-            let (status, body) = server
-                .with("POST", &format!("/api/project/{op}"), json!({}))
-                .await;
-            assert_eq!(status, 501, "op {op}");
-            assert_eq!(body["error"], json!("SURFACE_UNAVAILABLE"), "op {op}");
-        }
-        // `reveal` is answered natively without a desktop shell.
-        let (status, body) = server.with("POST", "/api/project/reveal", json!({})).await;
+        let (status, _) = server.with("POST", "/api/project/backup", json!({})).await;
+        assert_eq!(status, 405);
+        let (status, body) = server
+            .with(
+                "POST",
+                "/api/project/write",
+                json!({"path":"tracked.txt","content":"changed"}),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        let backup_path = "/api/project/backup?path=tracked.txt";
+        let (status, body) = server.ok("GET", backup_path).await;
         assert_eq!(status, 200);
-        assert_eq!(body["ok"], json!(true));
+        assert_eq!(
+            body,
+            json!({"path":"tracked.txt","originalContent":"original","currentContent":"changed","hasBackup":true})
+        );
+        let (status, body) = server
+            .with("POST", "/api/project/undo", json!({"path":"tracked.txt"}))
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+        let (status, body) = server
+            .with(
+                "POST",
+                "/api/project/write",
+                json!({"path":"new.txt","content":"new"}),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        let (status, body) = server
+            .with(
+                "POST",
+                "/api/project/undo-all",
+                json!({"paths":["new.txt","missing.txt"]}),
+            )
+            .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            body["results"],
+            json!([{"path":"new.txt","restored":true},{"path":"missing.txt","restored":false}])
+        );
+        assert!(!std::path::Path::new(&root).join("new.txt").exists());
+        let (status, body) = server
+            .with(
+                "POST",
+                "/api/project/apply-diff",
+                json!({"path":"tracked.txt","content":"merged"}),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "merged");
+        let (status, body) = server.ok("GET", backup_path).await;
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], "NO_BACKUP");
+        let (status, body) = server
+            .with("POST", "/api/project/reveal", json!({"path":"tracked.txt"}))
+            .await;
+        assert_eq!(status, 200);
+        assert_eq!(body, json!({"ok":true,"revealed":false}));
         server.stop().await;
     }
 
@@ -1190,7 +1310,7 @@ mod threads {
         assert_eq!(list[0]["id"], json!("t-new"));
         assert_eq!(list[1]["id"], json!("t-old"));
         assert_eq!(list[0]["title"], json!("Newer"));
-        assert_eq!(list[0]["runtimeMode"], json!("full-access"));
+        assert_eq!(list[0]["runtimeMode"], json!("supervised"));
 
         let (status, body) = server.ok("GET", "/api/threads?limit=1").await;
         assert_eq!(status, 200);
@@ -1816,11 +1936,14 @@ mod providers {
             (400, json!({"error": "Enter an Ollama Cloud API key."}))
         );
 
-        assert_eq!(valid_ollama_session(None).unwrap(), None);
+        assert_eq!(
+            error_of(valid_ollama_session(None)).await,
+            (400, json!({"error": "Enter an Ollama browser session."}))
+        );
         assert_eq!(valid_ollama_session(Some(&Value::Null)).unwrap(), None);
         assert_eq!(
-            valid_ollama_session(Some(&json!(" cookie=1 "))).unwrap(),
-            Some("cookie=1".to_string())
+            valid_ollama_session(Some(&json!(" __Secure-session=fixture-token "))).unwrap(),
+            Some("fixture-token".to_string())
         );
         assert_eq!(
             error_of(valid_ollama_session(Some(&json!(7)))).await,
@@ -1897,9 +2020,26 @@ mod providers {
 
     #[tokio::test]
     async fn route_table_and_query_flag_parsing_match_the_registered_surface() {
-        assert_eq!(ROUTE_TABLE.len(), 19);
+        assert_eq!(ROUTE_TABLE.len(), 23);
         for expected in [
             ("GET", "/api/providers"),
+            (
+                "POST",
+                "/api/provider-usage/codex/{account_id}/reset-credit",
+            ),
+            ("POST", "/api/providers/backend/test"),
+            (
+                "GET",
+                "/api/providers/{id}/auth/login/terminal/{terminalId}",
+            ),
+            (
+                "POST",
+                "/api/providers/{id}/auth/login/terminal/{terminalId}",
+            ),
+            (
+                "DELETE",
+                "/api/providers/{id}/auth/login/terminal/{terminalId}",
+            ),
             ("POST", "/api/providers/{id}/auth/login/input"),
             ("POST", "/api/providers/models/reset"),
             ("GET", "/api/providers/{id}/models"),
@@ -2099,11 +2239,20 @@ mod mobile {
     #[tokio::test]
     async fn device_registration_validates_then_serves_heartbeats() {
         let api = bare().await;
-        let (status, body) = api
+        let (status, _) = api
             .send(
                 "POST",
                 "/api/mobile/devices/register",
                 None,
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(status, 401);
+        let (status, body) = api
+            .send(
+                "POST",
+                "/api/mobile/devices/register",
+                Some(&api.bearer),
                 Some(json!({"name": "Phone"})),
             )
             .await;
@@ -2114,7 +2263,7 @@ mod mobile {
             .send(
                 "POST",
                 "/api/mobile/devices/register",
-                None,
+                Some(&api.bearer),
                 Some(json!({
                     "id": " d1 ",
                     "name": "Phone",
@@ -2130,19 +2279,31 @@ mod mobile {
             json!({"id": "d1", "name": "Phone", "platform": "mobile", "capabilities": ["notify", "3"]})
         );
 
-        let (status, body) = api.send("GET", "/api/mobile/devices", None, None).await;
+        let (status, body) = api
+            .send("GET", "/api/mobile/devices", Some(&api.bearer), None)
+            .await;
         assert_eq!(status, 200);
         assert_eq!(body["devices"].as_array().unwrap().len(), 1);
 
         let (status, body) = api
-            .send("POST", "/api/mobile/devices/d1/heartbeat", None, None)
+            .send(
+                "POST",
+                "/api/mobile/devices/d1/heartbeat",
+                Some(&api.bearer),
+                None,
+            )
             .await;
         assert_eq!(status, 200);
         assert_eq!(body["ok"], true);
         assert_eq!(body["device"]["id"], "d1");
 
         let (status, body) = api
-            .send("POST", "/api/mobile/devices/nope/heartbeat", None, None)
+            .send(
+                "POST",
+                "/api/mobile/devices/nope/heartbeat",
+                Some(&api.bearer),
+                None,
+            )
             .await;
         assert_eq!(status, 404);
         assert_eq!(body, json!({"error": DEVICE_NOT_FOUND}));
@@ -3261,13 +3422,10 @@ mod chat {
     #[tokio::test]
     async fn unsupported_options_are_named_even_when_null() {
         let server = api().await;
-        // Omission may select a server default; an explicit value would express
-        // provider or security intent, so it is refused by name.
         for (option, value) in [
-            ("model", json!("gpt-4o")),
-            ("provider", json!(null)),
             ("attachments", json!([])),
-            ("runtimeMode", json!("")),
+            ("personaAgentId", json!(null)),
+            ("_queuedDrain", json!(false)),
         ] {
             let (status, body) = server
                 .with(
@@ -3367,16 +3525,26 @@ mod chat {
         assert_eq!(status, 200, "{body}");
         assert_eq!(body, json!({"ok": true, "cancelled": false}));
 
-        // A path session plus a non-empty body is ambiguous and refused.
+        // The route takes its session from the path. Only an explicit queued
+        // message changes a regular cancel into a stop-and-send request.
         let (status, body) = server
             .with(
                 "POST",
                 "/api/sessions/sess-1/cancel",
-                json!({"sessionId": "sess-1"}),
+                json!({"sessionId": "sess-other"}),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body, json!({"ok":true,"cancelled":false}));
+        let (status, body) = server
+            .with(
+                "POST",
+                "/api/sessions/sess-1/cancel",
+                json!({"queuedMessageId":" "}),
             )
             .await;
         assert_eq!(status, 400, "{body}");
-        assert_eq!(body, json!({"error": "INVALID_CANCEL_REQUEST"}));
+        assert_eq!(body["error"], "VALIDATION_ERROR");
 
         for payload in [json!({"sessionId": ""}), json!({}), json!({"sessionId": 7})] {
             let (status, body) = server

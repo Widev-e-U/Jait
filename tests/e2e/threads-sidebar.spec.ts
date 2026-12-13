@@ -58,8 +58,9 @@ for (const viewport of [{ width: 360, height: 740 }, { width: 1440, height: 900 
     await expect(tools.getByRole('button', { name: 'Plans' })).toBeEnabled()
     await tools.getByRole('button', { name: 'Repositories' }).click()
     await expect(action).toBeVisible()
-    await expect(action).toHaveCSS('width', '44px')
-    await expect(action).toHaveCSS('height', '44px')
+    const targetSize = mobile ? '44px' : '36px'
+    await expect(action).toHaveCSS('width', targetSize)
+    await expect(action).toHaveCSS('height', targetSize)
     if (mobile) await action.click()
     else {
       await action.focus()
@@ -79,7 +80,7 @@ for (const viewport of [{ width: 360, height: 740 }, { width: 1440, height: 900 
     await expect(option).toBeInViewport()
     await option.click()
     const title = await dialog.getByText(firstTask).boundingBox()
-    const close = dialog.getByRole('button', { name: 'Close', exact: true }).last()
+    const close = dialog.locator('[data-slot="dialog-close"]')
     const progress = await dialog.getByText('0/2 done').boundingBox()
     const closeBox = await close.boundingBox()
     expect(title!.width).toBeGreaterThan(140)

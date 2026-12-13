@@ -202,6 +202,31 @@ fn usage_summary_preserves_quota_order_labels_plan_precedence_and_error_metadata
         assert_eq!(actual, expected, "{}", v["name"]);
     }
 }
+#[test]
+fn usage_retry_after_deadlines_and_errors_match_typescript() {
+    let headers = [
+        Some("3600"),
+        Some("0002"),
+        Some("Thu, 01 Jan 1970 01:00:00 GMT"),
+        Some("2026-10-18T13:00:00.000Z"),
+        Some("invalid"),
+        Some(""),
+        None,
+    ];
+    let now = 176_000;
+    let expected = reference(json!({
+        "op": "nativefeedback.retryAfter", "provider": "Claude", "headers": headers, "now": now,
+    }));
+    let actual: Vec<_> = headers
+        .into_iter()
+        .map(|header| {
+            let error = RefreshError::from_retry_after("Claude", header, now);
+            json!({"message": error.as_str(), "retryAt": error.retry_at_ms()})
+        })
+        .collect();
+    assert_eq!(json!(actual), expected);
+}
+
 type Handles = Vec<(String, RefreshFuture<Value>)>;
 type Releases = Arc<Mutex<BTreeMap<String, oneshot::Sender<()>>>>;
 fn run(
@@ -215,10 +240,11 @@ fn run(
     let held = step["hold"] == true;
     let value = step["value"].clone();
     let error = if let Some(deadline) = step["errorRetryAt"].as_i64() {
-        Some(RefreshError::rate_limited(
-            "Claude limited usage requests (HTTP 429). Jait will retry later.".into(),
-            deadline,
-        ))
+        let header = chrono::DateTime::from_timestamp_millis(deadline)
+            .unwrap()
+            .format("%a, %d %b %Y %H:%M:%S GMT")
+            .to_string();
+        Some(RefreshError::from_retry_after("Claude", Some(&header), 0))
     } else {
         step["error"].as_str().map(RefreshError::from)
     };
@@ -326,10 +352,13 @@ async fn cache(vector: &Value) -> Value {
     actual
 }
 #[tokio::test]
-async fn usage_cache_shares_active_requests_and_enforces_manual_cooldown() {
+async fn usage_cache_shares_active_requests_and_refreshes_immediately_after_completion() {
     let v = cache(&vectors()["cache"][0]).await;
     assert_eq!(v["results"][2]["sameAs"], "first");
-    assert_eq!(v["loads"], json!(["first", "forced", "expired"]));
+    assert_eq!(
+        v["loads"],
+        json!(["first", "immediate", "forced", "expired"])
+    );
 }
 #[tokio::test]
 async fn usage_cache_reuses_failures_and_caps_backoff_then_resets_after_success() {
@@ -389,13 +418,200 @@ async fn usage_cache_keeps_active_work_when_waiters_drop_and_never_evicts_it() {
 }
 
 #[tokio::test]
-async fn usage_cache_manual_refresh_respects_settled_failure_backoff() {
+async fn usage_cache_manual_refresh_bypasses_settled_failure_backoff() {
     let v = cache(&vectors()["cache"][4]).await;
-    assert_eq!(v["loads"], json!(["a", "c", "e"]));
+    assert_eq!(v["loads"], json!(["a", "b", "c", "d", "e"]));
 }
 
 #[tokio::test]
 async fn usage_cache_honors_retry_deadlines_from_errors_and_failed_values() {
     let v = cache(&vectors()["cache"][5]).await;
-    assert_eq!(v["loads"], json!(["limited", "retry", "recover"]));
+    assert_eq!(
+        v["loads"],
+        json!([
+            "limited",
+            "retry",
+            "recover",
+            "limited_again",
+            "forced_recovery"
+        ])
+    );
+}
+
+#[test]
+fn provider_retry_after_ignores_invalid_numbers_and_matches_reference_delays() {
+    use jait_gateway::providers::provider_retry::parse_retry_after_ms;
+
+    let headers = [
+        None,
+        Some(""),
+        Some("NaN"),
+        Some("Infinity"),
+        Some("-Infinity"),
+        Some("broken"),
+        Some("12"),
+        Some("-1"),
+        Some("0.125"),
+        Some("0x10"),
+        Some("\u{feff}2\u{feff}"),
+        Some("Wed, 21 Oct 2015 07:28:00 GMT"),
+    ];
+    let parsed = headers.map(parse_retry_after_ms);
+    let now = chrono::DateTime::parse_from_rfc3339(NOW)
+        .unwrap()
+        .timestamp_millis();
+    let tool_loop =
+        headers.map(|header| jait_gateway::tools::agent_loop::parse_retry_after_ms(header, now));
+    assert_eq!(json!(tool_loop), json!(parsed));
+    assert_eq!(parsed[2], None);
+    assert_eq!(parsed[5], None);
+    assert_eq!(parsed[8], Some(125));
+    assert_eq!(
+        json!(parsed),
+        reference(json!({
+            "op":"nativefeedback.providerRetryAfter", "headers":headers, "now":NOW,
+        }))
+    );
+}
+
+#[test]
+fn provider_retry_classification_backoff_and_notices_match_reference() {
+    use jait_gateway::providers::provider_retry::{
+        MAX_PROVIDER_RETRY_ATTEMPTS, classify, parse_retry_after_text_ms, provider_retry_delay_ms,
+    };
+    let cases = [
+        (None, "Rate limited — wait\u{00a0}500 ms".to_owned()),
+        (Some(429), "try again in 5 msec".to_owned()),
+        (Some(503), "try again in 1.5 seconds, 750ms".to_owned()),
+        (Some(429), "retry in 1m30s".to_owned()),
+        (Some(429), "retry in 1m31s".to_owned()),
+        (Some(429), "please log in".to_owned()),
+        (None, "word_429_rest".to_owned()),
+        (None, "é429é".to_owned()),
+        (None, "preoverloaded".to_owned()),
+        (None, "429 exceeded your\nquota".to_owned()),
+        (None, "429 exceeded your trial quota".to_owned()),
+        (None, "429 exceeded yourquota".to_owned()),
+        (None, "429\u{00a0}\u{feff} cost".to_owned()),
+        (Some(502), format!("a{}x", "😀".repeat(93))),
+        (Some(502), format!("a{}", "😀".repeat(100))),
+    ];
+    let expected = reference(json!({"op":"nativefeedback.providerRetryPolicy", "now":NOW,
+        "cases":cases.iter().map(|(status,message)| {
+            let mut input=json!({"message":message});
+            if let Some(status)=status { input["status"]=json!(status); }
+            input
+        }).collect::<Vec<_>>()
+    }));
+    let actual = cases.iter().map(|(status, message)| {
+        let classified = classify(*status, Some(message));
+        let delay = classified.as_ref().map(|c| provider_retry_delay_ms(2, c.retry_after_ms));
+        let notice = classified.as_ref().zip(delay).map(|(c, delay)| c.message(2, MAX_PROVIDER_RETRY_ATTEMPTS, delay));
+        let classification = classified.map(|c| json!({"reason":c.reason.as_str(),"retryAfterMs":c.retry_after_ms,"detail":c.detail}));
+        json!({"wait":parse_retry_after_text_ms(Some(message)),"classification":classification,"delay":delay,"notice":notice})
+    }).collect::<Vec<_>>();
+    assert_eq!(json!(actual), expected);
+}
+
+#[tokio::test]
+async fn acp_retry_can_follow_session_metadata_and_fences_output_consent_and_cancellation() {
+    use jait_gateway::{
+        execution::process_runner::ProcessCancellation,
+        providers::acp_provider::{
+            AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner, AcpTransport,
+        },
+    };
+
+    let fixture = root().join("tests/contract/fixtures/acp-retry.mjs");
+    for (scenario, expected_prompts) in [
+        ("metadata", 2),
+        ("content", 1),
+        ("approval", 1),
+        ("cancel", 1),
+    ] {
+        let work = root()
+            .join(".jait/artifacts/gateway-rust/native-feedback")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&work).unwrap();
+        let prompts = work.join("native-prompts");
+        let config = AcpProviderConfig {
+            id: "retry-fixture".into(),
+            command: "node".into(),
+            provider_type: "retry-fixture".into(),
+            args: vec![
+                fixture.to_str().unwrap().into(),
+                scenario.into(),
+                prompts.to_str().unwrap().into(),
+            ],
+            execution_node_id: None,
+        };
+        let cancellation = ProcessCancellation::default();
+        let (transport, updates, _) =
+            AcpTransport::spawn(&config, work.to_str().unwrap(), &BTreeMap::new()).unwrap();
+        let (owner, mut events) = AcpSessionOwner::start_cancellable(
+            transport,
+            updates,
+            "session".into(),
+            "agent".into(),
+            "turn".into(),
+            json!([{"type":"text","text":"Check retry sequencing"}]),
+            cancellation.clone(),
+        )
+        .unwrap();
+        let mut trace = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = events.recv().await {
+                match event.event {
+                    AcpOwnerEvent::Update(event) => {
+                        let event = event.to_value();
+                        match event["type"].as_str() {
+                            Some("provider_retry") => {
+                                trace.push(json!([
+                                    "retry",
+                                    event["reason"],
+                                    event["attempt"],
+                                    event["delayMs"]
+                                ]));
+                                if scenario == "cancel" {
+                                    cancellation.cancel();
+                                }
+                            }
+                            Some("token") => trace.push(json!(["token", event["content"]])),
+                            Some("activity") if event["kind"] == "available_commands_update" => {
+                                trace.push(json!(["commands"]))
+                            }
+                            _ => {}
+                        }
+                    }
+                    AcpOwnerEvent::Approval(_) => trace.push(json!(["approval"])),
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("ACP case {scenario} did not settle"));
+        let settled = owner.settle().await.unwrap();
+        assert_eq!(
+            settled.result.is_ok(),
+            scenario == "metadata",
+            "{} {:?}",
+            scenario,
+            settled.result
+        );
+        assert_eq!(
+            fs::read_to_string(&prompts).unwrap().lines().count(),
+            expected_prompts,
+            "{scenario}"
+        );
+        let actual =
+            json!({"trace":trace,"prompts":expected_prompts,"completed":settled.result.is_ok()});
+        match scenario {
+            "metadata" | "content" => {
+                let expected = tokio::task::spawn_blocking(move || reference(json!({"op":"nativefeedback.acpRetryTrace","scenario":scenario,"workDir":work}))).await.unwrap();
+                assert_eq!(actual, expected);
+            }
+            "approval" => assert_eq!(actual["trace"], json!([["approval"]])),
+            "cancel" => assert_eq!(actual["trace"], json!([["retry", "rate_limit", 1, 10000]])),
+            _ => unreachable!(),
+        }
+    }
 }

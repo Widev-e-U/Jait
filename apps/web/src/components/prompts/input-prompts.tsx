@@ -1,6 +1,6 @@
 import { subscribeGatewayEvents, subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { MessageLink } from '@/components/ui/message-link'
-import { chatNotificationLink } from '@jait/shared'
+import { chatNotificationLink, type AgentQuestionNotification } from '@jait/shared'
 import { useState, useEffect, useCallback, useRef, useId, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowUpRight, Check, ChevronDown, ChevronLeft, CornerDownLeft, Eye, EyeOff, KeyRound, Loader2, MessageCircleQuestion } from 'lucide-react'
 import { toast } from 'sonner'
@@ -431,6 +431,7 @@ interface UserQuestionRequest {
   requestedBy: string | null
   title: string
   attention: 'normal' | 'urgent'
+  agentNotification?: AgentQuestionNotification
   questions: UserQuestionItem[]
   expiresAt: string | null
   status: 'pending' | 'submitted' | 'cancelled' | 'timeout'
@@ -485,15 +486,28 @@ export function getActiveUserQuestion<T extends { sessionId: string; roomId?: st
 }
 
 export function shouldNotifyForUserQuestion({
-  requestSessionId,
+  request,
   activeSessionId,
   appIsBackgrounded,
 }: {
-  requestSessionId: string
+  request: Pick<UserQuestionRequest, 'sessionId' | 'requestedBy' | 'agentNotification'>
   activeSessionId: string | null
   appIsBackgrounded: boolean
 }) {
-  return requestSessionId !== activeSessionId || appIsBackgrounded
+  return Boolean(request.agentNotification || request.requestedBy === 'browser.handoff')
+    && (request.sessionId !== activeSessionId || appIsBackgrounded)
+}
+
+function notifyForUserQuestion(request: UserQuestionRequest) {
+  return triggerSystemNotification({
+    id: attentionKey('question', request.id),
+    synchronized: true,
+    link: chatNotificationLink(request.sessionId),
+    title: request.title,
+    body: request.questions[0]?.question ?? 'Jait needs your input.',
+    ...request.agentNotification,
+    includeToast: Boolean(request.agentNotification),
+  })
 }
 
 /** Submit answers for a question request (shared by chat overlay and team-room card). */
@@ -530,7 +544,8 @@ export function useUserQuestionPrompt({
   const nativeQuestionStatesRef = useRef(new Map<string, 'presenting' | 'resolved'>())
   const activeRequest = getActiveUserQuestion(requests, sessionId)
   // Browser handoffs stay inline so a native question modal cannot cover the browser.
-  const nativeRequest = requests.find(request => request.requestedBy !== 'browser.handoff' && !request.roomId) ?? null
+  // Only saved agents can interrupt with the native question prompt.
+  const nativeRequest = requests.find(request => request.agentNotification && request.requestedBy !== 'browser.handoff' && !request.roomId) ?? null
 
   const authHeaders = useCallback((contentType = false) => {
     const headers: Record<string, string> = {}
@@ -602,7 +617,7 @@ export function useUserQuestionPrompt({
     nativeQuestionStatesRef.current.set(request.id, 'presenting')
     const nativeRequest = {
       id: request.id,
-      title: request.title,
+      title: request.agentNotification?.title ?? request.title,
       attention: request.attention,
       questions: request.questions,
     }
@@ -627,36 +642,12 @@ export function useUserQuestionPrompt({
         return
       }
     } catch {
-      if (nativeQuestionStatesRef.current.get(request.id) === 'resolved') {
-        nativeQuestionStatesRef.current.delete(request.id)
-        return
-      }
-      await triggerSystemNotification({
-        id: attentionKey('question', request.id),
-        synchronized: true,
-        link: chatNotificationLink(request.sessionId),
-        title: request.title,
-        body: request.questions[0]?.question ?? 'Jait needs your input.',
-        level: 'warning',
-        includeToast: false,
-      })
-      nativeQuestionStatesRef.current.delete(request.id)
-      return
+      // If the native presenter fails, fall back to a notification that opens the question.
     }
 
-    if (nativeQuestionStatesRef.current.get(request.id) === 'resolved') {
-      nativeQuestionStatesRef.current.delete(request.id)
-      return
+    if (nativeQuestionStatesRef.current.get(request.id) !== 'resolved') {
+      await notifyForUserQuestion(request)
     }
-    await triggerSystemNotification({
-      id: attentionKey('question', request.id),
-      synchronized: true,
-      link: chatNotificationLink(request.sessionId),
-      title: request.title,
-      body: request.questions[0]?.question ?? 'Jait needs your input.',
-      level: 'warning',
-      includeToast: false,
-    })
     nativeQuestionStatesRef.current.delete(request.id)
   }, [submitRequestAnswers])
 
@@ -687,19 +678,11 @@ export function useUserQuestionPrompt({
           setRequests((prev) => [request, ...prev.filter((item) => item.id !== request.id)])
           const appIsBackgrounded = document.visibilityState !== 'visible' || !document.hasFocus()
           if (shouldNotifyForUserQuestion({
-            requestSessionId: request.sessionId,
+            request,
             activeSessionId: sessionId,
             appIsBackgrounded,
           }) && !hasAndroidUserQuestionPresenter()) {
-            void triggerSystemNotification({
-              id: attentionKey('question', request.id),
-              synchronized: true,
-              link: chatNotificationLink(request.sessionId),
-              title: request.title,
-              body: request.questions[0]?.question ?? 'Jait needs your input.',
-              level: 'info',
-              includeToast: false,
-            })
+            void notifyForUserQuestion(request)
           }
         }
         if (msg.type === 'user-question.resolved') {

@@ -61,6 +61,17 @@ pub fn authorize(
         .replace("${username}", &user.username)
         .replace("${locale}", &config.locale);
     let format = json!({"type":"audio/pcm","rate":24000});
+    let tool_schemas: Vec<_> = tools
+        .iter()
+        .map(|tool| {
+            json!({
+                "type": tool.kind,
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": crate::tools::tool_schema_depth::prune(&tool.parameters),
+            })
+        })
+        .collect();
     let update = json!({"type":"session.update","session":{
         "type":"realtime",
         "instructions":instructions,
@@ -69,7 +80,7 @@ pub fn authorize(
             "input":{"format":format,"turn_detection":turn_detection(&user_keys,&config.environment),"transcription":{"model":transcribe_model,"prompt":prompt}},
             "output":{"format":format,"voice":voice},
         },
-        "tools":tools,
+        "tools":tool_schemas,
         "tool_choice":"auto",
     }});
     Ok(AuthorizedConnection {

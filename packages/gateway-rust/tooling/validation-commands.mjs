@@ -8,6 +8,6 @@ export function validationCommands(root, targets, fullContracts = false) {
     [path('packages/gateway-rust/run.mjs'), 'fmt'],
     [path('packages/gateway-rust/run.mjs'), 'clippy', '--all-targets', '--', '-D', 'warnings'],
     [path('packages/gateway-rust/run.mjs'), 'test', '--lib'],
-    [path('tests/contract/run.mjs'), 'test', ...(fullContracts ? [] : targets.flatMap(target => ['--test', target]))],
+    [path('tests/contract/run.mjs'), 'test', ...(fullContracts ? [] : ['--no-fail-fast', ...targets.flatMap(target => ['--test', target])])],
   ];
 }
