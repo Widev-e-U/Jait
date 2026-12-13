@@ -306,9 +306,7 @@ const FAIL_CLOSED = new Set([]);
 const FAIL_CLOSED_ROUTES = new Set([]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
-const INCOMPLETE_ROUTES = new Set([
-  'POST /api/git/inventory', // Local and Rust-paired projects are mounted; legacy paired devices lack scoped inventory.
-]);
+const INCOMPLETE_ROUTES = new Set([]);
 // --- Rust routes (axum) ---
 const rustRoutes = new Set();
 const rustFile = new Map();

@@ -1,12 +1,11 @@
 {
   "summary": {
     "httpTotal": 530,
-    "native-tested": 529,
-    "mounted-incomplete": 1,
-    "nativeRouteReferencePct": 99.8,
-    "nativeTested": 726,
+    "native-tested": 530,
+    "nativeRouteReferencePct": 100,
+    "nativeTested": 727,
     "nativeTestedDenominator": 727,
-    "nativeTestedPct": 99.86,
+    "nativeTestedPct": 100,
     "wsTotal": 161,
     "wsUpgrades": 6,
     "wsInbound": 48,
@@ -21,9 +20,9 @@
     "backgroundServices": 36,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 529,
+      "native-tested": 530,
       "native-untested": 0,
-      "missing": 1
+      "missing": 0
     },
     "wsRustStatus": {
       "native-tested": 161,
@@ -5981,11 +5980,24 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_serves_granted_filesystem_and_shuts_down"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",

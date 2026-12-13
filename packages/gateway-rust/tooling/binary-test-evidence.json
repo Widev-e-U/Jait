@@ -1323,6 +1323,24 @@
     },
     {
       "method": "POST",
+      "path": "/api/git/inventory",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_serves_granted_filesystem_and_shuts_down"
+        }
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/git/branches",
       "tests": [
         {

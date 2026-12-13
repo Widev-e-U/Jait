@@ -7,12 +7,11 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 530,
-  "native-tested": 529,
-  "mounted-incomplete": 1,
-  "nativeRouteReferencePct": 99.8,
-  "nativeTested": 726,
+  "native-tested": 530,
+  "nativeRouteReferencePct": 100,
+  "nativeTested": 727,
   "nativeTestedDenominator": 727,
-  "nativeTestedPct": 99.86,
+  "nativeTestedPct": 100,
   "wsTotal": 161,
   "wsUpgrades": 6,
   "wsInbound": 48,
@@ -27,9 +26,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 36,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 529,
+    "native-tested": 530,
     "native-untested": 0,
-    "missing": 1
+    "missing": 0
   },
   "wsRustStatus": {
     "native-tested": 161,
@@ -386,7 +385,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/git/gh-status` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/identity` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary` | routes/git.ts |
 | POST | `/api/git/init` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary` | routes/git.ts |
-| POST | `/api/git/inventory` | missing | mounted-incomplete |  | routes/git.ts |
+| POST | `/api/git/inventory` | native-tested | native-tested | `tests/binary_git_routes.rs::git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`, `tests/binary_node_credentials.rs::outbound_primary_link_serves_granted_filesystem_and_shuts_down` | routes/git.ts |
 | POST | `/api/git/pr-checks` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/pull` | native-tested | native-tested | `tests/binary_git_routes.rs::git_fetch_and_pull_require_destination_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/remove-worktree` | native-tested | native-tested | `tests/binary_git_routes.rs::git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary` | routes/git.ts |
