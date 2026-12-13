@@ -278,6 +278,53 @@ describe("GitService worktree cleanup", () => {
     }
   });
 
+  it("links ignored JS node_modules without dirtying git status or leaking workspace isolation", { timeout: 15_000 }, async () => {
+    const repoDir = await mkdtemp(join(tmpdir(), "git-link-nm-test-"));
+    const worktreeDir = `${repoDir}-worktree`;
+    try {
+      git(repoDir, "init");
+      git(repoDir, "config user.email test@test.com");
+      git(repoDir, "config user.name Test");
+      await writeFile(join(repoDir, ".gitignore"), "node_modules/\n");
+      await writeFile(join(repoDir, "package.json"), JSON.stringify({ name: "demo", workspaces: ["packages/*"] }));
+      await mkdir(join(repoDir, "packages", "lib"), { recursive: true });
+      await mkdir(join(repoDir, "packages", "app"), { recursive: true });
+      await writeFile(join(repoDir, "packages", "lib", "index.js"), "export const v = 'main';\n");
+      await writeFile(join(repoDir, "packages", "app", "package.json"), JSON.stringify({ name: "@demo/app" }));
+      await mkdir(join(repoDir, "node_modules", ".bun", "pkg@1.0.0", "node_modules", "pkg"), { recursive: true });
+      await writeFile(join(repoDir, "node_modules", ".bun", "pkg@1.0.0", "node_modules", "pkg", "index.js"), "export default 1;\n");
+      await symlink(".bun/pkg@1.0.0/node_modules/pkg", join(repoDir, "node_modules", "pkg"));
+      await mkdir(join(repoDir, "node_modules", ".vitest-cache"), { recursive: true });
+      await mkdir(join(repoDir, "packages", "app", "node_modules", "@demo"), { recursive: true });
+      await symlink("../../../lib", join(repoDir, "packages", "app", "node_modules", "@demo", "lib"));
+      git(repoDir, "add .gitignore package.json packages/lib/index.js packages/app/package.json");
+      git(repoDir, "commit -m initial");
+
+      await new GitService().createWorktree(
+        repoDir,
+        git(repoDir, "branch --show-current"),
+        "jait/link-nm",
+        worktreeDir,
+        { fastPath: false },
+      );
+
+      // Root node_modules is a real directory ignored by `node_modules/` in .gitignore,
+      // containing symlinks to installed entries while omitting shared cache directories.
+      expect((await lstat(join(worktreeDir, "node_modules"))).isDirectory()).toBe(true);
+      expect((await lstat(join(worktreeDir, "node_modules", ".bun"))).isSymbolicLink()).toBe(true);
+      expect(await readFile(join(worktreeDir, "node_modules", "pkg", "index.js"), "utf8")).toBe("export default 1;\n");
+      await expect(lstat(join(worktreeDir, "node_modules", ".vitest-cache"))).rejects.toMatchObject({ code: "ENOENT" });
+      // Workspace symlink resolves to the worktree's own copy, not main repo's.
+      await writeFile(join(worktreeDir, "packages", "lib", "index.js"), "export const v = 'worktree';\n");
+      expect(await readFile(join(worktreeDir, "packages", "app", "node_modules", "@demo", "lib", "index.js"), "utf8"))
+        .toBe("export const v = 'worktree';\n");
+      expect(git(worktreeDir, "status --porcelain")).toBe("M packages/lib/index.js");
+    } finally {
+      await rm(worktreeDir, { recursive: true, force: true });
+      await rm(repoDir, { recursive: true, force: true });
+    }
+  });
+
   it("accepts only descendants of Jait's managed worktree root", () => {
     const managedRoot = join(process.env["JAIT_STATE_DIR"] ?? join(homedir(), ".jait"), "worktrees");
 

@@ -18,12 +18,13 @@ describe('SidePanel', () => {
     expect(markup).toContain('>main</span>')
   })
 
-  it('renders the 35px panel header shared with the chat panel sections', () => {
+  it('uses the workspace header and heading styles', () => {
     const markup = renderToStaticMarkup(
       <SidePanel label="Repositories" title="Repositories" />,
     )
 
-    expect(markup).toContain('h-[35px]')
+    expect(markup).toContain('ui-workspace-header')
+    expect(markup).toContain('ui-workspace-heading')
   })
 
   it('renders a muted preview line under the label when description is given', () => {

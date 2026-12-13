@@ -1617,6 +1617,7 @@ describe("runAgentLoop provider completion", () => {
   function runCompletionTest(
     responses: Response[],
     executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
   ) {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
       const response = responses.shift();
@@ -1645,7 +1646,7 @@ describe("runAgentLoop provider completion", () => {
       sessionId,
       toolSessionId,
       abort: new AbortController(),
-      maxRounds: 8,
+      maxRounds,
       mode: "agent",
       onEvent: event => events.push(event),
       onContext: round => rounds.push(round),
@@ -1673,13 +1674,37 @@ describe("runAgentLoop provider completion", () => {
     expect(run.rounds[1]).toMatchObject({ streamEnd: { kind: "finish", finishReason: "stop" } });
   });
 
-  it.each([false, true])("reports an unterminated response as incomplete (with tool delta: %s)", async (withToolDelta) => {
+  it.each([false, true])("retries a transient unterminated response after rolling back partial output (with tool delta: %s)", async (withToolDelta) => {
+    vi.stubEnv("JAIT_TRANSPORT_RETRY_BASE_MS", "0");
     const deltas: object[] = [{ content: "Building now. I will edit the file next." }];
     if (withToolDelta) deltas.push({ tool_calls: [toolCall("write-call", "file_write")] });
     const run = runCompletionTest([
       sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
       sse(deltas),
       sse([{ content: "Updated example.txt." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    expect(run.events).toContainEqual(expect.objectContaining({ type: "provider_retry", reason: "transport", attempt: 1 }));
+    expect(run.rounds[1]).toMatchObject({ streamEnd: { kind: "eof", finishReason: null } });
+    expect(result.executedToolCalls.map(call => call.tool)).toEqual(["file.read"]);
+    expect(run.execute).toHaveBeenCalledTimes(1);
+    expect(result.content).toBe("Updated example.txt.");
+    expect(run.history.at(-1)?.content).toBe("Updated example.txt.");
+  });
+
+  it.each([false, true])("reports an unterminated response as incomplete after transport retries are exhausted (with tool delta: %s)", async (withToolDelta) => {
+    vi.stubEnv("JAIT_TRANSPORT_RETRY_BASE_MS", "0");
+    const deltas: object[] = [{ content: "Building now. I will edit the file next." }];
+    if (withToolDelta) deltas.push({ tool_calls: [toolCall("write-call", "file_write")] });
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
     ]);
     const result = await run.result;
 
@@ -1690,6 +1715,55 @@ describe("runAgentLoop provider completion", () => {
     expect(result.executedToolCalls.map(call => call.tool)).toEqual(["file.read"]);
     expect(run.execute).toHaveBeenCalledTimes(1);
     expect(run.history.at(-1)?.content).not.toContain("Building now");
+  });
+
+  it("resets the transport retry counter after a healthy round so long turns survive spaced blips", async () => {
+    vi.stubEnv("JAIT_TRANSPORT_RETRY_BASE_MS", "0");
+    const run = runCompletionTest([
+      sse([{ content: "partial 1" }]),
+      sse([{ content: "partial 2" }]),
+      sse([{ content: "partial 3" }]),
+      sse([{ tool_calls: [toolCall("read-call-1")] }], "tool_calls"),
+      sse([{ content: "partial 4" }]),
+      sse([{ content: "partial 5" }]),
+      sse([{ content: "partial 6" }]),
+      sse([{ content: "Finished cleanly after spaced drops." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    expect(result.content).toBe("Finished cleanly after spaced drops.");
+    expect(run.events.filter(event => event.type === "error")).toHaveLength(0);
+    expect(run.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a forced answer-only response after a 24-round read streak even when todos remain open", async () => {
+    const planCall = {
+      ...toolCall("plan", "todo"),
+      function: {
+        name: "todo",
+        arguments: JSON.stringify({ todoList: [{ id: 1, title: "Investigate module", status: "in-progress" }] }),
+      },
+    };
+    const responses: Response[] = [
+      sse([{ tool_calls: [planCall] }], "tool_calls"),
+    ];
+    for (let i = 0; i < 23; i++) {
+      responses.push(sse([{ tool_calls: [{ ...toolCall(`read-${i}`, "file_read"), function: { name: "file_read", arguments: JSON.stringify({ path: `file-${i}.txt` }) } }] }], "tool_calls"));
+    }
+    responses.push(sse([{ content: "Summary of all 24 findings with next steps." }], "stop"));
+
+    const run = runCompletionTest(
+      responses,
+      async (tool, args) => tool === "todo"
+        ? todoTool.execute(args as Parameters<typeof todoTool.execute>[0], { sessionId: toolSessionId, actionId: "test", requestedBy: "agent" })
+        : { ok: true, message: "Read ok", data: { content: `unique content for ${JSON.stringify(args)}` } },
+      40,
+    );
+    const result = await run.result;
+
+    expect(run.rounds.at(-1)?.tools?.length ?? 0).toBe(0);
+    expect(result.content).toBe("Summary of all 24 findings with next steps.");
+    expect(run.events.filter(event => event.type === "error")).toHaveLength(0);
   });
 
   it("accepts a substantive [DONE]-terminated answer", async () => {

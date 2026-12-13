@@ -51,12 +51,14 @@ interface AppPageOutletProps {
   onClearArchivedProjects: () => Promise<number>
   onFetchArchivedProjects: () => Promise<any>
   defaultChatRuntimeMode: RuntimeMode
+  defaultAgentSandbox?: boolean
   chatStreamingAction: ChatStreamingAction
   onJaitBackendChange: (next: JaitBackend) => Promise<void>
   onRestoreProject: (projectId: string) => Promise<boolean>
   onSaveApiKeys: (apiKeys: Record<string, string>) => Promise<void>
   onSttProviderChange: (next: SttProvider) => Promise<void>
   onDefaultChatRuntimeModeChange: (next: RuntimeMode) => Promise<void>
+  onDefaultAgentSandboxChange?: (next: boolean) => Promise<void>
   onChatStreamingActionChange: (next: ChatStreamingAction) => Promise<void>
   onVoiceInput: () => void
   onVoiceStop: () => void
@@ -95,6 +97,7 @@ export function AppPageOutlet({
   repositories,
   jaitBackend,
   defaultChatRuntimeMode,
+  defaultAgentSandbox,
   chatStreamingAction,
   sttProvider,
   wakeWordEnabled,
@@ -122,6 +125,7 @@ export function AppPageOutlet({
   onSaveApiKeys,
   onSttProviderChange,
   onDefaultChatRuntimeModeChange,
+  onDefaultAgentSandboxChange,
   onChatStreamingActionChange,
   onVoiceInput,
   onVoiceStop,
@@ -239,6 +243,8 @@ export function AppPageOutlet({
           onSttProviderChange={onSttProviderChange}
           defaultChatRuntimeMode={defaultChatRuntimeMode}
           onDefaultChatRuntimeModeChange={onDefaultChatRuntimeModeChange}
+          defaultAgentSandbox={defaultAgentSandbox}
+          onDefaultAgentSandboxChange={onDefaultAgentSandboxChange}
           chatStreamingAction={chatStreamingAction}
           onChatStreamingActionChange={onChatStreamingActionChange}
           jaitBackend={jaitBackend}

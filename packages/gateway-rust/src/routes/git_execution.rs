@@ -3,6 +3,8 @@ use super::{GitRoutes, error_response, json_body};
 use crate::{
     execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest},
     runtime::blocking::BlockingLane,
+    services::projects::ProjectService,
+    ws::FilesystemRequestError,
 };
 use axum::{
     body::Body,
@@ -191,14 +193,6 @@ pub(super) async fn authorize(
         Ok(body) => body,
         Err(e) => return *e,
     };
-    // Explicit remote selection cannot fall through to a local checkout.
-    if body
-        .get("nodeId")
-        .and_then(Value::as_str)
-        .is_some_and(|id| !id.trim().is_empty())
-    {
-        return error_response(503, "Remote Git execution is unavailable");
-    }
     let Some(cwd) = body
         .get("cwd")
         .and_then(Value::as_str)
@@ -206,6 +200,17 @@ pub(super) async fn authorize(
     else {
         return error_response(400, "Missing cwd");
     };
+    // An explicit device selection cannot fall through to a local checkout.
+    match body.get("nodeId") {
+        Some(Value::String(node)) if !node.trim().is_empty() => {
+            if operation != "inventory" {
+                return error_response(503, "Remote Git execution is unavailable");
+            }
+            return device_inventory(&state, &user.id, node, cwd).await;
+        }
+        None | Some(Value::Null | Value::String(_)) => {}
+        _ => return error_response(400, "Invalid Git node ID"),
+    }
     let cwd = PathBuf::from(cwd);
     if !cwd.is_absolute() {
         return error_response(400, "cwd must be an absolute authorized root");
@@ -234,7 +239,7 @@ pub(super) async fn authorize(
         }
         Err(_) => return error_response(504, "Git authorization timed out"),
     };
-    if operation == "file-diffs" && !grant.allow_worktree_reads {
+    if matches!(operation.as_str(), "file-diffs" | "inventory") && !grant.allow_worktree_reads {
         return error_response(403, "Worktree reads are not authorized");
     }
     if grant.owner != user.id || !grant.root.is_absolute() {
@@ -264,6 +269,55 @@ pub(super) async fn authorize(
     {
         Ok(response) => response,
         Err(_) => error_response(504, "Git request timed out"),
+    }
+}
+
+async fn device_inventory(state: &GitRoutes, owner: &str, node: &str, cwd: &str) -> Response {
+    let Some(hub) = state
+        .device_inventory
+        .upgrade()
+        .and_then(|slot| slot.lock().ok().and_then(|hub| hub.clone()))
+    else {
+        return error_response(503, "Remote Git execution is unavailable");
+    };
+    if cwd.contains('\0') {
+        return error_response(400, "Invalid repository path");
+    }
+    let (owner_id, node_id, root) = (owner.to_owned(), node.to_owned(), cwd.to_owned());
+    // The path is scoped to the node by the user's active project record. It is not a
+    // path on the gateway host and must not be resolved against its filesystem.
+    match state
+        .auth
+        .with_database(move |db| {
+            Ok(ProjectService::new(db)
+                .list(Some("active"), Some(&owner_id), None)?
+                .into_iter()
+                .any(|project| {
+                    project.node_id.as_deref() == Some(node_id.as_str())
+                        && project.root_path.as_deref() == Some(root.as_str())
+                }))
+        })
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return error_response(403, "Git root is not one of your projects on this node");
+        }
+        Err(_) => return error_response(503, "Project lookup failed"),
+    }
+    match hub.request_filesystem_git_inventory(owner, node, cwd).await {
+        Ok(inventory) => super::ok_json(inventory),
+        Err(error) => {
+            let status = match error {
+                FilesystemRequestError::Permission => 403,
+                FilesystemRequestError::Unavailable
+                | FilesystemRequestError::Disconnected
+                | FilesystemRequestError::Busy => 503,
+                FilesystemRequestError::Timeout(_) => 504,
+                FilesystemRequestError::Remote(_) => 502,
+            };
+            error_response(status, &error.message(node))
+        }
     }
 }
 

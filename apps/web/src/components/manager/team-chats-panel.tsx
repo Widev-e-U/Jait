@@ -1,7 +1,8 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentRuntimeState, TeamRoom } from '@jait/shared'
-import { ArrowLeft, MessagesSquare, Plus, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, Plus, Search, Trash2 } from 'lucide-react'
+import { SidePanelHeader } from '@/components/ui/side-panel'
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { agentsApi } from '@/lib/agents-api'
 import { teamChatApi } from '@/lib/team-chat-api'
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { TeamChatCreateDialog } from './team-chat-create-dialog'
 import { TeamAvatar } from './team-avatar'
 import { TeamRoomView } from './team-room'
+import { LoadingState } from '@/components/ui/loading-state'
 
 export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: boolean; children: ReactNode; onClose?: () => void }) {
   const [rooms, setRooms] = useState<TeamRoom[]>([])
@@ -64,14 +66,19 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
   const missingRoom = !loading && !error && !!selectedId && !selected
   return <section aria-label="Team chats" className={`flex min-h-0 min-w-0 flex-1 ${isMobile ? 'flex-col' : ''}`}>
     <aside data-desktop-side-panel aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'max-h-[34%] w-full border-b border-border/60' : 'w-80 border-r border-border/60'}`}>
-      <header className="flex h-[35px] shrink-0 items-center gap-2 border-b px-3">
-        {onClose && <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Back to chat" onClick={onClose}><ArrowLeft className="size-icon-md" /></Button>}
-        <MessagesSquare className="size-icon-sm text-muted-foreground" /><h1 className="flex-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">Team Chats</h1>
-        <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="New team chat" onClick={openCreate}><Plus className="size-icon-md" /></Button>
-      </header>
+      <SidePanelHeader actions={
+        <Button variant="ghost" size="icon" aria-label="New team chat" onClick={openCreate}>
+          <Plus aria-hidden="true" />
+        </Button>
+      }>
+        <div className="flex min-w-0 items-center gap-1">
+          {onClose && <Button variant="ghost" size="icon" aria-label="Back to chat" onClick={onClose}><ArrowLeft aria-hidden="true" /></Button>}
+          <h1 className="truncate">Team chats</h1>
+        </div>
+      </SidePanelHeader>
       <label data-desktop-no-drag className="shrink-0 px-2 py-2"><span className={`flex items-center gap-1.5 rounded-lg bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? 'h-11' : 'h-8'}`}><Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" /><input aria-label="Search team chats" placeholder="Search team chats" value={search} onChange={event => setSearch(event.target.value)} className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-xs leading-normal outline-none placeholder:text-muted-foreground" /></span></label>
       <nav aria-label="Team chat list" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
-        {loading && <p className="px-1.5 py-1.5 text-xs text-muted-foreground">Loading team chats…</p>}
+        {loading && <LoadingState label="Loading team chats…" variant="inline" className="p-1.5" />}
         {missingRoom && <p role="status" className="px-1.5 py-1.5 text-xs text-muted-foreground">This team room is unavailable.</p>}
         {error && <p role="alert" className="px-1.5 py-1.5 text-xs text-destructive">{error}</p>}
         {!loading && !error && !rooms.length && <p className="px-1.5 py-1.5 text-xs text-muted-foreground">Create a team chat and choose its agents.</p>}

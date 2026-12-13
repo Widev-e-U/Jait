@@ -43,9 +43,18 @@ describe("scheduled execution grants", () => {
     expect(delegate).not.toHaveBeenCalled();
     expect(s.get(job.id)?.enabled).toBe(false);
     expect(s.approve(job.id, "another-user", review.revision)).toBeNull();
-    expect(s.approve(job.id, "owner", review.revision)).not.toBeNull();
+    const approved = s.approve(job.id, "owner", review.revision);
+    expect(approved).not.toBeNull();
+    // Approving a job that was auto-paused for review re-enables it automatically.
+    expect(approved?.enabled).toBe(true);
     expect((await s.trigger(job.id, "owner")).result.ok).toBe(true);
     expect(delegate).toHaveBeenCalledExactlyOnceWith("file.write", input, expect.any(Object), undefined);
+
+    // Manually disabled jobs that were NOT auto-paused stay disabled on approval.
+    const manualOff = s.create({ userId: "owner", name: "manual-off", cron: "0 7 * * *", toolName: "file.write", input, enabled: false });
+    const manualReview = s.getReview(manualOff)!;
+    const manualApproved = s.approve(manualOff.id, "owner", manualReview.revision);
+    expect(manualApproved?.enabled).toBe(false);
 
     s.update(job.id, { input: { ...input, path: "different.txt" } }, "owner");
     expect(s.approve(job.id, "owner", review.revision)).toBeNull();

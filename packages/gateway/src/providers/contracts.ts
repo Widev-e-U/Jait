@@ -183,7 +183,7 @@ export interface CliProviderAdapter {
    * settles only once the process and its descendants are gone. Providers that
    * cannot wait may ignore the option.
    */
-  stopSession(sessionId: string, options?: { awaitExit?: boolean }): Promise<void>;
+  stopSession(sessionId: string, options?: { awaitExit?: boolean; shutdown?: boolean }): Promise<void>;
 
   /** Whether a retained local process still exists (idle sessions may expire). */
   hasSession?(sessionId: string): boolean;
@@ -194,7 +194,7 @@ export interface CliProviderAdapter {
    */
   onEvent(handler: (event: ProviderEvent) => void): () => void;
 
-  dispose?(): Promise<void>;
+  dispose?(options?: { shutdown?: boolean }): Promise<void>;
 }
 
 export interface StartSessionOptions {

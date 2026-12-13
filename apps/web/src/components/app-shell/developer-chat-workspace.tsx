@@ -2,8 +2,9 @@ import { useChatHistoryNavigation } from '@/hooks/use-chat-history-navigation'
 import { RecordedChangeDialog } from '@/components/chat/recorded-change-dialog'
 import { getChatComposerDraftKey } from '@/lib/chat-composer-draft'
 import { latestUserTurnId } from '@/lib/conversation-turn'
-import { readChatLoop } from '@jait/shared'
-import { ChatLoopGoal, ChatLoopGoalPlacement } from '@/components/chat/loop-goal-card'
+import { readChatLoop, readChatLoopHistory } from '@jait/shared'
+import { ChatLoopGoalPlacement, LoopGoalCard, updateChatLoop } from '@/components/chat/loop-goal-card'
+import { ChatLoopHistory } from '@/components/chat/chat-loop-history'
 import { AlertTriangle, FolderOpen, RotateCcw, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
@@ -46,6 +47,7 @@ import { haveRenderInputsChanged } from '@/lib/message-element-cache'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { getProjectRepositoryId } from '@/lib/project-repositories'
 import { mergeVoiceTranscript, type VoiceTranscriptEntry } from '@/lib/voice-transcript'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const loadTranscript = () => import('./developer-chat-transcript')
 const DeveloperChatTranscript = lazy(() => loadTranscript().then(({ DeveloperChatTranscript }) => ({ default: DeveloperChatTranscript })))
@@ -634,14 +636,11 @@ export function DeveloperChatWorkspace({
             </>
           )}
           {draftSettingsStatus ? (
-            <div className="flex min-h-24 flex-col items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
-              {draftSettingsStatus === 'loading' ? 'Loading chat access mode…' : (
-                <>
-                  <p>Could not load the default chat access mode.</p>
-                  <Button variant="outline" size="sm" onClick={onRetryDraftSettings}>Retry</Button>
-                </>
-              )}
-            </div>
+            <LoadingState
+              label="Loading chat access mode…"
+              error={draftSettingsStatus === 'error' ? 'Could not load the default chat access mode.' : null}
+              onRetry={onRetryDraftSettings}
+            />
           ) : (
             <>
               {!chatAgent && (!newChatContext && !projectsLoading && projects.length === 0 ? (
@@ -863,14 +862,13 @@ export function DeveloperChatWorkspace({
 
   const loop = readChatLoop(sessionMetadata)
   const isProjectChat = Boolean(activeProjectId || activeProjectRoot)
-  // Without a visible file-diff indicator the goal card takes its slot instead
-  // of leaving a gap under the header.
-  const gitDiffIndicatorVisible = !showDebugPanel && isProjectChat && activeProjectHasRepo && showGitDiffIndicator
-  // The mobile header is a fixed pill (top-2, h-10, bottom edge at 48px), so the
-  // goal always starts 8px below it, whether or not the diff indicator is shown.
+  const hasGitDiffIndicator = !showDebugPanel && isProjectChat && activeProjectHasRepo
+  const gitDiffIndicatorVisible = hasGitDiffIndicator && showGitDiffIndicator
+  const hasLoopControls = !showDebugPanel && !readOnly && Boolean(loop && activeSessionId)
   const activityHeaderHeight = teamActivity ? 40 : 0
   const indicatorTop = activityHeaderHeight + 8
-  const goalTop = activityHeaderHeight + (isMobile ? 56 : gitDiffIndicatorVisible ? 48 : 8)
+  // On mobile, start below the fixed chat header (bottom edge at 48px).
+  const goalTop = indicatorTop + (isMobile ? 48 : gitDiffIndicatorVisible ? 40 : 0) + (hasLoopControls ? 44 : 0)
 
   return (
     <div
@@ -887,24 +885,35 @@ export function DeveloperChatWorkspace({
               {teamActivity}
             </header>
           )}
-          {!showDebugPanel && isProjectChat && activeProjectHasRepo && (
-            <div ref={attachGitDiffIndicator} className={`absolute left-2 z-10 ${showGitDiffIndicator ? '' : 'hidden'}`} style={{ top: indicatorTop }}>
-              <GitDiffIndicator
-                projectRoot={activeProjectRoot}
-                nodeId={activeProject?.nodeId}
-                onOpen={onOpenSourceControl}
-                compact={isMobile}
-              />
+          {(hasGitDiffIndicator || hasLoopControls) && (
+            <div className="pointer-events-none absolute left-2 z-10 flex flex-col items-start gap-1" style={{ top: indicatorTop }}>
+              {hasGitDiffIndicator && (
+                <div ref={attachGitDiffIndicator} className={showGitDiffIndicator ? 'pointer-events-auto' : 'hidden'}>
+                  <GitDiffIndicator
+                    projectRoot={activeProjectRoot}
+                    nodeId={activeProject?.nodeId}
+                    onOpen={onOpenSourceControl}
+                    compact={isMobile}
+                  />
+                </div>
+              )}
+              {hasLoopControls && loop && activeSessionId && (
+                <div className={isMobile ? 'pointer-events-auto absolute start-0 top-12' : 'pointer-events-auto'}>
+                  <ChatLoopHistory key={activeSessionId} loop={loop} history={readChatLoopHistory(sessionMetadata)}
+                    onResume={loopId => updateChatLoop(activeSessionId, token, 'resume', loopId)} />
+                </div>
+              )}
             </div>
           )}
-          {!showDebugPanel && ((!readOnly && loop && activeSessionId) || agentThreadsCard) && (
+          {!showDebugPanel && (hasLoopControls || agentThreadsCard) && (
             // Goal card and agent threads share the left gutter between the
             // panel edge and the transcript column, stacked when both exist.
             <ChatLoopGoalPlacement mobile={isMobile} panelWidth={chatPanelWidth} top={goalTop}
               headerHeight={activityHeaderHeight}>
               <div className="flex min-h-0 max-h-full flex-col gap-2">
                 {!readOnly && loop && activeSessionId && (
-                  <ChatLoopGoal loop={loop} sessionId={activeSessionId} token={token} mobile={isMobile} />
+                  <LoopGoalCard key={activeSessionId} loop={loop} sessionId={activeSessionId} mobile={isMobile}
+                    onControl={(action, loopId) => updateChatLoop(activeSessionId, token, action, loopId)} />
                 )}
                 {agentThreadsCard}
               </div>
@@ -927,11 +936,7 @@ export function DeveloperChatWorkspace({
             </ErrorBoundary>
           ) : (
             <ErrorBoundary name="Chat transcript" variant="section" className={getChatTranscriptBoundaryClassName()} resetKeys={[activeSessionId, messages.length, messageQueue.length, showDesktopProject]}>
-              <Suspense fallback={(
-                <div role="status" className={`${getChatTranscriptBoundaryClassName()} grid place-items-center p-4 text-sm text-muted-foreground`}>
-                  Loading chat…
-                </div>
-              )}>
+              <Suspense fallback={<LoadingState label="Loading chat…" className={getChatTranscriptBoundaryClassName()} />}>
                 <DeveloperChatTranscript
                   key={history.viewVersion === 0 ? transcriptKey : `${transcriptKey}-${history.viewVersion}`}
                   approvalRequests={consent.queue}

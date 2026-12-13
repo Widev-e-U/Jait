@@ -66,6 +66,8 @@ import { PlanService } from "./services/plans.js";
 import { RepoProposalService } from "./services/repo-proposals.js";
 import { ReminderService } from "./services/reminders.js";
 import { backgroundCommandMonitor } from "./services/background-command-monitor.js";
+import { executionSessionsFor } from "./services/execution-sessions.js";
+import { getManagedTerminalExecution } from "./tools/terminal-tools.js";
 import { ProviderRegistry } from "./providers/registry.js";
 import { JaitProvider } from "./providers/jait-provider.js";
 import { AcpProvider, type AcpMcpToolNameResolver, loadAcpProviderConfigs } from "./providers/acp-provider.js";
@@ -1855,7 +1857,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         // A background command that prints nothing (a long silent test run,
         // `sleep`, a compile) looks idle. Killing it here means its completion
         // marker never arrives and the waiting agent is never notified.
-        if (backgroundCommandMonitor.hasWatcherForTerminal(term.id)) continue;
+        if (backgroundCommandMonitor.hasWatcherForTerminal(term.id) || getManagedTerminalExecution(term.id)) continue;
         console.log(`[terminal] Stopping idle terminal ${term.id} (idle ${Math.round(term.idleMs / 1000)}s)`);
         surfaceRegistry.stopSurface(term.id, "idle timeout").catch((err) =>
           console.error(`Failed to stop idle terminal ${term.id}:`, err),
@@ -1941,6 +1943,12 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     // Ensure the timer doesn't keep the process alive
     if (forceTimer.unref) forceTimer.unref();
     try {
+      // Quiesce team coordination and restart-recovery state synchronously BEFORE
+      // cancelling consents or tearing down providers/terminals, so shutdown
+      // aborts never trigger false "I'm blocked" escalations, spawn empty idle
+      // threads, or erase restart recovery checkpoints.
+      teamChat.close();
+      executionSessionsFor(server, false).beginShutdown();
       // Pause plan runs and stop their attempts first, while terminals and providers still work:
       // tearing a gate's terminal down under a live orchestrator would turn the kill into a verdict.
       // The wait is bounded; once close() begins nothing dispatches and aborted gates cannot pass.
@@ -1952,10 +1960,12 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         ]);
         clearTimeout(boundTimer);
       }
+      backgroundCommandMonitor.shutdown();
       browserWorkflows.stop();
       emailService.stopInboxRefresh();
       consentManager.cancelAll("shutdown");
-      await jaitProvider.dispose();
+      await providerRegistry.disposeAll({ shutdown: true });
+      await jaitProvider.dispose({ shutdown: true });
       await pluginManager.disposeAll();
       await channelManager.dispose();
       clearInterval(previewUrlTimer);

@@ -55,7 +55,6 @@
             "loop.goal",
             "loop.status",
             "loop.check",
-            "loop.pause",
             "loop.resume"
           ]
         },

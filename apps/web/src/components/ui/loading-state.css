@@ -1,3 +1,10 @@
+.loading-indicator {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+}
+
 .loading-indicator > span {
   width: 4px;
   height: 4px;

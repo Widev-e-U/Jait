@@ -40,7 +40,7 @@ import { runWindowsElevatedCommand } from "./windows-elevation.js";
 
 // ── Constants ────────────────────────────────────────────────────
 
-const MAX_TERMINALS = 10;
+const MAX_TERMINALS = 24;
 export const MAX_TERMINAL_TOOL_OUTPUT_CHARS = 16_000;
 const TERMINAL_OUTPUT_TRUNCATION_MARKER = "\n…(middle truncated)…\n";
 const SANDBOX_PROJECT_PATH = "/project";
@@ -856,12 +856,14 @@ async function ensureSessionTerminal(
     .filter((s) => s.type === "terminal" && s.state === "running");
 
   if (allTerminals.length >= MAX_TERMINALS) {
-    // Never evict a terminal running a watched background command — killing it
-    // loses both the command and the completion notification the agent is
-    // waiting on.
+    // Never evict a terminal running a watched background command or an active
+    // foreground command — killing it mid-execution produces spurious SIGHUP
+    // (exit 129) failures and loses the command output.
     const evictable = allTerminals.filter(
-      (s) => !backgroundCommandMonitor.hasWatcherForTerminal(s.id),
+      (s) => !backgroundCommandMonitor.hasWatcherForTerminal(s.id) && !managedTerminalExecutions.has(s.id),
     );
+    const idleMsOf = (s: { idleMs?: unknown }): number => (typeof s.idleMs === "number" ? s.idleMs : 0);
+    evictable.sort((a, b) => idleMsOf(b as { idleMs?: unknown }) - idleMsOf(a as { idleMs?: unknown }));
     const oldest = evictable[0];
     if (oldest) {
       await registry.stopSurface(oldest.id, "terminal limit reached");
@@ -869,9 +871,9 @@ async function ensureSessionTerminal(
       for (const [sid, tid] of sessionTerminalMap.entries()) {
         if (tid === oldest.id) { sessionTerminalMap.delete(sid); break; }
       }
-      warning = `Terminal limit (${MAX_TERMINALS}) reached — stopped oldest terminal ${oldest.id}`;
+      warning = `Terminal limit (${MAX_TERMINALS}) reached — stopped least-recently-used idle terminal ${oldest.id}`;
     } else {
-      warning = `Terminal limit (${MAX_TERMINALS}) reached, but every terminal is running a background command — starting an extra terminal`;
+      warning = `Terminal limit (${MAX_TERMINALS}) reached, but every terminal is busy running a command — starting an extra terminal`;
     }
     console.log(`[terminal] ${warning}`);
   }
@@ -1403,12 +1405,28 @@ async function runElevatedOnWindows(
   };
 }
 
+export type DefaultSandboxResolver = (userId?: string) => boolean;
+
+const DEFAULT_SANDBOX_MEMORY_MB = 4096;
+const DEFAULT_SANDBOX_CPU_LIMIT = "2.0";
+
+function resolveSandboxMemoryLimitMb(): number {
+  const parsed = Number.parseInt(process.env["JAIT_SANDBOX_MEMORY_MB"] ?? "", 10);
+  return Number.isFinite(parsed) && parsed >= 256 ? parsed : DEFAULT_SANDBOX_MEMORY_MB;
+}
+
+function resolveSandboxCpuLimit(): string {
+  const configured = process.env["JAIT_SANDBOX_CPU_LIMIT"]?.trim();
+  return configured && /^\d+(?:\.\d+)?$/.test(configured) ? configured : DEFAULT_SANDBOX_CPU_LIMIT;
+}
+
 export function createTerminalRunTool(
   registry: SurfaceRegistry,
   sandboxManager = new SandboxManager(),
   ws?: WsControlPlane,
   secretInput?: SecretInputService,
   resolveAgentEnv?: AgentEnvResolver,
+  resolveDefaultSandbox?: DefaultSandboxResolver,
 ): ToolDefinition<TerminalRunInput> {
   return {
     name: "terminal.run",
@@ -1468,13 +1486,19 @@ export function createTerminalRunTool(
         }
       }
 
-      if (input.sandbox) {
+      const useSandbox = input.sandbox !== undefined
+        ? Boolean(input.sandbox)
+        : !input.elevated
+          && (!context.executionNodeId || context.executionNodeId === "gateway")
+          && Boolean(context.sandboxContainerName || resolveDefaultSandbox?.(context.userId));
+
+      if (useSandbox) {
         const sandboxCommand = rewriteProjectPathForSandboxCommand(command, context.projectRoot);
         return runSandboxBackgroundTerminal(sandboxManager, context.sandboxContainerName
           ? { containerName: context.sandboxContainerName, command: sandboxCommand, timeoutMs: timeout }
           : { command: sandboxCommand, projectRoot: context.projectRoot, timeoutMs: timeout,
-              mountMode: input.sandboxMountMode ?? "read-write", networkEnabled: false,
-              memoryLimitMb: 512, cpuLimit: "1.0" }, command, context,
+              mountMode: input.sandboxMountMode ?? "read-write", networkEnabled: true,
+              memoryLimitMb: resolveSandboxMemoryLimitMb(), cpuLimit: resolveSandboxCpuLimit() }, command, context,
           { isBackground: Boolean(isBackground), yieldTimeMs });
       }
 
@@ -1893,8 +1917,9 @@ export function createJaitTerminalTool(
   ws?: WsControlPlane,
   secretInput?: SecretInputService,
   resolveAgentEnv?: AgentEnvResolver,
+  resolveDefaultSandbox?: DefaultSandboxResolver,
 ): ToolDefinition<TerminalRunInput> {
-  const base = createTerminalRunTool(registry, sandboxManager, ws, secretInput, resolveAgentEnv);
+  const base = createTerminalRunTool(registry, sandboxManager, ws, secretInput, resolveAgentEnv, resolveDefaultSandbox);
   return {
     ...base,
     name: "jait.terminal",

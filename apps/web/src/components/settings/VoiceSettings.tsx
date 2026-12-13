@@ -185,6 +185,7 @@ export function VoiceSettings({
         <div>
           <h2 className="text-base font-medium">Dictation</h2>
           <p className="text-sm text-muted-foreground">Choose how recorded voice messages are turned into text.</p>
+          <p className="mt-1 text-sm text-muted-foreground">If the dictation waveform stays flat while you speak, check which microphone is selected in your browser or device settings.</p>
         </div>
         <div className="max-w-sm space-y-1.5">
           <Label htmlFor="stt-provider">Speech-to-text provider</Label>

@@ -159,3 +159,33 @@ describe("SandboxManager.listRunningOsSandboxes port discovery", () => {
     expect(infos).toEqual([]);
   });
 });
+
+describe("SandboxManager command sandbox preflight and auto-build", () => {
+  it("fails with a clear error when container runtime health check fails", async () => {
+    const runProcess = vi.fn(async () => ({ output: "Cannot connect to Docker daemon", exitCode: 1, timedOut: false }));
+    const buildImage = vi.fn(async () => {});
+    const manager = new SandboxManager(runProcess, buildImage);
+    await expect(manager.prepareCommandSandbox({ forceCheck: true })).rejects.toThrow(/container runtime health check failed/i);
+    expect(buildImage).not.toHaveBeenCalled();
+  });
+
+  it("auto-builds jait/sandbox:latest once when missing locally", async () => {
+    const runProcess = vi.fn(async (cmd: string[]) => {
+      if (cmd.join(" ").includes("image inspect")) return { output: "No such image", exitCode: 1, timedOut: false };
+      return { output: "27.0.0", exitCode: 0, timedOut: false };
+    });
+    const buildImage = vi.fn(async () => {});
+    const manager = new SandboxManager(runProcess, buildImage);
+    await manager.prepareCommandSandbox({ forceCheck: true });
+    await manager.prepareCommandSandbox({ forceCheck: true });
+    expect(buildImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips building when jait/sandbox:latest is already present", async () => {
+    const runProcess = vi.fn(async () => ({ output: "ok", exitCode: 0, timedOut: false }));
+    const buildImage = vi.fn(async () => {});
+    const manager = new SandboxManager(runProcess, buildImage);
+    await manager.prepareCommandSandbox({ forceCheck: true });
+    expect(buildImage).not.toHaveBeenCalled();
+  });
+});

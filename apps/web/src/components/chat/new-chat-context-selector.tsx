@@ -3,6 +3,7 @@ import { Check, ChevronDown, FolderOpen, Plus, Search, UserRound } from 'lucide-
 import type { ProjectRecord } from '@/hooks/useProjects'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
+import { LoadingIndicator, LoadingState } from '@/components/ui/loading-state'
 
 interface NewChatContextSelectorProps {
   projects: ProjectRecord[]
@@ -116,7 +117,7 @@ export function NewChatContextSelector({
                 {project.id === activeProjectId && <Check className="h-3.5 w-3.5 shrink-0" />}
               </button>
             ))}
-            {searching && <p className="px-2 py-3 text-xs text-muted-foreground" role="status">Searching projects…</p>}
+            {searching && <LoadingState label="Searching projects…" variant="inline" className="px-2 py-3" />}
             {!searching && visibleProjects.length === 0 && <p className="px-2 py-3 text-sm text-muted-foreground">{normalized ? 'No projects found.' : 'Add a project to get started.'}</p>}
           </div>
           <button type="button" onClick={() => { setOpen(false); onAddProject() }} className="mt-1 flex w-full items-center gap-2 rounded-lg border-t px-2 py-2.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground">
@@ -125,7 +126,9 @@ export function NewChatContextSelector({
         </PopoverContent>
       </Popover>
       <p className="min-h-4 text-xs text-muted-foreground" aria-live="polite">
-        {disabled ? 'Loading chat context…' : activeProjectId ? <>Using your last selected project · <span className="text-foreground/80">{projectTitle}</span></> : 'A personal chat, without a project attached'}
+        {disabled ? <span className="inline-flex items-center gap-2"><LoadingIndicator /> Loading chat context…</span>
+          : activeProjectId ? <>Using your last selected project · <span className="text-foreground/80">{projectTitle}</span></>
+          : 'A personal chat, without a project attached'}
       </p>
     </div>
   )

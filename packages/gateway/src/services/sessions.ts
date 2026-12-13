@@ -94,6 +94,7 @@ export class SessionService {
       }
     }
     delete metadata["loop"];
+    delete metadata["loopHistory"];
     const purpose = params.purpose ?? { kind: "question" };
     metadata["branch"] = {
       ...purpose,

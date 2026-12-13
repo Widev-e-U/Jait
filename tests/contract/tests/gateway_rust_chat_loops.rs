@@ -35,6 +35,29 @@ fn view(v: Value) -> Value {
 }
 fn loop_view(s: &ChatLoop) -> Value {
     let mut value = json!({"id":s.id.0,"goal":s.goal.0,"criteria":s.criteria.iter().map(|s|s.0.clone()).collect::<Vec<_>>(),"status":units(&s.status),"iteration":s.iteration,"revision":s.revision,"checkedIteration":s.checked_iteration,"summary":s.summary.0,"nextMessage":s.next_message.0,"evidence":s.evidence.iter().map(|s|s.0.clone()).collect::<Vec<_>>(),"updatedAt":s.updated_at.0});
+    if let Some(milestones) = &s.milestones {
+        value["milestones"] = json!(milestones.iter().map(|text| &text.0).collect::<Vec<_>>());
+    }
+    if let Some(done) = s.completed_milestones {
+        value["completedMilestones"] = json!(done);
+    }
+    if let Some(steering) = &s.steering {
+        value["steering"] = units(steering);
+    }
+    if let Some(summary) = &s.last_turn_summary {
+        value["lastTurnSummary"] = json!(summary.0);
+    }
+    if let Some(wait) = &s.wait_for_execution {
+        value["waitForExecution"] =
+            json!({"terminalId":wait.terminal_id.0,"executionId":wait.execution_id.0});
+    }
+    if let Some(continuation) = &s.continuation {
+        let mut data = json!({"iteration":continuation.iteration,"decision":units(&continuation.decision),"reviewedAt":continuation.reviewed_at.0});
+        if let Some(wait_until) = continuation.wait_until {
+            data["waitUntil"] = json!(wait_until);
+        }
+        value["continuation"] = data;
+    }
     if let Some(criteria) = &s.execution_criteria {
         value["executionCriteria"] = json!(criteria);
     }
@@ -43,6 +66,8 @@ fn loop_view(s: &ChatLoop) -> Value {
     }
     for (key, number) in [
         ("budgetStartIteration", s.budget_start_iteration),
+        ("maxTurns", s.max_turns),
+        ("lastTurnDurationMs", s.last_turn_duration_ms),
         ("stalledChecks", s.stalled_checks),
         ("uncheckedTurns", s.unchecked_turns),
     ] {
@@ -163,11 +188,11 @@ fn compare_native(mut call: Value) -> Value {
                 "answer"=>optional(service.resume_after_answer(id,step["requestId"].as_str().unwrap(),user)?),
                 "check"=>loop_view(&service.check(id,&step["input"],user)?),
                 "monitored"=>loop_view(&run_monitored(&service, id, user, &step["input"], step, &call, &executor, &mut reviews, &mut review_index)?),
-                "finish"=>optional(service.finish_turn(id,string(step,"error"),step["cancelled"]==true)?),
+                "finish"=>optional(service.finish_turn(id,string(step,"error"),step["cancelled"]==true,None,None,false)?),
                 "running"=>json!(service.running()?.into_iter().map(|s|json!({"sessionId":units(&s.session_id),"loop":loop_view(&s.r#loop)})).collect::<Vec<_>>()),
                 "instructions"=>chat_loops::chat_loop_instructions(service.get(id,user)?.as_ref()).map(|v|json!(v.0)).unwrap_or(Value::Null),
                 "tool"=>{
-                    let c=&step["context"];let context=LoopContext{session_id:string(c,"sessionId").unwrap_or(id).into(),user_id:string(c,"userId").map(str::to_owned),thread_id:string(c,"threadId").map(str::to_owned),api_keys:c.get("apiKeys").map(|k| serde_json::from_value(k.clone()).unwrap())};
+                    let c=&step["context"];let context=LoopContext{session_id:string(c,"sessionId").unwrap_or(id).into(),user_id:string(c,"userId").map(str::to_owned),thread_id:string(c,"threadId").map(str::to_owned),api_keys:c.get("apiKeys").map(|k| serde_json::from_value(k.clone()).unwrap()),..LoopContext::default()};
                     let input=step.get("input").cloned().unwrap_or(json!({}));
                     let result=if step["name"] == "loop.check" && c.get("apiKeys").is_some() && context.user_id.is_some() && context.thread_id.as_deref().is_none_or(|t| t.is_empty() || t == context.session_id) {
                         let mut configured = call.clone(); configured["monitor"]["keys"] = c["apiKeys"].clone();
@@ -382,8 +407,9 @@ fn tool_metadata_identity_and_authentication_match_actual_factories() {
         steps.push(json!({"op":"tool","name":"loop.status","context":context}));
     }
     steps.extend([json!({"op":"tool","name":"loop.check","context":{"userId":"owner"},"input":{"revision":2,"outcome":"waiting","summary":"wait"}}),
-        json!({"op":"tool","name":"loop.pause","context":{"userId":"owner"}}),json!({"op":"tool","name":"loop.resume","context":{"userId":"owner"}}),
-        json!({"op":"tool","name":"loop.goal","context":{"userId":"owner"},"input":{"goal":"","criteria":[]}})]);
+        json!({"op":"control","action":"pause","user":"owner"}),json!({"op":"tool","name":"loop.resume","context":{"userId":"owner"}}),
+        json!({"op":"tool","name":"loop.goal","context":{"userId":"owner"},"input":{"goal":"","criteria":[]}}),
+        json!({"op":"tool","name":"loop.goal","context":{"userId":"owner"},"input":{"goal":"Fix","criteria":["Pass"],"milestones":["Add a regression test"]}})]);
     compare(json!({"steps":steps}));
 }
 
@@ -844,11 +870,12 @@ async fn composed_monitor_keeps_sql_responsive_and_enforces_cancellation_deadlin
             request: Mutex::new(None),
             response: monitor_verdict(mode != "rejected", true),
         });
-        let tools = Arc::new(MonitoredLoopTools {
-            database: database.clone(),
-            runtime: LoopRuntime::default(),
-            engine: Arc::new(SystemOne::new(peer.clone())),
-        });
+        let tools = Arc::new(MonitoredLoopTools::new(
+            database.clone(),
+            jait_gateway::services::background_command_monitor::BackgroundCommandMonitor::new(),
+            LoopRuntime::default(),
+            Arc::new(SystemOne::new(peer.clone())),
+        ));
         let context = LoopContext {
             session_id: id.clone(),
             user_id: Some("owner".into()),
@@ -857,6 +884,7 @@ async fn composed_monitor_keeps_sql_responsive_and_enforces_cancellation_deadlin
                 ("SYSTEM_ONE_API_KEY".into(), "fixture-secret".into()),
                 ("SYSTEM_ONE_TIMEOUT_MS".into(), "60000".into()),
             ])),
+            ..LoopContext::default()
         };
         // Permission failures must return before the reviewer can see checkpoint data.
         for invalid in [
@@ -922,12 +950,18 @@ async fn composed_monitor_keeps_sql_responsive_and_enforces_cancellation_deadlin
         assert!(saved.monitor.is_none());
         match mode {
             "pause" => {
-                assert!(
-                    tools
-                        .execute("loop.pause", &json!({}), &context, None)
-                        .await
-                        .ok
-                );
+                let session_id = id.clone();
+                database
+                    .run(move |db| {
+                        Ok(ChatLoopService::new(db, LoopRuntime::default()).control(
+                            &session_id,
+                            "pause",
+                            Some("owner"),
+                        ))
+                    })
+                    .await
+                    .unwrap()
+                    .unwrap();
             }
             "replace" => {
                 assert!(

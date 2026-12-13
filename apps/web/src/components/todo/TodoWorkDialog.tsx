@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { agentsApi, TodoWorkConflictError, type JaitTodo } from '@/lib/agents-api'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
 import { todoLeaseActive, useTodoLeaseClock } from './useTodoLeaseClock'
+import { LoadingIndicator } from '@/components/ui/loading-state'
 
 const selectClass = 'w-full rounded-md border bg-background px-2 py-1.5 text-sm disabled:opacity-50'
 
@@ -132,7 +133,9 @@ export function TodoWorkDialog({ todo, repoPath, agents, loadingAgents, agentsEr
           )}
           {attempt && !done && !pending && (
             <div className="grid gap-2 border-t pt-3">
-              <Button variant="outline" disabled={loadingThreads || busy} onClick={() => void loadThreads()}>{loadingThreads ? 'Loading threads…' : 'Load execution threads'}</Button>
+              <Button variant="outline" disabled={loadingThreads || busy} aria-busy={loadingThreads || undefined} onClick={() => void loadThreads()}>
+                {loadingThreads ? <><LoadingIndicator /> Loading threads…</> : 'Load execution threads'}
+              </Button>
               <div className="grid gap-1 text-sm">
                 <label htmlFor={threadFieldId}>Execution thread</label>
                 <select id={threadFieldId} className={selectClass} value={reviewThreadId} disabled={busy || loadingThreads || matchingThreads.length === 0} onChange={(event) => setManualThreadId(event.target.value)}>

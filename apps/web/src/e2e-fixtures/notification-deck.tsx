@@ -3,6 +3,8 @@ import { toast } from 'sonner'
 import { NotificationToaster } from '@/components/ui/notification-toaster'
 import '@/index.css'
 
+const progressId = 'backup-progress'
+
 createRoot(document.getElementById('root')!).render(<>
   <button onClick={() => {
     toast.info('First notification', {
@@ -14,5 +16,7 @@ createRoot(document.getElementById('root')!).render(<>
     toast('Second notification', { duration: Infinity })
     toast('Third notification', { duration: Infinity })
   }}>Add notifications</button>
+  <button onClick={() => toast.loading('Backing up workspace', { id: progressId })}>Start backup</button>
+  <button onClick={() => toast.success('Backup finished', { id: progressId, duration: 500 })}>Finish backup</button>
   <NotificationToaster />
 </>)

@@ -122,7 +122,7 @@ export class ConsentAwareExecutor {
       && toolName === "team.chat" && args.action === "send"
       && typeof args.roomId === "string" && args.roomId.trim().length > 0
       && typeof args.content === "string" && args.content.trim().length > 0;
-    const changesDefaultAccess = settingsWrite && Object.hasOwn(args, "defaultChatRuntimeMode");
+    const changesDefaultAccess = settingsWrite && (Object.hasOwn(args, "defaultChatRuntimeMode") || Object.hasOwn(args, "defaultAgentSandbox"));
     const requiresActionApproval = changesDefaultAccess || (!isFullAccess && (
       directTeamRelay || toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel)
     ));

@@ -1,5 +1,6 @@
 /** Actual loop class/factory/schema and SQLite. Clock/UUID and optional model transport are controlled. */
 import {fileURLToPath} from 'node:url';
+import {rename} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {openDatabase,migrateDatabase} from '../../../packages/gateway/src/db/connection.ts';
 import {SessionService} from '../../../packages/gateway/src/services/sessions.ts';
@@ -11,10 +12,23 @@ async function load(){
  return modulePromise??=(async()=>{
   const source=fileURLToPath(new URL('../../../packages/gateway/src/services/chat-loops.ts',import.meta.url));
   const built=await Bun.build({entrypoints:[source],target:'bun',plugins:[{name:'loop-identities',setup(build){
-   build.onLoad({filter:/services\/chat-loops\.ts$/},async args=>({loader:'ts',contents:(await Bun.file(args.path).text()).replace('import { evaluateDecision, systemOneEnabled, type DecisionQuestion } from "./system-one.js";', 'import { systemOneEnabled, type DecisionQuestion } from "./system-one.js"; const evaluateDecision=(...args:any[])=>globalThis[Symbol.for("jait.native-chat-loops")].evaluate(...args);').replace('import { randomUUID } from "node:crypto";','const randomUUID=()=>globalThis[Symbol.for("jait.native-chat-loops")].id();')}));
+   build.onLoad({filter:/services\/chat-loops\.ts$/},async args=>{
+    const source=await Bun.file(args.path).text();
+    const cryptoImport='import { createHash, randomUUID } from "node:crypto";';
+    const evaluatorImport='import { evaluateDecision, systemOneEnabled, type DecisionQuestion } from "./system-one.js";';
+    if(!source.includes(cryptoImport)||!source.includes(evaluatorImport))throw new Error('Chat loop fixture could not install deterministic UUID and evaluator hooks');
+    return {loader:'ts',contents:source
+     .replace(cryptoImport,'import { createHash } from "node:crypto"; const randomUUID=()=>globalThis[Symbol.for("jait.native-chat-loops")].id();')
+     .replace(evaluatorImport,'import { systemOneEnabled, type DecisionQuestion } from "./system-one.js"; const evaluateDecision=(...args:any[])=>globalThis[Symbol.for("jait.native-chat-loops")].evaluate(...args);')};
+   });
   }}]});
   if(!built.success)throw Error(built.logs.join('\n'));
-  const code=await built.outputs[0].text();const path=new URL('../../../.jait/artifacts/gateway-rust/chat-loops/fixtures/'+createHash('sha256').update(code).digest('hex')+'.mjs',import.meta.url);await Bun.write(path,code);return import(path.href);
+  const code=await built.outputs[0].text();
+  const path=new URL('../../../.jait/artifacts/gateway-rust/chat-loops/fixtures/'+createHash('sha256').update(code).digest('hex')+'.mjs',import.meta.url);
+  const temp=new URL(`${path.href}.${process.pid}.tmp`);
+  await Bun.write(temp,code);
+  await rename(temp,path);
+  return import(path.href);
  })();
 }
 const text=(s:string)=>Array.from({length:s.length},(_,i)=>s.charCodeAt(i));

@@ -123,7 +123,7 @@ export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) 
 }
 
 // The hub handles authentication and paired-node messages in guards before the user match.
-const RUST_INBOUND_GUARD = /\b(?:kind\s*==\s*Some\(\s*"[a-z][\w.:-]*"\s*\)|matches!\(\s*kind\s*,\s*Some\(\s*"[a-z][\w.:-]*"(?:\s*\|\s*"[a-z][\w.:-]*")*\s*\)\s*\))/g;
+const RUST_INBOUND_GUARD = /\b(?:kind\s*==\s*Some\(\s*"[a-z][\w.:-]*"\s*\)|matches!\(\s*kind\s*,\s*Some\(\s*"[a-z][\w.:-]*"(?:\s*\|\s*"[a-z][\w.:-]*")*\s*\)\s*\)|let\s+Some\(\s*\w+\s*@\s*\(\s*"[a-z][\w.:-]*"(?:\s*\|\s*"[a-z][\w.:-]*")*\s*\)\s*,?\s*\)\s*=\s*kind\b)/g;
 
 // Rust handler arms named by a client-to-server type: `"type" =>` or `"a" | "b" =>`.
 function rustInboundArms(rustSource) {
@@ -306,6 +306,9 @@ const FAIL_CLOSED = new Set([]);
 const FAIL_CLOSED_ROUTES = new Set([]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
+const INCOMPLETE_ROUTES = new Set([
+  'POST /api/git/inventory', // Local and Rust-paired projects are mounted; legacy paired devices lack scoped inventory.
+]);
 // --- Rust routes (axum) ---
 const rustRoutes = new Set();
 const rustFile = new Map();
@@ -527,6 +530,7 @@ const routeStatus = (key) => {
   const file = rustFile.get(key);
   if (!MOUNTED.has(file)) return 'router-unmounted';
   if (FAIL_CLOSED.has(file) || FAIL_CLOSED_ROUTES.has(key)) return 'mounted-fail-closed';
+  if (INCOMPLETE_ROUTES.has(key)) return 'mounted-incomplete';
   return 'native-untested';
 };
 const nodeEntries = [...nodeRoutes.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, r]) => ({

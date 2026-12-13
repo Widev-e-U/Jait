@@ -1321,7 +1321,34 @@ async fn settings_chat_saved_loop_checkpoint(outcome: &str, completed_milestones
     if let Some(denial) = denial {
         assert!(body.contains(denial), "{body}");
         assert_eq!(calls.len(), 2);
-        assert_eq!(saved["loop"], metadata["loop"]);
+        let saved_loop = &saved["loop"];
+        let original_loop = &metadata["loop"];
+        for field in [
+            "id",
+            "goal",
+            "criteria",
+            "milestones",
+            "completedMilestones",
+            "status",
+            "checkedIteration",
+            "summary",
+            "evidence",
+        ] {
+            assert_eq!(saved_loop[field], original_loop[field], "{field}");
+        }
+        assert!(saved_loop.get("monitor").is_none());
+        assert_eq!(saved_loop["iteration"], 2);
+        assert_eq!(saved_loop["revision"], 2);
+        assert_eq!(saved_loop["uncheckedTurns"], 1);
+        assert_ne!(saved_loop["nextMessage"], original_loop["nextMessage"]);
+        assert_ne!(saved_loop["updatedAt"], original_loop["updatedAt"]);
+        assert!(saved_loop["lastTurnDurationMs"].is_number());
+        assert!(
+            saved_loop["lastTurnSummary"]
+                .as_str()
+                .unwrap()
+                .contains(denial)
+        );
     } else {
         assert!(body.contains("Loop checked"), "{body}");
         assert_eq!(calls.len(), 3);
@@ -5716,7 +5743,7 @@ async fn session_loop_is_read_and_controlled_only_by_its_owner() {
         404,
         "ownership is answered before validation"
     );
-    let invalid = control(id, serde_json::json!({"action": "stop"}))
+    let invalid = control(id, serde_json::json!({"action": "invalid"}))
         .await
         .unwrap();
     assert_eq!(invalid.status(), 400);
@@ -5783,6 +5810,15 @@ async fn session_loop_is_read_and_controlled_only_by_its_owner() {
         .unwrap();
     assert_eq!(persisted["loop"]["status"], "running");
     assert_eq!(persisted["loop"]["goal"], "ship it");
+    let stopped: serde_json::Value = control(id, serde_json::json!({"action": "stop"}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(stopped["loop"]["status"], "stopped");
     let _ = stop.send(());
     let _ = task.await;
     drop(dir);

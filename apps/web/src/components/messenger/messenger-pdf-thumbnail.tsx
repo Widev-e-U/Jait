@@ -3,6 +3,7 @@ import { cachedBlob } from '@/lib/messenger/blob-cache'
 import { loadPdfRenderer } from '@/lib/pdf-renderer'
 import type { MessengerMessage } from '@/lib/messenger/model'
 import { useMessenger } from './messenger-provider'
+import { LoadingIndicator } from '@/components/ui/loading-state'
 
 async function renderFirstPage(source: Promise<Blob>): Promise<Blob> {
   const [pdfjs, blob] = await Promise.all([loadPdfRenderer(), source])
@@ -69,10 +70,12 @@ export function MessengerPdfThumbnail({ attachment, onOpen }: {
     // The attachment URL identifies the media across snapshots.
   }, [store, attachment.url])
 
-  return <button ref={buttonRef} type="button" onClick={onOpen} aria-label={`Open ${attachment.name}`}
+  return <button ref={buttonRef} type="button" onClick={onOpen} aria-label={`Open ${attachment.name}`} aria-busy={(!previewUrl && !failed) || undefined}
     className="relative mb-2 block h-32 w-full overflow-hidden rounded-md border bg-muted text-left focus-visible:outline-2 focus-visible:outline-primary">
     {previewUrl
       ? <img src={previewUrl} decoding="async" alt="" className="absolute inset-x-0 top-0 h-auto w-full bg-white" />
-      : <span className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">{failed ? 'First page unavailable' : 'Loading first page…'}</span>}
+      : <span className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+        {failed ? 'First page unavailable' : <><LoadingIndicator /> Loading first page…</>}
+      </span>}
   </button>
 }

@@ -1,3 +1,4 @@
+import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { scrollBehavior } from '@/lib/motion'
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, Loader2, Monitor, Save, Smartphone, Trash2 } from 'lucide-react'
@@ -7,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { NODE_CAPABILITIES, NODE_CAPABILITY_LABELS, NODE_CAPABILITY_DESCRIPTIONS, type NodeCapability, type NodeWithPermissions } from '@jait/shared'
 import { useNodePermissions } from '@/hooks/useNodePermissions'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const CAPABILITY_LABELS = NODE_CAPABILITY_LABELS
 const CAPABILITY_DESCRIPTIONS = NODE_CAPABILITY_DESCRIPTIONS
@@ -34,6 +36,7 @@ function statusBadge(node: NodeWithPermissions) {
 }
 
 export function NodesPermissionsTab({ token, focusNodeId }: { token: string | null; focusNodeId: string | null }) {
+  const confirm = useConfirmDialog()
   const { nodes, loading, error, saving, saveError, refresh, updatePermissions, forgetNode } = useNodePermissions(token)
   const scrolledToNode = useRef<string | null>(null)
   useEffect(() => {
@@ -94,9 +97,8 @@ export function NodesPermissionsTab({ token, focusNodeId }: { token: string | nu
       )}
 
       {loading && nodes.length === 0 && (
-        <Card className="flex items-center gap-2 p-5 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Loading node permissions…
+        <Card className="p-5">
+          <LoadingState label="Loading node permissions…" variant="inline" className="text-sm" />
         </Card>
       )}
 
@@ -148,8 +150,8 @@ export function NodesPermissionsTab({ token, focusNodeId }: { token: string | nu
                 <Button
                   variant="outline"
                   disabled={saving}
-                  onClick={() => {
-                    if (window.confirm(`Forget ${node.name} (${node.id})? Its saved permissions will be removed.`)) {
+                  onClick={async () => {
+                    if (await confirm({ title: `Forget ${node.name} (${node.id})?`, description: 'Its saved permissions will be removed.', confirmLabel: 'Forget node', variant: 'destructive' })) {
                       forgetNode(node.id)
                     }
                   }}

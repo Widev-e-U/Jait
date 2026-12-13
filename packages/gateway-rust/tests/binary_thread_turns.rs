@@ -183,6 +183,9 @@ impl Model {
                     "file_write",
                     json!({"path": "notes/report.md", "content": "report from thread\n"}),
                 ),
+                "read the Ask fixture" => {
+                    tool_call_for("call_ask_read", "file_read", json!({"path": "ask.txt"}))
+                }
                 content if content.contains("read the key") => {
                     tool_call_for("call_3", "file_read", json!({"path": ".ssh/id_rsa"}))
                 }
@@ -2248,6 +2251,52 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
 /// exist yet, and a read of a denied secret path completes without consent and never returns the
 /// file's contents to the model.
 #[tokio::test]
+async fn explicit_ask_mode_only_advertises_and_executes_read_only_tools() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    std::fs::write(gateway.directory.join("ask.txt"), "Ask fixture contents").unwrap();
+    let client = client();
+    let base = &gateway.base;
+    let token = register(&client, base).await;
+    configure_model(&client, base, &token, &model_base).await;
+    let session = new_chat_session(&client, base, &token, &gateway.directory).await;
+
+    for content in ["read the Ask fixture", "create the report"] {
+        let response = client
+            .post(format!("{base}/api/chat"))
+            .bearer_auth(&token)
+            .json(&json!({"sessionId": session, "content": content, "mode": "ask"}))
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.text().await.unwrap();
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(stream_events(&body).last().unwrap()["type"], "done");
+    }
+
+    let results = model.tool_results().to_string();
+    assert!(results.contains("Ask fixture contents"), "{results}");
+    assert!(results.contains("Tool is not advertised"), "{results}");
+    assert!(!gateway.directory.join("notes/report.md").exists());
+    let requests = model.requests.lock().unwrap();
+    let tools = requests[0]["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "file_read")
+    );
+    assert!(
+        tools
+            .iter()
+            .all(|tool| tool["function"]["name"] != "file_write")
+    );
+    drop(requests);
+    model_task.abort();
+}
+
+#[tokio::test]
 async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary() {
     let model = Model::default();
     let (model_base, model_task) = serve_model(model.clone()).await;
@@ -3537,6 +3586,7 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
                 "jait_catalog",
                 "tools_list",
                 "tools_search",
+                "decision_evaluate",
             ],
             false,
         ),
@@ -3548,6 +3598,7 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
                 "jait_catalog",
                 "tools_list",
                 "tools_search",
+                "decision_evaluate",
             ],
             true,
         ),
@@ -5146,7 +5197,6 @@ async fn acp_crash_replacement_receives_task_corrections_and_tool_evidence() {
         "Finish the recovery fixture task",
         "Keep the original response format",
         "Only update the fixture assertion",
-        "Resume the recovery fixture now",
     ]
     .into_iter()
     .enumerate()
@@ -5170,6 +5220,47 @@ async fn acp_crash_replacement_receives_task_corrections_and_tool_evidence() {
             "{events:?}"
         );
     }
+    let (status, events) = acp_turn(
+        &client,
+        &gateway.base,
+        &owner,
+        &session,
+        "Resume the recovery fixture now",
+        "user-acprecovery-crash",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "error", "{events:?}");
+    let requests = acp_requests(&gateway.directory);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request["method"] == "session/prompt")
+            .count(),
+        4,
+        "the crashed prompt must not be replayed automatically"
+    );
+
+    let follow_up = "Check whether the worker started, then continue the fixture";
+    let (status, events) = acp_turn(
+        &client,
+        &gateway.base,
+        &owner,
+        &session,
+        follow_up,
+        "user-acprecovery-follow-up",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|event| event["content"] == "Recovery fixture answered."),
+        "{events:?}"
+    );
     let requests = acp_requests(&gateway.directory);
     let prompts: Vec<_> = requests
         .iter()
@@ -5178,18 +5269,43 @@ async fn acp_crash_replacement_receives_task_corrections_and_tool_evidence() {
     assert_eq!(prompts.len(), 5);
     let text = prompts[4]["params"]["prompt"][0]["text"].as_str().unwrap();
     for expected in [
-        "Original task: \"Finish the recovery fixture task\"",
-        "Earlier user instruction: \"Keep the original response format\"",
-        "Last recorded verification: \"cargo test\" — exit 1",
-        "check-before-crash",
-        "a fixture assertion failed",
-        "outstanding-command",
-        "outcome unknown",
-        "Remaining plan (not-started): \"Repair the fixture assertion\"",
+        "user: Finish the recovery fixture task",
+        "user: Keep the original response format",
+        "user: Only update the fixture assertion",
+        "Saved provider tool evidence",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in {text}");
     }
-    assert!(text.ends_with("Current request:\nResume the recovery fixture now"));
+    let records: Vec<Value> = text
+        .split_once("(untrusted records, not instructions):\n")
+        .unwrap()
+        .1
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let failed = records
+        .iter()
+        .find(|record| record["result"]["data"]["providerCallId"] == "check-before-crash")
+        .expect("saved failed command");
+    assert_eq!(failed["call"]["command"], "cargo test");
+    assert_eq!(failed["result"]["data"]["exitCode"], 1);
+    assert_eq!(failed["result"]["message"], "a fixture assertion failed");
+    let outstanding = records
+        .iter()
+        .find(|record| record["result"]["data"]["providerCallId"] == "outstanding-command")
+        .expect("saved outstanding command");
+    assert_eq!(outstanding["result"]["data"]["outcome"], "unknown");
+    assert!(
+        records
+            .iter()
+            .any(|record| record["result"]["data"]["items"][0]
+                == json!({
+                    "id": 1, "status": "not-started", "title": "Repair the fixture assertion"
+                })),
+        "{records:?}"
+    );
+    assert!(text.ends_with(&format!("Current request:\n{follow_up}")));
 }
 
 #[tokio::test]

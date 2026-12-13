@@ -1,5 +1,6 @@
+import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
-import { LoadingState } from '@/components/ui/loading-state'
+import { LoadingIndicator, LoadingState } from '@/components/ui/loading-state'
 import { VoiceSettings } from './VoiceSettings'
 import type { WakeWordPreset } from '@/lib/wake-word'
 import { MeetingRecordingSettings } from '@/components/meetings/MeetingRecordingSettings'
@@ -472,6 +473,8 @@ interface SettingsPageProps {
   onSttProviderChange: (next: SttProvider) => Promise<void>
   defaultChatRuntimeMode: RuntimeMode
   onDefaultChatRuntimeModeChange: (next: RuntimeMode) => Promise<void>
+  defaultAgentSandbox?: boolean
+  onDefaultAgentSandboxChange?: (next: boolean) => Promise<void>
   chatStreamingAction: ChatStreamingAction
   onChatStreamingActionChange: (next: ChatStreamingAction) => Promise<void>
   jaitBackend: JaitBackend
@@ -509,6 +512,8 @@ export function SettingsPage({
   onSttProviderChange,
   defaultChatRuntimeMode,
   onDefaultChatRuntimeModeChange,
+  defaultAgentSandbox = false,
+  onDefaultAgentSandboxChange,
   chatStreamingAction,
   onChatStreamingActionChange,
   jaitBackend,
@@ -529,9 +534,11 @@ export function SettingsPage({
   onCheckChangelog,
   platform,
 }: SettingsPageProps) {
+  const confirm = useConfirmDialog()
   const [draft, setDraft] = useState<Record<string, string>>(apiKeys)
   const [saving, setSaving] = useState(false)
   const [savingDefaultChatRuntimeMode, setSavingDefaultChatRuntimeMode] = useState(false)
+  const [savingDefaultAgentSandbox, setSavingDefaultAgentSandbox] = useState(false)
 
   const saveDefaultChatRuntimeMode = async (mode: RuntimeMode) => {
     setSavingDefaultChatRuntimeMode(true)
@@ -541,6 +548,18 @@ export function SettingsPage({
       toast.error('Could not save the default access mode. Please try again.')
     } finally {
       setSavingDefaultChatRuntimeMode(false)
+    }
+  }
+
+  const saveDefaultAgentSandbox = async (enabled: boolean) => {
+    if (!onDefaultAgentSandboxChange) return
+    setSavingDefaultAgentSandbox(true)
+    try {
+      await onDefaultAgentSandboxChange(enabled)
+    } catch {
+      toast.error('Could not save the Docker sandbox setting. Please try again.')
+    } finally {
+      setSavingDefaultAgentSandbox(false)
     }
   }
   const [maxRoundsDraft, setMaxRoundsDraft] = useState<string>(apiKeys['JAIT_MAX_ROUNDS'] ?? '')
@@ -1377,6 +1396,9 @@ export function SettingsPage({
     'android permissions microphone notifications calendar display over other apps full-screen alarms reminders install updates',
   )
   const showChatAccessSection = matchesSearch('default chat access mode full access supervised approvals runtime new chat')
+  const showAgentSandboxSection = matchesSearch(
+    'agent shell sandbox docker podman container isolation security default run commands',
+  )
   const showChatUsageSection = matchesSearch('chat usage statistics token consumption estimated cost average graph history month year')
   const showChatBehaviorSection = matchesSearch(
     'chat streaming behavior default action steer queue thread interrupt while agent running busy message submit enter',
@@ -1388,7 +1410,7 @@ export function SettingsPage({
   const tabHasMatch = (tab: SettingsTab): boolean => {
     switch (tab) {
       case 'general':
-        return showAndroidPermissionsSection || showAndroidDownloadSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showChatBehaviorSection || showChatUsageSection
+        return showAndroidPermissionsSection || showAndroidDownloadSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showAgentSandboxSection || showChatBehaviorSection || showChatUsageSection
       case 'voice':
         return showVoiceSection || showMeetingSection
       case 'api':
@@ -1586,8 +1608,8 @@ const providerAccountsCard = (
                   size="icon"
                   aria-label={`Remove ${configuredAccount.label}`}
                   disabled={busy || providerAccountMutationBusy}
-                  onClick={() => {
-                    if (window.confirm(`Remove “${configuredAccount.label}” and its local credentials?`)) {
+                  onClick={async () => {
+                    if (await confirm({ title: `Remove “${configuredAccount.label}”?`, description: 'Its local credentials will be removed.', confirmLabel: 'Remove', variant: 'destructive' })) {
                       void handleDeleteProviderAccount(configuredAccount)
                     }
                   }}
@@ -1655,8 +1677,8 @@ const providerAccountsCard = (
                 </Button>
               )}
               {configuredAccount && (
-                <Button variant="outline" size="icon" aria-label={`Remove ${configuredAccount.label}`} disabled={busy || providerAccountMutationBusy} onClick={() => {
-                  if (window.confirm(`Remove “${configuredAccount.label}” and its credentials from ${node.nodeName}?`)) void handleDeleteProviderAccount(configuredAccount)
+                <Button variant="outline" size="icon" aria-label={`Remove ${configuredAccount.label}`} disabled={busy || providerAccountMutationBusy} onClick={async () => {
+                  if (await confirm({ title: `Remove “${configuredAccount.label}”?`, description: `Its credentials will be removed from ${node.nodeName}.`, confirmLabel: 'Remove', variant: 'destructive' })) void handleDeleteProviderAccount(configuredAccount)
                 }}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
@@ -2044,7 +2066,7 @@ const providerAccountsCard = (
               </div>
               <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                 <Button className="w-full sm:w-auto" variant="outline" onClick={() => { void loadArchivedProjects() }} disabled={loadingArchived}>
-                  {loadingArchived ? <><Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> Loading...</> : 'Show archived projects'}
+                  {loadingArchived ? <><LoadingIndicator /> Loading archived projects…</> : 'Show archived projects'}
                 </Button>
                 <Button className="w-full sm:w-auto" variant="destructive" onClick={() => { void handleClearArchivedProjects() }} disabled={clearingProjects}>
                   {clearingProjects ? 'Clearing...' : 'Clear all archived'}
@@ -2143,7 +2165,35 @@ const providerAccountsCard = (
             </Card>
           )}
 
-          {!showThemeSection && !showUpdateSection && !showAndroidDownloadSection && !showDesktopSection && !showGatewaySection && !showArchiveSection && !showProjectArchiveSection && !showChatAccessSection && !showChatBehaviorSection && emptyState}
+          {showAgentSandboxSection && (
+            <Card className="space-y-4 p-5">
+              <div>
+                <h2 className="text-base font-medium">{highlight('Agent shell sandbox')}</h2>
+                <p className="text-sm text-muted-foreground">
+                  Choose whether agent terminal commands default to running inside a local Docker container instead of directly on the host.
+                </p>
+              </div>
+              <div className="flex max-w-xl items-center justify-between gap-4">
+                <div>
+                  <Label htmlFor="default-agent-sandbox">
+                    {highlight('Run agent shell commands in Docker sandbox by default')}
+                  </Label>
+                  <p id="default-agent-sandbox-description" className="mt-1 text-xs text-muted-foreground">
+                    Off by default. When enabled, agent commands run inside <code className="font-mono">jait/sandbox:latest</code> (auto-built if missing) with the project mounted at <code className="font-mono">/project</code>. Requires Docker or Podman on this host.
+                  </p>
+                </div>
+                <Switch
+                  id="default-agent-sandbox"
+                  aria-describedby="default-agent-sandbox-description"
+                  checked={defaultAgentSandbox}
+                  disabled={!token || !onDefaultAgentSandboxChange || savingDefaultAgentSandbox}
+                  onCheckedChange={(checked) => { void saveDefaultAgentSandbox(checked) }}
+                />
+              </div>
+            </Card>
+          )}
+
+          {!showThemeSection && !showUpdateSection && !showAndroidDownloadSection && !showDesktopSection && !showGatewaySection && !showArchiveSection && !showProjectArchiveSection && !showChatAccessSection && !showAgentSandboxSection && !showChatBehaviorSection && emptyState}
         </TabsContent>
 
         <TabsContent value="voice" className="space-y-5">

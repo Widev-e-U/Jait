@@ -8,17 +8,20 @@
 //! those routes answer with the denial instead of acting.
 use super::git_network as network;
 use crate::{
-    execution::process_runner::ProcessRequest,
+    execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest},
     routes::{
         auth::AuthState,
         git::{
-            GitAuthority, GitAuthorizationRequest, GitCommandAuthority, GitCommandRequest, GitGrant,
+            GitAuthority, GitAuthorizationRequest, GitCommandAuthority, GitCommandRequest,
+            GitGrant, INVENTORY_REF_ARGS, INVENTORY_ROOT_ARGS, INVENTORY_WORKTREE_ARGS,
+            parse_inventory,
         },
     },
-    services::projects::ProjectService,
+    services::projects::{ProjectService, local_execution_allowed},
 };
 use std::{
     collections::HashMap,
+    fs, io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -48,8 +51,9 @@ pub fn git_authority(
                     let projects = service.list(Some("active"), Some(&owner), None)?;
                     let mut roots = Vec::new();
                     for project in &projects {
-                        if let Some(root) =
-                            service.effective_root_for_record(Some(project), Some(&owner))?
+                        if local_execution_allowed(db, &owner, Some(&project.id))?
+                            && let Some(root) =
+                                service.effective_root_for_record(Some(project), Some(&owner))?
                         {
                             roots.push(root);
                         }
@@ -74,6 +78,89 @@ pub fn git_authority(
             })
         })
     })
+}
+
+/// The paired primary authorizes the exact project root. Only these fixed reads are
+/// exposed on the device, with no repository discovery or caller-supplied arguments.
+pub(super) async fn read_device_inventory(
+    pool: &ProcessPool,
+    cwd: PathBuf,
+) -> Result<serde_json::Value, &'static str> {
+    let git = find_git().ok_or("git is not installed")?;
+    let mut environment = git_environment(&cwd, HashMap::new(), &[]);
+    environment.insert(
+        "GIT_DIR".into(),
+        cwd.join(".git").to_string_lossy().into_owned(),
+    );
+    environment.insert("GIT_WORK_TREE".into(), cwd.to_string_lossy().into_owned());
+    environment.insert("GIT_ALLOW_PROTOCOL".into(), String::new());
+    let read = |args: &[&str]| {
+        let request = ProcessRequest {
+            argv: std::iter::once(git.to_string_lossy().into_owned())
+                .chain(args.iter().map(|arg| (*arg).into()))
+                .collect(),
+            cwd: cwd.clone(),
+            environment: environment.clone(),
+            input: None,
+            timeout: Duration::from_secs(2),
+            output_limit: 512 * 1024,
+        };
+        async move {
+            let result = pool
+                .run_captured_revalidated(request, ProcessCancellation::default(), &|request| {
+                    validate_device_git_root(&request.cwd)
+                })
+                .await
+                .map_err(|_| "Git directory is unavailable or outside the device project root")?;
+            if result.exit_code != Some(0)
+                || result.truncated
+                || result.timed_out
+                || result.cancelled
+            {
+                return Err("Unable to read repository inventory on the device");
+            }
+            Ok(String::from_utf8_lossy(&result.stdout).into_owned())
+        }
+    };
+    let root = read(INVENTORY_ROOT_ARGS).await?;
+    let refs = read(INVENTORY_REF_ARGS).await?;
+    let worktrees = read(INVENTORY_WORKTREE_ARGS).await?;
+    Ok(parse_inventory(&root, &refs, &worktrees))
+}
+
+fn validate_device_git_root(cwd: &Path) -> io::Result<()> {
+    let git = cwd.join(".git");
+    if cwd.is_absolute()
+        && same_device_path(cwd, &cwd.canonicalize()?)
+        && fs::symlink_metadata(&git)?.is_dir()
+        && fs::symlink_metadata(git.join("commondir"))
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "Git directory is not inside the device project",
+        ))
+    }
+}
+
+#[cfg(not(windows))]
+fn same_device_path(requested: &Path, canonical: &Path) -> bool {
+    requested == canonical
+}
+
+#[cfg(windows)]
+fn same_device_path(requested: &Path, canonical: &Path) -> bool {
+    // Windows canonical paths use the verbatim prefix, which stored drive and UNC paths lack.
+    fn comparison_key(path: &Path) -> String {
+        let path = path.to_string_lossy().replace('/', "\\");
+        if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}").to_lowercase()
+        } else {
+            path.strip_prefix(r"\\?\").unwrap_or(&path).to_lowercase()
+        }
+    }
+    comparison_key(requested) == comparison_key(canonical)
 }
 
 /// Arguments that make Git run another program or read outside the repository.
@@ -629,6 +716,9 @@ fn pr_write_allowed(operation: &str, action: &str, options: &[&str], input: Opti
 fn worktree_permitted(root: &Path, arguments: &[String]) -> Result<(), &'static str> {
     if arguments.iter().any(|a| dangerous(a)) {
         return Err("Git option is not authorized");
+    }
+    if arguments == ["worktree", "list", "--porcelain", "-z"] {
+        return Ok(());
     }
     let Some(parent) = root.parent() else {
         return Err("Worktree parent directory is unavailable");

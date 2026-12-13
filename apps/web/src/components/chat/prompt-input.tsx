@@ -6,6 +6,7 @@ import { createPastedTextAttachment, isLongPaste } from '@/lib/pasted-text-attac
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from 'react'
 import { ArrowUp, CornerDownLeft, ListPlus, Mic, MicOff, Square, Loader2, Paperclip, Copy, Check, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { createLoadingIndicator, LoadingIndicator } from '@/components/ui/loading-state'
 import { TooltipProvider, TooltipHint } from '@/components/ui/tooltip'
 import { DelegatedTooltip } from '@/components/ui/delegated-tooltip'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
@@ -934,22 +935,21 @@ const COMPACT_FOOTER_CONTROLS_WIDTH = 560
 
 export function VoiceLevelMeter({ levels = [], compact = false }: { levels?: number[]; compact?: boolean }) {
   const bars = levels.length > 0 ? levels : Array.from({ length: 28 }, () => 0.05)
-  const visibleBars = bars
   const meterHeight = compact ? 24 : 30
 
   return (
     <span
       className={cn(
-        'relative flex min-w-0 shrink items-center justify-end gap-0.5 overflow-hidden rounded-full border border-black/10 bg-gradient-to-b from-black/5 via-black/10 to-black/5 px-3 py-1 dark:border-white/10 dark:from-white/5 dark:via-white/10 dark:to-white/5',
-        compact ? 'h-8 w-[136px] max-w-full' : 'h-10 w-[200px] max-w-full',
+        'relative flex min-w-0 shrink items-center justify-end gap-0.5 overflow-hidden',
+        compact ? 'h-8 w-[116px] max-w-full' : 'h-10 w-[156px] max-w-full',
       )}
     >
-      <span aria-hidden className="absolute left-3 right-3 top-1/2 h-px bg-black/30 dark:bg-white/30" />
-      {visibleBars.map((level, index) => (
+      <span aria-hidden className="absolute inset-x-0 top-1/2 h-px bg-black/30 dark:bg-white/30" />
+      {bars.map((level, index) => (
         <span
           key={index}
           className={cn(
-            'relative block shrink-0 rounded-full bg-black/75 transition-[height,opacity] duration-200 ease-linear dark:bg-white/80',
+            'relative block shrink-0 rounded-full bg-black/75 dark:bg-white/80',
             compact ? 'w-[2px]' : 'w-[3px]',
           )}
           style={{
@@ -2354,8 +2354,9 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     const marker = document.createElement('span')
     marker.contentEditable = 'false'
     marker.dataset.chipRef = createInlineNodeRef('pending')
-    marker.className = 'mx-1 inline-flex rounded border border-border px-2 text-xs text-muted-foreground'
-    marker.textContent = 'Loading attachment…'
+    marker.className = 'mx-1 inline-flex items-center gap-2 rounded border border-border px-2 text-xs text-muted-foreground'
+    marker.setAttribute('role', 'status')
+    marker.append(createLoadingIndicator(marker.ownerDocument), 'Loading attachment…')
     const selection = window.getSelection()
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null
     if (range && el.contains(range.commonAncestorContainer)) {
@@ -2829,10 +2830,11 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         className={sendButtonClass}
         disabled={Boolean(submitLoading) || submitEmpty || composerDisabled || voiceTranscribing}
         aria-label={submitLabel ?? "Send message"}
+        aria-busy={submitLoading || undefined}
         onClick={submitDraft}
       >
         {submitLoading
-          ? <Loader2 className="h-4 w-4 animate-spin" />
+          ? <LoadingIndicator />
           : submitLabel ?? <ArrowUp className="h-4 w-4" aria-hidden="true" />}
       </Button>
     </TooltipHint>
@@ -2847,22 +2849,22 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     <>
       {voiceRecording && onVoiceStop && (
         <div className="flex min-w-0 items-center gap-2">
-          {!isMobile && !compactLayout && <span className="shrink-0 text-xs font-medium text-foreground/80">Listening...</span>}
           <VoiceLevelMeter levels={voiceLevels} compact={isMobile || compactLayout} />
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className={cn('h-7 shrink-0 rounded-lg text-xs', isMobile ? 'px-2' : 'px-2.5')}
-            onClick={onVoiceStop}
-            aria-label="Finish dictation"
-          >
-            <MicOff className={cn('h-3.5 w-3.5', !isMobile && 'mr-1')} />
-            {!isMobile && !compactLayout && 'Done'}
-          </Button>
+          <TooltipHint side="bottom" content="Finish dictation">
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className={sendButtonClass}
+              onClick={onVoiceStop}
+              aria-label="Finish dictation"
+            >
+              <MicOff aria-hidden="true" />
+            </Button>
+          </TooltipHint>
         </div>
       )}
-      <div role="status" className={voiceTranscribing && !isMobile && !compactLayout ? 'text-xs text-muted-foreground' : 'sr-only'}>
+      <div role="status" className="sr-only">
         {voiceTranscribing && 'Transcribing...'}
       </div>
       {!compactLayout && footerTrailingContent}

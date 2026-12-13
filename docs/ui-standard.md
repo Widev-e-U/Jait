@@ -22,6 +22,7 @@ The icon drawing and its interactive target have separate sizes.
 
 - Use the same 16 px provider mark in the chat list, composer, and provider picker at desktop and mobile widths. Preserve the mark’s aspect ratio and use the exact account label where identity matters, for example `Codex: Work`. The chat-row tooltip can add model and effort.
 - Use Lucide for UI actions. Align icons to their labels optically, use consistent stroke weight in the same control family, and use `currentColor` where the glyph follows the control state. Preserve provider and product artwork. Hide decorative icons from assistive technology and name the action on the control itself.
+- Use the selected provider’s logo for actions that run through that provider. Use an icon that represents the action when no provider is selected. Avoid robot icons in the Jait interface.
 - Use a 44 × 44 px target for standalone controls on touch or other coarse pointers, including icon-only navigation, dismiss, and overflow actions. Compact desktop controls normally use a 32 or 36 px target. Keep the WCAG 2.2 AA target-size floor of 24 × 24 CSS px or satisfy a documented criterion exception. Keep hit regions from overlapping. [WCAG 2.2 target size](https://www.w3.org/TR/WCAG22/#target-size-minimum)
 
 ## Typography

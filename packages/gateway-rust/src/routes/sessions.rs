@@ -531,18 +531,13 @@ fn apply_move_provider_fallback(
         })
         .unwrap_or_default();
     models.retain(|_, value| value.is_string() || value.is_null());
-    let mut model = models
+    // A move can retain a model chosen in this chat. A missing model must
+    // stay missing so a later autonomous turn cannot inherit an account default.
+    let model = models
         .get("jait")
         .and_then(Value::as_str)
         .filter(|value| !crate::text::js_trim(value).is_empty())
         .map(str::to_owned);
-    if model.is_none() && state.user_settings {
-        model = UserService::new(db)
-            .get_settings(owner)?
-            .selected_model
-            .map(|value| crate::text::js_trim(&value).to_owned())
-            .filter(|value| !value.is_empty());
-    }
     if state.session_state {
         models.insert("jait".into(), json!(model));
         let entries = Map::from_iter([

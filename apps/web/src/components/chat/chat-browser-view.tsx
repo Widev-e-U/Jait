@@ -1,7 +1,7 @@
 import { subscribeGatewayEvents, subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Bot, GripHorizontal, Hand, Loader2, Maximize2, PictureInPicture2, RotateCcw, Square } from 'lucide-react'
+import { Sparkles, GripHorizontal, Hand, Loader2, Maximize2, PictureInPicture2, RotateCcw, Square } from 'lucide-react'
 import { BrowserViewLayout } from '@/components/remote/browser-view-layout'
 import { NoVncSessionView } from '@/components/remote/no-vnc-session-view'
 import { apiFetch } from '@/lib/api-fetch'
@@ -312,10 +312,10 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
   const overflowControl = <button type="button" data-browser-close-menu aria-label={controlLabel} aria-busy={busyAction === 'control'}
       disabled={busy || !state?.verified} onClick={() => void setShared()}
       className={`flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-muted disabled:opacity-50 ${agentInControl ? 'text-blue-500' : ''}`}>
-      {busyAction === 'control' ? <Loader2 className="h-4 w-4 animate-spin" /> : state?.sharedWithAgent ? <Hand className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
+      {busyAction === 'control' ? <Loader2 className="h-4 w-4 animate-spin" /> : state?.sharedWithAgent ? <Hand className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
       {controlLabel}
     </button>
-  const primaryControl = <TooltipHint content={controlLabel}><button type="button" aria-label={controlLabel} aria-busy={busyAction === 'control'} disabled={busy || !state?.verified} onClick={() => void setShared()} className={`flex h-8 w-8 shrink-0 items-center justify-center rounded border hover:bg-muted disabled:opacity-50 ${agentInControl ? 'text-blue-500' : ''}`}>{busyAction === 'control' ? <Loader2 className="h-4 w-4 animate-spin" /> : state?.sharedWithAgent ? <Hand className="h-4 w-4" /> : <Bot className="h-4 w-4" />}</button></TooltipHint>
+  const primaryControl = <TooltipHint content={controlLabel}><button type="button" aria-label={controlLabel} aria-busy={busyAction === 'control'} disabled={busy || !state?.verified} onClick={() => void setShared()} className={`flex h-8 w-8 shrink-0 items-center justify-center rounded border hover:bg-muted disabled:opacity-50 ${agentInControl ? 'text-blue-500' : ''}`}>{busyAction === 'control' ? <Loader2 className="h-4 w-4 animate-spin" /> : state?.sharedWithAgent ? <Hand className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}</button></TooltipHint>
   const menuControls = <>
     <div className="border-t pt-2 text-xs font-medium">Browser view</div>
     <div ref={setControlsContainer} className="space-y-2" />

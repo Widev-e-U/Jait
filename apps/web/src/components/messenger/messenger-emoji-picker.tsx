@@ -11,6 +11,7 @@ import { filterEmojiRows, type EmojiRow } from '@/lib/messenger/emoji-search'
 import { cn } from '@/lib/utils'
 import { DelegatedTooltip } from '@/components/ui/delegated-tooltip'
 import './messenger-emoji-picker.css'
+import { LoadingState } from '@/components/ui/loading-state'
 
 /** WhatsApp Web shows a short hover row before letting you open the full picker. */
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const
@@ -94,7 +95,7 @@ export function EmojiPickerPanel({
       </div>
       <ScrollArea className="-mx-1 min-h-0 flex-1 px-1">
         {!loaded || (!data.emojis.length && !needle) ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">Loading emojis…</p>
+          <LoadingState label="Loading emojis…" />
         ) : !rows.length ? (
           <p className="py-6 text-center text-sm text-muted-foreground">No emoji matches “{query.trim()}”.</p>
         ) : (

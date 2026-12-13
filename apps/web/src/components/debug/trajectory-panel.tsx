@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { X, Trash2, Copy, Check, ChevronDown, ChevronRight, Search, ArrowDown, Route, MessageSquareText, Gauge, Wrench, CheckCircle2, AlertCircle, Radio, Terminal, FileText, Globe2, Bot, Clock3 } from 'lucide-react'
+import { X, Trash2, Copy, Check, ChevronDown, ChevronRight, Search, ArrowDown, Route, MessageSquareText, Gauge, Wrench, CheckCircle2, AlertCircle, Radio, Terminal, FileText, Globe2, Sparkles, Clock3 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { clearSSEDebugEvents, useSSEDebugEvents } from './sse-debug-panel'
@@ -7,6 +7,7 @@ import { useSessionTrajectory } from './use-session-trajectory'
 import type { TrajectoryStep } from './trajectory-builder'
 import { buildTrajectory } from './trajectory-builder'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { LoadingState } from '@/components/ui/loading-state'
 
 interface TrajectoryPanelProps {
   onClose: () => void
@@ -90,14 +91,14 @@ function getToolIcon(tool: string) {
   if (normalized.includes('terminal') || normalized === 'execute' || normalized.startsWith('ssh')) return Terminal
   if (normalized.includes('read') || normalized.includes('write') || normalized.includes('edit') || normalized.includes('file')) return FileText
   if (normalized.includes('web') || normalized.includes('browser') || normalized.includes('preview')) return Globe2
-  if (normalized.includes('agent') || normalized.includes('thread')) return Bot
+  if (normalized.includes('agent') || normalized.includes('thread')) return Sparkles
   if (normalized.includes('search')) return Search
   return Wrench
 }
 
 function getStepIcon(step: TrajectoryStep) {
   if (step.kind === 'turn') return MessageSquareText
-  if (step.kind === 'assistant') return Bot
+  if (step.kind === 'assistant') return Sparkles
   if (step.kind === 'context') return Gauge
   if (step.kind === 'tool') return getToolIcon(step.tool)
   if (step.kind === 'steering') return Radio
@@ -659,7 +660,7 @@ export function TrajectoryPanel({ onClose, sessionId, token }: TrajectoryPanelPr
               </span>
             </>
           ) : (
-            <span role="status" className="px-2 py-1 text-2xs text-muted-foreground">Loading trajectory…</span>
+            <LoadingState label="Loading trajectory…" variant="inline" className="px-2 py-1 text-2xs" />
           )}
           {errorCount > 0 && (
             <span className="rounded-full border border-red-500/20 bg-red-500/10 px-2 py-1 text-2xs text-red-600 dark:text-red-400">

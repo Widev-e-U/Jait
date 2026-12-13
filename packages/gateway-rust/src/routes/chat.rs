@@ -96,6 +96,9 @@ pub struct TurnSelection {
     pub reasoning_effort: Option<String>,
     /// A non-default response style (`simple`, `caveman` or `caveman-ultra`). `None` is `normal`.
     pub response_style: Option<String>,
+    /// A turn may opt into the read-only chat tool policy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) ask_mode: bool,
     /// A synthetic turn can pin the operator's ACP provider independently of user defaults.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) operator_acp: bool,
@@ -998,16 +1001,17 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
     // Unlike the other options, an explicit null revision is stale.
     let loop_revision = object.remove("_loopRevision");
     let mut take = |key: &str| object.remove(key).filter(|v| !v.is_null());
-    match take("mode") {
-        None => {}
-        Some(Value::String(mode)) if mode == "agent" => {}
+    let ask_mode = match take("mode") {
+        None => false,
+        Some(Value::String(mode)) if mode == "agent" => false,
+        Some(Value::String(mode)) if mode == "ask" => true,
         Some(_) => {
             return Err(Box::new(response(
                 400,
                 json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"mode"}),
             )));
         }
-    }
+    };
     match take("runtimeMode") {
         None => {}
         // The native turn always runs the guarded posture, which the wire calls `supervised`.
@@ -1077,6 +1081,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             model,
             reasoning_effort,
             response_style,
+            ask_mode,
             operator_acp: false,
             handoff: None,
         },
@@ -3115,6 +3120,7 @@ async fn admit_thread_turn(
                 model: effective_model_value.clone(),
                 reasoning_effort: effective_effort.clone(),
                 response_style: None,
+                ask_mode: false,
                 operator_acp: false,
                 handoff: handoff.clone(),
             };
@@ -3175,7 +3181,9 @@ async fn admit_thread_turn(
             && native_provider
             && remote_node.is_none()
             && repository_device.is_none();
-        let error = if handoff.allowed_tools.is_some() {
+        let error = if matches!(action, ThreadAction::Send | ThreadAction::Steer) {
+            "The active thread cannot enforce this team handoff's permissions."
+        } else if handoff.allowed_tools.is_some() {
             "The provider cannot enforce this team handoff's tool limits."
         } else if handoff.requires_supervision() {
             "The provider does not support the runtime mode required by this team handoff."
@@ -4569,18 +4577,21 @@ async fn session_loop(
         .with_database(move |db| {
             Ok(SessionService::new(db)
                 .get(&session, Some(&owner))?
-                .map(|session| crate::services::chat_loops::owner_loop_view(&session)))
+                .map(|session| {
+                    json!({
+                        "loop": crate::services::chat_loops::owner_loop_view(&session),
+                        "history": crate::services::chat_loops::owner_loop_history(&session),
+                    })
+                }))
         })
         .await;
     match found {
         Ok(None) => response(404, json!({"error":"NOT_FOUND"})),
-        Ok(Some(current)) => response(200, json!({"loop": current})),
+        Ok(Some(current)) => response(200, current),
         Err(_) => auth::internal_error(),
     }
 }
-/// Pause or resume the chat's loop goal. The new state is persisted; the
-/// `chat.updated` broadcast is delivered to the owner. The wake that starts
-/// the next turn on resume is not wired natively yet.
+/// Change the saved loop and notify the chat owner.
 async fn session_loop_control(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
@@ -4598,9 +4609,14 @@ async fn session_loop_control(
         Err(error) => return *error,
     };
     let action = match body.get("action").and_then(Value::as_str) {
-        Some(action @ ("pause" | "resume")) => Some(action.to_owned()),
+        Some(action @ ("pause" | "resume" | "stop")) => Some(action.to_owned()),
         _ => None,
     };
+    let loop_id = body
+        .get("loopId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let action = action.filter(|_| body.get("loopId").is_none() || loop_id.is_some());
     let owner = user.id.clone();
     let runtime = state.loop_runtime();
     // Ownership is answered before validation, as in Node.
@@ -4614,10 +4630,11 @@ async fn session_loop_control(
                 return Ok(None);
             }
             Ok(Some(action.map(|action| {
-                crate::services::chat_loops::ChatLoopService::new(db, runtime).control(
+                crate::services::chat_loops::ChatLoopService::new(db, runtime).control_saved(
                     &session,
                     &action,
                     Some(&owner),
+                    loop_id.as_deref(),
                 )?;
                 SessionService::new(db)
                     .get(&session, Some(&owner))

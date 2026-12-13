@@ -799,6 +799,15 @@ binary cannot succeed at them, so they are now `mounted-fail-closed` or `mounted
 - Ollama usage was classified here before credential verification was wired. The ledger still lacks
   composed success-path evidence for the API-key and browser-session routes.
 
+## Git inventory on paired devices
+
+`POST /api/git/inventory` accepts an explicit `nodeId` for a Rust-paired device. The
+caller must own an active project with that exact root and node, and the device needs
+the filesystem grant. The device reads refs and worktree metadata with fixed Git commands
+and rejects an indirect Git directory. A missing grant, invalid root, or disconnected device
+fails the request without running Git on the gateway. Legacy paired devices lack the scoped
+inventory operation, so the API inventory still lists this route as incomplete.
+
 ## Git local routes through the composed binary, and a patch-diff fix — 2026-11-19
 
 `tests/binary_git_routes.rs` (`git_routes_operate_on_owned_repositories_through_the_binary`) drives twelve local git

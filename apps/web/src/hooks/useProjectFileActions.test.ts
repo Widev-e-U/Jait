@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('react', () => ({ useCallback: (callback: unknown) => callback }))
 vi.mock('@/components/project/lazy-project-panel', () => ({ loadProjectPanel: vi.fn() }))
@@ -11,11 +11,11 @@ vi.mock('@/lib/html-presentation', () => ({ openHtmlPresentation: vi.fn() }))
 import { useProjectFileActions } from './useProjectFileActions'
 
 function useTestActions(approved: boolean) {
-  const confirm = vi.fn(() => approved)
-  vi.stubGlobal('window', { confirm })
+  const confirm = vi.fn(async () => approved)
   const openProject = vi.fn(async () => {})
   const openFile = vi.fn(async () => true)
   const actions = useProjectFileActions({
+    confirm,
     acceptFile: vi.fn(),
     activeProject: { projectRoot: '/project', nodeId: 'node-1', surfaceId: 'old' },
     activeProjectRecord: null,
@@ -34,13 +34,11 @@ function useTestActions(approved: boolean) {
   return { actions, confirm, openProject, openFile }
 }
 
-afterEach(() => vi.unstubAllGlobals())
-
 describe('opening outside-project documents', () => {
   it('requires confirmation before granting access to the directory', async () => {
     const { actions, confirm, openProject, openFile } = useTestActions(false)
     await actions.handleOpenMessagePath('/outside/file.pdf')
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('/outside'))
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining('/outside') }))
     expect(openProject).not.toHaveBeenCalled()
     expect(openFile).not.toHaveBeenCalled()
   })

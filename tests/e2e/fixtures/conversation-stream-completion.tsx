@@ -19,7 +19,7 @@ function Harness() {
   const renderKey = (message: OptimisticUserMessageLike) => (message.renderId ?? message.id)
   return <>
     <button onClick={() => { setMessages([...initialHistory, prompt, answer]); setIsStreaming(true) }}>Start reply</button>
-    <button onClick={() => setAnswerHeight(1200)}>Grow reply</button>
+    <button onClick={() => setAnswerHeight(height => height + 1120)}>Grow reply</button>
     <button onClick={() => {
       setIsStreaming(false)
       if (new URLSearchParams(location.search).has('collapse')) setAnswerHeight(80)

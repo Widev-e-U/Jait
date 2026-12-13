@@ -627,6 +627,7 @@ async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
                 None,
                 None,
                 None,
+                None,
             )?;
             Ok::<_, Box<dyn std::error::Error + Send + Sync>>((
                 loop_record.status,
@@ -716,7 +717,7 @@ async fn web_options_are_validated_before_preparation() {
     for (option, value, expected) in [
         (
             "mode",
-            json!("ask"),
+            json!("unknown"),
             json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"mode"}),
         ),
         (
@@ -1216,6 +1217,8 @@ fn a_queued_entry_replays_a_known_style_and_keeps_an_unknown_one_queued() {
     let plain = queued_request("session", &entry("normal")).expect("normal replays");
     assert_eq!(plain.selection.response_style, None);
     assert!(queued_request("session", &entry("concise")).is_none());
+    let ask = queued_request("session", &json!({"content":"later", "mode":"ask"})).unwrap();
+    assert!(ask.selection.ask_mode);
 }
 
 #[tokio::test]
@@ -1276,6 +1279,7 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             model: Some("configured-model".into()),
             reasoning_effort: Some("medium".into()),
             response_style: Some("caveman".into()),
+            ask_mode: false,
             operator_acp: false,
             handoff: None,
         }
@@ -2935,6 +2939,7 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             model: Some("other-configured-model".into()),
             reasoning_effort: None,
             response_style: None,
+            ask_mode: false,
             operator_acp: false,
             handoff: None,
         })

@@ -17,6 +17,7 @@ import { ChatScreenShareView } from './chat-screen-share-view'
 import { findConversationBrowser } from '@/lib/conversation-browser'
 import { findConversationScreenShare } from '@/lib/conversation-screen-share'
 import { formatTerminalCommandNotice, TERMINAL_RECEIPT_PREFIX } from './terminal-command-notice'
+import { LoadingIndicator } from '@/components/ui/loading-state'
 
 interface ConversationProps {
   variant?: 'assistant' | 'messenger'
@@ -1708,8 +1709,8 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
         )}
         {(historyRequest === 'jump' || historyError === 'jump') && (
           <div role="status" className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center">
-            <span className="rounded-full border bg-background px-3 py-1 text-xs text-muted-foreground">
-              {historyRequest === 'jump' ? 'Loading message…' : 'Could not load message. Select its line to retry.'}
+            <span className="inline-flex items-center gap-2 rounded-full border bg-background px-3 py-1 text-xs text-muted-foreground">
+              {historyRequest === 'jump' ? <><LoadingIndicator /> Loading message…</> : 'Could not load message. Select its line to retry.'}
             </span>
           </div>
         )}
@@ -1799,8 +1800,8 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
               </div>
               {onLoadLater && (
                 <div className="flex justify-center py-3">
-                  <button type="button" className="rounded-full border px-3 py-1.5 text-xs text-muted-foreground disabled:opacity-70" onClick={onLoadLater} disabled={historyRequest != null}>
-                    {historyRequest === 'later' ? 'Loading newer messages…' : historyError === 'later' ? 'Retry loading newer messages' : 'Load newer messages'}
+                  <button type="button" className="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs text-muted-foreground disabled:opacity-70" onClick={onLoadLater} disabled={historyRequest != null} aria-busy={historyRequest === 'later' || undefined}>
+                    {historyRequest === 'later' ? <><LoadingIndicator /> Loading newer messages…</> : historyError === 'later' ? 'Retry loading newer messages' : 'Load newer messages'}
                   </button>
                 </div>
               )}
@@ -1870,7 +1871,11 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
         )}
 
         {hasMessageRail && initialScrollReady && (
-          <ConversationMessageRail entries={messageRailEntries} onJump={jumpToRailEntry} />
+          <ConversationMessageRail
+            entries={messageRailEntries}
+            onJump={jumpToRailEntry}
+            transcriptToFollow={stickToBottom && !onReturnToLatest ? scrollElement : null}
+          />
         )}
       </div>
     </AIConversation>

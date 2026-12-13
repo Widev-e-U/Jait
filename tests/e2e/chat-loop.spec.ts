@@ -61,7 +61,7 @@ for (const personal of [false, true]) {
   })
 }
 
-test('goal milestones follow the active step while collapsed and expanded', async ({ page }) => {
+test('the collapsed count updates and the expanded milestones follow the active step', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 850 })
   await page.goto('/src/e2e-fixtures/chat-loop.html')
   const viewport = page.getByRole('region', { name: 'Goal milestones' })
@@ -72,10 +72,12 @@ test('goal milestones follow the active step while collapsed and expanded', asyn
     const viewport = el.closest('[aria-label="Goal milestones"]')!.getBoundingClientRect()
     return item.left >= viewport.left - 1 && item.right <= viewport.right + 1
   })
+  const expand = page.getByRole('button', { name: 'Expand goal card' })
+  await expect(expand).toHaveText('Milestones1/4')
+  await expect(viewport).toBeHidden()
+  await expand.click()
   await expect(current).toContainText('Fix the inventory check')
-  await expect.poll(horizontalOverflow).toBe(0)
   await expect.poll(activeStepIsInView).toBe(true)
-  await page.getByRole('button', { name: 'Expand goal card' }).click()
   await page.getByRole('button', { name: 'Pause goal loop' }).click()
   await expect(page.getByRole('button', { name: 'Resume goal loop' })).toBeVisible()
   expect(await horizontalOverflow()).toBe(0)
@@ -83,9 +85,10 @@ test('goal milestones follow the active step while collapsed and expanded', asyn
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.getByRole('button', { name: 'Collapse goal card' }).click()
   await page.getByRole('button', { name: 'Advance milestone' }).click()
+  await expect(expand).toHaveText('Milestones2/4')
+  await expect(viewport).toBeHidden()
+  await expand.click()
   await expect(current).toContainText('Run the regression suite')
-  await expect.poll(activeStepIsInView).toBe(true)
-  await page.getByRole('button', { name: 'Expand goal card' }).click()
   await expect.poll(activeStepIsInView).toBe(true)
   await page.getByRole('button', { name: 'Resume goal loop' }).click()
   await expect(page.getByRole('button', { name: 'Pause goal loop' })).toBeVisible()
@@ -132,6 +135,61 @@ for (const width of [390, 1280]) {
 }
 
 
+for (const width of [1280, 390, 320]) test(`loop confirmation and history at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 })
+  await page.goto('/src/e2e-fixtures/chat-loop.html?width=240px')
+  if (width < 768) await page.getByRole('button', { name: 'Expand goal card' }).click()
+  const card = page.getByRole('region', { name: 'Chat loop goal' })
+  await card.getByRole('button', { name: 'Pause goal loop' }).click()
+  const resume = card.getByRole('button', { name: 'Resume goal loop' })
+  const stop = card.getByRole('button', { name: 'Stop goal loop' })
+  await expect(resume).toBeVisible()
+  await expect(stop).toBeVisible()
+  const milestones = card.getByRole('region', { name: 'Goal milestones' })
+  expect((await resume.boundingBox())!.y).toBeLessThan((await milestones.boundingBox())!.y)
+  await stop.focus()
+  await page.keyboard.press('Enter')
+  const confirm = page.getByRole('dialog', { name: 'Are you sure you want to exit this loop?' })
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(stop).toBeFocused()
+
+  const trigger = (await stop.boundingBox())!
+  const pointer = { x: trigger.x + trigger.width / 2, y: trigger.y + trigger.height / 2 }
+  await page.mouse.click(pointer.x, pointer.y)
+  await expect(confirm).toBeVisible()
+  await expect.poll(async () => {
+    const popup = (await confirm.boundingBox())!
+    const gap = Math.min(Math.abs(popup.y - pointer.y), Math.abs(popup.y + popup.height - pointer.y))
+    return popup.x >= 0 && popup.x + popup.width <= width && gap < 20
+  }).toBe(true)
+  if (width === 1280) await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-exit-confirmation.png'), animations: 'disabled' })
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(resume).toBeVisible()
+  await stop.click()
+  await confirm.getByRole('button', { name: 'Exit loop' }).click()
+  await expect(card.getByRole('status')).toHaveText('stopped')
+  await expect(card.getByRole('button', { name: /goal loop/ })).toHaveCount(0)
+  await expect(milestones).toBeVisible()
+  const historyTrigger = page.getByRole('button', { name: 'Loop history' })
+  const historyBounds = await historyTrigger.boundingBox()
+  await card.getByRole('button', { name: 'Collapse goal card' }).click()
+  await expect(card.getByRole('button', { name: 'Expand goal card' })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Loop history' })).toHaveCount(0)
+  expect(await historyTrigger.boundingBox()).toEqual(historyBounds)
+  await historyTrigger.click()
+  const history = page.getByRole('dialog', { name: 'Loop history' })
+  const earlier = history.getByRole('listitem').filter({ hasText: 'Audit inventory access' }).first()
+  await earlier.getByText('Audit inventory access').click()
+  await expect(earlier.getByText('Found two access checks to verify.')).toBeVisible()
+  if (width === 1280) await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-history.png'), animations: 'disabled' })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await earlier.getByRole('button', { name: 'Resume loop' }).click()
+  await expect(history).toBeHidden()
+  await card.getByRole('button', { name: 'Expand goal card' }).click()
+  await expect(card.getByRole('status')).toHaveText('running')
+})
+
 test('mobile goal keeps horizontal milestones compact while browsing details', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 850 })
   await page.goto('/src/e2e-fixtures/chat-loop.html')
@@ -142,11 +200,14 @@ test('mobile goal keeps horizontal milestones compact while browsing details', a
 
   await expect(trigger).toBeVisible()
   const milestones = card.getByRole('region', { name: 'Goal milestones' })
-  await expect(milestones.getByRole('listitem')).toHaveCount(4)
-  await expect(milestones.locator('[aria-current="step"]')).toContainText('Fix the inventory check')
-  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toBeVisible()
+  await expect(trigger).toHaveText('Milestones1/4')
+  await expect(milestones).toBeHidden()
+  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toBeHidden()
   await expect(goal).toBeHidden()
   await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-mobile-compact.png') })
+  await trigger.click()
+  await expect(milestones.getByRole('listitem')).toHaveCount(4)
+  await expect(milestones.locator('[aria-current="step"]')).toContainText('Fix the inventory check')
 
   const compactSize = await milestones.evaluate(el => ({ height: el.clientHeight, scrollHeight: el.scrollHeight }))
   expect(compactSize.scrollHeight).toBe(compactSize.height)
@@ -176,7 +237,7 @@ test('mobile goal keeps horizontal milestones compact while browsing details', a
   await card.getByRole('button', { name: 'Collapse goal card' }).click()
   await expect(trigger).toBeVisible()
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')
-  await expect(milestones).toBeVisible()
+  await expect(milestones).toBeHidden()
   await expect(goal).toBeHidden()
 })
 
@@ -191,7 +252,7 @@ test('mobile goal fades its details while closing and respects reduced motion', 
   const closing = await frame.evaluate(async el => {
     const width = el.getBoundingClientRect().width
     const radius = getComputedStyle(el).borderRadius
-    const button = el.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    const button = el.querySelector<HTMLButtonElement>('button[aria-label="Expand goal card"], button[aria-label="Collapse goal card"]')!
     button.click()
     await new Promise(requestAnimationFrame)
     const details = document.getElementById(button.getAttribute('aria-controls')!)!
@@ -217,8 +278,8 @@ test('goal card remembers its collapsed state per chat across navigation and rel
   await collapse.press('Enter')
   await expect(card.getByRole('button', { name: 'Expand goal card' })).toHaveAttribute('aria-expanded', 'false')
   await expect(goal).toBeHidden()
-  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toBeVisible()
-  await expect(card.getByRole('status')).toHaveText('running')
+  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toBeHidden()
+  await expect(card.getByRole('status')).toBeHidden()
 
   await page.getByRole('button', { name: 'Open chat B' }).click()
   await expect(goal).toBeVisible()
@@ -255,7 +316,7 @@ for (const width of [390, 1280]) {
         const sizes = await frame.evaluate(async element => {
           const before = element.getBoundingClientRect()
           const samples: Array<{ width: number; height: number }> = []
-          element.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click()
+          element.querySelector<HTMLButtonElement>('button[aria-label="Expand goal card"], button[aria-label="Collapse goal card"]')!.click()
           const started = performance.now()
           do {
             await new Promise(requestAnimationFrame)
@@ -284,6 +345,7 @@ for (const width of [390, 900, 1440]) {
     await expect(scroll).toBeVisible({ timeout: 15_000 })
     const overlay = page.getByTestId('chat-goal-overlay')
     const card = page.getByTestId('loop-goal-card')
+    if (width < 768) await card.getByRole('button', { name: 'Expand goal card' }).click()
     const milestones = card.getByRole('listitem')
     await expect(milestones).toHaveCount(4)
     const steps = card.getByRole('region', { name: 'Goal milestones' }).getByRole('button')
@@ -347,6 +409,41 @@ for (const width of [390, 900, 1440]) {
   })
 }
 
+test('loop history stays below the file diff when milestones collapse', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 850 })
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  await page.route('**/api/**', route => route.fulfill({ json: {} }))
+  await page.route('**/api/git/status**', route => route.fulfill({ json: {
+    index: { files: [{ path: 'example.ts', status: 'M' }], insertions: 12, deletions: 3 },
+    workingTree: { files: [], insertions: 0, deletions: 0 },
+  } }))
+  await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?goal=with-diff')
+  const diff = page.getByRole('button', { name: '1 changed file. Open source control.' })
+  const history = page.getByRole('button', { name: 'Loop history' })
+  const card = page.getByTestId('loop-goal-card')
+  await expect(diff).toBeVisible()
+  const diffBox = (await diff.boundingBox())!
+  const historyBox = (await history.boundingBox())!
+  expect(historyBox.x).toBe(diffBox.x)
+  expect(historyBox.y).toBeGreaterThanOrEqual(diffBox.y + diffBox.height)
+  await card.getByRole('button', { name: 'Collapse goal card' }).click()
+  const collapsedRow = card.getByRole('button', { name: 'Expand goal card' })
+  await expect(collapsedRow).toHaveText('Milestones1/4')
+  await expect(collapsedRow).toHaveCSS('border-top-width', '1px')
+  await expect(card.getByRole('region', { name: 'Goal milestones' })).toBeHidden()
+  expect(await history.boundingBox()).toEqual(historyBox)
+  const cardBox = (await card.boundingBox())!
+  const rowBox = (await collapsedRow.boundingBox())!
+  expect(rowBox.x).toBe(historyBox.x)
+  const gap = rowBox.y - (historyBox.y + historyBox.height)
+  expect(gap).toBeGreaterThanOrEqual(0)
+  expect(gap).toBeLessThanOrEqual(24)
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-milestones-collapsed.png'),
+    clip: { x: 0, y: 0, width: Math.ceil(cardBox.x + cardBox.width + 8), height: Math.ceil(cardBox.y + cardBox.height + 16) } })
+  await history.click()
+  await expect(page.getByRole('dialog', { name: 'Loop history' })).toBeVisible()
+})
+
 for (const width of [320, 390, 1440]) {
   test(`long expanded goal scrolls to its controls at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 660 })
@@ -359,6 +456,7 @@ for (const width of [320, 390, 1440]) {
     // This fixture-only control sits in the lower corner used by the goal card.
     await page.getByRole('button', { name: 'Toggle goal overlay' }).evaluate(el => el.remove())
     const card = page.getByTestId('loop-goal-card')
+    if (width < 768) await card.getByRole('button', { name: 'Expand goal card' }).click()
     const milestones = card.getByRole('region', { name: 'Goal milestones' })
     const listSize = () => milestones.evaluate(el => ({
       width: el.clientWidth, height: el.clientHeight, scrollWidth: el.scrollWidth, scrollHeight: el.scrollHeight,
@@ -380,8 +478,6 @@ for (const width of [320, 390, 1440]) {
       await card.press('PageDown')
       await expect.poll(() => card.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
     }
-    if (width < 768) await page.getByRole('button', { name: 'Expand goal card' }).click()
-    expect(await listSize()).toEqual(compactSize)
     const criteria = card.locator('details')
     await criteria.locator('summary').click()
     await expect(criteria).toHaveAttribute('open', '')

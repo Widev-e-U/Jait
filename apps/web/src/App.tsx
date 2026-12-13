@@ -754,6 +754,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [loadDraftSettings, selectChatDraft])
 
   const defaultChatRuntimeMode = settings.default_chat_runtime_mode === 'full-access' ? 'full-access' : 'supervised'
+  const defaultAgentSandbox = settings.default_agent_sandbox === true
   const draftSettingsStatus = activeSessionId ? null : authLoading ? 'loading'
     : draftSettingsRequest?.token === token ? draftSettingsRequest.status
     : isAuthenticated && !settingsLoaded ? 'error' : null
@@ -4142,6 +4143,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     handleOpenMessagePath,
     handleSearchFiles
   } = useProjectFileActions({
+    confirm: confirmDialog,
     acceptFile,
     activeProject,
     activeProjectRecord,
@@ -6078,6 +6080,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                   repositories={automation.repositories}
                   jaitBackend={settings.jait_backend ?? 'openai'}
                   defaultChatRuntimeMode={defaultChatRuntimeMode}
+                  defaultAgentSandbox={defaultAgentSandbox}
                   chatStreamingAction={settings.chat_streaming_action ?? 'steer'}
                   sttProvider={settings.stt_provider}
                   wakeWordEnabled={wakeWordEnabled}
@@ -6117,6 +6120,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                   onDefaultChatRuntimeModeChange={async (next) => {
                     const saved = await updateSettings({ default_chat_runtime_mode: next })
                     if (saved.default_chat_runtime_mode !== next) throw new Error('The gateway did not save the default access mode')
+                  }}
+                  onDefaultAgentSandboxChange={async (next) => {
+                    const saved = await updateSettings({ default_agent_sandbox: next })
+                    if (saved.default_agent_sandbox !== next) throw new Error('The gateway did not save the Docker sandbox default')
                   }}
                   onChatStreamingActionChange={async (next: ChatStreamingAction) => {
                     await updateSettings({ chat_streaming_action: next })

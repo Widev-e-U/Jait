@@ -46,7 +46,7 @@ export const ROUTE_SITES = [
   { key: 'routes/email.ts|registerEmailRoutes', count: 16 },
   { key: 'routes/environment.ts|registerEnvironmentRoutes', count: 1 },
   { key: 'routes/filesystem.ts|registerFilesystemRoutes', count: 3 },
-  { key: 'routes/git.ts|registerGitRoutes', count: 26 },
+  { key: 'routes/git.ts|registerGitRoutes', count: 27 },
   { key: 'routes/health.ts|registerHealthRoutes', count: 1 },
   { key: 'routes/hooks.ts|registerHookRoutes', count: 2 },
   { key: 'routes/jobs.ts|registerJobRoutes', count: 10 },

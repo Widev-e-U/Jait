@@ -8,7 +8,7 @@ test('locks the provider selector with a spinner until the opened chat provider 
   test.setTimeout(90_000)
   const desktopViewport = page.viewportSize()!
   await page.setViewportSize({ width: 393, height: 851 })
-  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' })
 
   const token = await registerAgentTestUser(request, api, `provider-load-${Date.now()}`, 'provider-load-test-password')
   const headers = { Authorization: `Bearer ${token}` }
@@ -113,6 +113,8 @@ test('locks the provider selector with a spinner until the opened chat provider 
   await expect.poll(() => transcriptRequested, { timeout: 40_000 }).toBe(true)
   const moduleLoading = page.getByRole('status').filter({ hasText: /^Loading chat…$/ })
   await expect(moduleLoading).toBeVisible({ timeout: 15_000 })
+  await expect(moduleLoading.locator('.loading-indicator > span').first()).toHaveCSS('animation-name', 'loading-indicator-pulse')
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-transcript-loading.png') })
   const startupDock = page.locator('[data-chat-composer-dock]')
   await expect(startupDock).toBeVisible()
   const mobileNav = page.getByRole('navigation', { name: 'Mobile navigation' })

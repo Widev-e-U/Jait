@@ -6,7 +6,9 @@
  * status, configuration, and activity log in SQLite via Drizzle.
  */
 
+import { resolve } from "node:path";
 import { AgentControlService } from "./agent-control.js";
+import { isManagedWorktreePath } from "./git.js";
 import { sessionTeamHandoffAuthority } from "./team-handoff-authority.js";
 import { and, eq, desc, getTableColumns, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import type { ExecutionCheckpoint } from "./execution-guard.js";
@@ -287,6 +289,23 @@ export class ThreadService {
     return this.db.select().from(agentThreads)
       .where(and(inArray(agentThreads.status, ["running", "blocked"]), isNotNull(agentThreads.providerSessionId)))
       .all().map((row) => hydrateThreadRow(row)!);
+  }
+
+  /**
+   * Return another currently running thread already writing to the same
+   * managed git worktree directory, preventing concurrent duplicate writers.
+   */
+  findRunningWorktreeConflict(threadId: string, workingDirectory?: string | null): ThreadRow | undefined {
+    const trimmed = workingDirectory?.trim();
+    if (!trimmed) return undefined;
+    const normalized = resolve(trimmed);
+    if (!isManagedWorktreePath(normalized)) return undefined;
+    return this.listRunning().find((other) =>
+      other.id !== threadId
+      && typeof other.workingDirectory === "string"
+      && other.workingDirectory.trim().length > 0
+      && resolve(other.workingDirectory) === normalized,
+    );
   }
 
   /**

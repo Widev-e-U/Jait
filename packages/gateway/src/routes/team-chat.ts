@@ -64,12 +64,16 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
           throw new Error("Execution blocked: This provider cannot enforce the handoff's tool limits. Choose a Jait work thread.");
         }
         if (!thread.workingDirectory) throw new Error("Assign a project or repository before running team work.");
+        const room = service.get(user.id, delivery.roomId);
         thread = await prepareDeliveryWorktree(thread, threads, new GitService());
         if (service.isClosed()) return { content: "", delivered: true };
         let previousActivityIds = new Set(service.threadActivities(user.id, thread.id).map(activity => activity.id));
+        const worktreeNote = room.projectPath && thread.workingDirectory && thread.workingDirectory !== room.projectPath
+          ? `\n\nWorktree directory: ${thread.workingDirectory} (use relative paths from this directory rather than ${room.projectPath}).`
+          : "";
         const payload = {
           titleTask: "", // The addressed message already supplies a meaningful title.
-          message: (service.context(user.id, thread.id) ?? "") + "\n\n" + prompt,
+          message: (service.context(user.id, thread.id) ?? "") + worktreeNote + "\n\n" + prompt,
           displayContent: message.sender.name + ": " + message.content,
           // Thread routes consume composer segments; preserve attachments without filesystem writes.
           displaySegments: [{ type: "text", text: message.sender.name + ": " + message.content },

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { LoadingState } from '@/components/ui/loading-state'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { ANDROID_PERMISSIONS, AndroidPermissions, type AndroidPermissionStates } from '@/lib/android-permissions'
 
@@ -86,7 +87,7 @@ export function AndroidPermissionsDialog() {
               )
             })}
           </ul>
-        ) : <p role="status" className="text-sm text-muted-foreground">Loading Android permissions…</p>}
+        ) : <LoadingState label="Loading Android permissions…" variant="inline" className="text-sm" />}
         {actionError && <p role="alert" className="text-sm text-destructive">Could not open this permission. You can manage it in the Android Settings app.</p>}
       </DialogContent>
     </Dialog>

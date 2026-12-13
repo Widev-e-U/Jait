@@ -2127,6 +2127,57 @@ describe("thread.control tool", () => {
     }
   });
 
+  it("resolves a managed worktree path back to the main repo root before creating a sibling delivery worktree", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const parentWorktree = mkdtempSync(join(tmpdir(), "jait-parent-worktree-"));
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      const providerRegistry = new ProviderRegistry();
+      providerRegistry.register(new MockThreadProvider("codex"));
+      const threadService = new ThreadService(db);
+      const getMainRepoRoot = vi.fn(async () => "/repos/demo");
+      const createWorktree = vi.fn(async (_cwd: string, _base: string, branch: string) => ({
+        path: `/home/test/.jait/worktrees/demo/${branch.replace(/\//g, "-")}`,
+        branch,
+      }));
+      const tool = createThreadControlTool({
+        threadService,
+        providerRegistry,
+        userService,
+        sessionState,
+        gitService: {
+          isRepo: vi.fn(async () => true),
+          getMainRepoRoot,
+          resolveDefaultBranch: vi.fn(async () => "main"),
+          createWorktree,
+          runStackedAction: vi.fn(),
+        },
+      });
+      const result = await tool.execute(
+        {
+          action: "create",
+          providerId: "codex",
+          title: "Fix nested worktree branching",
+          kind: "delivery",
+          prompt: "Branch from main repo root instead of parent worktree",
+          workingDirectory: parentWorktree,
+          start: false,
+        },
+        context,
+      );
+      expect(result.ok).toBe(true);
+      expect(getMainRepoRoot).toHaveBeenCalledWith(parentWorktree);
+      expect(createWorktree).toHaveBeenCalledWith("/repos/demo", "main", expect.stringMatching(/^jait\//), undefined, { fastPath: true });
+    } finally {
+      rmSync(parentWorktree, { recursive: true, force: true });
+      sqlite.close();
+    }
+  });
+
   it("is registered in the tool registry when thread deps are provided", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

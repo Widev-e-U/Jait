@@ -4,6 +4,7 @@ import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { getApiUrl } from '@/lib/gateway-url'
 import { apiFetch } from '@/lib/api-fetch'
+import { LoadingState } from '@/components/ui/loading-state'
 
 interface RecordedChange {
   tool: string | null
@@ -45,7 +46,9 @@ export function RecordedChangeDialog({ activeSessionId }: { activeSessionId: str
       {record?.change ? <div className="space-y-3 text-sm">
         <p>{record.change.tool} · {new Date(record.change.timestamp).toLocaleString()}</p>
         <ul className="list-disc space-y-1 pl-5">{record.change.fields.map(field => <li key={field}>{field}</li>)}</ul>
-      </div> : <p role="status" className="text-sm text-muted-foreground">{record ? 'This change record is unavailable.' : 'Loading change record…'}</p>}
+      </div> : record ? (
+        <p role="status" className="text-sm text-muted-foreground">This change record is unavailable.</p>
+      ) : <LoadingState label="Loading change record…" />}
     </DialogContent>
   </Dialog>
 }

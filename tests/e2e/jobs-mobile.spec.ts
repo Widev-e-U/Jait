@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { resolve } from 'node:path'
 
 test.describe('Jobs on touch screens', () => {
   test.use({ hasTouch: true })
@@ -162,4 +163,117 @@ test('jobs stay usable while run history loads and keep a newer manual run', asy
   } finally {
     releaseHistory()
   }
+})
+
+test('scheduled action approval opens at the click and requires explicit approval', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+  const job = { id: 'review', name: 'Report delivery', cron_expression: '0 * * * *', job_type: 'system_job', enabled: false }
+  const review = { tool: 'report.generate', project: '/project', input: { period: 'weekly' }, revision: 'review-1' }
+  let approvals = 0
+  await page.route('**/api/jobs**', async route => {
+    if (route.request().method() === 'POST') {
+      approvals++
+      await route.fulfill({ json: { ...job, enabled: true } })
+      return
+    }
+    await route.fulfill({ json: { items: [{ ...job, execution_review: review }], total: 1, page: 1, size: 20 } })
+  })
+  await page.goto('/src/e2e-fixtures/jobs-mobile.html')
+  const trigger = page.getByRole('button', { name: 'Review action' })
+  await expect(trigger).toBeVisible()
+  const button = (await trigger.boundingBox())!
+  const clickY = button.y + 3
+  await page.mouse.click(button.x + 3, clickY)
+  const popup = page.getByRole('dialog', { name: 'Review scheduled action' })
+  await expect(popup).toContainText('report.generate')
+  await expect.poll(async () => {
+    const bounds = (await popup.boundingBox())!
+    return Math.min(Math.abs(bounds.y - clickY), Math.abs(bounds.y + bounds.height - clickY))
+  }).toBeLessThan(12)
+  await popup.getByRole('button', { name: 'Cancel' }).click()
+  await expect(trigger).toBeFocused()
+  expect(approvals).toBe(0)
+  await trigger.press('Enter')
+  await popup.getByRole('button', { name: 'Approve action' }).click()
+  await expect(trigger).toHaveCount(0)
+  expect(approvals).toBe(1)
+})
+
+test('agent ownership links Jobs and the saved tasks in Agents', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => {
+    localStorage.setItem('jait-auth-token', 'fixture-token')
+    localStorage.setItem('jait-gateway-url', window.location.origin)
+  })
+  const task = { id: 'morning', name: 'Morning briefing', prompt: 'Summarize today’s priorities and meetings.', cron: '0 9 * * *', jobId: 'morning-job' }
+  const weekly = { id: 'weekly', name: 'Weekly recap', prompt: 'Summarize this week’s decisions and open items.', cron: '0 16 * * 5', jobId: 'weekly-job' }
+  const agent = {
+    id: 'james', name: 'James', avatar: 'Atlas', providerId: 'jait', model: 'default', persona: 'Personal briefings',
+    tasks: [task, weekly, { id: 'research', name: 'Research brief', prompt: 'Collect sources on request.', cron: '' }],
+    skillIds: [], repositoryIds: [], allowedTools: [], notificationChannels: [], notificationEvents: [],
+    schedule: { kind: 'adaptive', rules: '' }, paused: false,
+  }
+  const jobs = [task, weekly].map(item => ({
+    id: item.jobId, name: `${agent.name}: ${item.name}`, prompt: item.prompt, job_type: 'agent_task',
+    cron_expression: item === task ? '30 8 * * *' : item.cron, enabled: item === task,
+    provider: agent.providerId, model: agent.model, payload: { personaAgentId: agent.id },
+  }))
+  const generic = { ...jobs[0], id: 'standalone', name: 'James: Standalone prompt', payload: {} }
+  await page.route('**/api/**', route => {
+    const { pathname } = new URL(route.request().url())
+    const job = jobs.find(item => pathname === `/api/jobs/${item.id}`)
+    if (job) return route.fulfill({ json: job })
+    if (pathname === '/api/persona-agents') return route.fulfill({ json: { agents: [agent] } })
+    if (pathname === '/api/jobs') return route.fulfill({ json: { items: [...jobs, generic], total: 3, size: 20, page: 1 } })
+    if (pathname.endsWith('/runs')) return route.fulfill({ json: [] })
+    if (pathname === '/api/threads') return route.fulfill({ json: { threads: [{
+      id: 'active-run', title: 'Collect sources for the research brief', status: 'running', kind: 'automation',
+      personaAgentId: agent.id, createdAt: '2026-10-16T08:30:00Z', updatedAt: '2026-10-16T08:32:00Z',
+    }], hasMore: false } })
+    if (pathname === '/api/auth/me') return route.fulfill({ json: { id: 'fixture-user', username: 'Fixture' } })
+    return route.fulfill({ status: 404, json: {} })
+  })
+
+  await page.goto('/src/e2e-fixtures/jobs-mobile.html')
+  const morningRow = page.getByTestId('job-row-morning-job')
+  await expect(morningRow.getByRole('link', { name: /James.*agent profile/ })).toHaveAttribute('href', /\/agents\?.*agentId=james/)
+  await expect(morningRow.locator('svg.agent-creature')).toBeVisible()
+  await expect(morningRow.getByText('Morning briefing', { exact: true })).toBeVisible()
+  await expect(morningRow.getByText('At 8:30', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('job-row-standalone').getByRole('link')).toHaveCount(0)
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await page.getByRole('table').screenshot({ path: resolve(__dirname, '../../.jait/shots/agent-owned-jobs.png') })
+
+  await page.goto('/agent-continuation.html')
+  await page.getByRole('button', { name: 'Open James', exact: true }).click()
+  const savedTasks = page.getByRole('list', { name: 'Saved tasks' })
+  const morningTask = savedTasks.getByRole('listitem').filter({ hasText: task.name })
+  await expect(morningTask.locator('svg.agent-creature')).toBeVisible()
+  await expect(morningTask.getByRole('link', { name: 'Open scheduled job for Morning briefing' })).toHaveAttribute('href', '/jobs?jobId=morning-job')
+  await expect(morningTask.getByText('At 8:30', { exact: true })).toBeVisible()
+  await expect(savedTasks.getByRole('listitem').filter({ hasText: weekly.name }).getByText('Paused', { exact: true })).toBeVisible()
+  await expect(savedTasks.getByRole('listitem').filter({ hasText: 'Research brief' }).getByRole('link')).toHaveCount(0)
+  await expect(savedTasks.getByText('Manual only', { exact: true })).toBeVisible()
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await savedTasks.screenshot({ path: resolve(__dirname, '../../.jait/shots/agent-panel-saved-tasks.png') })
+
+  await expect(page.getByRole('list', { name: 'Active runs' }).getByText('Collect sources for the research brief')).toBeVisible()
+  await page.screenshot({ path: resolve(__dirname, '../../.jait/shots/agent-work-overview.png') })
+  await morningTask.getByRole('button', { name: 'Edit Morning briefing' }).click()
+  await expect(page.getByRole('textbox', { name: 'Task name' })).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'Task name' })).toHaveValue(task.name)
+  await expect(page.getByRole('textbox', { name: 'Cron expression' })).toHaveValue('30 8 * * *')
+  await page.screenshot({ path: resolve(__dirname, '../../.jait/shots/agent-task-editor.png') })
+  await page.getByRole('textbox', { name: 'Cron expression' }).fill('invalid')
+  await expect(page.getByRole('button', { name: 'Save task' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(morningTask.getByRole('button', { name: 'Edit Morning briefing' })).toBeFocused()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'New task', exact: true }).click()
+  await expect(page.getByRole('combobox', { name: 'Schedule' })).toHaveText('Manual only')
+  await page.getByRole('combobox', { name: 'Schedule' }).click()
+  await page.getByRole('option', { name: 'Weekly (Monday)' }).click()
+  await expect(page.getByRole('combobox', { name: 'Schedule' })).toHaveText('Weekly (Monday)')
+  await expect(page.getByRole('dialog')).toBeInViewport()
 })

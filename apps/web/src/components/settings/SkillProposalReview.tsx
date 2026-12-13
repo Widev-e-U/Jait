@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { ProjectRecord } from '@/hooks/useProjects'
 import { getApiUrl } from '@/lib/gateway-url'
+import { LoadingState } from '@/components/ui/loading-state'
 
 type ProposalStatus = 'pending' | 'applying' | 'applied' | 'rejected'
 interface Proposal {
@@ -144,12 +145,12 @@ function ProjectProposals({ projectId, request }: { projectId: string; request: 
         }}>Refresh</Button>
       </div>
       {listError ? <p role="alert" className="text-sm text-destructive">{listError}</p> : !proposals ? (
-        <p role="status" className="text-sm text-muted-foreground">Loading proposals…</p>
+        <LoadingState label="Loading proposals…" variant="inline" className="text-sm" />
       ) : proposals.length === 0 ? (
         <p className="text-sm text-muted-foreground">No skill proposals for this project.</p>
       ) : null}
       {detailError && <p role="alert" className="text-sm text-destructive">{detailError}</p>}
-      {selectedId && !selected && !detailError && <p role="status" className="text-sm text-muted-foreground">Loading change…</p>}
+      {selectedId && !selected && !detailError && <LoadingState label="Loading change…" variant="inline" className="text-sm" />}
       {selected && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -214,7 +215,7 @@ export function SkillProposalReview({ token }: { token: string | null }) {
         <p className="text-sm text-muted-foreground">Review suggested changes to a project skill before applying them.</p>
       </div>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : !projects ? (
-        <p role="status" className="text-sm text-muted-foreground">Loading projects…</p>
+        <LoadingState label="Loading projects…" variant="inline" className="text-sm" />
       ) : projects.length === 0 ? (
         <p className="text-sm text-muted-foreground">No local projects available for review.</p>
       ) : (

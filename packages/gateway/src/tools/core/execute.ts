@@ -13,7 +13,7 @@
 
 import type { ToolDefinition, ToolResult, ToolContext } from "../contracts.js";
 import type { SurfaceRegistry } from "../../surfaces/registry.js";
-import { createTerminalRunTool, type AgentEnvResolver } from "../terminal-tools.js";
+import { createTerminalRunTool, type AgentEnvResolver, type DefaultSandboxResolver } from "../terminal-tools.js";
 import type { SecretInputService } from "../../services/secret-input.js";
 import type { WsControlPlane } from "../../ws.js";
 
@@ -50,9 +50,10 @@ export function createExecuteTool(
   secretInput?: SecretInputService,
   ws?: WsControlPlane,
   resolveAgentEnv?: AgentEnvResolver,
+  resolveDefaultSandbox?: DefaultSandboxResolver,
 ): ToolDefinition<ExecuteInput> {
   // Delegate to the existing terminal.run implementation
-  const inner = createTerminalRunTool(registry, undefined, ws, secretInput, resolveAgentEnv);
+  const inner = createTerminalRunTool(registry, undefined, ws, secretInput, resolveAgentEnv, resolveDefaultSandbox);
 
   return {
     name: "execute",

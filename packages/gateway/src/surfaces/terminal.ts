@@ -420,6 +420,7 @@ export class TerminalSurface implements Surface {
 
   /** External callbacks (wired by index.ts / routes) */
   private readonly exitListeners = new Set<(exitCode: number | null) => void>();
+  private _stopReason: string | null = null;
 
   onOutput?: (data: string) => void;
   onStateChange?: (state: SurfaceState) => void;
@@ -476,6 +477,7 @@ export class TerminalSurface implements Surface {
   async start(input: SurfaceStartInput): Promise<void> {
     if (this._state === "running") return;
 
+    this._stopReason = null;
     this._setState("starting");
     this._sessionId = input.sessionId;
     this._cwd = input.projectRoot;
@@ -564,11 +566,15 @@ export class TerminalSurface implements Surface {
         this._pid = null;
         this._pty = null;
         this._setState("stopped");
-        // node-pty reports exitCode 0 alongside the signal for a killed shell. Observers read an exit
-        // code as the command's verdict, so a signal death is reported the shell way, as 128 + signal.
-        const exitCode = event.signal ? 128 + event.signal : event.exitCode;
-        for (const listener of [...this.exitListeners]) { try { listener(exitCode); } catch { /* observer */ } }
-        this.onExit?.(event.exitCode, event.signal);
+        // Gateway shutdown stops PTYs with SIGHUP (129); suppress failure
+        // callbacks so interrupted commands are not misreported as worker errors.
+        if (this._stopReason !== "shutdown") {
+          // node-pty reports exitCode 0 alongside the signal for a killed shell. Observers read an exit
+          // code as the command's verdict, so a signal death is reported the shell way, as 128 + signal.
+          const exitCode = event.signal ? 128 + event.signal : event.exitCode;
+          for (const listener of [...this.exitListeners]) { try { listener(exitCode); } catch { /* observer */ } }
+          this.onExit?.(event.exitCode, event.signal);
+        }
       });
 
       this._setState("running");
@@ -585,7 +591,8 @@ export class TerminalSurface implements Surface {
     }
   }
 
-  async stop(_input?: SurfaceStopInput): Promise<void> {
+  async stop(input?: SurfaceStopInput): Promise<void> {
+    this._stopReason = input?.reason ?? null;
     if (!this._pty) {
       this._setState("stopped");
       return;

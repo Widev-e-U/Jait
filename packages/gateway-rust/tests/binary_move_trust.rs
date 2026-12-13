@@ -177,6 +177,27 @@ async fn session_move_trust_and_project_search_through_the_binary() {
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["moved"], false, "{body}");
+
+    let (status, settings) = call(
+        M::PATCH,
+        "/api/auth/settings".into(),
+        owner.clone(),
+        Some(json!({"selected_model": "account-only-model"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{settings}");
+    let state_path = format!("/api/sessions/{id}/state");
+    let (status, state) = call(
+        M::PATCH,
+        state_path.clone(),
+        owner.clone(),
+        Some(json!({
+            "chat.provider": "unregistered-provider",
+            "chat.cliModels": {"unregistered-provider": "old-model"},
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "{state}");
     let (status, body) = call(
         M::POST,
         path.clone(),
@@ -187,6 +208,14 @@ async fn session_move_trust_and_project_search_through_the_binary() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["moved"], true, "{body}");
     assert_eq!(body["toProjectId"], pid.as_str(), "{body}");
+    let (status, state) = call(M::GET, state_path, owner.clone(), None).await;
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["chat.provider"], "jait");
+    assert_eq!(
+        state["chat.cliModels"],
+        json!({"unregistered-provider": "old-model", "jait": null}),
+        "moving must leave the model unset when the chat has no saved Jait model"
+    );
     let (_, listed) = call(
         M::GET,
         format!("/api/projects/{pid}/sessions"),

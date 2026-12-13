@@ -20,6 +20,7 @@ import { MessageLink } from '@/components/ui/message-link'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { ChatImageConsent } from './chat-image-consent'
 import { OpenUIBlock } from './openui-block'
+import { LoadingIndicator } from '@/components/ui/loading-state'
 
 /**
  * Shared assistant-markdown renderer: syntax-highlighted code blocks, project
@@ -46,7 +47,9 @@ function ChatImagePreview({ source, externalHost, alt, ...props }: Omit<Componen
   if (!source || failed || unavailable) {
     return <span className="inline-flex rounded-md border border-dashed border-border/70 px-2 py-1 text-xs text-muted-foreground">image unavailable</span>
   }
-  if (!displaySrc) return <span className="text-xs text-muted-foreground">Loading image…</span>
+  if (!displaySrc) {
+    return <span role="status" className="inline-flex items-center gap-2 text-xs text-muted-foreground"><LoadingIndicator /> Loading image…</span>
+  }
   return (
     <a href={displaySrc} target="_blank" rel="noreferrer" className="not-prose block overflow-hidden rounded-xl border border-border/60 bg-muted/20 no-underline">
       <img {...props} src={displaySrc} alt={alt ?? 'Chat image'} loading="lazy" referrerPolicy="no-referrer" className="max-h-[28rem] w-full object-contain bg-background/80" onError={() => setUnavailable(true)} />

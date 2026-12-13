@@ -1,5 +1,8 @@
 import { defaultTreeAdapter, html, parse, serialize, type DefaultTreeAdapterTypes } from 'parse5'
 
+import { createLoadingIndicator } from '@/components/ui/loading-state'
+import loadingStyle from '@/components/ui/loading-state.css?inline'
+
 const blockedElements = new Set(['base', 'embed', 'frame', 'frameset', 'iframe', 'link', 'object'])
 
 function preparePresentation(content: string, interactive: boolean) {
@@ -67,7 +70,14 @@ export async function openHtmlPresentation(path: string, read: () => Promise<str
   tab.opener = null
   const { document } = tab
   document.title = path.split(/[\\/]/).pop() || 'Presentation'
-  document.body.textContent = 'Loading presentation…'
+  const style = document.createElement('style')
+  style.textContent = loadingStyle
+  document.head.append(style)
+  const loading = document.createElement('p')
+  loading.setAttribute('role', 'status')
+  loading.style.cssText = 'display:flex;align-items:center;gap:8px;font:14px system-ui'
+  loading.append(createLoadingIndicator(document), 'Loading presentation…')
+  document.body.replaceChildren(loading)
   // Permit the initial srcdoc and block navigation to network documents in its frame.
   const framePolicy = document.createElement('meta')
   framePolicy.httpEquiv = 'Content-Security-Policy'

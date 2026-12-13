@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import type { ProviderId, RepoProposal, RuntimeMode } from '@/lib/agents-api'
+import { LoadingState } from '@/components/ui/loading-state'
 
 export function RepoProposalModal({
   open,
@@ -103,7 +104,9 @@ export function RepoProposalModal({
 
           <div className="rounded-lg border">
             <div className="flex items-center justify-between border-b px-3 py-2 text-xs text-muted-foreground">
-              <span>{loading ? 'Loading todo items…' : `${proposals.length} item${proposals.length === 1 ? '' : 's'}`}</span>
+              {loading ? <LoadingState label="Loading todo items…" variant="inline" /> : (
+                <span>{proposals.length} item{proposals.length === 1 ? '' : 's'}</span>
+              )}
               <Badge variant="secondary">{selectedCount} selected</Badge>
             </div>
             <div className="max-h-[420px] overflow-y-auto">

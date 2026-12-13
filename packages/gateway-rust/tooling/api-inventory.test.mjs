@@ -21,7 +21,10 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.equal(summary.nativeTestedDenominator, inventory.http.length + inventory.ws.length + inventory.services.length);
   assert.equal(summary.nativeTestedPct, +(100 * summary.nativeTested / summary.nativeTestedDenominator).toFixed(2));
   assert.ok([...inventory.http, ...inventory.ws, ...inventory.services].every((entry) => Array.isArray(entry.binaryTests)));
-  assert.deepEqual(inventory.http.filter((route) => route.status !== 'native-tested'), []);
+  for (const route of inventory.http.filter((entry) => entry.status === 'mounted-incomplete')) {
+    assert.equal(route.rustStatus, 'missing', route.path);
+    assert.deepEqual(route.binaryTests, [], route.path);
+  }
   assert.equal(inventory.http.find((route) => route.method === 'POST' && route.path === '/api/jobs/:id/review')?.status, 'native-tested');
   const personaChat = inventory.http.find((route) => route.method === 'POST' && route.path === '/api/persona-agents/:id/chat');
   assert.equal(personaChat?.status, 'native-tested');
@@ -47,6 +50,14 @@ test('inventory does not turn path references into tested parity claims', () => 
   }
   assert.ok(inventory.clientCandidates.find((candidate) => candidate.path === '/api/providers')?.serverPathReference, 'a query-suffixed client call maps to its route');
   assert.ok(inventory.clientCandidates.every((candidate) => !('status' in candidate)));
+});
+
+test('every HTTP inventory entry has native binary test evidence', () => {
+  const { http } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const gaps = http
+    .filter(({ status }) => status !== 'native-tested')
+    .map(({ method, path, status }) => `${method} ${path}: ${status}`);
+  assert.deepEqual(gaps, []);
 });
 
 test('store routes cite native binary tests', () => {

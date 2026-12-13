@@ -21,5 +21,10 @@ if (new URLSearchParams(window.location.search).has('panelFixture')) {
   // The panel fixture uses mocked APIs; real room integration tests retain normal authentication.
   createRoot(document.getElementById('root')!).render(<AuthProvider><ConfirmDialogProvider><TeamChatsFixture /></ConfirmDialogProvider></AuthProvider>)
 } else {
-  void initAuthToken().then(() => createRoot(document.getElementById('root')!).render(<main className="flex h-screen flex-col"><TeamRoomView roomId={new URLSearchParams(window.location.search).get('roomId') || 'fixture-room'} onBack={() => {}} /></main>))
+  const roomId = new URLSearchParams(window.location.search).get('roomId') || 'fixture-room'
+  void initAuthToken().then(() => createRoot(document.getElementById('root')!).render(
+    <AuthProvider>
+      <main className="flex h-screen flex-col"><TeamRoomView roomId={roomId} onBack={() => {}} /></main>
+    </AuthProvider>,
+  ))
 }

@@ -191,6 +191,7 @@ export function registerAuthRoutes(
       disabled_tools: settings.disabledTools,
       stt_provider: settings.sttProvider,
       default_chat_runtime_mode: settings.defaultChatRuntimeMode,
+      default_agent_sandbox: settings.defaultAgentSandbox,
       chat_streaming_action: settings.chatStreamingAction,
       chat_provider: settings.chatProvider,
       jait_backend: settings.jaitBackend,
@@ -216,6 +217,7 @@ export function registerAuthRoutes(
       disabledTools?: string[];
       sttProvider?: SttProvider;
       defaultChatRuntimeMode?: RuntimeMode;
+      defaultAgentSandbox?: boolean;
       chatStreamingAction?: ChatStreamingAction;
       chatProvider?: ChatProvider;
       jaitBackend?: JaitBackend;
@@ -252,6 +254,10 @@ export function registerAuthRoutes(
 
     if (body.default_chat_runtime_mode === "full-access" || body.default_chat_runtime_mode === "supervised") {
       patch.defaultChatRuntimeMode = body.default_chat_runtime_mode;
+    }
+
+    if (typeof body.default_agent_sandbox === "boolean") {
+      patch.defaultAgentSandbox = body.default_agent_sandbox;
     }
 
     if (typeof body.chat_streaming_action === "string" && CHAT_STREAMING_ACTION_VALUES.has(body.chat_streaming_action)) {
@@ -310,6 +316,7 @@ export function registerAuthRoutes(
       disabled_tools: updated.disabledTools,
       stt_provider: updated.sttProvider,
       default_chat_runtime_mode: updated.defaultChatRuntimeMode,
+      default_agent_sandbox: updated.defaultAgentSandbox,
       chat_streaming_action: updated.chatStreamingAction,
       chat_provider: updated.chatProvider,
       jait_backend: updated.jaitBackend,

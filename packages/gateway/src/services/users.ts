@@ -40,6 +40,7 @@ export interface UserSettingsRecord {
   disabledTools: string[];
   sttProvider: SttProvider;
   defaultChatRuntimeMode: RuntimeMode;
+  defaultAgentSandbox: boolean;
   chatStreamingAction: ChatStreamingAction;
   chatProvider: ChatProvider;
   jaitBackend: JaitBackend;
@@ -306,6 +307,7 @@ export class UserService {
         apiKeys: {},
         disabledTools: [],
         defaultChatRuntimeMode: "supervised",
+        defaultAgentSandbox: false,
         sttProvider: "whisper",
         chatStreamingAction: "steer",
         chatProvider: "jait",
@@ -325,6 +327,7 @@ export class UserService {
       disabledTools: parseStringArray((row as any).disabledTools ?? null),
       sttProvider: normalizeSttProvider(typeof (row as any).sttProvider === "string" ? (row as any).sttProvider : null),
       defaultChatRuntimeMode: row.defaultChatRuntimeMode === "full-access" ? "full-access" : "supervised",
+      defaultAgentSandbox: Boolean((row as any).defaultAgentSandbox),
       chatStreamingAction: CHAT_STREAMING_ACTION_VALUES.has((row as any).chatStreamingAction)
         ? (row as any).chatStreamingAction
         : "steer",
@@ -350,6 +353,7 @@ export class UserService {
       disabledTools?: string[];
       sttProvider?: SttProvider;
       defaultChatRuntimeMode?: RuntimeMode;
+      defaultAgentSandbox?: boolean;
       chatStreamingAction?: ChatStreamingAction;
       chatProvider?: ChatProvider;
       jaitBackend?: JaitBackend;
@@ -396,6 +400,7 @@ export class UserService {
         disabledTools: JSON.stringify(disabledTools),
         sttProvider,
         defaultChatRuntimeMode: patch.defaultChatRuntimeMode ?? existing.defaultChatRuntimeMode,
+        defaultAgentSandbox: (patch.defaultAgentSandbox ?? existing.defaultAgentSandbox) ? 1 : 0,
         chatStreamingAction,
         chatProvider,
         jaitBackend,

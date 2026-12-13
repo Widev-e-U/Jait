@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 505,
+  "inventory_total": 507,
   "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. After the 2026-12-11 reconciliation every inventoried path has a ledger row; absent and partial rows award no verified credit. Implementation and review are tracked per component.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
@@ -1585,7 +1585,7 @@
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [
         "focused cargo test --lib integrations::os_control::index:: = 2 passed / 0 failed",
-        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/integrations/os_control/index.rs: pinned=463907ee13563601e18680b966096ce8536abbbecdf958b648030a5c77bc0379 live=463907ee13563601e18680b966096ce8536abbbecdf958b648030a5c77bc0379 (superseded 2026-11-02 note: old pin 8ced33ea2b28\u2026 vs then-live 463907ee1356\u2026; focused integrations::os_control::index::tests = 2 passed / 0 failed on current source)",
+        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/integrations/os_control/index.rs: pinned=463907ee13563601e18680b966096ce8536abbbecdf958b648030a5c77bc0379 live=463907ee13563601e18680b966096ce8536abbbecdf958b648030a5c77bc0379 (superseded 2026-11-02 note: old pin 8ced33ea2b28… vs then-live 463907ee1356…; focused integrations::os_control::index::tests = 2 passed / 0 failed on current source)",
         "Native library test filter (run by test --lib): integrations::os_control::index::tests"
       ],
       "remaining": null
@@ -1771,7 +1771,7 @@
       "targets": [
         "gateway_rust_data_evidence_b"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/providers/acp-provider.ts`.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. Upstream adds Codex runtime resolution from the package store (CODEX_PATH) and a bounded path-free jaitDiagnostic record with stderr tail; packages/gateway-rust ACP code has no equivalent resolution or diagnostic persistence. | Native contract target(s) gateway_rust_data_evidence_b call jait_gateway directly through 9 focused checks in module(s) providers_acp; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Pure mapping layer only (no child process spawned): exit-label precedence signal>code>'unknown', trimmed stderr tail, tool-name/kind normalization, blank-title metadata detection, content stringification join, diff/location mapping, stdio vs http MCP descriptors, child env scrubbing of GITHUB/GH tokens unless explicitly passed. NOT claimed: worklist residue 'no Codex package-store resolution (CODEX_PATH) and no jaitDiagnostic persistence' \u2014 those gaps remain uncovered and unfixed.",
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/providers/acp-provider.ts`.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. Upstream adds Codex runtime resolution from the package store (CODEX_PATH) and a bounded path-free jaitDiagnostic record with stderr tail; packages/gateway-rust ACP code has no equivalent resolution or diagnostic persistence. | Native contract target(s) gateway_rust_data_evidence_b call jait_gateway directly through 9 focused checks in module(s) providers_acp; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Pure mapping layer only (no child process spawned): exit-label precedence signal>code>'unknown', trimmed stderr tail, tool-name/kind normalization, blank-title metadata detection, content stringification join, diff/location mapping, stdio vs http MCP descriptors, child env scrubbing of GITHUB/GH tokens unless explicitly passed. NOT claimed: worklist residue 'no Codex package-store resolution (CODEX_PATH) and no jaitDiagnostic persistence' — those gaps remain uncovered and unfixed.",
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
@@ -1909,7 +1909,7 @@
       "targets": [
         "gateway_rust_data_evidence_b"
       ],
-      "review": "self-reviewed against TS source; focused unit tests only, no differential evidence => not verified | Native contract target(s) gateway_rust_data_evidence_b call jait_gateway directly through 3 focused checks in module(s) jait_provider, providers_contracts; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Barrel/re-export surface only: providers/index.rs re-exports acp_provider, jait_provider, registry, remote_cli and contracts; the listed tests pin behaviour of the items it re-exports (events, runtime modes, session entry guards). No independent runtime logic exists in index.rs. NOT claimed: worklist residue 'TS spellings for ProviderInfo and loadAcpProviderConfigs are not aliased' \u2014 native loader is acp_registry::load_acp_registry_provider_configs and that alias gap is unfixed.",
+      "review": "self-reviewed against TS source; focused unit tests only, no differential evidence => not verified | Native contract target(s) gateway_rust_data_evidence_b call jait_gateway directly through 3 focused checks in module(s) jait_provider, providers_contracts; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Barrel/re-export surface only: providers/index.rs re-exports acp_provider, jait_provider, registry, remote_cli and contracts; the listed tests pin behaviour of the items it re-exports (events, runtime modes, session entry guards). No independent runtime logic exists in index.rs. NOT claimed: worklist residue 'TS spellings for ProviderInfo and loadAcpProviderConfigs are not aliased' — native loader is acp_registry::load_acp_registry_provider_configs and that alias gap is unfixed.",
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [
         "focused cargo test --lib providers::index:: = 4 passed / 0 failed",
@@ -2610,7 +2610,7 @@
     {
       "reference": "packages/gateway/src/routes/git.ts",
       "reference_sha256": "123fd215baac240f08da531b3a54c2a3f37fc7bebf15ca80dd7d80331124c44c",
-      "status": "verified",
+      "status": "implemented",
       "native": [
         "packages/gateway-rust/src/routes/git.rs"
       ],
@@ -2623,7 +2623,7 @@
       "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/routes/git.ts`.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_routes_evidence call jait_gateway directly through 7 focused checks in module(s) git; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-routes.json. Worker note: 7 contract tests in mod git drive the native router over a real axum server; every id passed in the final full run (exit 0, 97 passed / 0 failed).",
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
-      "remaining": null
+      "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
     },
     {
       "reference": "packages/gateway/src/routes/health.ts",
@@ -3624,7 +3624,7 @@
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [
         "focused cargo test --lib security::index:: = 5 passed / 0 failed",
-        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/security/index.rs: pinned=c143d80d716d9ca10b179a934dec8abb66603f7aa27aac011e5739bfc5df2270 live=c143d80d716d9ca10b179a934dec8abb66603f7aa27aac011e5739bfc5df2270 (superseded 2026-11-02 note: old pin bf0922cfe412\u2026 vs then-live c143d80d716d\u2026; focused security::index::tests = 5 passed / 0 failed on current source)",
+        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/security/index.rs: pinned=c143d80d716d9ca10b179a934dec8abb66603f7aa27aac011e5739bfc5df2270 live=c143d80d716d9ca10b179a934dec8abb66603f7aa27aac011e5739bfc5df2270 (superseded 2026-11-02 note: old pin bf0922cfe412… vs then-live c143d80d716d…; focused security::index::tests = 5 passed / 0 failed on current source)",
         "Native library test filter (run by test --lib): security::index::tests"
       ],
       "remaining": null
@@ -4874,6 +4874,24 @@
       "remaining": "Reconciled but unverified: no focused contract target, differential comparison or TS-vs-Rust schema diff has been recorded for this path, so it stays implemented-but-unverified. The module docstring above is the current evidence; a focused gate is required before verification credit."
     },
     {
+      "reference": "packages/gateway/src/services/git-inventory.ts",
+      "reference_sha256": "c19ae071a474d18122df2167d852bf1f324c8dab66768bed4fcaff897f7f8ce6",
+      "status": "unreviewed",
+      "native": [
+        "packages/gateway-rust/src/routes/git.rs",
+        "packages/gateway-rust/src/routes/git_execution.rs",
+        "packages/gateway-rust/src/runtime/git_mount.rs",
+        "packages/gateway-rust/src/runtime/primary_link.rs",
+        "packages/gateway-rust/src/ws/filesystem_requests.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "Source added to the inventory. These native references identify code for a future parity review.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Local and Rust-paired projects have a native read path for branch and worktree metadata. Scoped inventory on legacy paired devices and platform-specific parity still require review."
+    },
+    {
       "reference": "packages/gateway/src/services/git.ts",
       "reference_sha256": "8154ebadab7a6e2bc0153da0c522a21be001ef54af405685236d65525ce457f3",
       "status": "partial",
@@ -5681,7 +5699,7 @@
       "targets": [
         "gateway_rust_services_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Primary-link node service \u2014 native port of\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_services_evidence call jait_gateway directly through 5 focused checks in module(s) primary_link; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-services.json. Worker note: https->wss/http->ws/bare-host->ws scheme rewrite with slash trimming and encodeURIComponent token, redact_token rewriting only the first non-empty token param, credential path = sha256(gatewayUrl) truncated to 24 hex under <state>/node-pairings, JS-unreserved encodeURIComponent set, Node platform-name mapping.",
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Primary-link node service — native port of\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_services_evidence call jait_gateway directly through 5 focused checks in module(s) primary_link; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-services.json. Worker note: https->wss/http->ws/bare-host->ws scheme rewrite with slash trimming and encodeURIComponent token, redact_token rewriting only the first non-empty token param, credential path = sha256(gatewayUrl) truncated to 24 hex under <state>/node-pairings, JS-unreserved encodeURIComponent set, Node platform-name mapping.",
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
       "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
@@ -6064,6 +6082,21 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/services/session-title.ts",
+      "reference_sha256": "ce69db085f45c3b6d3fd2a56a37660dde8355587fec8fd2bd2d8eee62ab3a4aa",
+      "status": "unreviewed",
+      "native": [
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/services/thread_title_generation.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "Source added to the inventory. These native references identify code for a future parity review.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Compare provider selection, remote routing, fallback behavior and cancellation against the TypeScript title service before claiming parity."
     },
     {
       "reference": "packages/gateway/src/services/session-waits.ts",
@@ -6888,7 +6921,7 @@
           "result": "16 passed; 0 failed",
           "log": ".jait/artifacts/gateway-rust/tools-port/agent-tools.log"
         },
-        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/tools/agent_tools.rs: pinned=e7341bc6a14777bca96b0e8e09af5427f94bb358554b5f511e9bea2c36607bb4 live=e7341bc6a14777bca96b0e8e09af5427f94bb358554b5f511e9bea2c36607bb4 (superseded 2026-11-02 note: old pin 56dc7f6191ae\u2026 vs then-live e7341bc6a147\u2026; focused tools::agent_tools::tests = 16 passed / 0 failed on current source)",
+        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/tools/agent_tools.rs: pinned=e7341bc6a14777bca96b0e8e09af5427f94bb358554b5f511e9bea2c36607bb4 live=e7341bc6a14777bca96b0e8e09af5427f94bb358554b5f511e9bea2c36607bb4 (superseded 2026-11-02 note: old pin 56dc7f6191ae… vs then-live e7341bc6a147…; focused tools::agent_tools::tests = 16 passed / 0 failed on current source)",
         "Native library test filter (run by test --lib): tools::agent_tools::tests::"
       ],
       "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
@@ -7171,7 +7204,7 @@
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [
         "focused cargo test --lib tools::contracts:: = 16 passed / 0 failed",
-        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/tools/contracts.rs: pinned=9ed1797899c6894a7003d4505016d061214b4aa9acc541e3d212e39d4b5928d9 live=9ed1797899c6894a7003d4505016d061214b4aa9acc541e3d212e39d4b5928d9 (superseded 2026-11-02 note: old pin f7d38a790271\u2026 vs then-live 9ed1797899c6\u2026; focused tools::contracts = 16 passed / 0 failed on current source)",
+        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/tools/contracts.rs: pinned=9ed1797899c6894a7003d4505016d061214b4aa9acc541e3d212e39d4b5928d9 live=9ed1797899c6894a7003d4505016d061214b4aa9acc541e3d212e39d4b5928d9 (superseded 2026-11-02 note: old pin f7d38a790271… vs then-live 9ed1797899c6…; focused tools::contracts = 16 passed / 0 failed on current source)",
         "Native library test filter (run by test --lib): tools::contracts::tests"
       ],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification."
@@ -7221,7 +7254,7 @@
     {
       "reference": "packages/gateway/src/tools/core/execute.ts",
       "reference_sha256": "851cb23e4cdbadecc72a934e7eb6fba23cb88a34b0ddbe2aea68638b72de0196",
-      "status": "verified",
+      "status": "implemented",
       "native": [
         "packages/gateway-rust/src/tools/core_io.rs",
         "packages/gateway-rust/src/tools/core-io-metadata.json"
@@ -7241,7 +7274,7 @@
       "review": "Actual-source metadata and dispatch/error/context contracts via explicit host ports; edit validation/UTF8, terminal projection, parallel web aggregation and read range/line/byte limits. Five caught/restored mutations, including independent byte-limit regression. JSON/schema and Unicode-scalar boundary; no inner engine credit. Full source-bound gate controls checkpoint credit. Responsive execution: session/execution scoped snapshots, cancellation, bounded retention, deadlines, short waits and live tool acceptance; see docs/terminal-execution.md. No terminal engine credit.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
     },
     {
       "reference": "packages/gateway/src/tools/core/get-fs.ts",
@@ -7585,7 +7618,7 @@
           "result": "8 passed; 0 failed",
           "log": ".jait/artifacts/gateway-rust/tools-port/tools-index.log"
         },
-        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/tools/index.rs: pinned=d4fea6578c02602fd12cab8c4400329a0178b366ef3598e273d0fcf7ac0f8a78 live=d4fea6578c02602fd12cab8c4400329a0178b366ef3598e273d0fcf7ac0f8a78 (superseded 2026-11-02 note: old pin 3ac7587216b4\u2026 vs then-live d4fea6578c02\u2026; focused tools::index::tests = 8 passed / 0 failed on current source)"
+        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/tools/index.rs: pinned=d4fea6578c02602fd12cab8c4400329a0178b366ef3598e273d0fcf7ac0f8a78 live=d4fea6578c02602fd12cab8c4400329a0178b366ef3598e273d0fcf7ac0f8a78 (superseded 2026-11-02 note: old pin 3ac7587216b4… vs then-live d4fea6578c02…; focused tools::index::tests = 8 passed / 0 failed on current source)"
       ],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
     },
@@ -7690,7 +7723,7 @@
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [
         "focused cargo test --lib tools::mcp_bridge:: = 15 passed / 0 failed",
-        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/tools/mcp_bridge.rs: pinned=0a28fba3c30626674cfcb1e5f72a19312eb7f1d31b19eaf187511a7980a82f02 live=0a28fba3c30626674cfcb1e5f72a19312eb7f1d31b19eaf187511a7980a82f02 (superseded 2026-11-02 note: old pin c8b6c3383608\u2026 vs then-live eb40a40d957e\u2026; live advanced since audit eb40a40d957e\u2026 -> 0a28fba3c306\u2026; focused tools::mcp_bridge::tests = 18 passed / 0 failed on current source)",
+        "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/tools/mcp_bridge.rs: pinned=0a28fba3c30626674cfcb1e5f72a19312eb7f1d31b19eaf187511a7980a82f02 live=0a28fba3c30626674cfcb1e5f72a19312eb7f1d31b19eaf187511a7980a82f02 (superseded 2026-11-02 note: old pin c8b6c3383608… vs then-live eb40a40d957e…; live advanced since audit eb40a40d957e… -> 0a28fba3c306…; focused tools::mcp_bridge::tests = 18 passed / 0 failed on current source)",
         "Native library test filter (run by test --lib): tools::mcp_bridge::tests"
       ],
       "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
@@ -8876,7 +8909,7 @@
       "targets": [
         "gateway_rust_tools_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/tools/terminal-tools.ts` \u2014 the\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_tools_evidence call jait_gateway directly through 12 focused checks in module(s) terminal_tools; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-tools.json. Worker note: Pins TS output limits (collapsed line width, middle truncation head/tail balance, char-vs-byte counting), JS-style `trim` whitespace set, command timeout/yield default+clamp+ceil arithmetic, and the output-flood detector threshold/formatting (thousands separators, none at or below limits).",
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/tools/terminal-tools.ts` — the\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_tools_evidence call jait_gateway directly through 12 focused checks in module(s) terminal_tools; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-tools.json. Worker note: Pins TS output limits (collapsed line width, middle truncation head/tail balance, char-vs-byte counting), JS-style `trim` whitespace set, command timeout/yield default+clamp+ceil arithmetic, and the output-flood detector threshold/formatting (thousands separators, none at or below limits).",
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification."
@@ -9124,7 +9157,7 @@
     {
       "reference": "packages/gateway/src/voice/service.ts",
       "reference_sha256": "62ad6422e5528a58202ff886b13faaf38afac4828fa75e4266f8ad79a7b2a51f",
-      "status": "verified",
+      "status": "implemented",
       "native": [
         "packages/gateway-rust/src/voice/mod.rs"
       ],
@@ -9139,7 +9172,7 @@
       "review": "2026-02-14 audit verdict PARTIAL: src/voice/mod.rs (lib.rs:52) and routes/voice.rs implement the service, but the routes are never mounted: routes/mod.rs only declares `pub mod voice;` and RuntimeBuilder::with_voice (runtime/server.rs:202) has zero callers. | Native contract target(s) gateway_rust_platform_evidence, gateway_rust_platform_evidence_c call jait_gateway directly through 8 focused checks in module(s) voice_service; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-platform.json. Worker note: Transcript normalization vendor spellings/word boundaries, blank/oversized transcripts refused, wake-word arming only when enabled, session capacity/id length, node base64 leniency + 16 MiB decoded audio budget.",
       "reviewed_at": "2026-11-03T07:42:44Z",
       "evidence": [],
-      "remaining": null
+      "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
     },
     {
       "reference": "packages/gateway/src/voice/wake-candidate.ts",

@@ -6,6 +6,7 @@ import { useEditorThemeName } from '@/hooks/use-editor-theme'
 import { applyActiveMonacoTheme } from '@/lib/vscode-theme-store'
 import { cn } from '@/lib/utils'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { LoadingState } from '@/components/ui/loading-state'
 
 export interface DiffLineSelection {
   side: 'original' | 'modified'
@@ -286,9 +287,7 @@ export function ReadOnlyDiffView({
       </div>
 
       {!isReady && (
-        <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
-          Loading diff...
-        </div>
+        <LoadingState label="Loading diff…" className="absolute inset-0 min-h-0" />
       )}
 
       {changes.length > 1 && (

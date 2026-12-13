@@ -8,7 +8,7 @@ mod filesystem_requests;
 mod remote_ops;
 
 pub use filesystem_requests::FilesystemRequestError;
-use filesystem_requests::{FilesystemRead, PendingFilesystemRead};
+use filesystem_requests::PendingFilesystemRead;
 use remote_ops::{PendingRemoteOp, RemoteOpKind};
 
 use crate::{
@@ -4288,9 +4288,14 @@ async fn handle_message(
                 parsed.get("payload").cloned().unwrap_or_default(),
             )
             .await;
-        } else if current && let Some(read) = kind.and_then(FilesystemRead::from_response) {
+        } else if current
+            && let Some(
+                response_type @ ("fs.roots-response" | "fs.browse-response" | "fs.op-response"),
+            ) = kind
+        {
             if let Some(payload) = parsed.get("payload") {
-                hub.receive_filesystem_read(client_id, read, payload).await;
+                hub.receive_filesystem_read(client_id, response_type, payload)
+                    .await;
             }
         } else if current && kind == Some("node.update-response") {
             if let Some(payload) = parsed.get("payload") {

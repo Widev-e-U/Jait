@@ -11,6 +11,7 @@ export interface AgentIdentityToastNotification extends NotificationContext {
   title: string
   body: string
   onOpen?: () => void
+  actionLabel?: string
   level?: 'info' | 'success' | 'warning' | 'error'
 }
 
@@ -56,16 +57,16 @@ export function buildAgentIdentityToast(notif: AgentIdentityToastNotification): 
         {role ? <div className="agent-identity-toast-role">{role}</div> : null}
         {!senderIsTitle ? <div className="agent-identity-toast-title">{title}</div> : null}
         {notif.body ? <div className="agent-identity-toast-body">{notif.body}</div> : null}
-        {link ? (
-          <button
-            type="button"
-            className="agent-identity-toast-action"
-            onClick={notif.onOpen ?? (() => openNotification({ id, link }))}
-          >
-            Open
-          </button>
-        ) : null}
       </div>
+      {link ? (
+        <button
+          type="button"
+          className="agent-identity-toast-action"
+          onClick={notif.onOpen ?? (() => openNotification({ id, link }))}
+        >
+          {notif.actionLabel ?? 'Open'}
+        </button>
+      ) : null}
     </div>
   )
 }

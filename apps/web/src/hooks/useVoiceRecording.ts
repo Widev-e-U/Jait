@@ -237,7 +237,7 @@ export function useVoiceRecording({
       })
       if (!audioBlob || !isCurrent()) return
       if (!audioBlob.size) {
-        onTranscriptionError?.('No speech detected.')
+        onTranscriptionError?.('No speech detected. Check that the right microphone is selected in your browser or device settings, then try again.')
         return
       }
 
@@ -278,7 +278,7 @@ export function useVoiceRecording({
 
       const transcript = chatDictationScope !== undefined ? cleanDictation(data.text ?? '') : normalizeTranscript(data.text ?? '')
       if (!transcript) {
-        onTranscriptionError?.('No speech detected.')
+        onTranscriptionError?.('No speech detected. Check that the right microphone is selected in your browser or device settings, then try again.')
       } else if (target) {
         target(transcript)
       } else {

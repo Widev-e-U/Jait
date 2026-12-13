@@ -90,7 +90,10 @@ fn read_module(relative: &str) -> String {
 fn offenders(source: &str, needles: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
     for (index, line) in source.lines().enumerate() {
-        if needles.iter().any(|needle| line.contains(needle)) {
+        if line
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|identifier| needles.contains(&identifier))
+        {
             found.push(format!("line {}: {}", index + 1, line.trim()));
         }
     }

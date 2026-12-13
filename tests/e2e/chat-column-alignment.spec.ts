@@ -109,7 +109,7 @@ test('scroll to latest remains clickable beside the message rail', async ({ page
   await expect(button).toBeHidden()
 })
 
-test('message rail hover does not animate layout dimensions', async ({ page, browserName }) => {
+test('message rail highlight follows each hovered marker without a transition', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 820 })
   await page.goto('/src/e2e-fixtures/index.html?long', { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/chat-column-alignment.tsx'))
@@ -120,31 +120,21 @@ test('message rail hover does not animate layout dimensions', async ({ page, bro
     const { x, y, width, height } = button.getBoundingClientRect()
     return [x + width / 2, y + height / 2] as const
   }))
-  const session = browserName === 'chromium' ? await page.context().newCDPSession(page) : null
-  await session?.send('Performance.enable')
-  const before = await session?.send('Performance.getMetrics')
-  const animatedProperties = new Set<string>()
-  for (const [x, y] of [...centers, ...centers.slice(0, -1).reverse()]) {
-    await page.mouse.move(x, y)
-    const properties = await rail.evaluate(element => element.getAnimations({ subtree: true })
-      .filter((animation): animation is CSSTransition => animation instanceof CSSTransition)
-      .map(animation => animation.transitionProperty))
-    properties.forEach(property => animatedProperties.add(property))
+  const indices = centers.map((_, index) => index)
+  for (const index of [...indices, ...indices.slice(0, -1).reverse()]) {
+    await page.mouse.move(...centers[index]!)
+    const highlighted = await rail.evaluate(element => {
+      const marker = element.querySelector('[data-wave="0"] > span')
+      return {
+        index: Array.from(element.querySelectorAll('button')).indexOf(marker?.parentElement as HTMLButtonElement),
+        opacity: marker ? getComputedStyle(marker).opacity : null,
+        animations: element.getAnimations({ subtree: true }).length,
+      }
+    })
+    expect(highlighted).toEqual({ index, opacity: '1', animations: 0 })
   }
   await page.mouse.move(10, 10)
-  await rail.evaluate(element => Promise.allSettled(element.getAnimations({ subtree: true })
-    .map(animation => animation.finished)).then(() => undefined))
-  if (session) {
-    const after = await session.send('Performance.getMetrics')
-    const metric = (sample: typeof after | undefined, name: string) =>
-      sample?.metrics.find(item => item.name === name)?.value ?? 0
-    const count = metric(after, 'LayoutCount') - metric(before, 'LayoutCount')
-    const duration = metric(after, 'LayoutDuration') - metric(before, 'LayoutDuration')
-    console.log(`Rail hover sweep: ${count} layouts, ${(duration * 1000).toFixed(2)} ms in layout`)
-    await session.detach()
-  }
-  expect([...animatedProperties]).not.toEqual([])
-  expect([...animatedProperties].filter(property => property === 'width' || property === 'height')).toEqual([])
+  await expect(rail.locator('[data-wave]')).toHaveCount(0)
 })
 
 test('message rail scrolls independently when it has too many markers to show', async ({ page }) => {
@@ -158,13 +148,13 @@ test('message rail scrolls independently when it has too many markers to show', 
   const transcript = page.locator('[data-conversation-scroll]')
   await expect(markers).toHaveCount(61)
   await expect.poll(() => scroll.evaluate(element => element.offsetWidth - element.clientWidth)).toBeGreaterThan(0)
-  await expect(markers.last()).not.toBeInViewport()
+  await expect(markers.last()).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-message-rail-scrollbar.png') })
 
   const transcriptTop = await transcript.evaluate(element => element.scrollTop)
   await scroll.hover()
-  await page.mouse.wheel(0, 1200)
-  await expect(markers.last()).toBeInViewport({ ratio: 1 })
+  await page.mouse.wheel(0, -1200)
+  await expect(markers.first()).toBeInViewport({ ratio: 1 })
   expect(await transcript.evaluate(element => element.scrollTop)).toBe(transcriptTop)
 })
 

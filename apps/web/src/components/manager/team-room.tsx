@@ -25,6 +25,7 @@ import { useMessageArrival } from '@/hooks/useMessageArrival'
 import { isStandaloneEmoji } from '@/lib/standalone-emoji'
 import { UserMessageImages } from '@/components/chat/user-message-images'
 import { ConversationHeader } from '@/components/chat/conversation-header'
+import { LoadingIndicator } from '@/components/ui/loading-state'
 import { ConversationComposer } from '@/components/chat/chat-composer-surface'
 import { LoopGoalCard } from '@/components/chat/loop-goal-card'
 import { SessionChatIcon } from '@/components/chat/session-chat-icon'
@@ -439,7 +440,9 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
       back={showBack ? { label: backLabel, onClick: onBack } : undefined}
       title={identity?.name ?? 'Team conversation'}
       avatar={identity ? <TeamAvatar members={identity.members} memberStates={memberStates} size={32} />
-        : <span role="img" aria-label="Loading team members" className="h-8 w-8 shrink-0 rounded-full bg-muted" />}
+        : <span role="img" aria-label="Loading team members" className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+          <LoadingIndicator />
+        </span>}
       subtitle={identity?.members.length ? <span className="truncate">{identity.members.map(member => {
         const state = memberStates.get(member.id)
         return state && state !== 'idle' ? `${member.name} · ${agentLiveStatePresentation(state).label}` : member.name

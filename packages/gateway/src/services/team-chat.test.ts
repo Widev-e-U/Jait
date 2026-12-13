@@ -1145,4 +1145,56 @@ describe("persistent team coordination", () => {
     });
     expect(again.id).toBe(message.id);
   });
+
+  it("blocks self-assignment without targetSessionId to prevent duplicate self-cloning", () => {
+    expect(() => service.post(owner, room.id, {
+      sender: sender("Developer"),
+      kind: "assignment",
+      recipientIds: ["Developer"],
+      clientKey: "self-clone",
+      content: "Implement slice 2 myself",
+    })).toThrow(/cannot assign a new work thread to yourself/i);
+  });
+
+  it("reuses the manager's active running thread for recovery escalations and milestone wakeups", async () => {
+    service.setGoal(owner, room.id, "Ship feature", ["Implement core"], human);
+    // Start a running thread for Scrum and a completed older thread for Scrum.
+    post("Kickoff 1", "scrum-1", ["Scrum"]);
+    post("Kickoff 2", "scrum-2", ["Scrum"]);
+    const scrumDeliveries = service.deliveries(owner, room.id).filter(d => d.agentId === "Scrum");
+    const runningScrumThread = scrumDeliveries[0]!.sessionId;
+    const olderScrumThread = scrumDeliveries[1]!.sessionId;
+    profiles.update(runningScrumThread, { status: "running" });
+    profiles.update(olderScrumThread, { status: "completed" });
+
+    // Developer gets assigned, then fails -> recovery should target the running Scrum thread.
+    post("Build core", "dev-1", ["Developer"]);
+    const devDelivery = service.deliveries(owner, room.id).find(d => d.agentId === "Developer")!;
+    service.setDispatcher(async (delivery, agent) => {
+      if (agent.id === "Developer") throw new Error("Build failed");
+      return { content: "Acknowledged" };
+    });
+    // Trigger recovery by posting milestone active from Developer -> should prefer runningScrumThread.
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "active", ownerId: "Developer", evidence: ["Started"] }, sender("Scrum"));
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "blocked", blockedReason: "Need decision" }, { ...sender("Developer"), sourceSessionId: devDelivery.sessionId });
+    const wakeupDelivery = service.deliveries(owner, room.id).filter(d => d.agentId === "Scrum").at(-1)!;
+    expect(wakeupDelivery.sessionId).toBe(runningScrumThread);
+  });
+
+  it("hands running deliveries with pending restart recovery over instead of interrupting them", async () => {
+    post("Long task before restart", "auto-recover", ["Developer"]);
+    const delivery = service.deliveries(owner, room.id)[0]!;
+    profiles.markRunning(delivery.sessionId, "live-session");
+    opened.sqlite.prepare("UPDATE team_room_deliveries SET status = 'running' WHERE id = ?").run(delivery.id);
+    // Simulate startup restart recovery having queued the running thread.
+    profiles.queueRestartRecovery();
+    const dispatcher = vi.fn(async () => ({ content: "should not replay" }));
+    const restored = new TeamChatService(opened.db, sessions, profiles);
+    restored.setDispatcher(dispatcher);
+    await restored.recover();
+    expect(dispatcher).not.toHaveBeenCalled();
+    expect(restored.deliveries(owner, room.id)[0]!.status).toBe("delivered");
+    expect(restored.history(owner, room.id).filter(m => m.kind === "blocked")).toHaveLength(0);
+    restored.close();
+  });
 });

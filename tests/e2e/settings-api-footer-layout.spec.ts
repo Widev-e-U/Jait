@@ -186,3 +186,38 @@ test('provider account controls fit the available Settings pane', async ({ page 
     }
   }
 })
+
+test('General settings exposes the global Docker agent sandbox toggle (off by default)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/auth/me') {
+      return route.fulfill({ json: { authenticated: true, id: 'u1', username: 'tester', user: { id: 'u1', username: 'tester', role: 'admin' } } })
+    }
+    if (url.pathname === '/api/meeting-recordings/settings') {
+      return route.fulfill({ json: { configured: false, hasObsidianToken: false } })
+    }
+    return route.fulfill({ json: { env_set: {}, sources: {}, effective: {}, nodes: [], devices: [], accounts: [], policies: [], providerTypes: [], providers: [], remoteProviders: [], buckets: [], trackedReplies: 0, costs: [] } })
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(async () => {
+    history.replaceState(null, '', '/settings?tab=general')
+    await import('/src/e2e-fixtures/settings-api-footer-layout.tsx')
+  })
+
+  const heading = page.getByRole('heading', { name: 'Agent shell sandbox' })
+  await heading.scrollIntoViewIfNeeded()
+  await expect(heading).toBeVisible()
+  const toggle = page.getByRole('switch', { name: 'Run agent shell commands in Docker sandbox by default' })
+  await expect(toggle).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+  await page.screenshot({
+    path: path.resolve(__dirname, '../../.jait/shots/settings-general-agent-sandbox.png'),
+  })
+})

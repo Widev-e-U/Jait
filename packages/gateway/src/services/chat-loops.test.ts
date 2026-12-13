@@ -182,6 +182,50 @@ describe("persistent chat goal loops", () => {
     expect(() => loops.check(sessionId, { revision: first.revision, outcome: "complete", summary: "Stale", evidence: ["old"] })).toThrow(/changed/);
   });
 
+  it("persists a stopped goal without resuming or scheduling another turn", () => {
+    loops.goal(sessionId, "Fix", ["Pass"]);
+    loops.finishTurn(sessionId, "Provider failed");
+    const stopped = loops.control(sessionId, "stop");
+    expect(stopped).toMatchObject({ status: "stopped", goal: "Fix", nextMessage: expect.stringContaining("current state first") });
+    const restarted = new ChatLoopService(sessions);
+    expect(restarted.running()).toHaveLength(0);
+    expect(restarted.control(sessionId, "stop")).toEqual(stopped);
+    expect(() => restarted.control(sessionId, "resume")).toThrow(/Choose a loop from history/);
+    expect(restarted.finishTurn(sessionId, undefined, true)).toEqual(stopped);
+    expect(chatLoopInstructions(restarted.get(sessionId))).toContain("explicitly asks");
+  });
+
+  it("restores an earlier loop with its checkpoint and a fresh revision", () => {
+    const first = loops.goal(sessionId, "Fix", ["Pass", "Verify"]);
+    loops.check(sessionId, { revision: first.revision, outcome: "continue", summary: "Found the cause", nextMessage: "Run the check", completedMilestones: 1 });
+    const stopped = loops.control(sessionId, "stop");
+    const second = loops.goal(sessionId, "Another goal", ["Pass again"]);
+    const restarted = new ChatLoopService(sessions);
+    expect(restarted.history(sessionId)).toEqual([stopped]);
+    expect(() => restarted.control(sessionId, "resume", undefined, first.id)).toThrow(/Pause or exit/);
+    expect(() => restarted.control(sessionId, "stop", undefined, first.id)).toThrow(/Loop changed/);
+    restarted.control(sessionId, "pause");
+    const resumed = restarted.control(sessionId, "resume", undefined, first.id);
+    expect(resumed).toMatchObject({ id: first.id, status: "running", summary: "Found the cause", nextMessage: "Run the check", completedMilestones: 1 });
+    expect(resumed.revision).toBeGreaterThan(second.revision);
+    expect(restarted.history(sessionId).map(loop => loop.id)).toEqual([second.id]);
+  });
+
+  it("lets the chat agent find and resume a saved loop by ID", async () => {
+    const userId = "owner";
+    const chat = sessions.create({ userId, name: "Loop history" });
+    const saved = loops.goal(chat.id, "Fix", ["Pass"], userId);
+    loops.control(chat.id, "stop", userId);
+    loops.goal(chat.id, "New goal", ["Verify"], userId);
+    loops.control(chat.id, "pause", userId);
+    const context = { sessionId: chat.id, userId, actionId: "test", projectRoot: ".", requestedBy: "test" };
+    const tools = createLoopTools(loops);
+    const status = await tools.find(tool => tool.name === "loop.status")!.execute({}, context);
+    expect(status.message).toContain(`${saved.id} · stopped · Fix`);
+    const resume = tools.find(tool => tool.name === "loop.resume")!;
+    expect(await resume.execute({ loopId: saved.id }, context)).toMatchObject({ ok: true, data: { id: saved.id, status: "running" } });
+  });
+
   it("pauses on cancellation and errors and preserves an explicit waiting checkpoint", () => {
     loops.goal(sessionId, "Fix", ["Pass"]);
     expect(loops.finishTurn(sessionId, undefined, true)?.status).toBe("paused");

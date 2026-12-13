@@ -85,7 +85,7 @@ test('chat send stops the microphone and sends one cleaned message', async ({ pa
   await send.click()
   await expect.poll(() => requests).toBe(2)
   await completeTranscription('Äh. [Seufzen]')
-  await expect(page.getByRole('alert')).toHaveText('No speech detected.')
+  await expect(page.getByRole('alert')).toHaveText('No speech detected. Check that the right microphone is selected in your browser or device settings, then try again.')
   await expect(editor).toHaveText('Bestehender Entwurf')
   await expect(messages.locator('p')).toHaveCount(1)
 

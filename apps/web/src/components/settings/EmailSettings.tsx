@@ -10,6 +10,7 @@ import { emailApi, type EmailAccount, type OAuthEmailProvider as EmailProvider }
 import { toast } from 'sonner'
 import { getApiUrl } from '@/lib/gateway-url'
 import { EmailAccountManager } from './email-account-manager'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const PROVIDER_LABEL: Record<EmailProvider, string> = {gmail: 'Gmail', outlook: 'Outlook'}
 const PROVIDER_CONFIG_URL: Record<EmailProvider, string> = {
@@ -154,7 +155,7 @@ export function EmailSettings({ token }: { token: string | null }) {
     <div className="space-y-6">
       {accountsError && <p role="alert" className="text-sm">Could not load email accounts. <Button type="button" size="sm" variant="outline" onClick={() => { void loadAccounts() }}>Retry</Button></p>}
       {accounts ? <EmailAccountManager accounts={accounts} providers={providers} connecting={connecting} onConnect={provider => { void connect(provider) }} onChanged={() => { notifyIntegrationAccountsChanged(); return loadAccounts() }} />
-        : token && !accountsError && <p role="status" className="text-sm text-muted-foreground">Loading email accounts…</p>}
+        : token && !accountsError && <LoadingState label="Loading email accounts…" variant="inline" className="text-sm" />}
       <h2 className="text-lg font-semibold">OAuth app credentials</h2>
       <p className="text-sm text-muted-foreground">
         Configure OAuth credentials for Gmail or Outlook here. When set via the UI they persist in your account's encrypted secrets store.

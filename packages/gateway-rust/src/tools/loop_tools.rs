@@ -47,7 +47,6 @@ pub fn describe_loop(tool: &str, state: Option<&ChatLoop>) -> String {
     let action = match tool {
         "loop.goal" => "Loop goal set. ",
         "loop.check" => "Loop checked. ",
-        "loop.pause" => "Loop paused. ",
         "loop.resume" => "Loop resumed. ",
         _ => "",
     };
@@ -70,6 +69,27 @@ pub fn describe_loop(tool: &str, state: Option<&ChatLoop>) -> String {
             count("evidence")
         ),
     ];
+    if let Some(milestones) = value["milestones"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    {
+        let done = if state.is_some_and(|loop_state| loop_state.status == "completed") {
+            milestones.len()
+        } else {
+            state
+                .and_then(|loop_state| loop_state.completed_milestones)
+                .unwrap_or(0)
+        };
+        let mut line = format!("Milestones: {done}/{} completed", milestones.len());
+        if let Some(current) = milestones
+            .get(done)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+        {
+            line.push_str(&format!(" · Current: {}", clip(current)));
+        }
+        lines.push(line);
+    }
     if !text("summary").is_empty() {
         lines.push(format!("Progress: {}", clip(&text("summary"))));
     }
@@ -131,6 +151,7 @@ pub fn execute(
                             },
                             None => None,
                         },
+                        input.get("milestones"),
                     )
                     .map(Some)
             }
@@ -141,15 +162,40 @@ pub fn execute(
                 }
                 service.check_unmonitored(id, input, user).map(Some)
             }
-            "loop.pause" => service.control(id, "pause", user).map(Some),
-            "loop.resume" => service.control(id, "resume", user).map(Some),
+            "loop.resume" => service
+                .control_saved(
+                    id,
+                    "resume",
+                    user,
+                    input.get("loopId").and_then(Value::as_str),
+                )
+                .map(Some),
             _ => Err("Unknown loop tool".into()),
         }
     })();
     match result {
         Ok(data) => LoopToolResult {
             ok: true,
-            message: describe_loop(name, data.as_ref()),
+            message: {
+                let mut message = describe_loop(name, data.as_ref());
+                if name == "loop.status"
+                    && let Some(current) = &data
+                {
+                    let history = service
+                        .history(&context.session_id, context.user_id.as_deref())
+                        .unwrap_or_default();
+                    message.push_str("\nSaved loops (loopId · status · goal):");
+                    for entry in std::iter::once(current).chain(&history) {
+                        message.push_str(&format!(
+                            "\n{} · {} · {}",
+                            String::from_utf16_lossy(&entry.id.0),
+                            entry.status,
+                            clip(&String::from_utf16_lossy(&entry.goal.0))
+                        ));
+                    }
+                }
+                message
+            },
             data: Some(data),
         },
         Err(message) => LoopToolResult {
@@ -172,6 +218,22 @@ pub struct MonitoredLoopTools {
     pub(crate) gate: Option<std::sync::Arc<crate::runtime::chat_loop_gate::LoopGateRunner>>,
 }
 impl MonitoredLoopTools {
+    pub fn new(
+        database: crate::db::worker::DatabaseWorker,
+        terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
+        runtime: crate::services::chat_loops::LoopRuntime,
+        engine: std::sync::Arc<crate::services::system_one::SystemOne>,
+    ) -> Self {
+        Self {
+            database,
+            terminal_monitor,
+            runtime,
+            engine,
+            #[cfg(target_os = "linux")]
+            gate: None,
+        }
+    }
+
     pub async fn execute(
         &self,
         name: &str,

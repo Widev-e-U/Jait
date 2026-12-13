@@ -1,3 +1,4 @@
+import { NotificationBell } from '@/components/ui/notification-center'
 import { MeetingRecordingControl } from '@/components/meetings/MeetingRecordingControl'
 import { BarChart3, LogIn, LogOut, Monitor, Moon, PanelLeft, Settings, Sun, Network, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
@@ -68,6 +69,7 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
     setDropId(null)
   }
   const catalogue = useCatalogueDialog()
+  const showNotificationBell = typeof window !== 'undefined' && !window.jaitDesktop
   const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem('jait.navigationSidebarCollapsed') === 'true')
 
   useEffect(() => {
@@ -229,42 +231,48 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
         {account && (account.loading ? (
           <div className="h-10 animate-pulse rounded-md bg-muted" aria-label="Loading account" />
         ) : account.username ? (
-          <DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" className="h-12 w-full shrink-0 justify-start gap-0 overflow-hidden px-0" aria-label="Account menu">
-                    <span className="flex w-[39px] shrink-0 items-center justify-center">
-                      <Avatar className="h-7 w-7 shrink-0"><AvatarFallback className="text-xs">{account.initial}</AvatarFallback></Avatar>
-                    </span>
-                    <span aria-hidden={collapsed || undefined} className={`w-[168px] shrink-0 truncate pr-3 text-left transition-opacity duration-150 ease-out motion-reduce:transition-none ${collapsed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>{account.username}</span>
-                  </Button>
-                </DropdownMenuTrigger>
-              </TooltipTrigger>
-              {collapsed && <TooltipContent side="right">{account.username}</TooltipContent>}
-            </Tooltip>
-            <DropdownMenuContent onCloseAutoFocus={catalogue.onMenuCloseAutoFocus} side={collapsed ? "right" : "top"} align={collapsed ? "end" : "start"} sideOffset={8} className={`w-52 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 duration-150 ease-out motion-reduce:animate-none ${collapsed ? "origin-left data-[state=open]:slide-in-from-left-2" : "origin-bottom data-[state=open]:slide-in-from-bottom-2"}`}>
-              <DropdownMenuItem onSelect={onOpenSettings}><Settings className="mr-2 h-4 w-4" />Settings</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setUsageModalOpen(true)}><BarChart3 className="mr-2 h-4 w-4" />Usage</DropdownMenuItem>
-              <DropdownMenuItem onSelect={catalogue.selectFromMenu}><Network className="mr-2 h-4 w-4" />Catalogue</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <div className="px-2 py-1.5">
-                <span className="text-xs text-muted-foreground">Theme</span>
-                <div className="mt-1 flex gap-1">
-                  {([['light', Sun], ['system', Monitor], ['dark', Moon]] as const).map(([mode, Icon]) => (
-                    <Tooltip key={mode}>
-                      <TooltipTrigger asChild>
-                        <Button size="icon" variant={account.themeMode === mode ? 'secondary' : 'ghost'} className="h-7 w-7" onClick={() => account.onThemeModeChange(mode)} aria-label={`${mode} theme`}><Icon className="h-4 w-4" /></Button>
-                      </TooltipTrigger>
-                      <TooltipContent>{mode}</TooltipContent>
-                    </Tooltip>
-                  ))}
-                </div>
-              </div>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={account.onLogout}><LogOut className="mr-2 h-4 w-4" />Logout</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <div className={collapsed ? 'flex flex-col items-center' : 'flex items-center gap-1'}>
+            {collapsed && showNotificationBell && <NotificationBell side="right" />}
+            <div className="w-full min-w-0 flex-1">
+              <DropdownMenu>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" className="h-12 w-full shrink-0 justify-start gap-0 overflow-hidden px-0" aria-label="Account menu">
+                        <span className="flex w-[39px] shrink-0 items-center justify-center">
+                          <Avatar className="h-7 w-7 shrink-0"><AvatarFallback className="text-xs">{account.initial}</AvatarFallback></Avatar>
+                        </span>
+                        <span aria-hidden={collapsed || undefined} className={`w-[168px] shrink-0 truncate pr-3 text-left transition-opacity duration-150 ease-out motion-reduce:transition-none ${collapsed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>{account.username}</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  {collapsed && <TooltipContent side="right">{account.username}</TooltipContent>}
+                </Tooltip>
+                <DropdownMenuContent onCloseAutoFocus={catalogue.onMenuCloseAutoFocus} side={collapsed ? "right" : "top"} align={collapsed ? "end" : "start"} sideOffset={8} className={`w-52 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 duration-150 ease-out motion-reduce:animate-none ${collapsed ? "origin-left data-[state=open]:slide-in-from-left-2" : "origin-bottom data-[state=open]:slide-in-from-bottom-2"}`}>
+                  <DropdownMenuItem onSelect={onOpenSettings}><Settings className="mr-2 h-4 w-4" />Settings</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setUsageModalOpen(true)}><BarChart3 className="mr-2 h-4 w-4" />Usage</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={catalogue.selectFromMenu}><Network className="mr-2 h-4 w-4" />Catalogue</DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <div className="px-2 py-1.5">
+                    <span className="text-xs text-muted-foreground">Theme</span>
+                    <div className="mt-1 flex gap-1">
+                      {([['light', Sun], ['system', Monitor], ['dark', Moon]] as const).map(([mode, Icon]) => (
+                        <Tooltip key={mode}>
+                          <TooltipTrigger asChild>
+                            <Button size="icon" variant={account.themeMode === mode ? 'secondary' : 'ghost'} className="h-7 w-7" onClick={() => account.onThemeModeChange(mode)} aria-label={`${mode} theme`}><Icon className="h-4 w-4" /></Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{mode}</TooltipContent>
+                        </Tooltip>
+                      ))}
+                    </div>
+                  </div>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={account.onLogout}><LogOut className="mr-2 h-4 w-4" />Logout</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+            {!collapsed && showNotificationBell && <NotificationBell side="top" />}
+          </div>
         ) : (
           <Button variant="ghost" className="h-10 w-full shrink-0 justify-start gap-0 overflow-hidden px-0" onClick={account.onLogin} aria-label="Sign in">
             <span className="flex w-[39px] shrink-0 items-center justify-center"><LogIn className="h-4 w-4" /></span>

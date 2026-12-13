@@ -105,6 +105,7 @@ describe("isTransientTransportError", () => {
     expect(isTransientTransportError(fetchFailure("ECONNRESET"))).toBe(true);
     expect(isTransientTransportError(fetchFailure("EPIPE"))).toBe(true);
     expect(isTransientTransportError(fetchFailure("ETIMEDOUT"))).toBe(true);
+    expect(isTransientTransportError(new DOMException("The operation was aborted due to timeout", "TimeoutError"))).toBe(true);
   });
 
   it("does not treat dead-backend failures as transient", () => {

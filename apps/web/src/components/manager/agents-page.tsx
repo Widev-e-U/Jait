@@ -1,3 +1,9 @@
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { CRON_PRESETS, validateCron, describeCron, normalizeCronExpression } from '@/lib/cron-utils'
 import { LoadingState } from '@/components/ui/loading-state'
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { jaitDestinationHref } from '@jait/shared'
@@ -6,7 +12,7 @@ import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { AlertTriangle, Puzzle, ArrowLeft, Clock3, ExternalLink, ListChecks, Maximize2, MessageSquare, Minimize2, Plus, Settings2, Trash2, UsersRound, Wrench, Bot } from 'lucide-react'
+import { AlertTriangle, Puzzle, ArrowLeft, ExternalLink, ListChecks, Maximize2, MessageSquare, Minimize2, Plus, Settings2, Trash2, UsersRound, Wrench, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Conversation, Message, PromptInput } from '@/components/chat'
@@ -16,10 +22,11 @@ import { AgentAvatar } from './agent-avatar'
 import { AgentGithubConnection } from './agent-github-connection'
 import { AgentRow } from './agent-row'
 import { AgentRunsOverview } from './agent-runs-overview'
+import { AgentTasksList } from './agent-tasks-list'
 import { AgentsGraph } from './agents-graph'
 import { Button } from '@/components/ui/button'
 import { SidePanel } from '@/components/ui/side-panel'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { confirmationAnchor, ConfirmationPopover, type ConfirmationAnchor } from '@/components/ui/confirm-dialog'
 import { agentsApi, type AgentThread, type ThreadActivity } from '@/lib/agents-api'
 import { useChat, type ChatAttachment } from '@/hooks/useChat'
 import { activitiesToMessages } from '@/lib/activity-to-messages'
@@ -38,6 +45,7 @@ import { TooltipHint } from '@/components/ui/tooltip'
 
 type AgentTab = 'chat' | 'runs' | 'skills' | 'tools' | 'profile'
 const AGENT_VIEW_KEY = 'jait.agents.activeView'
+const EMPTY_TASKS: PersonaTask[] = []
 interface RepositoryChoice { id: string; name: string; localPath?: string }
 interface AgentsPageProps {
   token: string | null
@@ -100,7 +108,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   })
   const [busy, setBusy] = useState(false)
   const resumePending = useRef(new Set<string>())
-  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteAnchor, setDeleteAnchor] = useState<ConfirmationAnchor | null>(null)
   const [deleteName, setDeleteName] = useState('')
   const [chatInput, setChatInput] = useState('')
   const [chatInputVersion, setChatInputVersion] = useState(0)
@@ -114,6 +122,10 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   const [pendingChatProvider, setPendingChatProvider] = useState<{ agentId: string; providerId: string } | null>(null)
   const [chatActivities, setChatActivities] = useState<ThreadActivity[]>([])
   const [chatStatus, setChatStatus] = useState<string | null>(null)
+  const [taskEditorAgentId, setTaskEditorAgentId] = useState<string | null>(null)
+  const [customTaskSchedule, setCustomTaskSchedule] = useState(false)
+  const taskEditorTrigger = useRef<HTMLElement | null>(null)
+  const taskNameInput = useRef<HTMLInputElement>(null)
   const [taskName, setTaskName] = useState('')
   const [taskPrompt, setTaskPrompt] = useState('')
   const [taskCron, setTaskCron] = useState('')
@@ -330,7 +342,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
       for (const task of selected.tasks ?? []) if (task.jobId) await jobsApi.deleteJob(task.jobId)
       await agentsApi.deletePersonaAgent(selected.id)
       setAgents((existing) => existing.filter((agent) => agent.id !== selected.id).map((agent) => agent.reportsToId === selected.id ? { ...agent, reportsToId: null } : agent))
-      setSelectedId(null); setDeleteOpen(false); setDeleteName(''); onRefreshThreads()
+      setSelectedId(null); setDeleteAnchor(null); setDeleteName(''); onRefreshThreads()
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not delete agent') }
     finally { setBusy(false) }
   }
@@ -417,23 +429,36 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   }
 
 
-  const clearTaskForm = () => { setTaskName(''); setTaskPrompt(''); setTaskCron(''); setEditingTaskId(null) }
+  const clearTaskForm = () => setTaskEditorAgentId(null)
+  const openTaskEditor = (task?: PersonaTask, prompt = '') => {
+    if (!selected) return
+    taskEditorTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const cron = normalizeCronExpression(task?.cron ?? '')
+    setTaskName(task?.name ?? (prompt ? 'New task' : ''))
+    setTaskPrompt(task?.prompt ?? prompt)
+    setTaskCron(cron)
+    setEditingTaskId(task?.id ?? null)
+    setCustomTaskSchedule(Boolean(cron) && !CRON_PRESETS.some(preset => preset.value === cron))
+    setTaskEditorAgentId(selected.id)
+  }
+  const taskScheduleValidation = validateCron(taskCron)
+  const invalidTaskSchedule = (customTaskSchedule || Boolean(taskCron)) && !taskScheduleValidation.valid
   const saveTask = async () => {
-    if (!selected || !taskName.trim() || !taskPrompt.trim()) return
+    if (!selected || !taskName.trim() || !taskPrompt.trim() || invalidTaskSchedule) return
     setBusy(true)
     try {
       await saveQueue.current
       const previous = (selected.tasks ?? []).find((task) => task.id === editingTaskId)
-      const next: PersonaTask = { id: previous?.id ?? crypto.randomUUID(), name: taskName.trim(), prompt: taskPrompt.trim(), cron: taskCron.trim() }
+      const next: PersonaTask = { id: previous?.id ?? crypto.randomUUID(), name: taskName.trim(), prompt: taskPrompt.trim(), cron: taskCron ? normalizeCronExpression(taskCron) : '' }
       const nextAgent = { ...selected, tasks: [...(selected.tasks ?? []).filter((task) => task.id !== previous?.id), next], updatedAt: new Date().toISOString() }
       const jobData = {
         name: `${selected.name}: ${next.name}`, cron_expression: next.cron, job_type: 'agent_task' as const,
         prompt: `Task: ${next.name}\n\n${agentTaskPrompt(nextAgent, next.prompt, agents)}`, provider: selected.providerId,
-        model: selected.model ?? undefined, enabled: !selected.paused,
+        model: selected.model ?? undefined,
         payload: { personaAgentId: selected.id, skillIds: skillIdsFor(selected), runtimeMode: 'full-access' },
       }
       if (next.cron) {
-        const job = previous?.jobId ? await jobsApi.updateJob(previous.jobId, jobData) : await jobsApi.createJob(jobData)
+        const job = previous?.jobId ? await jobsApi.updateJob(previous.jobId, jobData) : await jobsApi.createJob({ ...jobData, enabled: !selected.paused })
         next.jobId = job.id
       } else if (previous?.jobId) await jobsApi.deleteJob(previous.jobId)
       save(nextAgent)
@@ -515,7 +540,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
               </Button>
             </TooltipHint>}
             <TooltipHint content="Delete agent">
-              <Button variant="ghost" size="icon" className="sm:[@media(pointer:fine)]:size-8" disabled={busy} onClick={() => { setDeleteName(''); setDeleteOpen(true) }} aria-label="Delete agent">
+              <Button variant="ghost" size="icon" className="sm:[@media(pointer:fine)]:size-8" disabled={busy} aria-haspopup="dialog" aria-expanded={deleteAnchor !== null} onClick={event => { setDeleteName(''); setDeleteAnchor(confirmationAnchor(event, event.currentTarget)) }} aria-label="Delete agent">
                 <Trash2 aria-hidden="true" />
               </Button>
             </TooltipHint>
@@ -537,8 +562,8 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
             <p>This agent can use its available tools and run scheduled tasks without checking with you first.</p>
           </div>
         </aside>
-        <label className="block text-sm font-medium">Name<input value={current.name} onChange={(event) => change({ name: event.target.value })} placeholder="Research assistant" className="mt-1 w-full rounded-md border bg-background px-3 py-2" /></label>
-        <label className="block text-sm font-medium">Role<input value={current.role ?? ''} onChange={(event) => change({ role: event.target.value })} placeholder="Research lead" className="mt-1 w-full rounded-md border bg-background px-3 py-2" /></label>
+        <label className="block text-sm font-medium">Name<Input value={current.name} onChange={(event) => change({ name: event.target.value })} placeholder="Research assistant" className="mt-1 w-full" /></label>
+        <label className="block text-sm font-medium">Role<Input value={current.role ?? ''} onChange={(event) => change({ role: event.target.value })} placeholder="Research lead" className="mt-1 w-full" /></label>
         <label className="block text-sm font-medium">Reports to<Select value={String(current.reportsToId ?? '') || '__jait_empty_selection__'} onValueChange={(selectedValue) => {
           const value = selectedValue === '__jait_empty_selection__' ? '' : selectedValue
           change({ reportsToId: value || null })
@@ -546,7 +571,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           <SelectTrigger className="h-9 min-w-0 mt-1 w-full"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="__jait_empty_selection__">No manager (top level)</SelectItem>{availableManagers(current.id, agents).map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}{agent.role ? ` · ${agent.role}` : ''}</SelectItem>)}</SelectContent>
         </Select></label>
-        <label className="block text-sm font-medium">Role and responsibilities<textarea value={current.persona} onChange={(event) => change({ persona: event.target.value })} placeholder="Research topics, create concise reports, and explain findings" className="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" /></label>
+        <label className="block text-sm font-medium">Role and responsibilities<Textarea value={current.persona} onChange={(event) => change({ persona: event.target.value })} placeholder="Research topics, create concise reports, and explain findings" className="mt-1 min-h-28 w-full" /></label>
         <div>
           <span className="mb-2 block text-sm font-medium">Provider and model</span>
           <div className="flex items-center gap-1">
@@ -581,13 +606,24 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
             {activeChatStatus === 'running' && <p className="mx-auto max-w-4xl px-4 py-3 text-sm text-muted-foreground">Working…</p>}
           </Conversation>
           <div className="shrink-0 px-3 pb-3 pt-2 sm:px-6"><div className="mx-auto max-w-4xl">
-            <div className="mb-2 flex flex-wrap justify-end gap-2">{builderMode === 'task' && latestAssistant && activeChatStatus !== 'running' && <Button variant="secondary" size="sm" onClick={() => { setTaskName('New task'); setTaskPrompt(latestAssistant.content); setTaskCron(''); setEditingTaskId(null); setBuilderMode(null); setTab('runs') }}>Review as task</Button>}{builderMode === 'skill' && latestAssistant && activeChatStatus !== 'running' && <Button variant="ghost" size="sm" onClick={() => { onRefreshSkills(); setTab('skills') }}>View skills</Button>}{(activeChatSessionId || activeChatThreadId) && <Button variant="ghost" size="sm" onClick={() => startNewChat()}><Plus className="mr-1 h-4 w-4" /> New chat</Button>}</div>
+            <div className="mb-2 flex flex-wrap justify-end gap-2">{builderMode === 'task' && latestAssistant && activeChatStatus !== 'running' && <Button variant="secondary" size="sm" onClick={() => { openTaskEditor(undefined, latestAssistant.content); setBuilderMode(null); setTab('runs') }}>Review as task</Button>}{builderMode === 'skill' && latestAssistant && activeChatStatus !== 'running' && <Button variant="ghost" size="sm" onClick={() => { onRefreshSkills(); setTab('skills') }}>View skills</Button>}{(activeChatSessionId || activeChatThreadId) && <Button variant="ghost" size="sm" onClick={() => startNewChat()}><Plus className="mr-1 h-4 w-4" /> New chat</Button>}</div>
             <PromptInput key={selected!.id} availableSkills={availableSkills.filter((skill) => skillIdsFor(selected!).includes(skill.id))} value={chatInput} syncKey={chatInputVersion} onChange={setChatInput} onSubmit={(chipFiles, attachments, segments) => { void askAgent(chipFiles, attachments, segments) }} onStop={() => { void stopAgent() }} isLoading={activeChatStatus === 'running'} disabled={busy || activeChatStatus === 'running' || sessionChat.isLoadingHistory} submitLoading={busy} placeholder={`Message ${selected!.name}…`} draftStateKey={`agent:${selected!.id}:${activeChatSessionId ?? activeChatThreadId ?? 'new'}`} footerLeadingContent={<span className="px-1 text-xs font-medium text-muted-foreground">Agent</span>} provider={pendingChatProvider?.agentId === selected!.id ? pendingChatProvider.providerId : selected!.providerId} cliModel={pendingChatProvider?.agentId === selected!.id ? null : (selected!.model ?? null)} reconcileProviderModelSelection={false} onProviderChange={(providerId) => setPendingChatProvider(providerId === selected!.providerId ? null : { agentId: selected!.id, providerId })} onCliModelChange={(model) => { const pendingId = pendingChatProvider?.agentId === selected!.id ? pendingChatProvider.providerId : selected!.providerId; setPendingChatProvider(null); startNewChat({ providerId: pendingId, model }) }} chatId={activeChatSessionId ?? activeChatThreadId} allowPersonalChatNode={Boolean(activeChatSessionId)} />
           </div></div>
         </div> : <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mx-auto max-w-4xl">
-            {tab === 'runs' && <div className="space-y-6"><AgentRunsOverview key={selected!.id} agent={selected!} threads={agentThreads} onOpenThread={onOpenThread} onChat={() => { setConversationThreadId(null); setTab('chat') }} onDiscuss={(id) => { setConversationThreadId(id); setTab('chat') }} /><div><h2 className="font-semibold">Tasks & runs</h2><p className="text-sm text-muted-foreground">Tasks describe outcomes. Add a schedule when you want the agent to run one automatically.</p><Button variant="secondary" size="sm" className="mt-3" onClick={() => prepareBuilderChat('task')}><Bot className="mr-2 h-4 w-4" />Plan a task with AI</Button></div>
-              <div className="rounded-lg border p-4"><h3 className="font-medium">{editingTaskId ? 'Edit task' : 'New task'}</h3><div className="mt-3 grid gap-3"><input aria-label="Task name" value={taskName} onChange={(event) => setTaskName(event.target.value)} placeholder="Weekly research report" className="rounded-md border bg-background px-3 py-2 text-sm" /><textarea aria-label="Task instructions" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} placeholder="Research the latest updates and write a report" className="min-h-24 rounded-md border bg-background px-3 py-2 text-sm" /><label className="text-sm">Cron schedule (optional)<input aria-label="Task cron schedule" value={taskCron} onChange={(event) => setTaskCron(event.target.value)} placeholder="0 9 * * 1" className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm" /></label></div><div className="mt-3 flex gap-2"><Button size="sm" disabled={busy || !taskName.trim() || !taskPrompt.trim()} onClick={() => void saveTask()}>{editingTaskId ? 'Save task' : 'Add task'}</Button>{editingTaskId && <Button size="sm" variant="ghost" onClick={clearTaskForm}>Cancel</Button>}</div></div>
-              <div className="space-y-2">{(selected!.tasks ?? []).map((task) => <div key={task.id} className="rounded-lg border p-3"><div className="flex items-start justify-between gap-3"><div><strong className="text-sm">{task.name}</strong><p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{task.prompt}</p>{task.cron && <span className="mt-2 inline-flex items-center gap-1 text-xs text-muted-foreground"><Clock3 className="h-3 w-3" />{task.cron}{selected!.paused ? ' · Paused' : ' · Active'}</span>}</div><Button size="sm" variant="ghost" disabled={busy} onClick={() => void deleteTask(task)} aria-label={`Delete ${task.name}`}><Trash2 className="h-4 w-4" /></Button></div><div className="mt-3 flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => void runTask(task)}>Run now</Button><Button size="sm" variant="ghost" onClick={() => { setTaskName(task.name); setTaskPrompt(task.prompt); setTaskCron(task.cron); setEditingTaskId(task.id) }}>Edit</Button></div></div>)}{!(selected!.tasks ?? []).length && <p className="text-sm text-muted-foreground">No tasks yet.</p>}</div>
+            {tab === 'runs' && <div className="space-y-6"><AgentRunsOverview key={selected!.id} agent={selected!} threads={agentThreads} onOpenThread={onOpenThread} onChat={() => { setConversationThreadId(null); setTab('chat') }} onDiscuss={(id) => { setConversationThreadId(id); setTab('chat') }} /><div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => openTaskEditor()}><Plus aria-hidden="true" />New task</Button>
+                <Button variant="secondary" size="sm" onClick={() => prepareBuilderChat('task')}><Sparkles aria-hidden="true" />Plan a task with AI</Button>
+              </div>
+              <AgentTasksList
+                key={selected!.id}
+                tasks={selected!.tasks ?? EMPTY_TASKS}
+                avatar={selected!.avatar}
+                paused={selected!.paused}
+                busy={busy}
+                onRun={runTask}
+                onDelete={deleteTask}
+                onEdit={openTaskEditor}
+              />
               <label className="block text-sm">Repository for manual runs<Select value={String(runRepoId) || '__jait_empty_selection__'} onValueChange={(selectedValue) => {
                 const value = selectedValue === '__jait_empty_selection__' ? '' : selectedValue
                 setRunRepoId(value)
@@ -597,26 +633,26 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
               </Select></label>
 
             </div>}
-            {tab === 'skills' && <div className="space-y-5"><div><h2 className="font-semibold">Skills</h2><p className="text-sm text-muted-foreground">Skills teach the agent reusable workflows. Tasks are the work you ask it to do.</p><div className="mt-3 flex flex-wrap gap-2"><Button variant="secondary" size="sm" onClick={() => prepareBuilderChat('skill')}><Bot className="mr-2 h-4 w-4" />Create a skill with AI</Button><Button variant="ghost" size="sm" onClick={onRefreshSkills}>Refresh installed skills</Button></div></div><p className="text-sm text-muted-foreground">{skillIdsFor(selected!).length} of {availableSkills.length} installed skills selected.</p><details className="text-sm"><summary className="cursor-pointer py-2 text-muted-foreground">Customize skills</summary><SkillsTable skills={availableSkills} selectedIds={skillIdsFor(selected!)} onChange={(skillIds) => change({ skillIds, usesAllSkills: skillIds.length === availableSkills.length })} onOpenStore={() => onOpenSettings('skills')} /></details></div>}
+            {tab === 'skills' && <div className="space-y-5"><div><h2 className="font-semibold">Skills</h2><p className="text-sm text-muted-foreground">Skills teach the agent reusable workflows. Tasks are the work you ask it to do.</p><div className="mt-3 flex flex-wrap gap-2"><Button variant="secondary" size="sm" onClick={() => prepareBuilderChat('skill')}><Sparkles className="mr-2 h-4 w-4" />Create a skill with AI</Button><Button variant="ghost" size="sm" onClick={onRefreshSkills}>Refresh installed skills</Button></div></div><p className="text-sm text-muted-foreground">{skillIdsFor(selected!).length} of {availableSkills.length} installed skills selected.</p><SkillsTable skills={availableSkills} selectedIds={skillIdsFor(selected!)} onChange={(skillIds) => change({ skillIds, usesAllSkills: skillIds.length === availableSkills.length })} onOpenStore={() => onOpenSettings('skills')} /></div>}
             {tab === 'tools' && <div className="space-y-4">
-              <h2 className="font-semibold">Tools</h2>
+              <h2 className="ui-workspace-heading">Account tools</h2>
               <p className="text-sm text-muted-foreground">This agent can use the tools enabled for your account. You only need to change them if a tool is unavailable or you want to restrict access.</p>
               <Button variant="outline" onClick={() => onOpenSettings('tools')}>Manage account tools <ExternalLink className="ml-2 h-4 w-4" /></Button>
-              <details className="text-sm">
-                <summary className="cursor-pointer py-2 text-muted-foreground">{availableTools.filter((tool) => tool.enabled).length} enabled tools</summary>
-                <div className="max-h-80 space-y-3 overflow-y-auto py-2">
-                  {availableTools.filter((tool) => tool.enabled).map((tool) => <div key={tool.name}><strong>{tool.name}</strong>{tool.description && <p className="text-xs text-muted-foreground">{tool.description}</p>}</div>)}
+              <section aria-labelledby="agent-enabled-tools" className="border-t pt-3 text-sm">
+                <h3 id="agent-enabled-tools" className="font-medium">{availableTools.filter((tool) => tool.enabled).length} enabled tools</h3>
+                <div className="max-h-80 divide-y overflow-y-auto py-2">
+                  {availableTools.filter((tool) => tool.enabled).map((tool) => <div key={tool.name} className="py-2"><strong>{tool.name}</strong>{tool.description && <p className="text-xs text-muted-foreground">{tool.description}</p>}</div>)}
                   {!availableTools.some((tool) => tool.enabled) && <p className="text-muted-foreground">No enabled tools found.</p>}
                 </div>
-              </details>
+              </section>
             </div>}
-            {tab === 'profile' && <div className="max-w-2xl space-y-5"><h2 className="font-semibold">Profile</h2><label className="block text-sm font-medium">Name<input value={selected!.name} onChange={(event) => change({ name: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 w-full rounded-md border bg-background px-3 py-2" /></label><label className="block text-sm font-medium">Role<input value={selected!.role ?? ''} onChange={(event) => change({ role: event.target.value })} className="mt-1 w-full rounded-md border bg-background px-3 py-2" /></label><label className="block text-sm font-medium">Reports to<Select value={String(selected!.reportsToId ?? '') || '__jait_empty_selection__'} onValueChange={(selectedValue) => {
+            {tab === 'profile' && <div className="max-w-2xl space-y-5"><h2 className="font-semibold">Profile</h2><label className="block text-sm font-medium">Name<Input value={selected!.name} onChange={(event) => change({ name: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 w-full" /></label><label className="block text-sm font-medium">Role<Input value={selected!.role ?? ''} onChange={(event) => change({ role: event.target.value })} className="mt-1 w-full" /></label><label className="block text-sm font-medium">Reports to<Select value={String(selected!.reportsToId ?? '') || '__jait_empty_selection__'} onValueChange={(selectedValue) => {
               const value = selectedValue === '__jait_empty_selection__' ? '' : selectedValue
               change({ reportsToId: value || null })
             }}>
               <SelectTrigger className="h-9 min-w-0 mt-1 w-full"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="__jait_empty_selection__">No manager (top level)</SelectItem>{availableManagers(selected!.id, agents).map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}{agent.role ? ` · ${agent.role}` : ''}</SelectItem>)}</SelectContent>
-            </Select></label><div className="rounded-lg border p-3 text-sm"><strong>Direct reports</strong><p className="mt-1 text-muted-foreground">{agents.filter((agent) => agent.reportsToId === selected!.id).map((agent) => agent.name).join(', ') || 'None yet'}</p></div><label className="block text-sm font-medium">Role and responsibilities<textarea value={selected!.persona} onChange={(event) => change({ persona: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" /></label>
+            </Select></label><div className="rounded-lg border p-3 text-sm"><strong>Direct reports</strong><p className="mt-1 text-muted-foreground">{agents.filter((agent) => agent.reportsToId === selected!.id).map((agent) => agent.name).join(', ') || 'None yet'}</p></div><label className="block text-sm font-medium">Role and responsibilities<Textarea value={selected!.persona} onChange={(event) => change({ persona: event.target.value })} onBlur={() => syncSchedules(selected!)} className="mt-1 min-h-28 w-full" /></label>
             <div>
               <span className="mb-2 block text-sm font-medium">Provider and model</span>
               <div className="flex items-center gap-1">
@@ -636,26 +672,74 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
                 />
               </div>
             </div>
-            <fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={selected!.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${selected!.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!selected!.paused} disabled={busy} onChange={(event) => void setPaused(!event.target.checked)} />Enable scheduled tasks</label><AgentGithubConnection agentId={selected!.id} agentName={selected!.name} /></div>}
+            <fieldset><legend className="mb-2 text-sm font-medium">Avatar</legend><div className="flex flex-wrap gap-2">{PERSONA_AVATARS.map((avatar) => <button type="button" key={avatar} aria-label={`Choose ${avatar} avatar`} aria-pressed={selected!.avatar === avatar} onClick={() => change({ avatar })} className={`rounded-full p-1 ${selected!.avatar === avatar ? 'ring-2 ring-primary' : ''}`}><AgentAvatar avatar={avatar} className="h-11 w-11" /></button>)}</div></fieldset><div className="flex items-center justify-between gap-3 border-y py-3"><Label htmlFor="agent-schedules">Enable scheduled tasks</Label><Switch id="agent-schedules" checked={!selected!.paused} disabled={busy} onCheckedChange={(enabled) => void setPaused(!enabled)} /></div><AgentGithubConnection agentId={selected!.id} agentName={selected!.name} /></div>}
         </div></div>}
       </>}
     </aside>}
     </div>
-    <Dialog open={deleteOpen} onOpenChange={(open) => { if (!busy) { setDeleteOpen(open); if (!open) setDeleteName('') } }}>
-      <DialogContent className="max-w-md">
+    <Dialog open={Boolean(selected && taskEditorAgentId === selected.id)} onOpenChange={open => { if (!open) clearTaskForm() }}>
+      <DialogContent
+        onOpenAutoFocus={event => { event.preventDefault(); taskNameInput.current?.focus() }}
+        onCloseAutoFocus={event => {
+          if (taskEditorTrigger.current?.isConnected) {
+            event.preventDefault()
+            taskEditorTrigger.current.focus()
+          }
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>Delete {selected?.name}?</DialogTitle>
-          <DialogDescription>This removes the agent and its scheduled tasks. Type the agent name to confirm.</DialogDescription>
+          <DialogTitle>{editingTaskId ? 'Edit task' : 'New task'}</DialogTitle>
+          <DialogDescription>Save instructions for {selected?.name} to run on demand or on a schedule.</DialogDescription>
         </DialogHeader>
-        <label className="space-y-2 text-sm font-medium">Agent name
-          <span className="block text-muted-foreground font-normal">{selected?.name}</span>
-          <input autoFocus autoComplete="off" aria-label="Type agent name to confirm" value={deleteName} onChange={(event) => setDeleteName(event.target.value)} className="w-full rounded-md border bg-background px-3 py-2 text-foreground" />
-        </label>
-        <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={() => setDeleteOpen(false)}>Cancel</Button>
-          <Button variant="destructive" disabled={busy || !selected || deleteName !== selected.name} onClick={() => void remove()}>{busy ? 'Deleting…' : 'Delete agent'}</Button>
-        </DialogFooter>
+        <form className="space-y-4" onSubmit={event => { event.preventDefault(); void saveTask() }}>
+          <div className="space-y-2">
+            <Label htmlFor="agent-task-name">Task name</Label>
+            <Input id="agent-task-name" ref={taskNameInput} value={taskName} onChange={event => setTaskName(event.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="agent-task-prompt">Task instructions</Label>
+            <Textarea id="agent-task-prompt" className="min-h-24" value={taskPrompt} onChange={event => setTaskPrompt(event.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="agent-task-schedule">Schedule</Label>
+            <Select value={customTaskSchedule ? 'custom' : taskCron || 'manual'} onValueChange={value => {
+              setCustomTaskSchedule(value === 'custom')
+              setTaskCron(value === 'manual' || value === 'custom' ? '' : value)
+            }}>
+              <SelectTrigger id="agent-task-schedule"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="manual">Manual only</SelectItem>
+                {CRON_PRESETS.map(preset => <SelectItem key={preset.value} value={preset.value}>{preset.label}</SelectItem>)}
+                <SelectItem value="custom">Custom schedule</SelectItem>
+              </SelectContent>
+            </Select>
+            {customTaskSchedule && <>
+              <Label htmlFor="agent-task-cron">Cron expression</Label>
+              <Input id="agent-task-cron" placeholder="0 9 * * 1" value={taskCron} onChange={event => setTaskCron(event.target.value)} aria-invalid={Boolean(taskCron) && invalidTaskSchedule} aria-describedby={taskCron ? 'agent-task-schedule-feedback' : undefined} />
+              {taskCron && <p id="agent-task-schedule-feedback" className={invalidTaskSchedule ? 'text-sm text-destructive' : 'ui-meta'}>{invalidTaskSchedule ? taskScheduleValidation.error : describeCron(taskCron)}</p>}
+            </>}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={clearTaskForm}>Cancel</Button>
+            <Button type="submit" disabled={busy || !taskName.trim() || !taskPrompt.trim() || invalidTaskSchedule}>{editingTaskId ? 'Save task' : 'Add task'}</Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
+    {deleteAnchor && <ConfirmationPopover
+      anchor={deleteAnchor}
+      title={`Delete ${selected?.name}?`}
+      description="This removes the agent and its scheduled tasks. Type the agent name to confirm."
+      onDismiss={() => { if (!busy) { setDeleteAnchor(null); setDeleteName('') } }}
+      actions={<>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => setDeleteAnchor(null)}>Cancel</Button>
+        <Button size="sm" variant="destructive" disabled={busy || !selected || deleteName !== selected.name} onClick={() => void remove()}>{busy ? 'Deleting…' : 'Delete agent'}</Button>
+      </>}
+    >
+      <label className="space-y-2 text-sm font-medium">Agent name
+        <span className="block text-muted-foreground font-normal">{selected?.name}</span>
+        <input autoComplete="off" aria-label="Type agent name to confirm" value={deleteName} onChange={(event) => setDeleteName(event.target.value)} className="w-full rounded-md border bg-background px-3 py-2 text-foreground" />
+      </label>
+    </ConfirmationPopover>}
   </section>
 }

@@ -9,6 +9,7 @@ import { apiFetch } from '@/lib/api-fetch'
 import { getApiUrl } from '@/lib/gateway-url'
 import { meetingRecordingApi } from '@/lib/meeting-recording'
 import { cn } from '@/lib/utils'
+import { LoadingIndicator, LoadingState } from '@/components/ui/loading-state'
 
 const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' })
 const meetingTime = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
@@ -30,7 +31,7 @@ function MeetingAttachmentImage({ noteId, src, alt }: { noteId: string; src?: st
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [noteId, src])
   if (failed) return <span>{alt ?? 'Meeting attachment'}</span>
-  if (!url) return <span className="text-sm text-muted-foreground">Loading screenshot…</span>
+  if (!url) return <span role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground"><LoadingIndicator /> Loading screenshot…</span>
   return <img src={url} alt={alt ?? ''} className="h-auto max-w-full rounded-md border" />
 }
 
@@ -145,7 +146,7 @@ export function MeetingNotes({ linkedId, refresh }: { linkedId: string | null; r
   if (listError) return <div className="flex items-center gap-3 text-sm">
     <p role="alert">{listError}</p><Button variant="outline" size="sm" onClick={() => setLoadVersion(value => value + 1)}>Retry</Button>
   </div>
-  if (!notes) return <p role="status" className="text-sm text-muted-foreground">Loading meeting notes…</p>
+  if (!notes) return <LoadingState label="Loading meeting notes…" variant="inline" className="text-sm" />
   if (!notes.length && !selectedId) return <p className="rounded-lg border p-4 text-sm text-muted-foreground">Saved recordings with summaries and transcripts will appear here.</p>
 
   return <div className="grid items-start gap-4 md:grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)]">
@@ -170,8 +171,7 @@ export function MeetingNotes({ linkedId, refresh }: { linkedId: string | null; r
     {selectedId && noteError ? <div className="flex items-center gap-3 text-sm">
       <p role="alert">{noteError}</p><Button size="sm" variant="outline" onClick={() => setLoadVersion(value => value + 1)}>Retry</Button>
     </div> : note && note.id === selectedId ? <MeetingDocument key={note.id} initial={note} onEditing={setEditing} />
-      : <p className="rounded-lg border p-4 text-sm text-muted-foreground" role={selectedId ? 'status' : undefined}>
-        {selectedId ? 'Loading meeting note…' : 'Select a meeting to read its note.'}
-      </p>}
+      : selectedId ? <LoadingState label="Loading meeting note…" className="rounded-lg border" />
+      : <p className="rounded-lg border p-4 text-sm text-muted-foreground">Select a meeting to read its note.</p>}
   </div>
 }

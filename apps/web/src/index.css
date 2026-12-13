@@ -312,6 +312,94 @@
     color: hsl(var(--accent-foreground)) !important;
   }
 
+  .quiet-inbox-alerts [data-sonner-toast][data-styled='true'] {
+    display: flex !important;
+    align-items: center;
+    gap: 8px;
+    min-height: 55px;
+    padding: 7px 34px 7px 8px !important;
+    border-radius: 9px !important;
+    border-color: hsl(var(--toast-border)) !important;
+    background: hsl(var(--toast-bg)) !important;
+    box-shadow: 0 7px 18px hsl(0 0% 0% / 0.12) !important;
+  }
+
+  .dark .quiet-inbox-alerts [data-sonner-toast][data-styled='true'] {
+    box-shadow: 0 7px 18px hsl(0 0% 0% / 0.42) !important;
+  }
+
+  .quiet-inbox-alerts [data-sonner-toast] [data-icon],
+  .quiet-inbox-alerts .agent-identity-toast-avatar {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: hsl(var(--muted));
+  }
+
+  .quiet-inbox-alerts .agent-identity-toast-avatar > * {
+    width: 26px;
+    height: 26px;
+  }
+
+  .quiet-inbox-alerts [data-sonner-toast] [data-content],
+  .quiet-inbox-alerts .agent-identity-toast-content {
+    flex: 1;
+  }
+
+  .quiet-inbox-alerts [data-sonner-toast] [data-title],
+  .quiet-inbox-alerts .agent-identity-toast-name {
+    font-size: 13px !important;
+    line-height: 1.25;
+    font-weight: 650 !important;
+  }
+
+  .quiet-inbox-alerts .agent-identity-toast-body,
+  .quiet-inbox-alerts .agent-identity-toast-role {
+    font-weight: 400;
+  }
+
+  .quiet-inbox-alerts [data-sonner-toast] [data-title],
+  .quiet-inbox-alerts [data-sonner-toast] [data-description],
+  .quiet-inbox-alerts .agent-identity-toast-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .quiet-inbox-alerts .agent-identity-toast {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .quiet-inbox-alerts [data-sonner-toast] [data-button],
+  .quiet-inbox-alerts [data-sonner-toast] [data-cancel],
+  .quiet-inbox-alerts [data-sonner-toast] .agent-identity-toast-action {
+    flex: none;
+    margin: 0 !important;
+    min-height: 26px;
+    padding: 0 2px !important;
+    border: 0 !important;
+    background: transparent !important;
+    color: hsl(var(--primary)) !important;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+
+  .quiet-inbox-alerts [data-sonner-toast] [data-button]:hover,
+  .quiet-inbox-alerts [data-sonner-toast] [data-cancel]:hover,
+  .quiet-inbox-alerts .agent-identity-toast-action:hover {
+    text-decoration: underline;
+  }
+
+  .quiet-inbox-alerts [data-sonner-toast] [data-close-button] {
+    top: 50% !important;
+    right: 6px !important;
+    transform: translateY(-50%) !important;
+  }
+
   /* Safe-area inset utilities for devices with camera cutouts / notches */
   .safe-top {
     padding-top: env(safe-area-inset-top, 0px);
@@ -811,7 +899,6 @@ html.is-dragging-row-resize {
   transform-origin: right center;
   /* Convert the target width to a unitless scale and keep the layout box fixed. */
   transform: scale(tan(atan2(var(--chat-rail-marker-width), var(--chat-rail-track-width))), var(--chat-rail-marker-height-scale));
-  transition: transform 70ms var(--motion-ease-out), opacity 70ms var(--motion-ease-out);
 }
 /* Taper the wave so each marker keeps about 45% of its inner neighbor's emphasis. */
 .chat-message-rail-tick[data-wave="3"] > span {
@@ -837,9 +924,6 @@ html.is-dragging-row-resize {
 .chat-message-rail-tick:focus-visible {
   outline: 1px solid hsl(var(--ring));
   outline-offset: -2px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-message-rail-tick > span { transition: none; }
 }
 
 /* Non-interactive provider hints and closing pickers must not cover adjacent controls. */

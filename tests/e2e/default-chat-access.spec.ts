@@ -23,6 +23,7 @@ async function signIn(page: Page, request: APIRequestContext) {
 test('new chat waits for the account access mode and settings tabs stay reachable', async ({ page, request, browserName }) => {
   test.setTimeout(90_000)
   await page.setViewportSize({ width: 1000, height: 800 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const headers = await signIn(page, request)
 
   await page.goto('/settings?tab=general')
@@ -90,7 +91,11 @@ test('new chat waits for the account access mode and settings tabs stay reachabl
   try {
     await newChat.click()
     await openHere.click()
-    await expect(page.getByText('Loading chat access mode…', { exact: true })).toBeVisible()
+    const loading = page.getByRole('status').filter({ hasText: /^Loading chat access mode…$/ })
+    await expect(loading).toBeVisible()
+    await expect(loading.locator('.loading-indicator > span').first()).toHaveCSS('animation-name', 'loading-indicator-pulse')
+    await expect(page.locator('[data-load-state="pending"]').filter({ has: loading })).toHaveCSS('opacity', '1')
+    await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-access-loading.png') })
     await expect(composer).toHaveCount(0)
     await expect(fullAccess).toHaveCount(0)
     await expect(supervised).toHaveCount(0)

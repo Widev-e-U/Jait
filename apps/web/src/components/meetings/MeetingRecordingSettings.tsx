@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { MeetingRecordingContext } from '@/hooks/useMeetingRecording'
 import { meetingRecordingApi } from '@/lib/meeting-recording'
+import { LoadingIndicator } from '@/components/ui/loading-state'
 
 const fields = [
   { name: 'parakeetUrl', label: 'Parakeet URL', placeholder: 'http://127.0.0.1:18170' },
@@ -88,7 +89,7 @@ export function MeetingRecordingSettings() {
           <Button variant="outline" size="sm" disabled={!!busy || dirty || !setup.configured} onClick={() => void test()}>Test connections</Button>
         </div>
         {(busy || status || results.length > 0) && <div className="text-sm" role="status">
-          {busy || status}
+          {busy ? <span className="inline-flex items-center gap-2"><LoadingIndicator /> {busy}</span> : status}
           {results.length > 0 && <ul className="space-y-1">{results.map(({ service, ok }) => <li key={service}>{service} · {ok ? 'Connected' : 'Connection failed'}</li>)}</ul>}
         </div>}
       </CardContent>

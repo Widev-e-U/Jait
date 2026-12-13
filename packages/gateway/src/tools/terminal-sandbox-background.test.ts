@@ -85,13 +85,20 @@ describe("sandbox startup lifecycle", () => {
     expect(notify).toHaveBeenCalledOnce();
   });
 
-  it("launches a standalone sandbox with the original mount and resource restrictions", async () => {
+  it("launches a standalone sandbox with sane memory, CPU, and network defaults", async () => {
     const { tool, manager } = fixture({ ok: true, output: "done", exitCode: 0, timedOut: false, containerName: "one-shot" });
     await tool.execute({ command: "cat /repo/file", sandbox: true, sandboxMountMode: "read-only", isBackground: true }, { ...context, sandboxContainerName: undefined });
     expect(manager.startBackgroundCommand).toHaveBeenCalledWith({
       command: "cat /project/file", projectRoot: "/repo", mountMode: "read-only",
-      networkEnabled: false, memoryLimitMb: 512, cpuLimit: "1.0", timeoutMs: 3600000,
+      networkEnabled: true, memoryLimitMb: 4096, cpuLimit: "2.0", timeoutMs: 3600000,
     });
+  });
+
+  it("defaults to Docker sandbox when user defaultAgentSandbox setting is enabled unless opted out", async () => {
+    const { manager } = fixture({ ok: true, output: "done", exitCode: 0, timedOut: false, containerName: "one-shot" });
+    const tool = createJaitTerminalTool({} as SurfaceRegistry, manager as unknown as SandboxManager, undefined, undefined, undefined, () => true);
+    await tool.execute({ command: "echo hi", isBackground: true }, { ...context, userId: "u1", sandboxContainerName: undefined });
+    expect(manager.startBackgroundCommand).toHaveBeenCalledOnce();
   });
 
   it("does not start an already cancelled command", async () => {

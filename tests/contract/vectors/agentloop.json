@@ -656,6 +656,9 @@
               }
             ],
             "truncated": true
+          },
+          {
+            "text": "Recovered without executing incomplete calls."
           }
         ]
       }
@@ -664,7 +667,7 @@
       {
         "path": "/0/requests",
         "kind": "length",
-        "value": 1
+        "value": 2
       },
       {
         "path": "/0/execution",
@@ -672,9 +675,9 @@
         "value": 0
       },
       {
-        "path": "/0/error",
-        "kind": "contains",
-        "value": "terminal done chunk"
+        "path": "/0/result/content",
+        "kind": "eq",
+        "value": "Recovered without executing incomplete calls."
       }
     ]
   },

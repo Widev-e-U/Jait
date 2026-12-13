@@ -523,6 +523,18 @@ class BackgroundCommandMonitor {
     }
   }
 
+  /**
+   * Silence and detach all background command watchers during gateway shutdown
+   * so killing PTYs never emits fake exit-129 completions into shutting-down turns.
+   */
+  shutdown(): void {
+    this.handler = undefined;
+    for (const entry of [...this.active]) {
+      entry.cancel();
+    }
+    this.active.clear();
+  }
+
   clearForTests(): void {
     for (const entry of [...this.active]) entry.cancel();
     this.active.clear();

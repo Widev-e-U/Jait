@@ -42,6 +42,11 @@ export class ProviderRegistry {
     return true;
   }
 
+  /** Dispose all registered providers (used during gateway shutdown). */
+  async disposeAll(options?: { shutdown?: boolean }): Promise<void> {
+    await Promise.allSettled([...this.providers.values()].map((provider) => provider.dispose?.(options)));
+  }
+
   /** Get a specific provider adapter */
   get(id: ProviderId): CliProviderAdapter | undefined {
     return this.providers.get(id);

@@ -29,25 +29,37 @@ export class ExecutionSessions {
     periodic?: boolean;
   }>();
   private closed = false;
+  private startupTimer: NodeJS.Immediate | undefined;
+  private retryInterval: NodeJS.Timeout | undefined;
 
   constructor(private readonly app: FastifyInstance, automatic: boolean) {
-    let startup: NodeJS.Immediate | undefined;
-    let interval: NodeJS.Timeout | undefined;
     if (automatic) {
       app.addHook("onReady", async () => {
+        if (this.closed) return;
         for (const adapter of this.recovery.values()) adapter.prepare?.();
-        startup = setImmediate(() => this.sweep(false));
+        this.startupTimer = setImmediate(() => this.sweep(false));
         if ([...this.recovery.values()].some((adapter) => adapter.maintain || adapter.periodic)) {
-          interval = setInterval(() => this.sweep(true), RETRY_INTERVAL_MS);
-          interval.unref();
+          this.retryInterval = setInterval(() => this.sweep(true), RETRY_INTERVAL_MS);
+          this.retryInterval.unref();
         }
       });
     }
     app.addHook("preClose", async () => {
-      this.closed = true;
-      if (startup) clearImmediate(startup);
-      if (interval) clearInterval(interval);
+      this.beginShutdown();
     });
+  }
+
+  /** Synchronously freeze restart recovery and mark the gateway as shutting down. */
+  beginShutdown(): void {
+    this.closed = true;
+    if (this.startupTimer) {
+      clearImmediate(this.startupTimer);
+      this.startupTimer = undefined;
+    }
+    if (this.retryInterval) {
+      clearInterval(this.retryInterval);
+      this.retryInterval = undefined;
+    }
   }
 
   get isClosed(): boolean {

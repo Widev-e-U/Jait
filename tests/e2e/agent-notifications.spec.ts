@@ -5,6 +5,8 @@ const API_URL = process.env.API_URL || 'http://127.0.0.1:8100'
 
 test('notifies for a saved agent update and opens the thread to answer its question', async ({ page, request }) => {
   test.setTimeout(90_000)
+  const shot = process.env.JAIT_QUIET_INBOX_SHOT
+  if (shot) await page.emulateMedia({ colorScheme: 'dark' })
   const token = await registerAgentTestUser(request, API_URL, `agent-notifications-${Date.now()}`, 'agent-notifications-test')
   const headers = { Authorization: `Bearer ${token}` }
   const ordinaryChat = await request.post(`${API_URL}/api/sessions`, { headers, data: { name: 'Ordinary chat' } })
@@ -61,8 +63,24 @@ test('notifies for a saved agent update and opens the thread to answer its quest
   expect((await callTool(threadId, 'user_notify', { message: update })).isError).toBe(false)
   const updateToast = page.locator('[data-sonner-toast]').filter({ hasText: update })
   await expect(updateToast).toBeVisible()
-  await updateToast.getByRole('button', { name: 'Open' }).click()
+  await expect(updateToast.locator('[data-agent-avatar="Nova" i]')).toBeVisible()
+  const bell = page.getByRole('button', { name: /^Notifications,/ })
+  const sidebar = page.getByRole('complementary', { name: 'Workspace sidebar' })
+  await expect(sidebar.getByRole('button', { name: /^Notifications,/ })).toBeVisible()
+  if (shot) await page.screenshot({ path: `${shot}-arrival.png`, animations: 'disabled' })
+  await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await expect.poll(async () => {
+    const bellBox = await bell.boundingBox()
+    const accountBox = await sidebar.getByRole('button', { name: 'Account menu' }).boundingBox()
+    return !!bellBox && !!accountBox && bellBox.y + bellBox.height <= accountBox.y
+  }).toBe(true)
+  await bell.click()
+  await expect(page.getByRole('dialog').getByText(update)).toBeVisible()
+  if (shot) await page.screenshot({ path: `${shot}-inbox.png`, animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await updateToast.getByRole('button', { name: 'View reply' }).click()
   await expect(page.getByText(update, { exact: true })).toBeVisible()
+  if (shot) await page.screenshot({ path: `${shot}-message.png`, animations: 'disabled' })
 
   const ordinaryQuestion = callTool(chatId, 'user_ask', {
     title: 'Chat-only question', questions: [{ id: 'answer', header: 'Answer', question: 'Continue the ordinary chat?' }],

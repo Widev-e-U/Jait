@@ -36,15 +36,15 @@ pub(super) enum FilesystemRead {
     Roots,
     Browse,
     Exists,
+    GitInventory,
 }
 
 impl FilesystemRead {
-    pub(super) fn from_response(kind: &str) -> Option<Self> {
-        match kind {
-            "fs.roots-response" => Some(Self::Roots),
-            "fs.browse-response" => Some(Self::Browse),
-            "fs.op-response" => Some(Self::Exists),
-            _ => None,
+    fn response_type(self) -> &'static str {
+        match self {
+            Self::Roots => "fs.roots-response",
+            Self::Browse => "fs.browse-response",
+            Self::Exists | Self::GitInventory => "fs.op-response",
         }
     }
 
@@ -53,6 +53,7 @@ impl FilesystemRead {
             Self::Roots => "Roots request timed out",
             Self::Browse => "Browse request timed out",
             Self::Exists => "Filesystem existence request timed out",
+            Self::GitInventory => "Git inventory request timed out",
         })
     }
 
@@ -69,6 +70,22 @@ impl FilesystemRead {
                     ));
                 }
             },
+            Self::GitInventory => {
+                let result = &payload["result"];
+                if result["branches"].is_array() && result["worktrees"].is_array() {
+                    result.clone()
+                } else if let (Some(root), Some(refs), Some(listing)) = (
+                    result["root"].as_str(),
+                    result["refs"].as_str(),
+                    result["listing"].as_str(),
+                ) {
+                    crate::routes::git::parse_inventory(root, refs, listing)
+                } else {
+                    return Err(FilesystemRequestError::Remote(
+                        "Invalid Git inventory response".into(),
+                    ));
+                }
+            }
             Self::Roots => json!(payload["roots"].as_array().cloned().unwrap_or_default()),
             Self::Browse => json!({
                 "path": payload["path"].as_str().unwrap_or_default(),
@@ -157,6 +174,22 @@ impl WsHub {
         .await?
         .as_bool()
         .ok_or_else(|| FilesystemRequestError::Remote("Invalid exists response".into()))
+    }
+
+    pub(crate) async fn request_filesystem_git_inventory(
+        &self,
+        user: &str,
+        node: &str,
+        path: &str,
+    ) -> Result<Value, FilesystemRequestError> {
+        self.request_paired_filesystem_read(
+            user,
+            node,
+            FilesystemRead::GitInventory,
+            "fs.op-request",
+            json!({"op": "git-inventory", "path": path}),
+        )
+        .await
     }
 
     async fn request_paired_filesystem_read(
@@ -288,7 +321,7 @@ impl WsHub {
     pub(super) async fn receive_filesystem_read(
         &self,
         client_id: &str,
-        kind: FilesystemRead,
+        response_type: &str,
         payload: &Value,
     ) {
         let Some(request_id) = payload["requestId"]
@@ -297,7 +330,9 @@ impl WsHub {
         else {
             return;
         };
-        if self.check_filesystem_socket(client_id, request_id).await == Some(kind) {
+        if let Some(kind) = self.check_filesystem_socket(client_id, request_id).await
+            && kind.response_type() == response_type
+        {
             self.finish_filesystem_read(request_id, kind.result(payload));
         }
     }

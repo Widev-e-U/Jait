@@ -7,9 +7,10 @@ import { useAuthForm } from '@/hooks/useAuthForm'
 import { useGatewayConnection } from '@/hooks/useGatewayConnection'
 import { useGatewayReachable } from '@/hooks/useGatewayReachable'
 import { getApiUrl } from '@/lib/gateway-url'
+import { LoadingState } from '@/components/ui/loading-state'
 
 export function StartupLoading() {
-  return <div role="status" className="sr-only">Loading Jait</div>
+  return <LoadingState label="Loading Jait…" variant="page" className="min-h-dvh" />
 }
 
 function BrowserSignIn() {

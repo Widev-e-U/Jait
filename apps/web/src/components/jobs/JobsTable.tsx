@@ -1,16 +1,29 @@
 import { useState } from 'react'
+import { jaitDestinationHref } from '@jait/shared'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Switch } from '../ui/switch'
 import { TooltipHint } from '../ui/tooltip'
 import { ModelIcon } from '../icons/model-icons'
-import { describeCron, formatRelativeTime, getNextRunTime } from '@/lib/cron-utils'
+import { formatRelativeTime, getNextRunTime } from '@/lib/cron-utils'
 import type { ScheduledJob, JobRun } from '@/lib/jobs-api'
 import { cn } from '@/lib/utils'
-import { Play, Trash2, History, Edit, Clock, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
+import { Play, Trash2, History, Edit, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
+
+import { AgentAvatar } from '@/components/manager/agent-avatar'
+import type { PersonaAgentDraft } from '@/lib/persona-agents'
+import { JobIdentity, JobSchedule } from './job-row-content'
+
+type JobAgent = Pick<PersonaAgentDraft, 'id' | 'name' | 'avatar' | 'tasks'>
+
+export function jobAgentId(job: ScheduledJob): string | undefined {
+  const id = job.payload?.personaAgentId
+  return job.job_type === 'agent_task' && typeof id === 'string' && id ? id : undefined
+}
 
 interface JobsTableProps {
   jobs: ScheduledJob[]
+  agentsById: ReadonlyMap<string, JobAgent>
   recentRuns: Record<string, JobRun | null>
   onToggle: (id: string, enabled: boolean) => void
   onTrigger: (id: string) => void
@@ -40,6 +53,7 @@ function formatTimeAgo(iso: string): string {
 
 interface JobRowProps {
   job: ScheduledJob
+  agent?: JobAgent
   recentRun?: JobRun | null
   onToggle: (id: string, enabled: boolean) => void
   onTrigger: (id: string) => void
@@ -52,6 +66,7 @@ interface JobRowProps {
 
 function JobRow({
   job,
+  agent,
   recentRun,
   onToggle,
   onTrigger,
@@ -82,6 +97,11 @@ function JobRow({
     }
   }
 
+  const linkedTask = agent?.tasks?.find(task => task.jobId === job.id)
+  const name = linkedTask && job.name === `${agent?.name}: ${linkedTask.name}` ? linkedTask.name : job.name
+  const providerIcon = job.job_type === 'agent_task' && job.provider && job.model
+    ? <ModelIcon provider={job.provider} model={job.model} size={18} className="shrink-0" />
+    : null
   const nextRun = job.enabled ? getNextRunTime(job.cron_expression) : null
 
   const actionButtonClass =
@@ -98,50 +118,37 @@ function JobRow({
     >
       {/* Name */}
       <td className="min-w-0 self-center p-0 align-middle sm:px-4 sm:py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          {job.job_type === 'agent_task' && job.model && job.provider && (
-            <ModelIcon provider={job.provider} model={job.model} size={18} className="shrink-0" />
-          )}
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="min-w-0 break-words font-medium [overflow-wrap:anywhere] sm:truncate">{job.name}</span>
-              <Badge
-                variant={job.job_type === 'agent_task' ? 'default' : 'secondary'}
-                className="hidden shrink-0 px-1.5 py-0 text-[10px] sm:inline-flex"
+        <JobIdentity
+          name={name}
+          icon={agent ? <AgentAvatar avatar={agent.avatar} className="size-7" /> : providerIcon}
+          metadata={<>
+            {agent ? (
+              <a
+                href={jaitDestinationHref('agents.profile', { agentId: agent.id }) ?? undefined}
+                aria-label={`Open ${agent.name}’s agent profile`}
+                className="min-w-0 break-words rounded-sm text-xs font-medium text-muted-foreground hover:text-foreground hover:underline [overflow-wrap:anywhere]"
               >
+                {agent.name}
+              </a>
+            ) : (
+              <Badge variant={job.job_type === 'agent_task' ? 'default' : 'secondary'} className="hidden px-1.5 py-0 text-[10px] sm:inline-flex">
                 {jobTypeLabels[job.job_type]}
               </Badge>
-              {job.provider && (
-                <Badge
-                  variant="outline"
-                  className="hidden shrink-0 px-1.5 py-0 text-[10px] sm:inline-flex"
-                >
-                  {job.provider}
-                </Badge>
-              )}
-            </div>
-            {job.prompt && (
-              <TooltipHint content={job.prompt}>
-                <div
-                  className="mt-0.5 hidden max-w-[28rem] truncate text-xs italic text-muted-foreground xl:block"
-                >
-                  "{job.prompt}"
-                </div>
-              </TooltipHint>
             )}
-          </div>
-        </div>
+            {job.provider && (
+              <Badge variant="outline" className="hidden px-1.5 py-0 text-[10px] sm:inline-flex">
+                {job.provider}
+              </Badge>
+            )}
+          </>}
+          prompt={job.prompt}
+          promptClassName="hidden max-w-[28rem] italic xl:block"
+        />
       </td>
 
       {/* Schedule */}
       <td className="col-span-2 min-w-0 pb-2 pt-2 align-middle sm:px-4 sm:py-2">
-        <div className="flex items-center gap-1.5">
-          <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className="whitespace-nowrap font-mono text-xs">{job.cron_expression}</span>
-        </div>
-        <div className="mt-1 text-xs text-muted-foreground sm:mt-0.5">
-          {describeCron(job.cron_expression)}
-        </div>
+        <JobSchedule cron={job.cron_expression} />
         <div className="mt-1 text-xs text-muted-foreground sm:hidden">
           {nextRun ? `Next run ${formatRelativeTime(nextRun)}` : 'Not scheduled'}
         </div>
@@ -276,6 +283,7 @@ function JobRow({
 
 export function JobsTable({
   jobs,
+  agentsById,
   recentRuns,
   onToggle,
   onTrigger,
@@ -305,6 +313,7 @@ export function JobsTable({
             <JobRow
               key={job.id}
               job={job}
+              agent={agentsById.get(jobAgentId(job) ?? '')}
               recentRun={recentRuns[job.id]}
               onToggle={onToggle}
               onTrigger={onTrigger}

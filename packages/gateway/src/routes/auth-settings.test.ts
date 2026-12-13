@@ -26,6 +26,7 @@ describe("auth settings routes", () => {
     const headers = await authHeader(config.jwtSecret, user.id);
     const defaults = await app.inject({ method: "GET", url: "/api/auth/settings", headers });
     expect(defaults.json().default_chat_runtime_mode).toBe("supervised");
+    expect(defaults.json().default_agent_sandbox).toBe(false);
 
     const patchResponse = await app.inject({
       method: "PATCH",
@@ -33,6 +34,7 @@ describe("auth settings routes", () => {
       headers,
       payload: {
         default_chat_runtime_mode: "full-access",
+        default_agent_sandbox: true,
         project_picker_path: "/tmp/project",
         project_picker_node_id: "gateway",
       },
@@ -41,6 +43,7 @@ describe("auth settings routes", () => {
     expect(patchResponse.statusCode).toBe(200);
     expect(patchResponse.json()).toMatchObject({
       default_chat_runtime_mode: "full-access",
+      default_agent_sandbox: true,
       project_picker_path: "/tmp/project",
       project_picker_node_id: "gateway",
     });
@@ -49,9 +52,10 @@ describe("auth settings routes", () => {
       method: "PATCH",
       url: "/api/auth/settings",
       headers,
-      payload: { default_chat_runtime_mode: "unknown" },
+      payload: { default_chat_runtime_mode: "unknown", default_agent_sandbox: "yes" },
     });
     expect(invalid.json().default_chat_runtime_mode).toBe("full-access");
+    expect(invalid.json().default_agent_sandbox).toBe(true);
 
     const getResponse = await app.inject({
       method: "GET",
@@ -62,6 +66,7 @@ describe("auth settings routes", () => {
     expect(getResponse.statusCode).toBe(200);
     expect(getResponse.json()).toMatchObject({
       default_chat_runtime_mode: "full-access",
+      default_agent_sandbox: true,
       project_picker_path: "/tmp/project",
       project_picker_node_id: "gateway",
     });

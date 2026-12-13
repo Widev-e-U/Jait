@@ -6,6 +6,7 @@ import { ProjectPdfViewer } from '@/components/project/project-file-preview'
 import { MAX_ATTACHMENT_BYTES, type MessengerMessage } from '@/lib/messenger/model'
 import { useMessenger } from './messenger-provider'
 import { MessengerPdfThumbnail } from './messenger-pdf-thumbnail'
+import { LoadingState } from '@/components/ui/loading-state'
 
 type Attachment = NonNullable<MessengerMessage['attachment']>
 const TEXT_LIMIT = 128 * 1024
@@ -105,7 +106,7 @@ export function MessengerFileCard({ attachment }: { attachment: Attachment }) {
         </DialogHeader>
         <div className={preview === 'pdf' || preview === 'text' ? 'h-[min(68dvh,42rem)] min-w-0 overflow-auto rounded-md border' : 'min-w-0'}>
           {previewError ? <div className="p-3 text-sm"><p role="alert">Could not load preview.</p><Button type="button" className="mt-2" size="sm" variant="outline" onClick={() => setAttempt(n => n + 1)}>Retry preview</Button></div>
-            : !content ? <p role="status" className="p-3 text-sm text-muted-foreground">Loading preview…</p>
+            : !content ? <LoadingState label="Loading preview…" />
             : preview === 'pdf' ? <ProjectPdfViewer src={content.blob} path={attachment.name} />
             : preview === 'audio' ? <audio controls src={content.url} aria-label={attachment.name} className="w-full" onError={() => setPreviewError(true)} />
             : <div className="p-3"><pre className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{content.text || 'Empty file'}</pre>

@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { getApiUrl } from '@/lib/gateway-url'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const API_URL = getApiUrl()
 
@@ -160,7 +161,7 @@ export function ToolSettings({ token }: ToolSettingsProps) {
   if (loading) {
     return (
       <Card className="p-5">
-        <p className="text-sm text-muted-foreground">Loading tools...</p>
+        <LoadingState label="Loading tools…" variant="inline" className="text-sm" />
       </Card>
     )
   }

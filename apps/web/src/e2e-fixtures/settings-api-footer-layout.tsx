@@ -1,3 +1,4 @@
+import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { JaitBackend } from '@jait/shared'
@@ -19,6 +20,7 @@ function Fixture() {
   const [sttProvider, setSttProvider] = useState<SttProvider>('whisper')
   const [wakeWord, setWakeWord] = useState(false)
   const [wakeWordPreset, setWakeWordPreset] = useState<WakeWordPreset>('jait')
+  const [defaultAgentSandbox, setDefaultAgentSandbox] = useState(false)
 
   return (
     <AuthProvider>
@@ -41,7 +43,7 @@ function Fixture() {
           bottomItems={[]}
         />
         <div className="flex-1 overflow-y-auto">
-          <SettingsPage
+          <ConfirmDialogProvider><SettingsPage
             focusNodeId={null}
             username="tester"
             token="e2e-test-token"
@@ -56,6 +58,8 @@ function Fixture() {
             onToggleWakeWord={() => setWakeWord(enabled => !enabled)}
             defaultChatRuntimeMode="supervised"
             onDefaultChatRuntimeModeChange={async () => {}}
+            defaultAgentSandbox={defaultAgentSandbox}
+            onDefaultAgentSandboxChange={async (next) => { setDefaultAgentSandbox(next) }}
             chatStreamingAction="steer"
             onChatStreamingActionChange={async () => {}}
             jaitBackend={backend}
@@ -73,7 +77,7 @@ function Fixture() {
             releasesLoading={false}
             onCheckChangelog={() => {}}
             platform="web"
-          />
+          /></ConfirmDialogProvider>
         </div>
       </div>
       </TooltipProvider>

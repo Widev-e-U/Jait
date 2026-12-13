@@ -27,6 +27,7 @@ interface UserSettings {
   api_keys: Record<string, string>
   stt_provider: SttProvider
   default_chat_runtime_mode: RuntimeMode
+  default_agent_sandbox?: boolean
   chat_streaming_action: ChatStreamingAction
   chat_provider: ChatProvider
   jait_backend: JaitBackend
@@ -58,6 +59,7 @@ const EMPTY_SETTINGS: UserSettings = {
   api_keys: {},
   stt_provider: 'whisper',
   default_chat_runtime_mode: 'supervised',
+  default_agent_sandbox: false,
   chat_streaming_action: 'steer',
   chat_provider: 'jait',
   jait_backend: 'openai',
@@ -213,6 +215,7 @@ function useAuthState() {
     api_keys?: Record<string, string>
     stt_provider?: SttProvider
     default_chat_runtime_mode?: RuntimeMode
+    default_agent_sandbox?: boolean
     chat_streaming_action?: ChatStreamingAction
     chat_provider?: ChatProvider
     jait_backend?: JaitBackend

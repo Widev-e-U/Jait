@@ -7,7 +7,6 @@ import {
   AlertCircle,
   Trash2,
   ExternalLink,
-  Loader2,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -18,6 +17,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { getApiUrl } from '@/lib/gateway-url'
 import type { PluginInfo, PluginStatus } from '@jait/shared'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const API_URL = getApiUrl()
 
@@ -141,7 +141,7 @@ function InstalledPlugins({ token }: { token: string | null }) {
   if (loading && plugins.length === 0) {
     return (
       <Card className="p-5">
-        <p className="text-sm text-muted-foreground">Loading extensions...</p>
+        <LoadingState label="Loading extensions…" variant="inline" className="text-sm" />
       </Card>
     )
   }
@@ -301,9 +301,8 @@ function PluginMarketplace({ token }: { token: string | null }) {
       )}
 
       {loading && packages.length === 0 && (
-        <Card className="flex items-center justify-center gap-2 p-8">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">Loading from ClawHub...</p>
+        <Card>
+          <LoadingState label="Loading from ClawHub…" />
         </Card>
       )}
 

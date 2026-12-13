@@ -132,6 +132,9 @@ pub(crate) fn new_entry(
     if let Some(style) = &selection.response_style {
         entry.insert("responseStyle".into(), json!(style));
     }
+    if selection.ask_mode {
+        entry.insert("mode".into(), json!("ask"));
+    }
     if let Some(segments) = display_segments {
         entry.insert("displaySegments".into(), segments.clone());
     }
@@ -270,6 +273,7 @@ mod tests {
             model: Some("configured-model".into()),
             reasoning_effort: Some("medium".into()),
             response_style: Some("caveman".into()),
+            ask_mode: true,
             operator_acp: false,
             handoff: None,
         };
@@ -278,6 +282,7 @@ mod tests {
         assert_eq!(entry["id"], "q-client");
         assert_eq!(entry["model"], "configured-model");
         assert_eq!(entry["reasoningEffort"], "medium");
+        assert_eq!(entry["mode"], "ask");
         assert_eq!(entry["responseStyle"], "caveman");
         assert_eq!(entry["displaySegments"], segments);
         assert!(entry.get("provider").is_none());

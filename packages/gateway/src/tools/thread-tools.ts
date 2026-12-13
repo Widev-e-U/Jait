@@ -156,6 +156,7 @@ export interface ThreadControlGit {
     githubToken?: string,
   ): Promise<GitStepResult>;
   isRepo?(cwd: string): Promise<boolean>;
+  getMainRepoRoot?(cwd: string): Promise<string>;
   getPreferredRemote?(cwd: string, branch?: string): Promise<string | null>;
   getRemoteUrl?(cwd: string, name: string): Promise<string | null>;
   resolveDefaultBranch?(cwd: string, remoteUrl?: string | null): Promise<string>;
@@ -1646,8 +1647,16 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
 
 export async function prepareDeliveryWorktree(thread: ThreadRow, threadService: ThreadService, gitService: ThreadControlGit): Promise<ThreadRow> {
     if (thread.kind !== "delivery") return thread;
-    if (thread.branch) return thread;
     const cwd = thread.workingDirectory?.trim();
+    if (thread.branch) {
+      if (cwd) {
+        const conflict = threadService.findRunningWorktreeConflict?.(thread.id, cwd);
+        if (conflict) {
+          throw new Error(`Worktree ${cwd} is already in use by running thread ${conflict.id} (${conflict.title}). Continue that thread or use a separate worktree.`);
+        }
+      }
+      return thread;
+    }
     if (!cwd) return thread;
     if (!existsSync(cwd)) return thread;
     if (!gitService.isRepo || !gitService.createWorktree) return thread;
@@ -1655,19 +1664,26 @@ export async function prepareDeliveryWorktree(thread: ThreadRow, threadService: 
     const isRepo = await gitService.isRepo(cwd).catch(() => false);
     if (!isRepo) return thread;
 
+    // Resolve worktree paths back to the main repository root so sibling
+    // worktrees always branch cleanly from the main checkout instead of nesting
+    // or sharing an active worktree directory.
+    const repoRoot = gitService.getMainRepoRoot
+      ? await gitService.getMainRepoRoot(cwd).catch(() => cwd)
+      : cwd;
+
     let remoteUrl: string | null = null;
     if (gitService.getPreferredRemote && gitService.getRemoteUrl) {
-      const remote = await gitService.getPreferredRemote(cwd).catch(() => null);
+      const remote = await gitService.getPreferredRemote(repoRoot).catch(() => null);
       if (remote) {
-        remoteUrl = await gitService.getRemoteUrl(cwd, remote).catch(() => null);
+        remoteUrl = await gitService.getRemoteUrl(repoRoot, remote).catch(() => null);
       }
     }
 
     const defaultBranch = gitService.resolveDefaultBranch
-      ? await gitService.resolveDefaultBranch(cwd, remoteUrl).catch(() => "main")
+      ? await gitService.resolveDefaultBranch(repoRoot, remoteUrl).catch(() => "main")
       : "main";
     const branch = `jait/${thread.id.slice(-8)}`;
-    const worktree = await gitService.createWorktree(cwd, defaultBranch, branch, undefined, { fastPath: true });
+    const worktree = await gitService.createWorktree(repoRoot, defaultBranch, branch, undefined, { fastPath: true });
     return threadService.update(thread.id, {
       workingDirectory: worktree.path,
       branch: worktree.branch,

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Mail } from 'lucide-react'
 import { emailApi } from '@/lib/email-api'
 import { EmailContent } from './email-content'
+import { LoadingState } from '@/components/ui/loading-state'
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -25,7 +26,11 @@ export function EmailToolView({ data, args }: { data?: Record<string, unknown>; 
     return () => { cancelled = true }
   }, [id, accountId, hasBody])
   const shown = hasBody ? message : loaded
-  if (!shown) return <div className="rounded-xl border p-4 text-sm text-muted-foreground" role="status">{error || (accountId && id ? 'Loading email…' : 'Email content unavailable.')}</div>
+  if (!shown) {
+    return !error && accountId && id ? <LoadingState label="Loading email…" className="rounded-xl border" /> : (
+      <div className="rounded-xl border p-4 text-sm text-muted-foreground" role="status">{error || 'Email content unavailable.'}</div>
+    )
+  }
   return (
     <article className="my-0 min-w-0 overflow-hidden rounded-md border bg-card" aria-label="Email preview">
       <header className="space-y-1 border-b p-2.5 sm:p-4">

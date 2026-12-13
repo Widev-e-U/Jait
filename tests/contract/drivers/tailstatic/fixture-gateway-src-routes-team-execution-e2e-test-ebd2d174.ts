@@ -1,4 +1,5 @@
 // Translated fixture from packages/gateway/src/routes/team-execution.e2e.test.ts; expected literals are in tail_static.rs.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -105,6 +106,9 @@ const __jait_hook_3304 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", "--template="], { cwd: root });
+    execFileSync("git", ["-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture base"], { cwd: root });
     scripted = []; requests = []; executed = [];
     originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, options: RequestInit) => {
@@ -215,6 +219,9 @@ const __jait_hook_3304 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", "--template="], { cwd: root });
+    execFileSync("git", ["-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture base"], { cwd: root });
     scripted = []; requests = []; executed = [];
     originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, options: RequestInit) => {
@@ -323,6 +330,9 @@ const __jait_hook_3304 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", "--template="], { cwd: root });
+    execFileSync("git", ["-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture base"], { cwd: root });
     scripted = []; requests = []; executed = [];
     originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, options: RequestInit) => {
@@ -432,6 +442,9 @@ const __jait_hook_3304 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", "--template="], { cwd: root });
+    execFileSync("git", ["-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture base"], { cwd: root });
     scripted = []; requests = []; executed = [];
     originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, options: RequestInit) => {
@@ -549,6 +562,9 @@ const __jait_hook_3304 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", "--template="], { cwd: root });
+    execFileSync("git", ["-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture base"], { cwd: root });
     scripted = []; requests = []; executed = [];
     originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, options: RequestInit) => {
@@ -656,6 +672,9 @@ const __jait_hook_3304 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", "--template="], { cwd: root });
+    execFileSync("git", ["-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture base"], { cwd: root });
     scripted = []; requests = []; executed = [];
     originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, options: RequestInit) => {
@@ -761,6 +780,9 @@ const __jait_hook_3304 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", "--template="], { cwd: root });
+    execFileSync("git", ["-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture base"], { cwd: root });
     scripted = []; requests = []; executed = [];
     originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, options: RequestInit) => {

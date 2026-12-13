@@ -30,7 +30,8 @@ const sampleOutput = 'jakob@workspace:~/jait$ bun run test\r\nRunning terminal a
 function TerminalHeaderFixture() {
   const live = new URLSearchParams(location.search).has('live')
   const [terminals, setTerminals] = useState(initialTerminals)
-  const [active, setActive] = useState<string | null>(initialTerminals[1].id)
+  const [selected, setActive] = useState<string | null>(initialTerminals[1].id)
+  const active = terminals.find(({ id }) => id === selected)?.id ?? terminals[0]?.id
   const [panelOpen, setPanelOpen] = useState(true)
   const isMobile = window.matchMedia('(max-width: 767px)').matches
 
@@ -40,7 +41,7 @@ function TerminalHeaderFixture() {
     <main className="flex h-dvh flex-col overflow-hidden bg-background text-foreground sm:max-w-[480px]">
       <TerminalTabs
         terminals={terminals}
-        activeTerminalId={active}
+        activeTerminalId={active ?? null}
         availableShells={shells}
         onSelect={setActive}
         onCreate={(shell = 'bash') => {
@@ -49,9 +50,7 @@ function TerminalHeaderFixture() {
           setActive(terminal.id)
         }}
         onKill={(id) => {
-          const remaining = terminals.filter((terminal) => terminal.id !== id)
-          setTerminals(remaining)
-          if (active === id) setActive(remaining[0]?.id ?? null)
+          setTerminals((current) => current.filter((terminal) => terminal.id !== id))
         }}
         onClosePanel={() => setPanelOpen(false)}
         isMobile={isMobile}

@@ -20,6 +20,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { getApiUrl } from '@/lib/gateway-url'
 import { SkillProposalReview } from './SkillProposalReview'
 import type { SkillInfo } from '@jait/shared'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const API_URL = getApiUrl()
 
@@ -140,7 +141,7 @@ function InstalledSkills({ token }: { token: string | null }) {
   if (loading && skills.length === 0) {
     return (
       <Card className="p-5">
-        <p className="text-sm text-muted-foreground">Loading skills...</p>
+        <LoadingState label="Loading skills…" variant="inline" className="text-sm" />
       </Card>
     )
   }
@@ -351,9 +352,8 @@ function SkillMarketplace({ token }: { token: string | null }) {
       )}
 
       {loading && results.length === 0 && (
-        <Card className="flex items-center justify-center gap-2 p-8">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">Loading from ClawHub...</p>
+        <Card>
+          <LoadingState label="Loading from ClawHub…" />
         </Card>
       )}
 

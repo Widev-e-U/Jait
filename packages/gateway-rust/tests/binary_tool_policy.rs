@@ -671,6 +671,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
         [
             "calendar_events",
             "calendar_list",
+            "decision.evaluate",
             "file.batch",
             "file.list",
             "file.patch",

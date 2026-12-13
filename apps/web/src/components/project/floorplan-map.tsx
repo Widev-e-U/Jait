@@ -4,6 +4,7 @@ import { API_URL } from '@/lib/gateway-url'
 import { getAuthToken } from '@/lib/auth-token'
 import { Button } from '@/components/ui/button'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { LoadingState } from '@/components/ui/loading-state'
 
 /**
  * A project's floor plan: the whole codebase drawn as a plan you can walk
@@ -168,7 +169,8 @@ export function FloorplanMap({ projectRoot, theme }: FloorplanMapProps) {
           </Button>
         </TooltipHint>
         <div className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
-          {busy ? (busy === 'scan' ? 'Scanning the project…' : 'Building the map…') : summary ?? (loading ? 'Loading…' : '')}
+          {busy ? <LoadingState label={busy === 'scan' ? 'Scanning the project…' : 'Building the map…'} variant="inline" className="text-[11px]" />
+            : summary ?? (loading ? <LoadingState label="Loading map…" variant="inline" className="text-[11px]" /> : null)}
         </div>
         {status?.hasMap ? (
           <TooltipHint content="Open the map in a browser tab">

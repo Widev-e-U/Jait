@@ -398,10 +398,31 @@ export class SchedulerService {
     };
   }
 
+  private wasAutoPausedForReview(jobId: string): boolean {
+    const latest = this.options.db
+      .select()
+      .from(scheduledJobRuns)
+      .where(eq(scheduledJobRuns.jobId, jobId))
+      .orderBy(desc(scheduledJobRuns.startedAt))
+      .limit(1)
+      .get();
+    return Boolean(
+      latest
+      && latest.triggeredBy === "schedule"
+      && latest.status === "failed"
+      && typeof latest.error === "string"
+      && latest.error.includes("Review this job's action in Jobs before it can run."),
+    );
+  }
+
   approve(id: string, userId: string, revision: string): ScheduledJobRecord | null {
     const job = this.get(id, userId);
     if (job?.userId !== userId || revision !== jobApprovalRevision(job)) return null;
-    this.options.db.update(scheduledJobs).set({ approvalDigest: revision })
+    const reenable = !job.enabled && this.wasAutoPausedForReview(id);
+    this.options.db.update(scheduledJobs).set({
+      approvalDigest: revision,
+      ...(reenable ? { enabled: 1, updatedAt: new Date().toISOString() } : {}),
+    })
       .where(and(eq(scheduledJobs.id, id), eq(scheduledJobs.userId, userId))).run();
     return this.get(id, userId);
   }
@@ -444,11 +465,15 @@ export class SchedulerService {
     // Saving a task for your agent is sufficient authority to run that revision.
     // Only the authenticated Jobs route can attest to an owner save.
     const ownerSavedAgentTask = options.ownerSavedAgentTask && userId === updated.userId && this.targetsOwnedAgent(updated);
+    const reenableReviewPaused = Boolean(
+      ownerSavedAgentTask && patch.enabled === undefined && !existing.enabled && this.wasAutoPausedForReview(id),
+    );
+    const finalEnabled = reenableReviewPaused ? true : updated.enabled;
     this.options.db.update(scheduledJobs).set({
       name: updated.name,
       cron: updated.cron,
       toolName: updated.toolName,
-      enabled: updated.enabled ? 1 : 0,
+      enabled: finalEnabled ? 1 : 0,
       input: JSON.stringify(updated.input),
       ...(ownerSavedAgentTask
         ? { approvalDigest: nextRevision }

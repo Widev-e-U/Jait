@@ -65,6 +65,7 @@ export default defineConfig({
     'agent-github-connection.spec.ts',
     'agents-graph-layout.spec.ts',
     'sidebar-overflow.spec.ts',
+    'source-control-repository.spec.ts',
     'desktop-update.spec.ts',
     'threads-sidebar.spec.ts',
     'threads-after.spec.ts',

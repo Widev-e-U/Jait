@@ -1,6 +1,6 @@
 import { scrollBehavior } from '@/lib/motion'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, AlertCircle, Camera, ExternalLink, Globe, Bot, MessageSquare, Play, RefreshCw, Square, TerminalSquare, X } from 'lucide-react'
+import { Activity, AlertCircle, Camera, ExternalLink, Globe, Sparkles, MessageSquare, Play, RefreshCw, Square, TerminalSquare, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { BrowserViewLayout } from '@/components/remote/browser-view-layout'
@@ -477,7 +477,7 @@ export function DevPreviewPanel({
                     onClick={() => { void handleShareWithAgent() }}
                     disabled={isBusy}
                   >
-                    <Bot className="mr-1 h-3 w-3" />
+                    <Sparkles className="mr-1 h-3 w-3" />
                     {managedSession.sharedWithAgent ? 'Sharing with Agent' : 'Share with Agent'}
                   </Button>
                 </TooltipHint>

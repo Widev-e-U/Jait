@@ -7,6 +7,7 @@ import type { ChatLoopService } from "../services/chat-loops.js";
 function stubService() {
   return {
     get: vi.fn(() => null),
+    history: vi.fn(() => []),
     control: vi.fn(() => null),
     goalWithGuard: vi.fn(() => null),
     checkMonitored: vi.fn(async () => null),

@@ -1,5 +1,5 @@
 import { executionSessionsFor } from "../services/execution-sessions.js";
-import { ExecutionGuard, continuationCheckpoint } from "../services/execution-guard.js";
+import { ExecutionGuard, continuationCheckpoint, isInternalTelemetryTool } from "../services/execution-guard.js";
 import { agentHaltedBody, type AgentStopResult, type AgentControlService } from "../services/agent-control.js";
 import { personaAgentProfileSchema, providerTypeFromId } from "@jait/shared";
 
@@ -750,6 +750,8 @@ export function registerThreadRoutes(
     const nativeProvider = providerRegistry.get(providerId)?.id === "jait";
     let executionGuard = new ExecutionGuard(continuationCheckpoint(threadService.getRecovery(threadId)
       ? threadService.getExecutionCheckpoint(threadId) : undefined));
+    const seenGuardCallIds = new Set<string>();
+    const recordedGuardCallIds = new Set<string>();
     let terminalFailure = false;
     const stopExecution = (reason: string): void => {
       terminalFailure = true;
@@ -814,6 +816,9 @@ export function registerThreadRoutes(
         return;
       }
 
+      // During gateway shutdown, ignore late teardown events so running threads
+      // keep their persisted state for automatic restart recovery.
+      if (executionSessions.isClosed) return;
       // A provider may send its aborted completion/error after interrupt returns.
       // Only a new turn may re-enter running state; old events cannot undo cancel.
       if (currentThread.status === "interrupted" && event.type !== "turn.started") return;
@@ -821,14 +826,35 @@ export function registerThreadRoutes(
       if (event.type === "session.error") terminalFailure = true;
       if (!nativeProvider) {
         let reason: string | undefined;
-        if (event.type === "tool.start") reason = executionGuard.beforeCall();
-        if (event.type === "tool.result") reason = executionGuard.record(event.tool, { ok: event.ok, message: event.message, data: event.data });
-        if (event.type === "tool.start" || event.type === "tool.result") {
+        let guardUpdated = false;
+        if (event.type === "tool.start" && !isInternalTelemetryTool(event.tool, event.callId)) {
+          // ACP streams enriched tool.start updates with the same callId as metadata
+          // arrives; count each logical tool invocation once.
+          const isDuplicateStart = typeof event.callId === "string" && event.callId.length > 0 && seenGuardCallIds.has(event.callId);
+          if (!isDuplicateStart) {
+            if (event.callId) seenGuardCallIds.add(event.callId);
+            reason = executionGuard.beforeCall();
+            guardUpdated = true;
+          }
+        }
+        if (event.type === "tool.result" && !isInternalTelemetryTool(event.tool, event.callId)) {
+          const isDuplicateResult = typeof event.callId === "string" && event.callId.length > 0 && recordedGuardCallIds.has(event.callId);
+          if (!isDuplicateResult) {
+            if (event.callId) recordedGuardCallIds.add(event.callId);
+            reason = executionGuard.record(event.tool, { ok: event.ok, message: event.message, data: event.data });
+            guardUpdated = true;
+          }
+        }
+        if (guardUpdated) {
           const checkpoint = threadService.addActivity(threadId, "execution.checkpoint", reason ?? "Execution limits checkpoint", executionGuard.snapshot());
           broadcastThreadEvent(threadId, "activity", { activity: checkpoint });
         }
         if (reason) { stopExecution(reason); return; }
-        if (event.type === "turn.completed") executionGuard = new ExecutionGuard();
+        if (event.type === "turn.completed") {
+          executionGuard = new ExecutionGuard();
+          seenGuardCallIds.clear();
+          recordedGuardCallIds.clear();
+        }
       }
 
       if (event.type === "token") {
@@ -1462,6 +1488,12 @@ export function registerThreadRoutes(
     // Resolve working directory — the stored path may come from a
     // different device/OS (e.g. Windows path on a Linux gateway).
     let workingDirectory = thread.workingDirectory ?? process.cwd();
+    const worktreeConflict = threadService.findRunningWorktreeConflict(id, workingDirectory);
+    if (worktreeConflict) {
+      return reply.status(409).send({
+        error: `Worktree ${workingDirectory} is already in use by running thread ${worktreeConflict.id} (${worktreeConflict.title}). Continue that thread or use a separate worktree.`,
+      });
+    }
     const pathExistsLocally = existsSync(workingDirectory);
 
     const matchingRepository = resolveThreadRepositoryForUser(authUser.id, workingDirectory);
@@ -2152,6 +2184,12 @@ export function registerThreadRoutes(
     }
     if (thread.status === "running") {
       return reply.status(409).send({ error: "A turn is already in progress" });
+    }
+    const worktreeConflict = threadService.findRunningWorktreeConflict(id, thread.workingDirectory);
+    if (worktreeConflict) {
+      return reply.status(409).send({
+        error: `Worktree ${thread.workingDirectory} is already in use by running thread ${worktreeConflict.id} (${worktreeConflict.title}). Continue that thread or use a separate worktree.`,
+      });
     }
 
     if (!provider) return reply.status(400).send({ error: `Provider '${thread.providerId}' not found` });

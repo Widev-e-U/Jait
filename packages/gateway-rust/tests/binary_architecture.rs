@@ -1,4 +1,4 @@
-//! Architecture requests through the real gateway executable and isolated storage.
+//! The retired architecture route stays unmounted after the move to floor plans.
 #![cfg(unix)]
 use serde_json::{Value, json};
 use std::{
@@ -77,7 +77,7 @@ impl Drop for Gateway {
 }
 
 #[tokio::test]
-async fn architecture_refuses_linked_storage_outside_project() {
+async fn retired_architecture_route_never_reads_or_writes_storage() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
@@ -110,7 +110,7 @@ async fn architecture_refuses_linked_storage_outside_project() {
         .send()
         .await
         .unwrap();
-    assert!(!response.status().is_success(), "linked write was accepted");
+    assert_eq!(response.status(), 404);
     assert_eq!(
         std::fs::read_to_string(&sentinel).unwrap(),
         "outside sentinel"
@@ -124,87 +124,11 @@ async fn architecture_refuses_linked_storage_outside_project() {
         .send()
         .await
         .unwrap();
-    let body: Value = response.json().await.unwrap();
-    assert!(
-        !body.to_string().contains("outside sentinel"),
-        "linked file was exposed"
-    );
-    std::fs::remove_file(project.join(".jait")).unwrap();
-    let response = client
-        .put(&url)
-        .bearer_auth(token)
-        .json(&json!({"projectRoot":project.to_str().unwrap(), "diagram":" graph TD; A-->B "}))
-        .send()
-        .await
-        .unwrap();
     let status = response.status();
-    let text = response.text().await.unwrap();
-    assert_eq!(status, 200, "{text}");
-    let saved: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(saved["diagram"]["diagram"], "graph TD; A-->B");
-    let diagram = project.join(".jait/architecture.mmd");
-    assert_eq!(
-        std::fs::read_to_string(&diagram).unwrap(),
-        "graph TD; A-->B\n"
-    );
-    let response = client
-        .get(format!("{url}?{query}"))
-        .bearer_auth(token)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    let fetched: Value = response.json().await.unwrap();
-    assert_eq!(fetched["diagram"]["diagram"], "graph TD; A-->B");
-
-    std::fs::remove_file(&diagram).unwrap();
-    std::fs::hard_link(&sentinel, &diagram).unwrap();
-    let response = client
-        .get(format!("{url}?{query}"))
-        .bearer_auth(token)
-        .send()
-        .await
-        .unwrap();
+    let body = response.text().await.unwrap();
+    assert_eq!(status, 404, "{body}");
     assert!(
-        !response.status().is_success(),
-        "hard-linked file was exposed"
-    );
-    let response = client
-        .put(&url)
-        .bearer_auth(token)
-        .json(&json!({"projectRoot":project.to_str().unwrap(), "diagram":"replacement"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    assert_eq!(
-        std::fs::read_to_string(&sentinel).unwrap(),
-        "outside sentinel"
-    );
-    assert_eq!(std::fs::read_to_string(&diagram).unwrap(), "replacement\n");
-    std::fs::remove_file(&diagram).unwrap();
-    symlink(&sentinel, &diagram).unwrap();
-    let response = client
-        .get(format!("{url}?{query}"))
-        .bearer_auth(token)
-        .send()
-        .await
-        .unwrap();
-    assert!(!response.status().is_success(), "symbolic link was exposed");
-    let response = client
-        .put(&url)
-        .bearer_auth(token)
-        .json(&json!({"projectRoot":project.to_str().unwrap(), "diagram":"safe replacement"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    assert_eq!(
-        std::fs::read_to_string(&sentinel).unwrap(),
-        "outside sentinel"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&diagram).unwrap(),
-        "safe replacement\n"
+        !body.contains("outside sentinel"),
+        "linked file was exposed"
     );
 }

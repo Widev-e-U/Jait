@@ -211,27 +211,14 @@
     "tier": "standard",
     "category": "meta",
     "source": "builtin",
-    "name": "loop.pause",
-    "displayName": "Pause chat loop",
-    "description": "Pause automatic continuation after the current turn. The goal and progress remain saved.",
-    "parameters": {
-      "type": "object",
-      "properties": {}
-    }
-  },
-  {
-    "page": "chat",
-    "risk": "low",
-    "defaultConsentLevel": "none",
-    "tier": "standard",
-    "category": "meta",
-    "source": "builtin",
     "name": "loop.resume",
     "displayName": "Resume chat loop",
     "description": "Resume this chat's saved goal loop after the user requests continuation. Does not bypass pending questions or approvals.",
     "parameters": {
       "type": "object",
-      "properties": {}
+      "properties": {
+        "loopId": { "type": "string", "description": "Saved loop ID from loop.status. Required for stopped, completed, or earlier loops." }
+      }
     }
   }
 ]

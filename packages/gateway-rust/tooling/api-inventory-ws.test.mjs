@@ -251,6 +251,7 @@ test('the inventory lists paired-node frames in their actual direction', () => {
     'tool.op-response', 'tool.background-complete',
   ]) {
     assert.deepEqual(directionsFor(type), ['client-to-server-candidate'], type);
+    assert.equal(inventory.ws.find((row) => row.type === type)?.rustReference, true, type);
   }
   for (const type of ['terminal.output', 'terminal.exit']) {
     assert.deepEqual(directionsFor(type), ['client-to-server-candidate', 'server-to-client-candidate'], type);

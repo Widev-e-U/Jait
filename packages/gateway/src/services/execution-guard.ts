@@ -24,13 +24,88 @@ export function continuationCheckpoint(checkpoint?: ExecutionCheckpoint): Execut
   return { ...checkpoint, stopReason: undefined, failures: {}, failureByTool: {}, infrastructureFailures: 0, windowCalls: 0 };
 }
 
+/**
+ * Whether a provider tool event is internal safety/policy telemetry (such as
+ * Codex's Guardian Review) that should not consume execution-guard budget.
+ */
+export function isInternalTelemetryTool(tool: string, callId?: string): boolean {
+  if (typeof callId === "string" && callId.startsWith("guardian_assessment:")) return true;
+  return /^guardian[_.:]assessment/i.test(tool.trim());
+}
+
+function unwrapMcpPayload(data: unknown): Record<string, unknown> | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const record = data as Record<string, unknown>;
+  if (Array.isArray(record.content)) {
+    for (const part of record.content) {
+      if (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string") {
+        try {
+          const parsed = JSON.parse((part as { text: string }).text);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+          }
+        } catch {
+          /* plain text MCP output */
+        }
+      }
+    }
+  }
+  return record;
+}
+
+const NON_PROGRESS_TOOLS = /^(?:todo|jait\.todos|memory\.|tools\.|jait\.catalog)/;
+const COORDINATION_TOOLS = /^(?:team\.chat|thread\.control|agent\.)/;
+const THREAD_CONTROL_MUTATION_ACTIONS = new Set([
+  "create", "start", "send", "steer", "stop", "interrupt", "resume", "delete", "create_pr",
+]);
+
+function isCoordinationMutation(canonicalTool: string, result: ToolResult): boolean {
+  if (Array.isArray(result.changeFields) && result.changeFields.length > 0) return true;
+  const raw = unwrapMcpPayload(result.data);
+  const innerData = raw?.data && typeof raw.data === "object" && !Array.isArray(raw.data)
+    ? raw.data as Record<string, unknown>
+    : raw;
+  const innerMessage = typeof raw?.message === "string" ? raw.message : result.message;
+  if (Array.isArray(raw?.changeFields) && raw.changeFields.length > 0) return true;
+
+  if (canonicalTool === "team.chat") {
+    if (innerData && typeof innerData.message === "object" && innerData.message !== null) return true;
+    if (/^(?:Posted to |Team goal recorded|Milestone updated|Team goal completed|Delivered to )/i.test(innerMessage)) {
+      return true;
+    }
+    return false;
+  }
+  if (canonicalTool === "thread.control") {
+    const action = typeof innerData?.action === "string" ? innerData.action : "";
+    if (THREAD_CONTROL_MUTATION_ACTIONS.has(action)) return true;
+    if (innerData && (typeof innerData.prUrl === "string" || typeof innerData.threadId === "string" || typeof innerData.thread === "object")) {
+      return !/^(?:listed|fetched|retrieved|thread details|thread activities|thread status)/i.test(innerMessage);
+    }
+    return false;
+  }
+  if (canonicalTool === "agent.spawn" || canonicalTool === "agent.message") {
+    return Boolean(innerData && (innerData.threadId || innerData.agentId || innerData.taskId || innerData.delivered));
+  }
+  if (canonicalTool === "agent.profiles") {
+    return /^Agent (?:created|updated|deleted)/i.test(innerMessage);
+  }
+  if (canonicalTool === "agent.github") {
+    return Boolean(innerData && (innerData.url || innerData.number || innerData.prUrl || innerData.issueUrl || innerData.updated));
+  }
+  return false;
+}
+
 /** Deterministic limits; aliases and model-generated status prose cannot reset them. */
 export class ExecutionGuard {
   private state: ExecutionCheckpoint;
   private seen: Set<string>;
   private windowProgress = false;
 
-  constructor(checkpoint?: ExecutionCheckpoint, private readonly maxCalls = 120, private readonly windowSize = 20) {
+  constructor(
+    checkpoint?: ExecutionCheckpoint,
+    private readonly maxCalls = Number.POSITIVE_INFINITY,
+    private readonly windowSize = 20,
+  ) {
     this.state = checkpoint ? { ...checkpoint, failures: { ...checkpoint.failures }, failureByTool: { ...checkpoint.failureByTool }, evidence: [...checkpoint.evidence] }
       : { calls: 0, windowCalls: 0, evidence: [], failures: {} };
     this.seen = new Set(this.state.evidence);
@@ -41,7 +116,9 @@ export class ExecutionGuard {
 
   beforeCall(): string | undefined {
     if (this.stopReason) return this.stopReason;
-    if (this.state.calls >= this.maxCalls) return this.stop(`Execution stopped at ${this.maxCalls} tool calls. Review the checkpoint before resuming.`);
+    if (Number.isFinite(this.maxCalls) && this.state.calls >= this.maxCalls) {
+      return this.stop(`Execution stopped at ${this.maxCalls} tool calls. Review the checkpoint before resuming.`);
+    }
     this.state.calls++;
     this.state.windowCalls++;
     return undefined;
@@ -84,9 +161,13 @@ export class ExecutionGuard {
         delete this.state.failureByTool![recoveryTool];
       }
     }
-    if (!failed && !/^(?:todo|jait\.todos|memory\.|team\.chat|thread\.control|agent\.|tools\.|jait\.catalog)/.test(canonicalTool)) {
-      // A new observation, successful edit, or command result is evidence. Repeated
-      // reads with different labels/ranges but identical content are not progress.
+    const countsAsProgress = !failed
+      && !NON_PROGRESS_TOOLS.test(canonicalTool)
+      && (!COORDINATION_TOOLS.test(canonicalTool) || isCoordinationMutation(canonicalTool, result));
+    if (countsAsProgress) {
+      // A new observation, successful edit, coordination mutation, or command
+      // result is evidence. Repeated reads with different labels/ranges but
+      // identical content are not progress.
       const evidence = typeof data?.content === "string" ? data.content : typeof data?.output === "string" ? data.output : JSON.stringify(data ?? result.message);
       const hash = createHash("sha256").update(evidence.replace(/^\d+\t/gm, "")).digest("hex");
       if (evidence.trim() && !this.seen.has(hash)) {

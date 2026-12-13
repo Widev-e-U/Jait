@@ -6,11 +6,6 @@ import { NotificationCornerControls } from '@/components/ui/notification-center'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useNotifications } from '@/lib/notification-center'
 
-/**
- * In-app notification toasts. On desktop a minimal bell + count trigger sits
- * top-right while unread notifications exist, and toasts stack cleanly in the
- * bottom-right corner (Vercel-style monochrome deck).
- */
 export function NotificationToaster() {
   const isMobile = useIsMobile()
   const hasNotifications = useNotifications().length > 0
@@ -30,11 +25,12 @@ export function NotificationToaster() {
   const { toasts } = useSonner()
   const [expanded, setExpanded] = useState(false)
 
+  const isWeb = !window.jaitDesktop
   const isDesktopWin32 = !!window.jaitDesktop && navigator.userAgent.includes('Windows')
-  const showControls = !isMobile && hasNotifications
+  const showControls = !isWeb && !isMobile && hasNotifications
   const top = isDesktopWin32 ? 44 : 16
   // Toasts stack as a bottom-right deck; the toggle only matters once there is more than one.
-  const showDeckToggle = toasts.length > 1
+  const showDeckToggle = !isWeb && toasts.length > 1
   const bottomOffset = showDeckToggle ? 52 : 16
 
   useEffect(() => {
@@ -58,17 +54,19 @@ export function NotificationToaster() {
       </Button>
     )}
     <Toaster
-      position="bottom-right"
+      position={isWeb ? 'top-right' : 'bottom-right'}
       theme={theme}
       closeButton
       gap={8}
       visibleToasts={4}
-      expand={expanded}
-      offset={{ bottom: bottomOffset, right: 16 }}
-      mobileOffset={{ bottom: bottomOffset, right: 16, left: 16 }}
+      expand={isWeb || expanded}
+      className={isWeb ? 'quiet-inbox-alerts' : undefined}
+      style={isWeb ? { '--width': '314px' } as React.CSSProperties : undefined}
+      offset={{ top, bottom: bottomOffset, right: 16 }}
+      mobileOffset={{ top: `calc(${top}px + env(safe-area-inset-top))`, bottom: bottomOffset, right: 16, left: 16 }}
       toastOptions={{
         classNames: {
-          toast: '!rounded-xl !border !border-border !bg-popover !text-popover-foreground !shadow-lg',
+          toast: '!rounded-lg !border !border-border !bg-popover !text-popover-foreground !shadow-lg',
           title: '!text-xs !font-medium !text-foreground',
           description: '!text-xs !text-muted-foreground',
           actionButton: '!rounded-md !bg-primary !text-primary-foreground !text-xs !font-medium',

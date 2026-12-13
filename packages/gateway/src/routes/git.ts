@@ -18,7 +18,8 @@ import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
 import type { AppConfig } from "../config.js";
 import { requireAuth } from "../security/http-auth.js";
-import { GitService, detectGitRemoteProvider, parseGitRemote, type GitSyncResult } from "../services/git.js";
+import { GitService, detectGitRemoteProvider, gitExecArgs, parseGitRemote, type GitSyncResult } from "../services/git.js";
+import { parseGitInventory } from "../services/git-inventory.js";
 import { getForge, getForgeForRemote } from "../services/git-forge.js";
 import type { WsControlPlane } from "../ws.js";
 import { existsSync } from "node:fs";
@@ -313,6 +314,33 @@ export function registerGitRoutes(app: FastifyInstance, config: AppConfig, deps?
     }
   });
 
+  app.post("/api/git/inventory", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, config.jwtSecret);
+    if (!authUser) return;
+    const cwd = (request.body as { cwd?: unknown } | null)?.cwd;
+    if (typeof cwd !== "string" || !cwd) return reply.status(400).send({ error: "Missing cwd" });
+    try {
+      const nodeId = findRemoteNodeForCwd(ws, cwd, getRequestedGitNodeId(request));
+      const readGit = async (args: string[]) => {
+        if (nodeId && ws) {
+          const result = await ws.proxyFsOp<{ stdout: string; stderr?: string; exitCode?: number }>(nodeId, "git", { cwd, args: args.join(" ") }, 15_000);
+          if (result.exitCode) throw new Error(result.stderr?.trim() || "Unable to read repository details");
+          return trimCommandOutput(result.stdout);
+        }
+        return gitExecArgs(cwd, args);
+      };
+      const [local, remote, worktrees, root] = await Promise.all([
+        readGit(["branch", "--list", "--no-color", "--no-abbrev", "-v"]),
+        readGit(["branch", "--remotes", "--no-color", "--no-abbrev", "-v"]),
+        readGit(["worktree", "list", "--porcelain", "-z"]),
+        readGit(["rev-parse", "--show-toplevel"]),
+      ]);
+      return parseGitInventory(local, remote, worktrees, root);
+    } catch (err) {
+      return reply.status(500).send({ error: err instanceof Error ? err.message : "Unable to read repository inventory" });
+    }
+  });
+
   /** Fetch remote refs */
   app.post("/api/git/fetch", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
@@ -549,12 +577,25 @@ export function registerGitRoutes(app: FastifyInstance, config: AppConfig, deps?
   app.post("/api/git/checkout", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
-    const body = request.body as { cwd?: string; branch?: string };
+    const body = request.body as { cwd?: string; branch?: string; localBranch?: boolean };
     if (!body.cwd || !body.branch) {
       return reply.status(400).send({ error: "Missing cwd or branch" });
     }
     try {
       const remoteNodeId = findRemoteNodeForCwd(ws, body.cwd, getRequestedGitNodeId(request));
+      if (body.localBranch === true) {
+        if (typeof body.branch !== "string" || !/^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$/.test(body.branch)) {
+          return reply.status(400).send({ error: "Invalid local branch name" });
+        }
+        const args = ["switch", "--no-guess", "--", body.branch];
+        if (remoteNodeId && ws) {
+          const result = await ws.proxyFsOp<{ stderr?: string; exitCode?: number }>(remoteNodeId, "git", { cwd: body.cwd, args: args.join(" ") }, 15_000);
+          if (result.exitCode) throw new Error(result.stderr?.trim() || "Branch switch failed");
+        } else {
+          await gitExecArgs(body.cwd, args);
+        }
+        return { ok: true };
+      }
       if (remoteNodeId && ws) {
         await ws.proxyFsOp(remoteNodeId, "git", { cwd: body.cwd, args: `checkout "${body.branch}"` }, 15_000);
         return { ok: true };
@@ -584,7 +625,8 @@ export function registerGitRoutes(app: FastifyInstance, config: AppConfig, deps?
         if (body.baseBranch) {
           await gitProxy(`checkout "${body.baseBranch}"`);
         }
-        await gitProxy(`checkout -b "${body.branch}"`);
+        const branchArg = /^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$/.test(body.branch) ? body.branch : `"${body.branch}"`;
+        await gitProxy(`checkout -b ${branchArg}`);
         return { ok: true, branch: body.branch };
       }
       // If baseBranch specified, checkout that first

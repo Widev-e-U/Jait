@@ -6,8 +6,10 @@
  * It doesn't spawn a child process — it runs in-process.
  */
 
-import { resolve, isAbsolute, sep } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { SteeringController } from "../tools/agent-loop.js";
+import { LOOP_TOOL_NAMES } from "../tools/loop-tools.js";
 import { ExecutionGuard, continuationCheckpoint } from "../services/execution-guard.js";
 import { EventEmitter } from "node:events";
 import type { AppConfig } from "../config.js";
@@ -74,20 +76,27 @@ function discoveredToolNames(result: { executedToolCalls: Array<{ tool: string; 
   return names;
 }
 
-function wantsJaitThreadSandbox(toolName: string, input: unknown): boolean {
+function wantsJaitThreadSandbox(toolName: string, input: unknown, defaultAgentSandbox = false): boolean {
   if (!JAIT_COMMAND_TOOLS.has(toolName)) return false;
-  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
-  return (input as Record<string, unknown>).sandbox === true;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return defaultAgentSandbox;
+  const record = input as Record<string, unknown>;
+  if (record.elevated === true) return false;
+  if (typeof record.sandbox === "boolean") return record.sandbox;
+  return defaultAgentSandbox;
 }
 
-function buildJaitThreadPrompt(): string {
+function buildJaitThreadPrompt(defaultAgentSandbox = false): string {
   return [
     "<jaitThreadExecution>",
     "File operations target the thread working directory, which may be a managed git worktree.",
-    "Shell-command tools (`execute`, `terminal.run`, `jait.terminal`) run on the host in that working directory. Use relative paths inside shell commands.",
-    "Pass sandbox: true to a shell tool only when a command must run inside the Docker sandbox instead.",
+    defaultAgentSandbox
+      ? "Shell-command tools (`execute`, `terminal.run`, `jait.terminal`) run inside the local Docker sandbox by default with the working directory mounted at `/project`. Use relative paths inside shell commands."
+      : "Shell-command tools (`execute`, `terminal.run`, `jait.terminal`) run on the host in that working directory. Use relative paths inside shell commands.",
+    defaultAgentSandbox
+      ? "Pass sandbox: false only when a command explicitly must run on the host instead."
+      : "Pass sandbox: true to a shell tool only when a command must run inside the Docker sandbox instead.",
     "Use host-side thread.control create_pr with gitAction=commit for authorized commits.",
-    "Stop and report an actionable blocker after repeated environment failures. Delivery threads have no fixed tool-call ceiling. Execution enforces two retries per failure and progress every 20 calls; continue until completion or an actionable blocker.",
+    "Stop and report an actionable blocker after repeated environment failures. Threads have no fixed tool-call ceiling. Execution enforces two retries per failure and progress every 20 calls; continue until completion or an actionable blocker.",
     "</jaitThreadExecution>",
   ].join("\n");
 }
@@ -215,12 +224,12 @@ export class JaitProvider implements CliProviderAdapter {
     }
   }
 
-  async dispose(): Promise<void> {
+  async dispose(options?: { shutdown?: boolean }): Promise<void> {
     this.disposed = true;
     clearInterval(this.sandboxReaper);
     this.sandboxReaper = undefined;
     await this.sandboxMaintenance;
-    await Promise.all([...this.sessions.keys()].map(id => this.stopSession(id)));
+    await Promise.all([...this.sessions.keys()].map(id => this.stopSession(id, options)));
   }
 
   async checkAvailability(): Promise<boolean> {
@@ -252,12 +261,13 @@ export class JaitProvider implements CliProviderAdapter {
     if (this.disposed) throw new Error("Jait provider has shut down.");
     const thread = this.deps.threadService.getById(options.threadId);
     const userId = thread?.userId ?? undefined;
+    const defaultAgentSandbox = Boolean(userId && this.deps.userService?.getSettings(userId).defaultAgentSandbox);
     const llm = this.buildLlmConfig(userId, options.model);
     const prompt = buildSystemPrompt(
       "agent",
       { model: llm.openaiModel, baseUrl: llm.openaiBaseUrl, backend: llm.backend },
       { projectRoot: options.workingDirectory, backend: llm.backend },
-    ) + `\n\n${buildJaitThreadPrompt()}`;
+    ) + `\n\n${buildJaitThreadPrompt(defaultAgentSandbox)}`;
     const session: ProviderSession = {
       id: uuidv7(),
       providerId: "jait",
@@ -276,8 +286,7 @@ export class JaitProvider implements CliProviderAdapter {
       history: [{ role: "system", content: prompt }],
       activatedToolNames: new Set(),
       executionGuard: new ExecutionGuard(continuationCheckpoint(this.deps.threadService.getRecovery?.(options.threadId)
-        ? this.deps.threadService.getExecutionCheckpoint?.(options.threadId) : undefined),
-        thread?.kind === "delivery" ? Number.POSITIVE_INFINITY : 120),
+        ? this.deps.threadService.getExecutionCheckpoint?.(options.threadId) : undefined)),
     });
     this.emit({ type: "session.started", sessionId: session.id });
     return session;
@@ -303,8 +312,7 @@ export class JaitProvider implements CliProviderAdapter {
     state.contextRounds = [];
     state.turnError = undefined;
     // An explicit new turn may resume after the recorded dependency was fixed.
-    if (!state.executionGuard || state.executionGuard.stopReason) state.executionGuard = new ExecutionGuard(undefined,
-      this.deps.threadService.getById(state.threadId)?.kind === "delivery" ? Number.POSITIVE_INFINITY : 120);
+    if (!state.executionGuard || state.executionGuard.stopReason) state.executionGuard = new ExecutionGuard();
     state.history.push({ role: "user", content: message });
     this.emit({ type: "turn.started", sessionId, turnId: steering.turnId });
 
@@ -321,9 +329,13 @@ export class JaitProvider implements CliProviderAdapter {
       try {
         const registry = this.resolveToolRegistry();
         const userSettings = state.userId ? this.deps.userService?.getSettings(state.userId) : undefined;
-        const disabledTools = userSettings?.disabledTools?.length
-          ? new Set(userSettings.disabledTools)
-          : undefined;
+        // Chat loop tools (loop.goal / loop.status / loop.check / loop.resume)
+        // belong only to top-level chats and are rejected in agent threads; keep
+        // them out of advertised schemas so thread models never attempt them.
+        const disabledTools = new Set([
+          ...(userSettings?.disabledTools ?? []),
+          ...LOOP_TOOL_NAMES,
+        ]);
         // Rank candidate tools once per session (the first turn). With System
         // One enabled this is an extra LLM round-trip, and re-ranking every
         // continuation turn re-pays it even though the activated set — plus
@@ -501,7 +513,7 @@ export class JaitProvider implements CliProviderAdapter {
     // Jait uses its own ConsentManager — this is a no-op
   }
 
-  async stopSession(sessionId: string): Promise<void> {
+  async stopSession(sessionId: string, options?: { awaitExit?: boolean; shutdown?: boolean }): Promise<void> {
     const state = this.sessions.get(sessionId);
     if (state) {
       // Retire the handle before cleanup. An unresponsive tool must not hold
@@ -521,7 +533,11 @@ export class JaitProvider implements CliProviderAdapter {
           console.warn(`[sandbox] Session cleanup failed for ${containerName}; will retry:`, error);
         });
       }
-      this.emit({ type: "session.completed", sessionId });
+      // During gateway shutdown, stay silent so running threads retain their
+      // persisted state for automatic restart recovery instead of being marked completed.
+      if (!options?.shutdown) {
+        this.emit({ type: "session.completed", sessionId });
+      }
     }
     this.sessions.delete(sessionId);
   }
@@ -613,9 +629,13 @@ export class JaitProvider implements CliProviderAdapter {
     try { toolInput = prepareThreadFileInput(toolName, input, projectRoot); }
     catch (error) { return recordResult({ ok: false, message: String(error) }); }
     let sandboxContainerName: string | undefined;
-    if (state && wantsJaitThreadSandbox(toolName, input)) {
+    const defaultAgentSandbox = Boolean(state?.userId && this.deps.userService?.getSettings(state.userId).defaultAgentSandbox);
+    if (state && wantsJaitThreadSandbox(toolName, input, defaultAgentSandbox)) {
       try {
         sandboxContainerName = await this.ensureThreadSandbox(state);
+        if (toolInput && typeof toolInput === "object" && !Array.isArray(toolInput) && (toolInput as Record<string, unknown>).sandbox === undefined) {
+          toolInput = { ...(toolInput as Record<string, unknown>), sandbox: true };
+        }
       } catch (error) {
         return recordResult({
           ok: false,
@@ -780,14 +800,55 @@ export const OPENROUTER_MODELS: ProviderModelInfo[] = [
   { id: "x-ai/grok-3-mini-beta", name: "Grok 3 Mini", description: "xAI's reasoning model", reasoningEffortSupported: true },
 ];
 
+/**
+ * If `worktreePath` is a git worktree whose `.git` file points into
+ * `<mainRepo>/.git/worktrees/<name>`, return `<mainRepo>`. Returns undefined
+ * for regular repositories or non-git directories.
+ */
+export function resolveWorktreeMainRepoRoot(worktreePath: string): string | undefined {
+  try {
+    const dotGit = resolve(worktreePath, ".git");
+    if (!statSync(dotGit).isFile()) return undefined;
+    const raw = readFileSync(dotGit, "utf8");
+    const match = /^gitdir:\s*(.+)$/m.exec(raw);
+    if (!match?.[1]) return undefined;
+    const gitDir = resolve(worktreePath, match[1].trim());
+    const worktreesParent = dirname(gitDir);
+    if (resolve(worktreesParent).endsWith(`${sep}.git${sep}worktrees`)) {
+      return dirname(dirname(worktreesParent));
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** File tools run on the host; resolve their paths consistently from the thread root. */
-export function prepareThreadFileInput(tool: string, input: unknown, projectRoot: string): unknown {
+export function prepareThreadFileInput(
+  tool: string,
+  input: unknown,
+  projectRoot: string,
+  mainRepoRoot?: string,
+): unknown {
   if (!/^(?:read|edit|search|file\.(?:read|write|patch|list|stat))$/.test(tool) || !input || typeof input !== "object") return input;
   const args = input as Record<string, unknown>;
   if (typeof args.path !== "string") return input;
-  const alias = args.path === "/project" || args.path.startsWith("/project/");
-  if (isAbsolute(args.path) && !alias) return input;
   const root = resolve(projectRoot);
+  const alias = args.path === "/project" || args.path.startsWith("/project/");
+  if (isAbsolute(args.path) && !alias) {
+    const resolvedMain = mainRepoRoot ? resolve(mainRepoRoot) : resolveWorktreeMainRepoRoot(root);
+    if (resolvedMain && resolvedMain !== root) {
+      const resolvedInput = resolve(args.path);
+      if (resolvedInput === resolvedMain || resolvedInput.startsWith(resolvedMain + sep)) {
+        const rel = relative(resolvedMain, resolvedInput);
+        const remapped = resolve(root, rel);
+        if (remapped === root || remapped.startsWith(root + sep)) {
+          return { ...args, path: remapped };
+        }
+      }
+    }
+    return input;
+  }
   const path = resolve(root, alias ? args.path.slice("/project".length).replace(/^\//, "") : args.path);
   if (path !== root && !path.startsWith(root + sep)) throw new Error("Path escapes thread project boundary.");
   return { ...args, path };

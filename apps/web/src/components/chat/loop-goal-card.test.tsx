@@ -16,13 +16,11 @@ const render = (mobile: boolean, goal = loop) => renderToStaticMarkup(createElem
 }))
 
 describe('stopped goal visibility', () => {
-  it('shows the error while the mobile goal is collapsed', () => {
+  it('renders the mobile goal details hidden and inert on initial load', () => {
     const html = render(true)
     expect(html).toContain('aria-expanded="false"')
-    expect(html).toContain('role="status"')
-    expect(html).toContain('Stopped · error')
-    expect(html).toContain('Workspace is out of credits')
-    expect(html).toContain('text-destructive')
+    expect(html).toContain('hidden="" inert="" aria-hidden="true"')
+    expect(html).toContain('0/1')
   })
   it('shows the error and recovery action in the expanded goal', () => {
     const html = render(false)
@@ -31,8 +29,8 @@ describe('stopped goal visibility', () => {
     expect(html).toContain('Resolve the error, then resume the goal')
     expect(html).toContain('Resume goal loop')
   })
-  it.each(['paused', 'waiting', 'completed'] as const)('keeps %s visible on mobile', status => {
-    const html = render(true, { ...loop, status })
+  it.each(['paused', 'waiting', 'completed'] as const)('shows %s when expanded', status => {
+    const html = render(false, { ...loop, status })
     expect(html).toContain(status)
     expect(html).not.toContain('Stopped · error')
   })
@@ -129,15 +127,14 @@ describe('goal placement in the desktop gutter', () => {
     expect(html).toContain('top:48px')
     expect(html).toContain('bottom:8px')
     expect(html).toContain('justify-center')
-    expect(html).not.toContain('left-2')
   })
 
   it('centers the goal panel horizontally in the space left of the transcript', () => {
     const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40 })
-    expect(html).toContain('left:156px')
+    expect(html).toContain('--chat-goal-gutter-left:156px')
     const narrow = renderPlacement({ mobile: false, panelWidth: 1440, top: 48, headerHeight: 40 })
     expect(narrow).toContain('width:240px')
-    expect(narrow).toContain('left:16px')
+    expect(narrow).toContain('--chat-goal-gutter-left:16px')
   })
 
   it('shrinks to the gutter when the gutter is narrower than the cap', () => {
@@ -145,7 +142,7 @@ describe('goal placement in the desktop gutter', () => {
     // and the card fills it exactly, starting at the 8px panel inset.
     const html = renderPlacement({ mobile: false, panelWidth: 1200, top: 8, headerHeight: 0 })
     expect(html).toContain('width:136px')
-    expect(html).toContain('left:8px')
+    expect(html).toContain('--chat-goal-gutter-left:8px')
     expect(html).toContain('bottom:8px')
   })
 

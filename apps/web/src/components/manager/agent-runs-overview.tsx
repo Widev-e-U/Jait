@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { AgentRuntime } from '@jait/shared'
 import { agentRuntimeState } from '@/lib/agent-runtime'
-import { Activity, MessageSquare } from 'lucide-react'
+import { MessageSquare } from 'lucide-react'
+import { sidePanelRowClassName } from '@/components/ui/side-panel'
+import { ManagerStatusDot } from './manager-thread-ui'
 import { Button } from '@/components/ui/button'
 import { agentsApi, type AgentThread } from '@/lib/agents-api'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
@@ -37,21 +39,42 @@ export function AgentRunsOverview({ agent, threads, onOpenThread, onChat, onDisc
   const legacyChat = !agent.chatSessionId ? threads.find(thread => thread.id === agent.chatThreadId && thread.status === 'running') : undefined
   const chatRunning = Boolean(chatRuntime?.running || legacyChat)
   const chatChecking = Boolean(agent.chatSessionId && !chatRuntime && !chatUnavailable)
-  const renderRun = (thread: AgentThread) => <div key={thread.id} className="rounded-lg border bg-background p-3 text-sm">
-    <div className="flex items-start justify-between gap-3"><p className="min-w-0 break-words font-medium">{thread.title}</p><span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${thread.status === 'running' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`}>{thread.status.replaceAll('_', ' ')}</span></div>
-    <p className="mt-1 text-xs text-muted-foreground">{new Date(thread.updatedAt).toLocaleString()}</p>
-    {thread.error && <p className="mt-2 break-words text-xs text-destructive">{thread.error}</p>}
-    <div className="mt-3 flex gap-2"><Button size="sm" variant="outline" onClick={() => onOpenThread(thread.id)}>Details</Button><Button size="sm" variant="ghost" onClick={() => onDiscuss(thread.id)}>Discuss run</Button></div>
-  </div>
+  const renderRun = (thread: AgentThread) => <li key={thread.id} className={sidePanelRowClassName(false, 'w-full flex-wrap')}>
+    <button type="button" onClick={() => onOpenThread(thread.id)} className="min-w-0 flex-1 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+      <span className="flex items-center gap-1.5">
+        <span aria-hidden="true"><ManagerStatusDot status={thread.status} kind={thread.kind} /></span>
+        <span className="min-w-0 truncate text-compact-label" title={thread.title}>{thread.title}</span>
+      </span>
+      <span className="ui-meta block pl-[18px]">
+        <span className="capitalize">{thread.status.replaceAll('_', ' ')}</span> · <time dateTime={thread.updatedAt}>{new Date(thread.updatedAt).toLocaleString()}</time>
+      </span>
+      {thread.error && <span className="block break-words pl-[18px] text-xs text-destructive">{thread.error}</span>}
+    </button>
+    <Button size="sm" variant="ghost" onClick={() => onDiscuss(thread.id)} aria-label={`Discuss run: ${thread.title}`}>
+      <MessageSquare aria-hidden="true" />Discuss
+    </Button>
+  </li>
   return <>
-    <section aria-label="Current runs" className="space-y-3">
-      <div className="flex items-center justify-between gap-2"><h2 className="flex items-center gap-2 font-semibold"><Activity className="h-4 w-4 text-primary" />Current runs</h2><span className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{current.length + Number(chatRunning)} active</span></div>
-      {chatRunning && <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm"><div><p className="flex items-center gap-2 font-medium"><MessageSquare className="h-4 w-4" />Agent chat</p><p className="mt-1 text-xs text-muted-foreground">{chatUnavailable ? 'Activity unavailable' : chatRuntime && agentRuntimeState(chatRuntime) === 'waiting' ? 'Waiting for you' : 'Working in the main conversation'}</p></div><Button size="sm" variant="outline" onClick={onChat}>Open chat</Button></div>}
-      {current.map(renderRun)}
-      {chatChecking && <p role="status" className="text-xs text-muted-foreground">Checking chat activity…</p>}
-      {chatUnavailable && !chatRunning && <p role="status" className="text-xs text-muted-foreground">Chat activity is unavailable. <button type="button" className="underline" onClick={onChat}>Open chat</button></p>}
-      {!current.length && !chatRunning && !chatChecking && !chatUnavailable && <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">No work running right now. Start a saved task below or <button type="button" className="text-foreground underline" onClick={onChat}>ask in chat</button>.</div>}
+    <section aria-labelledby="agent-current-runs" className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="agent-current-runs" className="ui-workspace-heading">Current runs</h2>
+        <span className="ui-meta">{current.length + Number(chatRunning)} active</span>
+      </div>
+      {chatRunning && <div className={sidePanelRowClassName(false, 'w-full')}>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 text-compact-label"><MessageSquare aria-hidden="true" className="size-icon-xs" />Agent chat</p>
+          <p className="ui-meta">{chatUnavailable ? 'Activity unavailable' : chatRuntime && agentRuntimeState(chatRuntime) === 'waiting' ? 'Waiting for you' : 'Working in the main conversation'}</p>
+        </div>
+        <Button size="sm" variant="ghost" onClick={onChat}>Open chat</Button>
+      </div>}
+      {current.length > 0 && <ul aria-label="Active runs" className="space-y-0.5">{current.map(renderRun)}</ul>}
+      {chatChecking && <p role="status" className="ui-meta">Checking chat activity…</p>}
+      {chatUnavailable && !chatRunning && <p role="status" className="ui-meta">Chat activity is unavailable. <button type="button" className="underline" onClick={onChat}>Open chat</button></p>}
+      {!current.length && !chatRunning && !chatChecking && !chatUnavailable && <p className="py-2 text-sm text-muted-foreground">No work running right now. Start a saved task or <button type="button" className="text-foreground underline" onClick={onChat}>ask in chat</button>.</p>}
     </section>
-    <details className="rounded-lg border" open={history.some(thread => thread.status === 'error' || thread.status === 'interrupted')}><summary className="cursor-pointer px-3 py-2 text-sm font-medium">Run history <span className="ml-1 text-muted-foreground">({history.length})</span></summary><div className="space-y-2 border-t p-3">{history.map(renderRun)}{!history.length && <p className="text-sm text-muted-foreground">No past runs yet.</p>}</div></details>
+    <details className="border-y py-2" open={history.some(thread => thread.status === 'error' || thread.status === 'interrupted')}>
+      <summary className="cursor-pointer py-1 text-sm font-medium">Run history <span className="ml-1 text-muted-foreground">({history.length})</span></summary>
+      {history.length ? <ul aria-label="Past runs" className="mt-1 space-y-0.5">{history.map(renderRun)}</ul> : <p className="ui-meta py-2">No past runs yet.</p>}
+    </details>
   </>
 }

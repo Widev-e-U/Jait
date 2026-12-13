@@ -11,7 +11,8 @@
  * JAIT_RUST_PROJECT_ROOT, then run with FRONTEND_URL and API_URL both set to
  * the binary's origin.
  */
-import { mkdir, writeFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { registerAgentTestUser } from './helpers/agent-user'
@@ -187,5 +188,92 @@ test('Rust gateway browser smoke: project files and interactive terminal', async
   } finally {
     if (terminalId) await request.delete(`${API_URL}/api/terminals/${terminalId}`, { headers }).catch(() => {})
     await request.delete(`${API_URL}/api/projects/${projectId}`, { headers }).catch(() => {})
+  }
+})
+
+test('Rust gateway browser smoke: streamed chat waits for tool approval', async ({ page, request }, testInfo) => {
+  const projectBase = SMOKE_PROJECT_ROOT
+  test.skip(!projectBase, 'Requires the isolated Rust gateway smoke runner')
+  if (!projectBase) return
+  test.setTimeout(120_000)
+
+  const projectRoot = await mkdtemp(resolve(projectBase, 'chat-consent-'))
+  await mkdir(testInfo.outputDir, { recursive: true })
+  const modelAddress = testInfo.outputPath('model.address')
+  const model = spawn(process.execPath, [
+    resolve(__dirname, '../../packages/gateway-rust/tooling/smoke/mock-model.mjs'),
+    modelAddress,
+  ], { env: {}, stdio: ['ignore', 'ignore', 'pipe'] })
+  let modelError = ''
+  model.stderr?.on('data', chunk => { modelError += String(chunk) })
+  model.on('error', error => { modelError += error.message })
+  const modelClosed = new Promise<void>(resolve => model.once('close', () => resolve()))
+  try {
+    let modelBase = ''
+    await expect.poll(async () => {
+      if (modelError) throw new Error(modelError)
+      modelBase = (await readFile(modelAddress, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return ''
+      })).trim()
+      return modelBase
+    }).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/)
+    const token = await registerAgentTestUser(request, API_URL, `rust-chat-consent-${Date.now()}`, PASSWORD)
+    const headers = { Authorization: `Bearer ${token}` }
+    const settings = await request.patch(`${API_URL}/api/auth/settings`, {
+      headers,
+      data: {
+        api_keys: { OPENAI_BASE_URL: modelBase, OPENAI_API_KEY: 'test-fixture-key' },
+        selected_model: 'smoke-model',
+        default_chat_runtime_mode: 'supervised',
+      },
+    })
+    expect(settings.ok()).toBeTruthy()
+    const projectResponse = await request.post(`${API_URL}/api/projects`, {
+      headers,
+      data: { title: 'Consent smoke project', rootPath: projectRoot, nodeId: 'gateway' },
+    })
+    expect(projectResponse.ok(), await projectResponse.text()).toBeTruthy()
+    const { id: projectId } = await projectResponse.json() as { id: string }
+    const sessionResponse = await request.post(`${API_URL}/api/projects/${projectId}/sessions`, {
+      headers,
+      data: { name: 'Consent smoke chat' },
+    })
+    expect(sessionResponse.ok(), await sessionResponse.text()).toBeTruthy()
+    const { id: sessionId } = await sessionResponse.json() as { id: string }
+
+    let gatewaySocketAuthenticated = false
+    let sawSessionApproval = false
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).host !== new URL(API_URL).host) return
+      socket.on('framereceived', ({ payload }) => {
+        const frame = JSON.parse(payload.toString())
+        if (frame.type === 'session.created' && frame.payload?.authenticated === true) {
+          gatewaySocketAuthenticated = true
+        }
+        if (frame.type === 'consent.required' && frame.sessionId === sessionId) {
+          sawSessionApproval = true
+        }
+      })
+    })
+    await page.addInitScript(savedToken => window.localStorage.setItem('jait-auth-token', savedToken), token)
+    await page.goto(`/chat?sessionId=${sessionId}`)
+    await dismissFirstProjectSetup(page)
+    await expect.poll(() => gatewaySocketAuthenticated, { timeout: 15_000 }).toBe(true)
+    await page.locator('[role="textbox"][contenteditable="true"]').fill('write the smoke note')
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+
+    const approval = page.getByRole('region', { name: 'Tool approval' })
+    const approveOnce = approval.getByRole('button', { name: 'Approve once', exact: true })
+    await expect(approveOnce).toBeVisible({ timeout: 25_000 })
+    const note = resolve(projectRoot, 'smoke-note.txt')
+    await expect(readFile(note, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect.poll(() => sawSessionApproval).toBe(true)
+    await approveOnce.click()
+    await expect(page.getByText(/^The tool finished\./)).toBeVisible({ timeout: 25_000 })
+    expect(await readFile(note, 'utf8')).toBe('written by the smoke model\n')
+  } finally {
+    model.kill()
+    await modelClosed
   }
 })

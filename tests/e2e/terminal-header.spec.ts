@@ -78,6 +78,39 @@ test('desktop terminal tabs keep their labels in a narrow pane', async ({ page }
   await expect(lastTab).toHaveCount(0)
 })
 
+test('terminal tab menu closes the requested tabs and supports keyboard access', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 420 })
+  await page.goto(fixture)
+  const tabs = page.getByRole('tablist', { name: 'Terminals' })
+  const middle = tabs.getByRole('tab', { name: /51f44a1c/ })
+  const menu = page.getByRole('menu')
+
+  await middle.click({ button: 'right' })
+  await expect(menu).toBeVisible()
+  await expect(page.getByRole('tab', { name: /d02f6b82/, includeHidden: true })).toHaveAttribute('aria-selected', 'true')
+  if (process.env.JAIT_TERMINAL_MENU_SCREENSHOT) {
+    await expect(page.locator('.xterm')).toBeVisible()
+    await page.screenshot({ path: process.env.JAIT_TERMINAL_MENU_SCREENSHOT, clip: { x: 0, y: 0, width: 560, height: 280 }, animations: 'disabled' })
+  }
+  await menu.getByRole('menuitem', { name: 'Close terminals to the right' }).click()
+  await expect(tabs.getByRole('tab')).toHaveCount(3)
+
+  await middle.press('Shift+F10')
+  await expect(menu.getByRole('menuitem', { name: 'Close terminals to the right' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(middle).toBeFocused()
+  await middle.press('Shift+F10')
+  await menu.getByRole('menuitem', { name: 'Close other terminals' }).click()
+  await expect(tabs.getByRole('tab')).toHaveCount(1)
+  await expect(middle).toHaveAttribute('aria-selected', 'true')
+
+  await middle.click({ button: 'right' })
+  await expect(menu.getByRole('menuitem', { name: 'Close other terminals' })).toBeDisabled()
+  await menu.getByRole('menuitem', { name: 'Close all terminals' }).click()
+  await expect(tabs.getByRole('tab')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'New terminal', exact: true })).toBeFocused()
+})
+
 test('terminal displays OSC 7501 reports and answers only live queries', async ({ page }) => {
   const terminalId = 'term-d02f6b82'
   const inputs: string[] = []

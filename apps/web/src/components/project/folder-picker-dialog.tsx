@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import {
-  FolderOpen, FolderIcon, ChevronRight, ArrowUp, Home, Loader2,
+  FolderOpen, FolderIcon, ChevronRight, ArrowUp, Home,
   HardDrive, Monitor, Smartphone, Globe,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -24,6 +24,7 @@ import type { FsNode, FsBrowseEntry } from '@jait/shared'
 import { detectPlatform, generateDeviceId } from '@/lib/device-id'
 import { getApiUrl } from '@/lib/gateway-url'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const API_URL = getApiUrl()
 
@@ -293,10 +294,7 @@ export function FolderPickerDialog({
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="p-2">
             {loading && (
-              <div className="flex items-center justify-center py-8 text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                Loading...
-              </div>
+              <LoadingState label="Loading folders…" />
             )}
             {error && (
               <div className="text-destructive text-xs py-4 text-center">{error}</div>

@@ -190,7 +190,7 @@ fn integer(doc: &JsonDocument, id: usize, minimum: f64) -> Option<f64> {
     let JsonValue::Number(n) = doc.nodes[id] else {
         return None;
     };
-    (n.is_finite() && n.fract() == 0.0 && n >= minimum).then_some(n)
+    (n.fract() == 0.0 && (minimum..=9_007_199_254_740_991.0).contains(&n)).then_some(n)
 }
 fn parse_monitor(doc: &JsonDocument, id: usize) -> Option<LoopMonitor> {
     let get = |key| field(doc, id, key);
@@ -231,7 +231,16 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
     let get = |key| field(doc, id, key);
     let status = text(doc, get("status")?, 0, usize::MAX, false)?;
     let status = String::from_utf16(&status.0).ok()?;
-    if !["running", "paused", "waiting", "completed", "error"].contains(&status.as_str()) {
+    if ![
+        "running",
+        "paused",
+        "waiting",
+        "completed",
+        "error",
+        "stopped",
+    ]
+    .contains(&status.as_str())
+    {
         return None;
     }
     let criteria = texts(doc, get("criteria")?, 1, 20, 1, 2000, true)?;
@@ -405,12 +414,39 @@ pub fn read_chat_loop(metadata: Option<&str>) -> Option<ChatLoop> {
     let doc = JsonDocument::parse(metadata?).ok()?;
     parse_at(&doc, field(&doc, doc.root, "loop")?)
 }
+fn history_nodes(doc: &JsonDocument) -> &[usize] {
+    match doc
+        .field(doc.root, "loopHistory")
+        .map(|index| &doc.nodes[index])
+    {
+        Some(JsonValue::Array(entries)) => entries,
+        _ => &[],
+    }
+}
+
 /// For the authenticated session owner. Keep verification details outside
 /// `ChatLoop`, which is also serialized by the model-facing loop tools.
 pub(crate) fn owner_loop_view(session: &SessionRecord) -> Option<Value> {
-    let mut doc = JsonDocument::parse(session.metadata.as_deref()?).ok()?;
-    let loop_id = doc.field(doc.root, "loop")?;
-    let mut view = serde_json::to_value(parse_at(&doc, loop_id)?).ok()?;
+    let doc = JsonDocument::parse(session.metadata.as_deref()?).ok()?;
+    owner_loop_at(&doc, doc.field(doc.root, "loop")?)
+}
+
+pub(crate) fn owner_loop_history(session: &SessionRecord) -> Vec<Value> {
+    let Some(doc) = session
+        .metadata
+        .as_deref()
+        .and_then(|raw| JsonDocument::parse(raw).ok())
+    else {
+        return vec![];
+    };
+    history_nodes(&doc)
+        .iter()
+        .filter_map(|&index| owner_loop_at(&doc, index))
+        .collect()
+}
+
+fn owner_loop_at(doc: &JsonDocument, loop_id: usize) -> Option<Value> {
+    let mut view = serde_json::to_value(parse_at(doc, loop_id)?).ok()?;
     for key in [
         "checks",
         "checkResults",
@@ -418,11 +454,10 @@ pub(crate) fn owner_loop_view(session: &SessionRecord) -> Option<Value> {
         "workspaceRoot",
         "executionNodeId",
     ] {
-        if let Some(value) = doc.field(loop_id, key) {
-            doc.root = value;
-            if let Ok(value) = serde_json::from_str::<Value>(&doc.stringify()) {
-                view[key] = value;
-            }
+        if let Some(value) = doc.field(loop_id, key)
+            && let Ok(value) = serde_json::from_str::<Value>(&doc.stringify_value(value))
+        {
+            view[key] = value;
         }
     }
     Some(view)
@@ -840,6 +875,9 @@ fn wire<T: Serialize>(value: &T) -> String {
         .stringify()
 }
 fn merge_metadata(metadata: Option<&str>, saved: String) -> String {
+    set_metadata_field(metadata, "loop", saved)
+}
+fn set_metadata_field(metadata: Option<&str>, key: &str, saved: String) -> String {
     let mut fields: Vec<(Utf16Text, String)> = vec![];
     if let Some(doc) = metadata.and_then(|v| JsonDocument::parse(v).ok()) {
         match &doc.nodes[doc.root] {
@@ -868,7 +906,7 @@ fn merge_metadata(metadata: Option<&str>, saved: String) -> String {
             _ => {}
         }
     }
-    let key = Utf16Text::from("loop");
+    let key = Utf16Text::from(key);
     if let Some((_, value)) = fields.iter_mut().find(|(k, _)| k == &key) {
         *value = saved
     } else {
@@ -892,6 +930,10 @@ enum LoopWrite {
         checks: Option<String>,
         workspace_root: Option<String>,
         execution_node_id: Option<String>,
+    },
+    Restore {
+        previous: Utf16Text,
+        archived: String,
     },
     Update,
     Pause,
@@ -992,6 +1034,11 @@ fn update_loop_metadata(
     state: &ChatLoop,
     write: LoopWrite,
 ) -> Result<String, String> {
+    if let LoopWrite::Restore { archived, .. } = &write {
+        let source = merge_metadata(metadata, archived.clone());
+        let resumed = update_loop_metadata(Some(&source), state, LoopWrite::Resume)?;
+        return Ok(archive_previous(metadata, resumed, &state.id));
+    }
     let saved = wire(state);
     // A fresh goal replaces the saved loop wholesale (see the Replace branch
     // below), so its verification fields travel with the new state instead of
@@ -1032,7 +1079,11 @@ fn update_loop_metadata(
         return Ok(merge_metadata(metadata, saved));
     };
     if matches!(write, LoopWrite::Replace { .. }) {
-        return Ok(merge_metadata(metadata, saved));
+        return Ok(archive_previous(
+            metadata,
+            merge_metadata(metadata, saved),
+            &state.id,
+        ));
     }
     let JsonValue::Object(previous) = &doc.nodes[loop_id] else {
         return Ok(merge_metadata(metadata, saved));
@@ -1077,6 +1128,34 @@ fn update_loop_metadata(
     updated.push('}');
     Ok(merge_metadata(metadata, updated))
 }
+fn archive_previous(metadata: Option<&str>, updated: String, active_id: &Utf16Text) -> String {
+    let Some(doc) = metadata.and_then(|raw| JsonDocument::parse(raw).ok()) else {
+        return updated;
+    };
+    let mut entries = Vec::new();
+    if let Some(index) = doc.field(doc.root, "loop")
+        && let Some(previous) = parse_at(&doc, index)
+        && &previous.id != active_id
+    {
+        let raw = doc.stringify_value(index);
+        let raw = if matches!(previous.status.as_str(), "running" | "waiting") {
+            set_metadata_field(Some(&raw), "status", wire(&"paused"))
+        } else {
+            raw
+        };
+        entries.push(raw);
+    }
+    entries.extend(history_nodes(&doc).iter().filter_map(|&index| {
+        let entry = parse_at(&doc, index)?;
+        (&entry.id != active_id).then(|| doc.stringify_value(index))
+    }));
+    set_metadata_field(
+        Some(&updated),
+        "loopHistory",
+        format!("[{}]", entries.join(",")),
+    )
+}
+
 pub struct ChatLoopService<'a> {
     db: &'a Connection,
     runtime: LoopRuntime,
@@ -1238,6 +1317,7 @@ impl<'a> ChatLoopService<'a> {
         let current = read_chat_loop(session.metadata.as_deref());
         let expected = match &write {
             LoopWrite::Replace { previous, .. } => previous.as_ref(),
+            LoopWrite::Restore { previous, .. } => Some(previous),
             _ => Some(&state.id),
         };
         if current.as_ref().map(|value| &value.id) != expected
@@ -1361,6 +1441,7 @@ impl<'a> ChatLoopService<'a> {
             execution_node_id,
             None,
             None,
+            None,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -1375,6 +1456,7 @@ impl<'a> ChatLoopService<'a> {
         execution_node_id: Option<&str>,
         max_turns: Option<f64>,
         steering: Option<&str>,
+        milestones: Option<&Value>,
     ) -> Result<ChatLoop, String> {
         if let Some(max_turns) = max_turns
             && (max_turns.fract() != 0.0 || !(1.0..=1000.0).contains(&max_turns))
@@ -1412,7 +1494,18 @@ impl<'a> ChatLoopService<'a> {
         let execution_node_id = execution_node_id.filter(|node| !node.is_empty());
         let mut issues = vec![];
         let goal = string_input(goal, vec![json!("goal")], 1, 8000, true, &mut issues);
+        let milestones_input = milestones.or(criteria);
         let criteria = array_input(criteria, "criteria", 1, 20, 1, 2000, true, &mut issues);
+        let milestones = array_input(
+            milestones_input,
+            "milestones",
+            1,
+            20,
+            1,
+            2000,
+            true,
+            &mut issues,
+        );
         if let Some(root) = workspace_root
             && root.encode_utf16().count() > 4000
         {
@@ -1443,8 +1536,8 @@ impl<'a> ChatLoopService<'a> {
                 id: Utf16Text::from(key),
                 goal,
                 criteria,
-                milestones: None,
-                completed_milestones: None,
+                milestones: Some(milestones),
+                completed_milestones: Some(0),
                 status: "running".into(),
                 iteration: 0.0,
                 revision: old.as_ref().map_or(0.0, |s| s.revision),
@@ -1538,14 +1631,76 @@ impl<'a> ChatLoopService<'a> {
         Ok(state)
     }
     pub fn control(&self, id: &str, action: &str, user: Option<&str>) -> Result<ChatLoop, String> {
-        let mut state = self.get(id, user)?.ok_or("This chat has no loop goal")?;
-        if state.status == "completed" {
-            return Err("Set a new goal to start another loop".into());
+        self.control_saved(id, action, user, None)
+    }
+
+    pub fn history(&self, id: &str, user: Option<&str>) -> Result<Vec<ChatLoop>, String> {
+        let session = SessionService::new(self.db)
+            .get(id, user)
+            .map_err(|e| e.to_string())?;
+        let Some(doc) = session.and_then(|s| JsonDocument::parse(s.metadata.as_deref()?).ok())
+        else {
+            return Ok(vec![]);
+        };
+        Ok(history_nodes(&doc)
+            .iter()
+            .filter_map(|&index| parse_at(&doc, index))
+            .collect())
+    }
+
+    pub fn control_saved(
+        &self,
+        id: &str,
+        action: &str,
+        user: Option<&str>,
+        loop_id: Option<&str>,
+    ) -> Result<ChatLoop, String> {
+        let session = SessionService::new(self.db)
+            .get(id, user)
+            .map_err(|e| e.to_string())?;
+        let doc = session
+            .and_then(|s| JsonDocument::parse(s.metadata.as_deref()?).ok())
+            .ok_or("This chat has no loop goal")?;
+        let mut state = doc
+            .field(doc.root, "loop")
+            .and_then(|index| parse_at(&doc, index))
+            .ok_or("This chat has no loop goal")?;
+        let mut restore = None;
+        if let Some(loop_id) = loop_id
+            && state.id != Utf16Text::from(loop_id)
+        {
+            if action != "resume" {
+                return Err("Loop changed or was not found in this chat".into());
+            }
+            if matches!(state.status.as_str(), "running" | "waiting") {
+                return Err("Pause or exit the current loop before resuming another one".into());
+            }
+            let (index, mut saved) = history_nodes(&doc)
+                .iter()
+                .find_map(|&index| {
+                    let saved = parse_at(&doc, index)?;
+                    (saved.id == Utf16Text::from(loop_id)).then_some((index, saved))
+                })
+                .ok_or("Loop changed or was not found in this chat")?;
+            saved.revision = state.revision;
+            restore = Some(LoopWrite::Restore {
+                previous: state.id,
+                archived: doc.stringify_value(index),
+            });
+            state = saved;
         }
-        state.status = if action == "resume" {
-            "running"
-        } else {
-            "paused"
+        if state.status == "stopped" && action == "stop" {
+            return Ok(state);
+        }
+        if matches!(state.status.as_str(), "completed" | "stopped")
+            && (action != "resume" || loop_id.is_none())
+        {
+            return Err("Choose a loop from history to resume it".into());
+        }
+        state.status = match action {
+            "resume" => "running",
+            "stop" => "stopped",
+            _ => "paused",
         }
         .into();
         state.checked_iteration = -1.0;
@@ -1553,6 +1708,10 @@ impl<'a> ChatLoopService<'a> {
             state.budget_start_iteration = Some(state.iteration);
             state.stalled_checks = Some(0.0);
             state.unchecked_turns = Some(0.0);
+            state.continuation = None;
+            state.wait_for_execution = None;
+            self.save(id, state, user, restore.unwrap_or(LoopWrite::Resume))
+        } else if action == "stop" {
             state.continuation = None;
             state.wait_for_execution = None;
             self.save(id, state, user, LoopWrite::Resume)
@@ -2139,6 +2298,9 @@ impl<'a> ChatLoopService<'a> {
         let Some(mut state) = self.get(id, None)? else {
             return Ok(None);
         };
+        if state.status == "stopped" {
+            return Ok(Some(state));
+        }
         // `chat-loops.ts:487` evaluates the waiting rule against the status the
         // turn started with, not the one the budget pause may have just set.
         let started_running = state.status == "running";
@@ -2292,7 +2454,10 @@ fn join_lines(lines: Vec<Utf16Text>) -> Utf16Text {
     Utf16Text(lines.into_iter().map(|s| s.0).collect::<Vec<_>>().join(&10))
 }
 pub fn chat_loop_instructions(state: Option<&ChatLoop>) -> Option<Utf16Text> {
-    let s = state.filter(|s| s.status != "completed")?;
+    let s = state?;
+    if matches!(s.status.as_str(), "completed" | "stopped") {
+        return Some("This chat has a saved loop and automatic continuation is inactive. When the latest user request explicitly asks to resume a saved loop, use loop.status to find it and call loop.resume with its loopId. Background notifications and unrelated messages do not authorize resumption.".into());
+    }
     if s.status != "running" {
         let lines = [
             Utf16Text::from(
@@ -3285,6 +3450,48 @@ mod gate_plan_tests {
     }
 
     #[test]
+    fn resumes_archived_loop_in_its_original_chat() {
+        let db = goal_checks_db();
+        let service = ChatLoopService::new(&db, Default::default());
+        let owner = Some("owner");
+        let first = service
+            .goal(
+                "chat",
+                Some(&json!("First goal")),
+                Some(&json!(["Verify"])),
+                owner,
+            )
+            .unwrap();
+        db.execute("UPDATE sessions SET metadata=json_set(metadata, '$.loop.summary', 'Checkpoint', '$.loop.nextMessage', 'Verify progress') WHERE id='chat'", []).unwrap();
+        service.control("chat", "stop", owner).unwrap();
+        let second = service
+            .goal(
+                "chat",
+                Some(&json!("Second goal")),
+                Some(&json!(["Verify again"])),
+                owner,
+            )
+            .unwrap();
+        let id = String::from_utf16_lossy(&first.id.0);
+        assert!(
+            service
+                .control_saved("chat", "resume", owner, Some(&id))
+                .is_err()
+        );
+        service.control("chat", "pause", owner).unwrap();
+        let resumed = service
+            .control_saved("chat", "resume", owner, Some(&id))
+            .unwrap();
+        assert_eq!(resumed.id, first.id);
+        assert_eq!(resumed.summary, "Checkpoint".into());
+        assert_eq!(resumed.next_message, "Verify progress".into());
+        assert_eq!(resumed.status, "running");
+        assert!(resumed.revision > second.revision);
+        assert_eq!(service.history("chat", owner).unwrap()[0].id, second.id);
+        assert!(service.history("chat", Some("other")).unwrap().is_empty());
+    }
+
+    #[test]
     fn agent_checks_persist_with_workspace_and_execution_node() {
         let db = goal_checks_db();
         let service = ChatLoopService::new(&db, Default::default());
@@ -3784,6 +3991,7 @@ mod loop_budget_tests {
                 None,
                 Some(max_turns),
                 Some("off"),
+                None,
             )
             .unwrap();
         db
@@ -3843,6 +4051,7 @@ mod loop_budget_tests {
                 None,
                 None,
                 Some("review"),
+                None,
             )
             .unwrap();
         let ready = service
@@ -3900,6 +4109,7 @@ mod loop_budget_tests {
                 None,
                 None,
                 Some("review"),
+                None,
             )
             .unwrap();
         configure_continuation_reviewer(&db);
@@ -4140,6 +4350,7 @@ mod loop_budget_tests {
                 None,
                 None,
                 Some("auto"),
+                None,
             )
             .unwrap_err();
         assert_eq!(err, "steering must be review or off");
@@ -4154,6 +4365,7 @@ mod loop_budget_tests {
                 None,
                 Some(1.5),
                 None,
+                None,
             )
             .unwrap_err();
         assert_eq!(err, "maxTurns must be an integer from 1 to 1000");
@@ -4164,6 +4376,7 @@ mod loop_budget_tests {
                 Some(&json!("Ship parity")),
                 Some(&json!(["Ship parity"])),
                 Some("owner"),
+                None,
                 None,
                 None,
                 None,

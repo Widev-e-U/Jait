@@ -56,7 +56,7 @@ async function runOnce() {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("agent loop provider retry", () => {
-  it("retries a connection timeout five times with exponential backoff", async () => {
+  it("retries a connection timeout five times with exponential backoff capped at 30 seconds", async () => {
     vi.useFakeTimers();
     try {
       const failure = new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
@@ -65,7 +65,7 @@ describe("agent loop provider retry", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(fetch).toHaveBeenCalledTimes(1);
 
-      const delays = [3_000, 6_000, 12_000, 24_000, 48_000];
+      const delays = [3_000, 6_000, 12_000, 24_000, 30_000];
       for (const [index, delay] of delays.entries()) {
         await vi.advanceTimersByTimeAsync(delay - 1);
         expect(fetch).toHaveBeenCalledTimes(index + 1);

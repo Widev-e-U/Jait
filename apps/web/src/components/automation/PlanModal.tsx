@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Loader2, Play, Check, ChevronDown, ChevronRight, Trash2, Plus, PlayCircle, SkipForward, Pencil, Bot, LayoutTemplate } from 'lucide-react'
+import { Loader2, Play, Check, ChevronDown, ChevronRight, Trash2, Plus, PlayCircle, SkipForward, Pencil, Sparkles, LayoutTemplate } from 'lucide-react'
 import {
   agentsApi,
   type AutomationPlan,
@@ -410,7 +410,7 @@ export function PlanModal({
                   {generating ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <Bot className="h-3.5 w-3.5" />
+                    <Sparkles className="h-3.5 w-3.5" />
                   )}
                   Generate
                 </Button>

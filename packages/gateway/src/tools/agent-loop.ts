@@ -414,7 +414,9 @@ export function formatConnectionError(
 export function isTransientTransportError(error: unknown): boolean {
   const err = error as { name?: string; cause?: { code?: string; name?: string } } | null;
   const code = err?.cause?.code;
-  return err?.cause?.name === "HeadersTimeoutError"
+  return err?.name === "TimeoutError"
+    || err?.cause?.name === "TimeoutError"
+    || err?.cause?.name === "HeadersTimeoutError"
     || err?.cause?.name === "BodyTimeoutError"
     || code === "UND_ERR_HEADERS_TIMEOUT"
     || code === "UND_ERR_BODY_TIMEOUT"
@@ -430,11 +432,18 @@ function describeTransportError(error: unknown): string {
   const err = error as { name?: string; message?: string; cause?: { code?: string; name?: string } } | null;
   const code = err?.cause?.code;
   const causeName = err?.cause?.name;
+  if (err?.name === "TimeoutError" || causeName === "TimeoutError") return "request timeout";
   if (causeName === "HeadersTimeoutError" || code === "UND_ERR_HEADERS_TIMEOUT") return "headers timeout (backend hung)";
   if (causeName === "BodyTimeoutError" || code === "UND_ERR_BODY_TIMEOUT") return "body timeout (stream stalled)";
   if (code === "UND_ERR_SOCKET" || code === "ECONNRESET" || code === "EPIPE") return `connection dropped (${code ?? "undici socket error"})`;
   if (code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") return "timed out";
   return err?.message || "unknown transport failure";
+}
+
+function transportRetryDelayMs(attempt: number): number {
+  const override = Number.parseInt(process.env["JAIT_TRANSPORT_RETRY_BASE_MS"] ?? "", 10);
+  const baseMs = Number.isFinite(override) && override >= 0 ? override : TRANSPORT_RETRY_BASE_DELAY_MS;
+  return Math.min(30_000, baseMs * 2 ** Math.max(0, attempt - 1));
 }
 
 /** Priority levels for queued tool calls */
@@ -2308,9 +2317,9 @@ export { serializeToolResultForModel } from "./model-result.js";
 const MAX_PLAIN_TEXT_RETRIES = 2;
 /** Max times we re-prompt when a provider ends a round without text or tool calls. */
 const MAX_EMPTY_RESPONSE_RETRIES = 2;
-/** Max retries for transient LLM transport failures in a turn (93s of backoff). */
+/** Max retries for transient LLM transport failures in a turn (75s of default backoff). */
 const MAX_TRANSPORT_RETRIES = 5;
-/** First transport retry delay; doubles on each subsequent retry. */
+/** First transport retry delay; doubles up to the 30-second cap. */
 const TRANSPORT_RETRY_BASE_DELAY_MS = 3_000;
 /**
  * Max times a `429 Too Many Requests` response is retried within a turn without
@@ -4057,11 +4066,12 @@ export async function runAgentLoop(
       // not retried — a dead backend stays dead.
       if (isTransientTransportError(fetchErr) && transportRetries < MAX_TRANSPORT_RETRIES) {
         transportRetries++;
-        const waitMs = TRANSPORT_RETRY_BASE_DELAY_MS * 2 ** (transportRetries - 1);
+        const waitMs = transportRetryDelayMs(transportRetries);
         log.warn(
           `LLM transport failure on round ${round} (${describeTransportError(fetchErr)}) — `
             + `retrying in ${waitMs}ms (attempt ${transportRetries}/${MAX_TRANSPORT_RETRIES})`,
         );
+        onEvent?.({ type: "content_rollback", contentLength: fullContent.length, segments: segments.length });
         emitProviderRetry(onEvent, segments, {
           classification: { reason: "transport", retryAfterMs: null, detail: describeTransportError(fetchErr) },
           attempt: transportRetries,
@@ -4069,6 +4079,9 @@ export async function runAgentLoop(
           delayMs: waitMs,
         });
         await sleepUntilAborted(waitMs, abort.signal);
+        if (abort.signal.aborted) {
+          return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: true, hitMaxRounds: false, persisted };
+        }
         // Restore per-attempt state the failed round already consumed.
         forceFinalAnswer = answerOnlyRound || forceFinalAnswer;
         quarantinedToolNames = roundQuarantinedToolNames;
@@ -4123,12 +4136,40 @@ const connectionMessage = formatConnectionError(fetchErr, llm);
     if (currentRound.streamEnd?.kind === "eof" && !abort.signal.aborted) {
       // The response may contain partial text or even parseable tool arguments.
       // Only a terminated response can commit a new message or execute a tool.
+      // Retry prematurely closed SSE streams (common on free/proxied backends)
+      // after rolling back any partial streamed tokens.
+      onEvent?.({ type: "content_rollback", contentLength: fullContent.length, segments: segments.length });
+      if (transportRetries < MAX_TRANSPORT_RETRIES) {
+        transportRetries++;
+        const waitMs = transportRetryDelayMs(transportRetries);
+        const detail = "stream closed before completion signal";
+        log.warn(
+          `LLM stream closed prematurely (eof) on round ${round + 1} — `
+            + `retrying in ${waitMs}ms (attempt ${transportRetries}/${MAX_TRANSPORT_RETRIES})`,
+        );
+        emitProviderRetry(onEvent, segments, {
+          classification: { reason: "transport", retryAfterMs: null, detail },
+          attempt: transportRetries,
+          maxAttempts: MAX_TRANSPORT_RETRIES,
+          delayMs: waitMs,
+        });
+        await sleepUntilAborted(waitMs, abort.signal);
+        if (abort.signal.aborted) {
+          return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: true, hitMaxRounds: false, persisted };
+        }
+        forceFinalAnswer = answerOnlyRound || forceFinalAnswer;
+        quarantinedToolNames = roundQuarantinedToolNames;
+        round--;
+        continue;
+      }
       const message = "The model stream closed before sending a completion signal. This turn is incomplete.";
       log.warn(message + " Session " + sessionId + ", round " + (round + 1));
-      onEvent?.({ type: "content_rollback", contentLength: fullContent.length, segments: segments.length });
       onEvent?.({ type: "error", message });
       return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
     }
+
+    // A healthy round completed streaming cleanly; reset the per-episode retry budget.
+    transportRetries = 0;
 
     fullContent += contentText;
     if (contentText.trim()) {
@@ -5514,7 +5555,7 @@ const connectionMessage = formatConnectionError(fetchErr, llm);
     // Restrict continuation to executable turns and evidence from this turn.
     const cleanStop = finishReason === "stop" || (finishReason === null && currentRound.streamEnd?.kind === "done");
     const finalText = contentText.trim();
-    if (cleanStop && (mode === "agent" || mode === "swarm") && hasTools && (roundToolSchemas.length || answerOnlyRound)
+    if (cleanStop && (mode === "agent" || mode === "swarm") && hasTools && !answerOnlyRound && roundToolSchemas.length > 0
       && !WAITING_OR_BLOCKED.test(finalText)) {
       const planUpdated = executedToolCalls.some(call => call.ok && call.tool === "todo");
       const todos = planUpdated ? getSessionTodos(toolSessionId) : [];

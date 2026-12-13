@@ -9,6 +9,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronLeft, ChevronRight, Forward, Play, Reply, Search, Smile } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { LoadingState } from '@/components/ui/loading-state'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ZoomableImage } from '@/components/chat/image-viewer'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
@@ -85,7 +86,7 @@ function AlbumSlide({ attachment, active }: { attachment: MessengerAttachmentDat
         </div> : <img src={url} alt={attachment.name} className="h-full min-h-0 w-full object-contain" />
         : tooLarge ? <p role="alert" className="text-sm text-muted-foreground">Attachment exceeds 20 MB</p>
         : error && active ? <Button variant="outline" onClick={() => setAttempt(n => n + 1)}>Retry attachment</Button>
-        : <p role="status" className="text-sm text-muted-foreground">Loading {video ? 'video' : 'image'}…</p>}
+        : <LoadingState label={video ? 'Loading video…' : 'Loading image…'} />}
     </div>
     <div className="mt-3 flex h-5 items-center gap-3">
       {url && <a href={url} download={attachment.name} tabIndex={active ? undefined : -1} className="text-sm underline">Download {video ? 'video' : 'image'}</a>}
@@ -199,7 +200,7 @@ function MessengerImageOrVideo({ attachment, large, moreAttachments, onOpen }: {
       <a href={url} download={attachment.name} className="break-all text-sm underline">Download {attachment.name}</a>
     </div>
       : <div className={attachment.image ? 'flex items-center justify-center rounded-lg bg-background/40 p-3 ' + (large ? 'min-h-40 w-full' : 'min-h-28 min-w-32') : ''}>
-        {busy ? <span role="status" className="text-xs text-muted-foreground">Loading {attachment.image ? 'image' : 'attachment'}…</span>
+        {busy ? <LoadingState label={attachment.image ? 'Loading image…' : 'Loading attachment…'} variant="inline" />
           : <Button size="sm" variant="outline" disabled={tooLarge} onClick={() => setAttempt(n => n + 1)}>{tooLarge ? 'Attachment exceeds 20 MB' : error ? 'Retry attachment' : attachment.image ? 'Load image' : video ? 'Load video' : 'Load attachment'}</Button>}
       </div>}
     {(error || playbackError) && <p role="alert" className="mt-1 text-xs text-destructive">

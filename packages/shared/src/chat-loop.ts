@@ -44,7 +44,7 @@ export const ChatLoopSchema = z.object({
   // Older goals use their acceptance criteria as milestones until saved again.
   milestones: z.array(z.string().trim().min(1).max(2000)).min(1).max(20).optional(),
   completedMilestones: z.number().int().nonnegative().max(20).optional(),
-  status: z.enum(["running", "paused", "waiting", "completed", "error"]),
+  status: z.enum(["running", "paused", "waiting", "completed", "error", "stopped"]),
   iteration: z.number().int().nonnegative(),
   revision: z.number().int().nonnegative(),
   checkedIteration: z.number().int().min(-1),
@@ -127,4 +127,15 @@ export function readChatLoop(metadata: unknown): ChatLoop | null {
     const parsed = ChatLoopSchema.safeParse(value?.loop);
     return parsed.success ? parsed.data : null;
   } catch { return null; }
+}
+
+export function readChatLoopHistory(metadata: unknown): ChatLoop[] {
+  try {
+    const value = typeof metadata === "string" ? JSON.parse(metadata) : metadata;
+    if (!Array.isArray(value?.loopHistory)) return [];
+    return value.loopHistory.flatMap((entry: unknown) => {
+      const loop = readChatLoop({ loop: entry });
+      return loop ? [loop] : [];
+    });
+  } catch { return []; }
 }

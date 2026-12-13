@@ -36,11 +36,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{Map, Value, json};
+use std::sync::{Arc, Mutex, Weak};
 
 use super::auth::{self, AuthState};
 
 /// Handlers that exist in the TypeScript module but are not ported yet.
 pub const DEFERRED: [&str; 0] = [];
+
+type HubSlot = Weak<Mutex<Option<Arc<crate::ws::WsHub>>>>;
 
 #[derive(Clone)]
 pub struct GitRoutes {
@@ -48,6 +51,7 @@ pub struct GitRoutes {
     /// Optional user secret store, used by the forge/GitHub credential routes.
     user_secrets: Option<UserSecretService>,
     authority: Option<GitAuthority>,
+    device_inventory: HubSlot,
     /// Host consent for network destinations; without it fetch, pull and push are refused.
     network: Option<NetworkGate>,
     processes: crate::execution::process_runner::ProcessPool,
@@ -62,6 +66,7 @@ impl GitRoutes {
             auth,
             user_secrets: None,
             authority: None,
+            device_inventory: Weak::new(),
             network: None,
             processes,
             blocking,
@@ -79,6 +84,11 @@ impl GitRoutes {
 
     pub fn with_authority(mut self, authority: GitAuthority) -> Self {
         self.authority = Some(authority);
+        self
+    }
+
+    pub(crate) fn with_device_inventory(mut self, hub: HubSlot) -> Self {
+        self.device_inventory = hub;
         self
     }
 
@@ -108,6 +118,7 @@ impl GitRoutes {
         Router::new()
             .route("/api/git/status", post(status))
             .route("/api/git/branches", post(branches))
+            .route("/api/git/inventory", post(inventory))
             .route("/api/git/fetch", post(fetch))
             .route("/api/git/pull", post(pull))
             .route("/api/git/sync", post(sync))
@@ -1535,6 +1546,85 @@ async fn branches(State(state): State<GitRoutes>, request: Request) -> Response 
         Ok(list) => ok_json(json!({ "branches": list, "isRepo": true })),
         Err(response) => *response,
     }
+}
+
+/// Return the local branch, remote ref and linked worktree metadata for an authorized repository.
+async fn inventory(request: Request) -> Response {
+    let body = match json_body(request).await {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    let cwd = match require_cwd(&body) {
+        Ok(cwd) => cwd,
+        Err(response) => return *response,
+    };
+    match git_task(move || read_inventory(&cwd)).await {
+        Ok(inventory) => ok_json(inventory),
+        Err(response) => *response,
+    }
+}
+
+pub(crate) const INVENTORY_ROOT_ARGS: &[&str] = &["rev-parse", "--show-toplevel"];
+pub(crate) const INVENTORY_REF_ARGS: &[&str] = &[
+    "for-each-ref",
+    "--format=%(refname)%00%(objectname)%00%(symref)",
+    "refs/heads/",
+    "refs/remotes/",
+];
+pub(crate) const INVENTORY_WORKTREE_ARGS: &[&str] = &["worktree", "list", "--porcelain", "-z"];
+
+fn read_inventory(cwd: &str) -> Result<Value, String> {
+    let root = git_exec(cwd, INVENTORY_ROOT_ARGS)?;
+    let refs = git_exec(cwd, INVENTORY_REF_ARGS)?;
+    let listing = git_exec(cwd, INVENTORY_WORKTREE_ARGS)?;
+    Ok(parse_inventory(&root, &refs, &listing))
+}
+
+pub(crate) fn parse_inventory(root: &str, refs: &str, listing: &str) -> Value {
+    // Strip Git's record terminator only. Worktree paths can contain whitespace.
+    let root = root
+        .strip_suffix("\r\n")
+        .or_else(|| root.strip_suffix('\n'))
+        .unwrap_or(root);
+    let branches: Vec<_> = refs
+        .lines()
+        .filter_map(|line| {
+            let (reference, rest) = line.split_once('\0')?;
+            let (head, symbolic_target) = rest.split_once('\0')?;
+            if !symbolic_target.is_empty() {
+                return None;
+            }
+            let (namespace, name) = reference.strip_prefix("refs/")?.split_once('/')?;
+            Some(json!({"name": name, "head": head, "remote": namespace == "remotes"}))
+        })
+        .collect();
+    let worktrees: Vec<_> = listing
+        .split("\0\0")
+        .filter_map(|record| {
+            let mut fields = record.split('\0');
+            let path = fields.next()?.strip_prefix("worktree ")?;
+            let mut head = None;
+            let mut branch = None;
+            let mut bare = false;
+            let mut locked = false;
+            let mut prunable = false;
+            for field in fields {
+                match field.split_once(' ').unwrap_or((field, "")) {
+                    ("HEAD", value) => head = Some(value),
+                    ("branch", value) => branch = value.strip_prefix("refs/heads/"),
+                    ("bare", _) => bare = true,
+                    ("locked", _) => locked = true,
+                    ("prunable", _) => prunable = true,
+                    _ => {}
+                }
+            }
+            Some(json!({
+                "path": path, "head": head, "branch": branch, "current": path == root,
+                "bare": bare, "locked": locked, "prunable": prunable,
+            }))
+        })
+        .collect();
+    json!({"branches": branches, "worktrees": worktrees})
 }
 
 /// `POST /api/git/fetch` (git.ts:321)

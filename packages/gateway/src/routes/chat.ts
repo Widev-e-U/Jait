@@ -3207,7 +3207,7 @@ export function registerChatRoutes(
     if (!user) return;
     const { sessionId } = request.params as { sessionId: string };
     if (!sessionService?.getById(sessionId, user.id)) return reply.status(404).send({ error: "NOT_FOUND" });
-    return { loop: chatLoops?.get(sessionId, user.id) ?? null };
+    return { loop: chatLoops?.get(sessionId, user.id) ?? null, history: chatLoops?.history(sessionId, user.id) ?? [] };
   });
   app.post("/api/sessions/:sessionId/loop", async (request, reply) => {
     const user = await requireAuth(request, reply, config.jwtSecret);
@@ -3215,8 +3215,9 @@ export function registerChatRoutes(
     const { sessionId } = request.params as { sessionId: string };
     if (!sessionService?.getById(sessionId, user.id)) return reply.status(404).send({ error: "NOT_FOUND" });
     const body = request.body as Record<string, unknown> | null;
-    if (!chatLoops || !body || !["pause", "resume"].includes(body.action as string)) return reply.status(400).send({ error: "VALIDATION_ERROR" });
-    try { return { loop: chatLoops.control(sessionId, body.action as "pause" | "resume", user.id) }; }
+    if (!chatLoops || !body || !(body.action === "pause" || body.action === "resume" || body.action === "stop")) return reply.status(400).send({ error: "VALIDATION_ERROR" });
+    if (body.loopId !== undefined && typeof body.loopId !== "string") return reply.status(400).send({ error: "VALIDATION_ERROR" });
+    try { return { loop: chatLoops.control(sessionId, body.action, user.id, body.loopId) }; }
     catch (error) { return reply.status(409).send({ error: "LOOP_CONFLICT", details: error instanceof Error ? error.message : "Cannot update loop" }); }
   });
   // User-defined goal checks. Hidden checks are run at completion but never disclosed to the model.

@@ -2,7 +2,7 @@ import { UsageReceipt } from "./usage-receipt"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Editor from '@monaco-editor/react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Brain, Check, ChevronRight, Copy, Loader2, MessageSquare, Wrench, X, Clock, Zap, Database, BarChart3 } from 'lucide-react'
+import { Brain, Check, ChevronRight, Copy, MessageSquare, Wrench, X, Clock, Zap, Database, BarChart3 } from 'lucide-react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import {
   Dialog,
@@ -18,6 +18,7 @@ import type { LlmContextFlow, LlmContextFlowRound, RoundMetrics } from '@/hooks/
 import { useEditorThemeName } from '@/hooks/use-editor-theme'
 import { applyActiveMonacoTheme } from '@/lib/vscode-theme-store'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { LoadingState } from '@/components/ui/loading-state'
 
 type TraceRow =
   | { id: string; kind: 'summary'; flow: LlmContextFlow }
@@ -572,10 +573,7 @@ function TraceList({ open, rows, contextFlow, loading }: { open: boolean; rows: 
           </div>
         </div>
       ) : loading ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border text-sm text-muted-foreground">
-          <Loader2 className="h-5 w-5 animate-spin" />
-          <span>Loading context trace…</span>
-        </div>
+        <LoadingState label="Loading context trace…" className="min-h-0 flex-1 rounded-md border border-dashed border-border" />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground">
           <MessageSquare className="mr-2 h-4 w-4" />
@@ -641,7 +639,7 @@ export function LlmContextFlowDialog({ open, onOpenChange, contextFlow, response
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
             <div className="min-w-0">
               <DialogTitle className="truncate text-sm font-semibold">LLM Context Flow</DialogTitle>
-              <DialogDescription className="truncate text-xs">
+              <DialogDescription className={cn("truncate text-xs", isLoading && "sr-only")}>
                 {contextFlow
                   ? `${contextFlow.provider}${contextFlow.model ? ` / ${contextFlow.model}` : ''} · ${contextFlow.rounds.length} round${contextFlow.rounds.length === 1 ? '' : 's'}`
                   : isLoading ? 'Loading context trace…'
@@ -682,6 +680,8 @@ export function LlmContextFlowDialog({ open, onOpenChange, contextFlow, response
 
         {mode === 'trace' ? (
           <TraceList key="trace-list" open={open} rows={rows} contextFlow={contextFlow} loading={isLoading} />
+        ) : isLoading ? (
+          <LoadingState label="Loading context trace…" />
         ) : (
           <RawContextEditor rawText={rawText} />
         )}

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 
 for (const browser of [false, true]) {
   test(`desktop message rail shares the transcript height${browser ? ' with the browser panel floating above it' : ''}`, async ({ page }) => {
@@ -45,6 +45,41 @@ for (const browser of [false, true]) {
     expect(Math.min(...heights)).toBeGreaterThan(350)
   })
 }
+
+test('message rail follows the live transcript to the bottom', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const fixture = path.resolve(__dirname, 'fixtures/conversation-stream-completion.html')
+  await page.goto(`/@fs${fixture}?minimap`)
+
+  const transcript = page.locator('[data-conversation-scroll]')
+  const rail = page.getByRole('navigation', { name: 'Chat message navigation' }).locator('.chat-message-rail-scroll')
+  const distanceFromBottom = (locator: Locator) => locator.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
+  await expect.poll(() => rail.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100)
+  await expect.poll(() => distanceFromBottom(rail)).toBeLessThan(2)
+
+  await page.getByRole('button', { name: 'Start reply' }).click()
+  await expect(rail.getByRole('button', { name: /Current prompt/ })).toBeInViewport({ ratio: 1 })
+  await rail.evaluate(el => { el.scrollTop = 0 })
+  await expect.poll(() => distanceFromBottom(rail)).toBeGreaterThan(100)
+  const growReply = page.getByRole('button', { name: 'Grow reply' })
+  await growReply.click()
+  await expect.poll(() => distanceFromBottom(transcript)).toBeLessThan(2)
+  await expect.poll(() => distanceFromBottom(rail)).toBeLessThan(2)
+
+  await transcript.hover()
+  await page.mouse.wheel(0, -450)
+  await expect.poll(() => distanceFromBottom(transcript)).toBeGreaterThan(300)
+  await rail.evaluate(el => { el.scrollTop = 0 })
+  const transcriptHeight = await transcript.evaluate(el => el.scrollHeight)
+  await growReply.click()
+  await expect.poll(() => transcript.evaluate(el => el.scrollHeight)).toBeGreaterThan(transcriptHeight + 500)
+  expect(await rail.evaluate(el => el.scrollTop)).toBe(0)
+
+  await transcript.hover()
+  await page.mouse.wheel(0, 5_000)
+  await expect.poll(() => distanceFromBottom(transcript)).toBeLessThan(2)
+  await expect.poll(() => distanceFromBottom(rail)).toBeLessThan(2)
+})
 
 for (const [scenario, query] of [
   ['follow-up prompt', ''],

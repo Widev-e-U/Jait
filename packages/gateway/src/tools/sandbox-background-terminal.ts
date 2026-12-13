@@ -12,6 +12,13 @@ export async function runSandboxBackgroundTerminal(
   wait: { isBackground: boolean; yieldTimeMs: number } = { isBackground: true, yieldTimeMs: 5000 },
 ): Promise<ToolResult> {
   if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
+  if (!("containerName" in options) && typeof manager.prepareCommandSandbox === "function") {
+    try {
+      await manager.prepareCommandSandbox();
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
+  }
   const startedAt = Date.now();
   const execution = manager.startBackgroundCommand(options);
   const terminalId = `sandbox-command-${uuidv7()}`;

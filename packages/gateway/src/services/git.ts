@@ -8,7 +8,7 @@ import { getStateDirectory } from "../state-directory.js";
  */
 
 import { exec as execCb, spawn } from "node:child_process";
-import { readFile, writeFile, unlink, mkdir, rm, readdir, stat, lstat, cp } from "node:fs/promises";
+import { readFile, writeFile, unlink, mkdir, rm, readdir, stat, lstat, cp, symlink, readlink } from "node:fs/promises";
 import { existsSync, constants } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
@@ -443,6 +443,7 @@ export function gitCommandMode(args: string): GitLockMode {
       ? "read"
       : "write";
   }
+  if (subcommand === "worktree" && /^worktree\s+list(?:\s|$)/.test(args.trim())) return "read";
   if (subcommand === "symbolic-ref") return args.trim().split(/\s+/).length <= 2 ? "read" : "write";
   return GIT_READ_ONLY_SUBCOMMANDS.has(subcommand) ? "read" : "write";
 }
@@ -2055,6 +2056,7 @@ export class GitService {
     const useFast = options?.fastPath ?? (await this.isLargeRepo(cwd));
     if (useFast) {
       await this.createWorktreeFast(cwd, worktreePath, baseCommit, newBranch);
+      await this.linkWorktreeNodeModules(cwd, worktreePath).catch(() => {});
       return { path: worktreePath, branch: newBranch };
     }
 
@@ -2064,7 +2066,106 @@ export class GitService {
       60_000,
     );
 
+    await this.linkWorktreeNodeModules(cwd, worktreePath).catch(() => {});
     return { path: worktreePath, branch: newBranch };
+  }
+
+  /**
+   * Make installed `node_modules` (and workspace symlink trees) available inside
+   * a fresh worktree without duplicating dependencies on disk or breaking
+   * workspace isolation (`@scope/pkg` relative symlinks stay pointed at the
+   * worktree's own workspace packages).
+   */
+  private async linkWorktreeNodeModules(src: string, dst: string): Promise<void> {
+    if (!existsSync(join(src, "package.json"))) return;
+    const srcRootNm = join(src, "node_modules");
+    const dstRootNm = join(dst, "node_modules");
+    if (!existsSync(srcRootNm) || existsSync(dstRootNm)) return;
+    // Never populate over tracked files; only link ignored dependency trees.
+    const tracked = await gitExec(src, "ls-files -- node_modules", 10_000).catch(() => "");
+    if (tracked.trim().length > 0) return;
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    // Create a real `node_modules` directory populated with symlinks rather than
+    // a top-level symlink so `.gitignore` rules like `node_modules/` (trailing
+    // slash) continue to ignore it and each worktree gets its own cache dirs
+    // (`.vitest-cache`, `.vite-temp`, `.cache`).
+    await this.mirrorWorkspaceNodeModules(srcRootNm, dstRootNm, linkType);
+
+    // Mirror workspace-level node_modules symlink skeletons (e.g. packages/*/node_modules,
+    // apps/*/node_modules) so relative symlinks into workspace packages resolve to the
+    // worktree's own copies while `.bun`/hoisted packages resolve through root node_modules.
+    const workspaceDirs = new Set<string>();
+    try {
+      const pkg = JSON.parse(await readFile(join(src, "package.json"), "utf8")) as {
+        workspaces?: string[] | { packages?: string[] };
+      };
+      const patterns = Array.isArray(pkg.workspaces)
+        ? pkg.workspaces
+        : Array.isArray(pkg.workspaces?.packages)
+          ? pkg.workspaces.packages
+          : [];
+      for (const pattern of patterns) {
+        if (typeof pattern !== "string" || pattern.startsWith("!")) continue;
+        if (pattern.endsWith("/*")) {
+          const parent = pattern.slice(0, -2);
+          const srcParent = join(src, parent);
+          if (!existsSync(srcParent)) continue;
+          for (const entry of await readdir(srcParent, { withFileTypes: true })) {
+            if (entry.isDirectory()) workspaceDirs.add(join(parent, entry.name));
+          }
+        } else if (!pattern.includes("*")) {
+          workspaceDirs.add(pattern);
+        }
+      }
+    } catch {
+      /* no workspace manifest */
+    }
+
+    for (const relPkg of workspaceDirs) {
+      const srcPkgNm = join(src, relPkg, "node_modules");
+      const dstPkgDir = join(dst, relPkg);
+      const dstPkgNm = join(dstPkgDir, "node_modules");
+      if (!existsSync(srcPkgNm) || !existsSync(dstPkgDir) || existsSync(dstPkgNm)) continue;
+      await this.mirrorWorkspaceNodeModules(srcPkgNm, dstPkgNm, linkType);
+    }
+  }
+
+  private async mirrorWorkspaceNodeModules(
+    srcDir: string,
+    dstDir: string,
+    linkType: "dir" | "junction",
+    depth = 0,
+  ): Promise<void> {
+    if (depth > 2) return;
+    await mkdir(dstDir, { recursive: true });
+    const entries = await readdir(srcDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (
+        entry.name === ".vite"
+        || entry.name === ".vite-temp"
+        || entry.name === ".cache"
+        || entry.name === ".vitest-cache"
+      ) {
+        continue;
+      }
+      const srcEntry = join(srcDir, entry.name);
+      const dstEntry = join(dstDir, entry.name);
+      if (existsSync(dstEntry)) continue;
+      const info = await lstat(srcEntry).catch(() => null);
+      if (!info) continue;
+      if (info.isSymbolicLink()) {
+        const target = await readlink(srcEntry);
+        await symlink(target, dstEntry).catch(() => {});
+      } else if (info.isDirectory()) {
+        if (entry.name.startsWith("@") || entry.name === ".bin") {
+          await this.mirrorWorkspaceNodeModules(srcEntry, dstEntry, linkType, depth + 1);
+        } else {
+          await symlink(resolve(srcEntry), dstEntry, linkType).catch(() => {});
+        }
+      } else if (info.isFile()) {
+        await symlink(resolve(srcEntry), dstEntry).catch(() => {});
+      }
+    }
   }
 
   /**

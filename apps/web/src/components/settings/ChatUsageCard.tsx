@@ -4,6 +4,7 @@ import type { ChatUsageHistory, ChatUsagePeriod } from '@jait/shared'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { getApiUrl } from '@/lib/gateway-url'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const integer = new Intl.NumberFormat()
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 2 })
@@ -128,7 +129,7 @@ export function ChatUsageCard({ token, title }: { token: string | null; title: R
           <span>Chat usage could not be loaded.</span>
           <Button size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>Retry</Button>
         </div>
-      ) : <p role="status" className="min-h-36 text-sm text-muted-foreground">Loading chat usage…</p>}
+      ) : <LoadingState label="Loading chat usage…" className="min-h-36" />}
     </Card>
   )
 }

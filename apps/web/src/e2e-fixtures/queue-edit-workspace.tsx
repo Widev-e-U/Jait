@@ -29,6 +29,7 @@ function Harness() {
   const isMobile = window.innerWidth < 768
   const retryMode = new URLSearchParams(window.location.search).get('retry')
   const goalMode = new URLSearchParams(window.location.search).get('goal')
+  const goalProject = goalMode === 'with-diff' ? { id: 'goal-project', metadata: JSON.stringify({ repositoryId: 'goal-repo' }) } : null
   const pagedHistory = new URLSearchParams(window.location.search).has('paged-history')
   const deferredTool = new URLSearchParams(window.location.search).has('deferred-tool')
   const messageRailMode = new URLSearchParams(window.location.search).has('message-rail')
@@ -113,9 +114,9 @@ function Harness() {
   const [items, setItems] = useState<QueuedMessage[]>([{ id: 'queued-1', content: 'Edit this queued message', queuedAt: 1, held: true }])
   const props: ComponentProps<typeof DeveloperChatWorkspace> = {
     activeProject: null,
-    activeProjectId: fileReview ? 'fixture-project' : null,
+    activeProjectId: goalProject?.id ?? (fileReview ? 'fixture-project' : null),
     activeProjectDisplayName: null,
-    activeProjectRoot: null,
+    activeProjectRoot: goalProject ? '/fixture-goal' : null,
     activeSessionId: approvalMode || pagedHistory ? 'sample-chat' : 'queue-edit-fixture',
     sessionMetadata: goalMode && showGoal ? JSON.stringify({ loop: { id: 'layout-goal', goal: goalMode !== 'long' ? 'Improve the milestone layout in chat' : 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.', criteria: goalMode === 'long' ? Array.from({ length: 20 }, (_, i) => `Criterion ${i + 1}: Verify the migration preserves authorization boundaries and records deterministic evidence.`) : ['Chat stays in place'], ...(goalMode === 'long' ? {} : { milestones: ['Reproduce the layout issue', 'Arrange milestones', 'Check screen sizes', 'Verify chat interactions'], completedMilestones: 1 }), status: 'running', iteration: 1, revision: 1, checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: new Date().toISOString() } }) : null,
     availableFilesForMention: [{ path: 'src/queue-example.ts', name: 'queue-example.ts' }],
@@ -161,7 +162,7 @@ function Harness() {
     previewOpen: false,
     promptBeforeProcessingQueuedMessage: false,
     projectSuggestions: [],
-    projects: [],
+    projects: goalProject ? [goalProject] : [],
     projectsLoading: false,
     promptInputRef: promptRef,
     sendTarget: 'chat',

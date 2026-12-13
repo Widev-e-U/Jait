@@ -1738,14 +1738,14 @@ export class AcpProvider implements CliProviderAdapter {
     });
   }
 
-  async dispose(): Promise<void> {
+  async dispose(options?: { shutdown?: boolean }): Promise<void> {
     this.loginTerminal?.close();
     this.loginTerminal = null;
     if (this.authLoginProcess) {
       killAuthChildTree(this.authLoginProcess);
       this.authLoginProcess = null;
     }
-    await Promise.all([...this.sessions.keys()].map((sessionId) => this.stopSession(sessionId)));
+    await Promise.all([...this.sessions.keys()].map((sessionId) => this.stopSession(sessionId, options)));
     this.emitter.removeAllListeners();
   }
 
@@ -1753,7 +1753,7 @@ export class AcpProvider implements CliProviderAdapter {
     return this.sessions.has(sessionId);
   }
 
-  async stopSession(sessionId: string, options: { awaitExit?: boolean } = {}): Promise<void> {
+  async stopSession(sessionId: string, options: { awaitExit?: boolean; shutdown?: boolean } = {}): Promise<void> {
     const state = this.sessions.get(sessionId);
     if (!state) return;
     cliSessionIdle.forget(sessionId);
@@ -1768,7 +1768,9 @@ export class AcpProvider implements CliProviderAdapter {
     if (options.awaitExit) await stopSessionProcessAndWait(state.child, { scopeUnit: state.scopeUnit });
     else stopSessionProcess(state.child, { scopeUnit: state.scopeUnit });
     state.piProvisionCleanup?.();
-    this.emitEvent({ type: "session.completed", sessionId });
+    if (!options.shutdown) {
+      this.emitEvent({ type: "session.completed", sessionId });
+    }
   }
 
   onEvent(handler: (event: ProviderEvent) => void): () => void {

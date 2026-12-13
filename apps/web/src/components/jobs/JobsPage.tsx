@@ -2,15 +2,17 @@ import { LoadingState } from '@/components/ui/loading-state'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Button } from '../ui/button'
-import { JobsTable } from './JobsTable'
+import { JobsTable, jobAgentId } from './JobsTable'
 import { CreateJobDialog } from './CreateJobDialog'
 import { JobHistoryDialog } from './JobHistoryDialog'
 import { JobsApi, type ScheduledJob, type JobRun } from '@/lib/jobs-api'
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Plus, RefreshCw, Calendar, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { agentsApi } from '@/lib/agents-api'
+import type { PersonaAgentDraft } from '@/lib/persona-agents'
 
 const api = new JobsApi()
 const DEFAULT_PAGE_SIZE = 20
@@ -28,6 +30,21 @@ function latestRun(current: JobRun | null | undefined, incoming: JobRun | null):
 export function JobsPage() {
   const confirm = useConfirmDialog()
   const [jobs, setJobs] = useState<ScheduledJob[]>([])
+  const [agents, setAgents] = useState<PersonaAgentDraft[]>([])
+  const hasAgentJobs = jobs.some(jobAgentId)
+  const agentsById = useMemo(() => new Map(agents.map(agent => [agent.id, agent])), [agents])
+
+  useEffect(() => {
+    if (!hasAgentJobs) return
+    let cancelled = false
+    void agentsApi.listPersonaAgents().then(profiles => {
+      if (!cancelled) setAgents(profiles)
+    }).catch(() => {
+      if (!cancelled) setAgents([])
+    })
+    return () => { cancelled = true }
+  }, [hasAgentJobs])
+
   const [recentRuns, setRecentRuns] = useState<Record<string, JobRun | null>>({})
   const [totalJobs, setTotalJobs] = useState(0)
   const [page, setPage] = useState(1)
@@ -304,6 +321,7 @@ export function JobsPage() {
         /* Jobs table */
         <JobsTable
           jobs={jobs}
+          agentsById={agentsById}
           recentRuns={recentRuns}
           onToggle={handleToggle}
           onTrigger={handleTrigger}

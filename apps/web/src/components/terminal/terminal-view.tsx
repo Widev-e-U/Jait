@@ -472,6 +472,28 @@ function MobileTerminalPicker({ terminals, activeTerminalId, onSelect, onKill }:
 }
 
 export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, onKill, onDetach, onClosePanel, availableShells, toolbarActions, isMobile }: TerminalTabsProps) {
+  const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  const restoreFocus = useRef<HTMLElement | null>(null)
+  const newTerminalButton = useRef<HTMLButtonElement>(null)
+  const menuIndex = terminals.findIndex((terminal) => terminal.id === tabMenu?.id)
+  const menuTerminal = terminals[menuIndex]
+
+  const openTabMenu = (id: string, tab: HTMLElement, x: number, y: number) => {
+    restoreFocus.current = tab
+    setTabMenu({ id, x, y })
+  }
+
+  const closeTabs = (targets: TerminalInfo[]) => {
+    if (targets.some(({ id }) => id === menuTerminal?.id)) {
+      const targetIds = new Set(targets.map(({ id }) => id))
+      const siblings = Array.from(restoreFocus.current?.parentElement?.children ?? [])
+      restoreFocus.current = siblings.find((tab) => (
+        tab instanceof HTMLElement && tab.dataset.terminalId && !targetIds.has(tab.dataset.terminalId)
+      )) as HTMLElement | undefined ?? newTerminalButton.current
+    }
+    for (const { id } of targets) onKill(id)
+  }
+
   return (
     <div className={`flex min-w-0 shrink-0 items-center border-b bg-background ${isMobile ? 'flex-wrap gap-2 px-[min(1rem,5vw)] py-1' : 'gap-1 px-2'}`}>
       {isMobile ? (
@@ -482,6 +504,8 @@ export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, 
             <div
               key={t.id}
               role="tab"
+              data-terminal-id={t.id}
+              aria-haspopup="menu"
               aria-selected={activeTerminalId === t.id}
               tabIndex={0}
               draggable
@@ -508,9 +532,20 @@ export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, 
                   (e.clientX === 0 || e.clientY === 0)
                 if (outsideViewport || droppedOutsideWindow) onDetach(t.id)
               }}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                openTabMenu(t.id, event.currentTarget, event.clientX, event.clientY)
+              }}
               onClick={() => onSelect(t.id)}
               onKeyDown={(e) => {
-                if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+                if (e.target !== e.currentTarget) return
+                if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                  e.preventDefault()
+                  const { left, bottom } = e.currentTarget.getBoundingClientRect()
+                  openTabMenu(t.id, e.currentTarget, left, bottom)
+                  return
+                }
+                if (e.key !== 'Enter' && e.key !== ' ') return
                 e.preventDefault()
                 onSelect(t.id)
               }}
@@ -544,8 +579,51 @@ export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, 
           ))}
         </div>
       )}
+      {tabMenu && (
+        <DropdownMenu open={!!menuTerminal} onOpenChange={(open) => { if (!open) setTabMenu(null) }}>
+          <DropdownMenuTrigger
+            tabIndex={-1}
+            aria-label="Terminal tab actions"
+            className="pointer-events-none fixed size-px opacity-0"
+            style={{ left: tabMenu.x, top: tabMenu.y }}
+          />
+          <DropdownMenuContent
+            align="start"
+            sideOffset={0}
+            collisionPadding={8}
+            className={scrollableMenu}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              const target = restoreFocus.current
+              if (target?.isConnected) target.focus()
+              else newTerminalButton.current?.focus()
+            }}
+          >
+            {onDetach && (
+              <>
+                <DropdownMenuItem onSelect={() => onDetach(tabMenu.id)}>Open in new window</DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuItem onSelect={() => { if (menuTerminal) closeTabs([menuTerminal]) }}>Close terminal</DropdownMenuItem>
+            <DropdownMenuItem disabled={terminals.length < 2} onSelect={() => closeTabs(terminals.filter(({ id }) => id !== tabMenu.id))}>
+              Close other terminals
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={menuIndex <= 0} onSelect={() => closeTabs(terminals.slice(0, menuIndex))}>
+              Close terminals to the left
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={menuIndex >= terminals.length - 1} onSelect={() => closeTabs(terminals.slice(menuIndex + 1))}>
+              Close terminals to the right
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => closeTabs(terminals)}>
+              Close all terminals
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       <div className="ms-auto flex shrink-0 items-center">
-        <Button variant="ghost" size="icon" className="text-muted-foreground" onClick={() => onCreate()} aria-label="New terminal">
+        <Button ref={newTerminalButton} variant="ghost" size="icon" className="text-muted-foreground" onClick={() => onCreate()} aria-label="New terminal">
           <Plus aria-hidden="true" />
         </Button>
         {availableShells && availableShells.length > 1 && (

@@ -17,6 +17,133 @@ use crate::types::*;
 use crate::TokioCommandConsoleHide;
 use std::path::Path;
 
+/// Read inventory for the exact root authorized by the gateway. Forward Git's
+/// records so the gateway applies the same parser to local and desktop results.
+pub async fn read_git_inventory(root: &Path) -> Result<serde_json::Value, String> {
+    let executable = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(format!("git{}", std::env::consts::EXE_SUFFIX)))
+        .find(|path| path.is_file())
+        .ok_or("git is not installed")?;
+    let repository =
+        read_inventory_records(&executable, root, &["rev-parse", "--show-toplevel"]).await?;
+    let refs = read_inventory_records(
+        &executable,
+        root,
+        &[
+            "for-each-ref",
+            "--format=%(refname)%00%(objectname)%00%(symref)",
+            "refs/heads/",
+            "refs/remotes/",
+        ],
+    )
+    .await?;
+    let worktrees = read_inventory_records(
+        &executable,
+        root,
+        &["worktree", "list", "--porcelain", "-z"],
+    )
+    .await?;
+    Ok(serde_json::json!({"root": repository, "refs": refs, "listing": worktrees}))
+}
+
+fn exact_inventory_directory(root: &Path) -> std::io::Result<()> {
+    let git = root.join(".git");
+    let canonical = root.canonicalize()?;
+    #[cfg(windows)]
+    let same_path = {
+        fn comparison_key(path: &Path) -> String {
+            let path = path.to_string_lossy().replace('/', "\\");
+            if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{unc}").to_lowercase()
+            } else {
+                path.strip_prefix(r"\\?\").unwrap_or(&path).to_lowercase()
+            }
+        }
+        comparison_key(root) == comparison_key(&canonical)
+    };
+    #[cfg(not(windows))]
+    let same_path = root == canonical;
+    if root.is_absolute()
+        && same_path
+        && std::fs::symlink_metadata(&git)?.is_dir()
+        && std::fs::symlink_metadata(git.join("commondir"))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            "Git directory is outside the desktop project root",
+        ))
+    }
+}
+
+async fn read_inventory_records(
+    executable: &Path,
+    root: &Path,
+    args: &[&str],
+) -> Result<String, String> {
+    use std::{process::Stdio, time::Duration};
+    use tokio::io::AsyncReadExt;
+
+    const OUTPUT_LIMIT: u64 = 512 * 1024;
+    exact_inventory_directory(root)
+        .map_err(|_| "Git directory is unavailable or outside the desktop project root")?;
+    let mut command = tokio::process::Command::new(executable);
+    command
+        .env_clear()
+        .envs(
+            ["SystemRoot", "SystemDrive"]
+                .into_iter()
+                .filter_map(|key| std::env::var_os(key).map(|value| (key, value))),
+        )
+        .env("GIT_DIR", root.join(".git"))
+        .env("GIT_WORK_TREE", root)
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .args(["--no-pager", "-c", "core.fsmonitor=false"])
+        .args(args)
+        .current_dir(root)
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    command.hide_console();
+    let mut child = command
+        .spawn()
+        .map_err(|_| "Unable to start Git inventory")?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or("Missing Git inventory output")?
+        .take(OUTPUT_LIMIT + 1);
+    let output = tokio::time::timeout(Duration::from_secs(2), async {
+        let mut output = Vec::new();
+        stdout.read_to_end(&mut output).await?;
+        if output.len() as u64 > OUTPUT_LIMIT {
+            return Err(std::io::Error::other(
+                "Git inventory output exceeded the limit",
+            ));
+        }
+        if !child.wait().await?.success() {
+            return Err(std::io::Error::other("Git inventory read failed"));
+        }
+        Ok(output)
+    })
+    .await
+    .map_err(|_| "Git inventory timed out")?
+    .map_err(|error| error.to_string())?;
+    Ok(String::from_utf8_lossy(&output).into_owned())
+}
+
 /// Run `git <args>` in `cwd`. Arguments arrive space-split from the renderer
 /// (the gateway protocol sends `opArgs` as one string, mirroring the TS
 /// implementation which joins/splits the same way).

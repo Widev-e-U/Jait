@@ -13,6 +13,7 @@ import { buildCatalogueGraph, catalogueEndpointId, getCatalogueBranch, getCatalo
 import { useIntegrationConnections } from '@/hooks/useIntegrationConnections'
 import { MeetingRecordingContext } from '@/hooks/useMeetingRecording'
 import { CatalogueDetails } from './catalogue-details'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const COLORS = { root: '#f472b6', page: '#38bdf8', feature: '#a78bfa', tool: '#34d399', skill: '#fb7185' }
 const RADII = { root: 10, page: 8, feature: 5, tool: 3, skill: 4 }
@@ -236,7 +237,7 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
     if (camera) camera.zoom(camera.zoom() * factor, cameraDuration(200))
   }
   const skillsMessage = !searching && ['jait', 'page:settings', 'feature:settings:installed-skills'].includes(branch.id)
-    ? skills ? 'No installed skills.' : loading ? 'Loading installed skills…' : 'Installed skills unavailable.'
+    ? skills ? 'No installed skills.' : loading ? <LoadingState label="Loading installed skills…" variant="inline" className="text-sm" /> : 'Installed skills unavailable.'
     : undefined
   const controls = [
     { label: 'Fit catalogue graph', Icon: Scan, onClick: fitGraph },

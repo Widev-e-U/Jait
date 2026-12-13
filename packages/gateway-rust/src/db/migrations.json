@@ -1952,6 +1952,17 @@
           "ignore_errors": false
         }
       ]
+    },
+    {
+      "id": 96,
+      "name": "default_agent_sandbox",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "ALTER TABLE user_settings ADD COLUMN default_agent_sandbox INTEGER NOT NULL DEFAULT 0",
+          "ignore_errors": false
+        }
+      ]
     }
   ]
 }

@@ -51,7 +51,8 @@ await (async()=>{
 
   const publish = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
   const destination = vi.fn().mockReturnValue({ link: "/threads?threadId=run", agent: { id: "j", name: "James" } });
-  const tool = createUserNotifyTool({ destination, publish });
+  const deliverToChat = (_userId: string, _agentId: string, _id: string, content: string) => ({ sessionId: "agent-chat", content });
+  const tool = createUserNotifyTool({ destination, deliverToChat, publish });
   const input = { title: "Briefing ready", message: "Open the run to read it." };
   __jait_capture(0, (await tool.execute(input, context)));
   __jait_capture(1, (publish.mock.calls));
@@ -83,7 +84,8 @@ await (async()=>{
   const publish = vi.fn().mockReturnValue(true);
   const completionId = "thread-complete:run:start";
   const tool = createUserNotifyTool({
-    destination: () => ({ link: "/threads?threadId=run", agent: { name: "James", avatar: "Nova" }, completionId }),
+    destination: () => ({ link: "/threads?threadId=run", agent: { id: "j", name: "James", avatar: "Nova" }, completionId }),
+    deliverToChat: (_userId, _agentId, _id, content) => ({ sessionId: "agent-chat", content }),
     publish,
   });
   const message = "Konkrete Zusammenfassung. ".repeat(22).trim();

@@ -1,3 +1,4 @@
+import type { ConfirmDialogOptions } from '@/components/ui/confirm-dialog'
 import { useCallback, type RefObject } from 'react'
 import { toast } from 'sonner'
 
@@ -17,6 +18,7 @@ interface UseProjectFileActionsOptions {
   activeProject: any
   activeProjectRecord: { rootPath?: string | null } | null | undefined
   activeSessionId: string | null
+  confirm: (options: ConfirmDialogOptions) => Promise<boolean>
   openRemoteProjectOnGateway: (dirPath: string, nodeId?: string, sessionIdOverride?: string | null, openPanel?: boolean, strictNode?: boolean) => Promise<void>
   projectFiles: ProjectFile[]
   projectRef: RefObject<ProjectPanelHandle | null>
@@ -34,6 +36,7 @@ export function useProjectFileActions({
   activeProject,
   activeProjectRecord,
   activeSessionId,
+  confirm,
   openRemoteProjectOnGateway,
   projectFiles,
   projectRef,
@@ -211,7 +214,11 @@ export function useProjectFileActions({
           return
         }
         const node = activeProject?.nodeId || 'gateway'
-        if (!window.confirm(`Open ${filePath} on ${node}? This opens its directory as the project and grants access to the directory: ${directory}`)) return
+        if (!await confirm({
+          title: `Open ${filePath} on ${node}?`,
+          description: `This opens its directory as the project and grants access to ${directory}.`,
+          confirmLabel: 'Open directory',
+        })) return
         await openRemoteProjectOnGateway(directory, node, activeSessionId, true, true)
         targetProjectRoot = directory
         openedOutsideDirectory = true
@@ -307,7 +314,7 @@ export function useProjectFileActions({
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to open linked file')
     }
-  }, [activeSessionId, activeProject, activeProjectRecord?.rootPath, findProjectFileBySuffix, mergeProjectFiles, openRemoteProjectOnGateway, resolveKnownProjectRootForFile, showProject, showProjectEditorPanel, token, projectFiles, projectRef, setActiveProjectFileId, setShowProject, showProjectRef])
+  }, [activeSessionId, activeProject, activeProjectRecord?.rootPath, confirm, findProjectFileBySuffix, mergeProjectFiles, openRemoteProjectOnGateway, resolveKnownProjectRootForFile, showProject, showProjectEditorPanel, token, projectFiles, projectRef, setActiveProjectFileId, setShowProject, showProjectRef])
 
   const handleApplyProjectDiff = useCallback(async (filePath: string, resultContent: string) => {
     try {

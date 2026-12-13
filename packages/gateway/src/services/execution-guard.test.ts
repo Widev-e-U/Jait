@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { continuationCheckpoint, ExecutionGuard } from "./execution-guard.js";
+import { continuationCheckpoint, ExecutionGuard, isInternalTelemetryTool } from "./execution-guard.js";
 
 describe("bounded execution", () => {
   it("reports the sharing blocker across browser tools instead of a generic failure", () => {
@@ -166,7 +166,7 @@ describe("bounded execution", () => {
     expect(continuationCheckpoint(undefined)).toBeUndefined();
   });
 
-  it("enforces a hard limit despite new observations on every call", () => {
+  it("enforces an explicit hard limit when configured despite new observations on every call", () => {
     const guard = new ExecutionGuard(undefined, 120);
     for (let i = 0; i < 120; i++) {
       expect(guard.beforeCall()).toBeUndefined();
@@ -174,5 +174,69 @@ describe("bounded execution", () => {
     }
     expect(guard.beforeCall()).toContain("120 tool calls");
     expect(guard.snapshot().calls).toBe(120);
+  });
+
+  it("imposes no default total tool-call cap when calls make progress", () => {
+    const guard = new ExecutionGuard();
+    for (let i = 0; i < 200; i++) {
+      expect(guard.beforeCall()).toBeUndefined();
+      expect(guard.record("file.read", { ok: true, message: `fact ${i}`, data: { content: `evidence ${i}` } })).toBeUndefined();
+    }
+    expect(guard.snapshot().calls).toBe(200);
+    expect(guard.stopReason).toBeUndefined();
+  });
+
+  it("counts real coordination mutations as progress without treating repeated or read-only coordination as progress", () => {
+    const guard = new ExecutionGuard();
+    for (let i = 0; i < 25; i++) {
+      expect(guard.beforeCall()).toBeUndefined();
+      expect(guard.record("mcp__jait__team_chat", {
+        ok: true,
+        message: "Posted to Captain Standup · Team.",
+        data: { message: { id: `msg-${i}`, content: `Assign milestone ${i}` } },
+      })).toBeUndefined();
+    }
+    expect(guard.stopReason).toBeUndefined();
+
+    // MCP text-wrapped milestone mutations also count as progress.
+    const mcpGuard = new ExecutionGuard();
+    for (let i = 0; i < 25; i++) {
+      expect(mcpGuard.beforeCall()).toBeUndefined();
+      expect(mcpGuard.record("mcp__jait__team_chat", {
+        ok: true,
+        message: "",
+        data: { content: [{ type: "text", text: JSON.stringify({ ok: true, message: "Milestone updated.", changeFields: ["goal", "milestones"], data: { revision: i + 1 } }) }] },
+      })).toBeUndefined();
+    }
+    expect(mcpGuard.stopReason).toBeUndefined();
+
+    // Identical repeated coordination mutation does NOT count as progress.
+    const stuck = new ExecutionGuard();
+    for (let i = 0; i < 20; i++) {
+      stuck.beforeCall();
+      stuck.record("team.chat", {
+        ok: true,
+        message: "Milestone updated.",
+        changeFields: ["goal", "milestones"],
+        data: { room: { id: "r1", goal: { revision: 1 } } },
+      });
+    }
+    expect(stuck.stopReason).toBeUndefined(); // first call was new evidence
+    for (let i = 0; i < 20; i++) {
+      stuck.beforeCall();
+      stuck.record("team.chat", {
+        ok: true,
+        message: "Milestone updated.",
+        changeFields: ["goal", "milestones"],
+        data: { room: { id: "r1", goal: { revision: 1 } } },
+      });
+    }
+    expect(stuck.stopReason).toContain("no new evidence");
+  });
+
+  it("identifies internal Guardian Review telemetry events", () => {
+    expect(isInternalTelemetryTool("unknown", "guardian_assessment:123")).toBe(true);
+    expect(isInternalTelemetryTool("guardian_assessment", "call-1")).toBe(true);
+    expect(isInternalTelemetryTool("team.chat", "call-2")).toBe(false);
   });
 });

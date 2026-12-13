@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Loader2 } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { getApiUrl } from '@/lib/gateway-url'
 import { describeResetCredits, describeUsageReset, quotaLabel, type UsageResetCredits } from '@/lib/usage-resets'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const API_URL = getApiUrl()
 
@@ -90,9 +90,8 @@ export function UsageSettings({ token }: { token: string | null }) {
 
   if (loading) {
     return (
-      <Card className="p-5 flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Loading usage…
+      <Card className="p-5">
+        <LoadingState label="Loading usage…" variant="inline" className="text-sm" />
       </Card>
     )
   }

@@ -633,6 +633,7 @@ impl<'a> SessionService<'a> {
             let mut object: RawObject =
                 serde_json::from_str(metadata.get()).map_err(|_| rusqlite::Error::InvalidQuery)?;
             object.remove("loop");
+            object.remove("loopHistory");
             metadata = raw_json(&serde_json::to_string(&object).expect("metadata object"));
         }
         let (kind, prefix) = if manual {

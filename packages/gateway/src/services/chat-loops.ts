@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { ChatLoopSchema, LoopCheckSchema, readChatLoop, type ChatLoop, type LoopCheck, type LoopCheckResults } from "@jait/shared";
+import { ChatLoopSchema, LoopCheckSchema, readChatLoop, readChatLoopHistory, type ChatLoop, type LoopCheck, type LoopCheckResults } from "@jait/shared";
 import { evaluateDecision, systemOneEnabled, type DecisionQuestion } from "./system-one.js";
 import type { SessionService } from "./sessions.js";
 import { backgroundCommandMonitor } from "./background-command-monitor.js";
@@ -96,12 +96,21 @@ export class ChatLoopService {
     return loop && { ...loop, milestones: loop.milestones ?? loop.criteria };
   }
 
+  history(sessionId: string, userId?: string): ChatLoop[] {
+    return readChatLoopHistory(this.sessions.getById(sessionId, userId)?.metadata);
+  }
+
   private save(sessionId: string, loop: ChatLoop, userId?: string): ChatLoop {
     const session = this.sessions.getById(sessionId, userId);
     if (!session || session.status !== "active") throw new Error("Active chat not found");
     let metadata: Record<string, unknown> = {};
     try { metadata = JSON.parse(session.metadata ?? "{}"); } catch { /* old metadata */ }
     const saved = ChatLoopSchema.parse({ ...loop, revision: loop.revision + 1, updatedAt: new Date().toISOString() });
+    const current = readChatLoop(metadata);
+    if (current && current.id !== saved.id) {
+      const archived = current.status === "running" || current.status === "waiting" ? { ...current, status: "paused" } : current;
+      metadata.loopHistory = [archived, ...readChatLoopHistory(metadata).filter(entry => entry.id !== saved.id)];
+    }
     this.sessions.update(sessionId, { metadata: { ...metadata, loop: saved } }, userId);
     const updated = this.sessions.getById(sessionId)!;
     if (updated.userId) this.ws?.broadcastToUser(updated.userId, {
@@ -189,12 +198,20 @@ export class ChatLoopService {
       guard: { passed: guard.passed, changed: guard.changed, ...(guard.reason ? { reason: guard.reason.slice(0, 500) } : {}) } };
   }
 
-  control(sessionId: string, action: "pause" | "resume", userId?: string): ChatLoop {
-    const loop = this.get(sessionId, userId);
-    if (!loop) throw new Error("This chat has no loop goal");
-    if (loop.status === "completed") throw new Error("Set a new goal to start another loop");
-    return this.save(sessionId, { ...loop, status: action === "resume" ? "running" : "paused", checkedIteration: -1, completionRetry: undefined,
-      ...(action === "resume" ? { budgetStartIteration: loop.iteration, stalledChecks: 0, uncheckedTurns: 0, continuation: undefined, waitForExecution: undefined } : {}) }, userId);
+  control(sessionId: string, action: "pause" | "resume" | "stop", userId?: string, loopId?: string): ChatLoop {
+    const current = this.get(sessionId, userId);
+    if (!current) throw new Error("This chat has no loop goal");
+    const loop = !loopId || current.id === loopId ? current
+      : action === "resume" ? this.history(sessionId, userId).find(entry => entry.id === loopId) : undefined;
+    if (!loop) throw new Error("Loop changed or was not found in this chat");
+    if (loop.id !== current.id && (current.status === "running" || current.status === "waiting")) {
+      throw new Error("Pause or exit the current loop before resuming another one");
+    }
+    if (loop.status === "stopped" && action === "stop") return loop;
+    if ((loop.status === "completed" || loop.status === "stopped") && (action !== "resume" || !loopId)) throw new Error("Choose a loop from history to resume it");
+    return this.save(sessionId, { ...loop, revision: current.revision, status: action === "resume" ? "running" : action === "stop" ? "stopped" : "paused", checkedIteration: -1, completionRetry: undefined,
+      ...(action === "resume" ? { budgetStartIteration: loop.iteration, stalledChecks: 0, uncheckedTurns: 0, continuation: undefined, waitForExecution: undefined } : {}),
+      ...(action === "stop" ? { continuation: undefined, waitForExecution: undefined } : {}) }, userId);
   }
 
   /**
@@ -203,7 +220,7 @@ export class ChatLoopService {
    */
   pauseForUser(sessionId: string, summary: string, userId?: string): ChatLoop | null {
     const loop = this.get(sessionId, userId);
-    if (!loop || loop.status === "completed") return loop;
+    if (!loop || loop.status === "completed" || loop.status === "stopped") return loop;
     return this.save(sessionId, { ...loop, status: "paused", summary: summary.slice(0, 8000) }, userId);
   }
 
@@ -467,7 +484,7 @@ export class ChatLoopService {
 
   finishTurn(sessionId: string, error?: string, cancelled = false, durationMs?: number, turnSummary?: string): ChatLoop | null {
     const loop = this.get(sessionId);
-    if (!loop) return loop;
+    if (!loop || loop.status === "stopped") return loop;
     const uncheckedTurns = loop.checkedIteration === loop.iteration ? 0 : (loop.uncheckedTurns ?? 0) + 1;
     const turnsUsed = loop.iteration + 1 - (loop.budgetStartIteration ?? 0);
     const budgetSpent = loop.status === "running" && loop.maxTurns !== undefined && turnsUsed >= loop.maxTurns;
@@ -539,7 +556,8 @@ function freeProcessInstructions(loop: ChatLoop): string {
 }
 
 export function chatLoopInstructions(loop: ChatLoop | null): string | undefined {
-  if (!loop || loop.status === "completed") return undefined;
+  if (!loop) return undefined;
+  if (loop.status === "completed" || loop.status === "stopped") return "This chat has a saved loop and automatic continuation is inactive. When the latest user request explicitly asks to resume a saved loop, use loop.status to find it and call loop.resume with its loopId. Background notifications and unrelated messages do not authorize resumption.";
   if (loop.status !== "running") return [
     "A saved user-authorized chat goal loop is stopped. Automatic continuation is inactive.",
     `Goal: ${JSON.stringify(loop.goal)}`,

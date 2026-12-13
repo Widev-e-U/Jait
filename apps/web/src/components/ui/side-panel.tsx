@@ -2,10 +2,19 @@ import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
+export function SidePanelHeader({ children, actions }: { children?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="ui-workspace-header flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-border/60 px-2 py-1">
+      <div className="ui-workspace-heading flex min-w-0 flex-1 items-center px-1">{children}</div>
+      {actions}
+    </div>
+  )
+}
+
 interface SidePanelProps {
   /** Accessible name for the panel region. */
   label: string
-  /** Uppercase section title shown in the header. */
+  /** Section title shown in the header. */
   title?: string
   /** Actions shown at the right of the header, next to the title. */
   actions?: ReactNode
@@ -38,12 +47,7 @@ export function SidePanel({
   scroll = true,
 }: SidePanelProps) {
   const headerContent = header ?? (title || actions ? (
-    <div className="flex h-[35px] shrink-0 items-center justify-between gap-2 border-b px-3">
-      {title ? (
-        <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{title}</span>
-      ) : <span />}
-      {actions}
-    </div>
+    <SidePanelHeader actions={actions}>{title && <span className="truncate">{title}</span>}</SidePanelHeader>
   ) : null)
 
   return (

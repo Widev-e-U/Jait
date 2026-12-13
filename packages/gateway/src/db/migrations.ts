@@ -1963,4 +1963,10 @@ export const migrations: Migration[] = [
         ON messages(session_id, created_at, usage_provider) WHERE role = 'assistant'`);
     },
   },
+  {
+    id: 96, name: "default_agent_sandbox",
+    run(db) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN default_agent_sandbox INTEGER NOT NULL DEFAULT 0");
+    },
+  },
 ];

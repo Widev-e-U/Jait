@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { MeetingRecordingContext } from '@/hooks/useMeetingRecording'
 import { meetingRecordingApi } from '@/lib/meeting-recording'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const VoiceProfilesContext = createContext<{
   profiles?: MeetingVoiceProfile[]
@@ -101,7 +102,7 @@ function VoiceSample({ id }: { id: string }) {
   }, [id, attempt])
 
   if (failed) return <Button type="button" variant="outline" size="sm" onClick={() => { setFailed(false); setAttempt(value => value + 1) }}>Retry loading excerpt</Button>
-  if (!url) return <p role="status" className="text-sm text-muted-foreground">Loading excerpt…</p>
+  if (!url) return <LoadingState label="Loading excerpt…" variant="inline" className="text-sm" />
   return <audio aria-label="Meeting excerpt" className="w-full" controls src={url} />
 }
 
@@ -179,7 +180,7 @@ export function MeetingVoiceProfiles() {
       </Button>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {data.failed && <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-destructive">Could not load meeting voice profiles.</p><Button variant="outline" size="sm" onClick={data.reload}>Retry</Button></div>}
-      {!data.failed && !data.profiles && <p role="status" className="text-sm text-muted-foreground">Loading voice profiles…</p>}
+      {!data.failed && !data.profiles && <LoadingState label="Loading voice profiles…" variant="inline" className="text-sm" />}
       {data.profiles?.map(profile => <div key={`${profile.id}-${profile.name ?? ''}`} className="border-t pt-3">
         <VoiceProfileEntry profile={profile} reload={data.reload} />
       </div>)}

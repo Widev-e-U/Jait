@@ -14,6 +14,8 @@ import { join, resolve, sep } from "node:path";
  * We probe for `docker` first then fall back to `podman`.
  */
 let _containerBinary: string | null = null;
+const COMMAND_SANDBOX_IMAGE = "jait/sandbox:latest";
+const COMMAND_SANDBOX_HEALTH_TIMEOUT_MS = 3_000;
 const SANDBOX_BROWSER_IMAGE = "jait/sandbox-browser:stagehand-v4";
 const BROWSER_SANDBOX_NAME_PREFIX = "jait-browser-sb-";
 const BROWSER_SANDBOX_HEALTH_TIMEOUT_MS = 3_000;
@@ -251,11 +253,56 @@ interface ProcessResult {
 export class SandboxManager {
   /** An injected runner owns process lifetime; real containers must not be spawned. */
   private readonly injectedRunner: boolean;
+  private commandSandboxImageReady?: Promise<void>;
 
   constructor(
     private readonly runProcess: (cmd: string[], timeoutMs: number) => Promise<ProcessResult> = runDockerProcess,
+    private readonly buildCommandImage: () => Promise<void> = buildCommandSandboxImage,
   ) {
     this.injectedRunner = runProcess !== runDockerProcess;
+  }
+
+  async assertCommandSandboxAvailable(): Promise<void> {
+    const health = await this.runProcess(
+      [containerBinary(), "info", "--format", "{{.ServerVersion}}"],
+      COMMAND_SANDBOX_HEALTH_TIMEOUT_MS,
+    );
+    if (health.timedOut || health.exitCode !== 0) {
+      const reason = health.timedOut ? "timed out" : health.output;
+      throw new Error(
+        `Command sandbox unavailable: container runtime health check failed (${reason}). `
+        + "Start Docker/Podman or disable default Docker sandboxing in Settings → General.",
+      );
+    }
+  }
+
+  private async ensureCommandSandboxImage(): Promise<void> {
+    if (!this.commandSandboxImageReady) {
+      const checkAndBuild = (async () => {
+        const inspect = await this.runProcess(
+          [containerBinary(), "image", "inspect", COMMAND_SANDBOX_IMAGE],
+          15_000,
+        );
+        if (inspect.exitCode === 0) return;
+        await this.buildCommandImage();
+      })().catch((err) => {
+        this.commandSandboxImageReady = undefined;
+        throw err;
+      });
+      this.commandSandboxImageReady = checkAndBuild;
+    }
+    await this.commandSandboxImageReady;
+  }
+
+  /**
+   * Verify container runtime health and ensure `jait/sandbox:latest` is built
+   * locally before launching a command sandbox. Skipped for injected test
+   * runners unless `forceCheck` is explicitly requested.
+   */
+  async prepareCommandSandbox(options?: { forceCheck?: boolean }): Promise<void> {
+    if (this.injectedRunner && !options?.forceCheck) return;
+    await this.assertCommandSandboxAvailable();
+    await this.ensureCommandSandboxImage();
   }
 
   private commandInvocation(options: SandboxRunOptions): { cmd: string[]; containerName: string } {
@@ -278,10 +325,11 @@ export class SandboxManager {
       ...memoryArgs,
       ...cpuArgs,
       ...mountArgs,
+      ...(mountMode === "none" ? [] : worktreeGitMountArgs(projectRoot)),
       ...(mountMode === "read-write" ? hostUserArgs() : []),
       "-w",
       "/project",
-      "jait/sandbox:latest",
+      COMMAND_SANDBOX_IMAGE,
       "bash",
       "-lc",
       options.command,
@@ -291,6 +339,7 @@ export class SandboxManager {
   }
 
   async runCommand(options: SandboxRunOptions): Promise<SandboxRunResult> {
+    await this.prepareCommandSandbox();
     const { cmd, containerName } = this.commandInvocation(options);
     const timeoutMs = Math.max(1000, options.timeoutMs);
     const result = await this.runProcess(cmd, timeoutMs);
@@ -304,6 +353,7 @@ export class SandboxManager {
   }
 
   async startCommandSandbox(options: SandboxSessionOptions): Promise<SandboxSessionResult> {
+    await this.prepareCommandSandbox();
     const projectRoot = resolve(options.projectRoot);
     const mountMode = options.mountMode ?? "read-write";
     const containerName = `jait-agent-sb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -329,11 +379,11 @@ export class SandboxManager {
       ...memoryArgs,
       ...cpuArgs,
       ...mountArgs,
-      ...worktreeGitMountArgs(projectRoot),
+      ...(mountMode === "none" ? [] : worktreeGitMountArgs(projectRoot)),
       ...(mountMode === "read-write" ? hostUserArgs() : []),
       "-w",
       "/project",
-      "jait/sandbox:latest",
+      COMMAND_SANDBOX_IMAGE,
       "tail",
       "-f",
       "/dev/null",
@@ -1258,6 +1308,17 @@ async function runDockerProcess(cmd: string[], timeoutMs: number): Promise<Proce
   });
 }
 
+async function buildCommandSandboxImage(): Promise<void> {
+  const result = await runProcessWithInput(
+    [containerBinary(), "build", "-t", COMMAND_SANDBOX_IMAGE, "-f", "-", "."],
+    10 * 60_000,
+    COMMAND_SANDBOX_DOCKERFILE,
+  );
+  if (result.exitCode !== 0) {
+    throw new Error(`Failed to build command sandbox image (${COMMAND_SANDBOX_IMAGE}): ${result.output}`);
+  }
+}
+
 async function buildBrowserSandboxImage(): Promise<void> {
   const result = await runProcessWithInput(
     [containerBinary(), "build", "-t", SANDBOX_BROWSER_IMAGE, "-f", "-", "."],
@@ -1533,6 +1594,26 @@ RUN chmod +x /usr/local/bin/jait-sandbox-browser.sh
 EXPOSE 5900 6080 9223
 
 CMD ["/usr/local/bin/jait-sandbox-browser.sh"]
+`;
+
+const COMMAND_SANDBOX_DOCKERFILE = `FROM oven/bun:1.3.10 AS bun
+FROM node:22.22.1-bookworm-slim
+
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx
+
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+  bash \\
+  ca-certificates \\
+  curl \\
+  git \\
+  jq \\
+  ripgrep \\
+  gh \\
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+CMD ["bash"]
 `;
 
 const WINDOWS_SANDBOX_DOCKERFILE = `# syntax=docker/dockerfile:1

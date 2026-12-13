@@ -1,5 +1,6 @@
 /** Full gateway → native loop → tools → SQLite → room/status path; no model calls. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,6 +63,9 @@ describe("deterministic team execution end to end", () => {
     const artifacts = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main", "--template="], { cwd: root });
+    execFileSync("git", ["-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture base"], { cwd: root });
     scripted = []; requests = []; executed = [];
     originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, options: RequestInit) => {

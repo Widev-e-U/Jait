@@ -1499,6 +1499,13 @@ struct ProjectMcpTools {
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
 }
 
+pub(crate) fn project_mcp_tool_definitions()
+-> Result<impl Iterator<Item = serde_json::Value>, String> {
+    Ok(super::chat_tools::project_tool_definitions()?
+        .into_iter()
+        .chain(std::iter::once(crate::tools::user_ask::metadata().clone())))
+}
+
 impl ProjectMcpTools {
     async fn disabled_tools(
         &self,
@@ -1526,9 +1533,7 @@ impl ProjectMcpTools {
         chat_terminals: Option<super::chat_terminal::ChatTerminals>,
         questions: crate::services::input_requests::UserQuestionService,
     ) -> Result<Self, String> {
-        let descriptors = super::chat_tools::project_tool_definitions()?
-            .into_iter()
-            .chain(std::iter::once(crate::tools::user_ask::metadata().clone()))
+        let descriptors = project_mcp_tool_definitions()?
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {

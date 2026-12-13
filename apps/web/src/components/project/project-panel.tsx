@@ -1,19 +1,23 @@
 import { scrollBehavior } from '@/lib/motion'
 import { projectLanguageForPath as inferLanguage } from './project-language'
 import { useGitChangeCounts, refreshGitChangeCounts } from '@/lib/git-service'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, forwardRef, useImperativeHandle, memo, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, useCallback, useRef, forwardRef, useImperativeHandle, memo, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import Editor, { loader } from '@monaco-editor/react'
-import { AlertCircle, Bot, Boxes, ChevronDown, ChevronRight, CloudUpload, Copy, Download, Edit3, ExternalLink, EyeOff, Expand, FilePlus, FolderOpen, FolderPlus, FolderTree, GitBranch, GitCommit, Globe, List, Loader2, MessageSquare, Minimize2, Minus, MoreVertical, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, Undo2, Upload, X } from 'lucide-react'
+import { AlertCircle, Sparkles, Boxes, ChevronDown, ChevronRight, CloudUpload, Copy, Edit3, ExternalLink, EyeOff, Expand, FilePlus, FolderOpen, FolderPlus, FolderTree, GitBranch, GitCommit, Globe, List, Loader2, MessageSquare, Minimize2, Minus, MoreVertical, PencilLine, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, Undo2, X } from 'lucide-react'
 import { gitApi as gitApiImport, type FileDiffEntry, type GitStackedAction } from '@/lib/git-api'
 import type { ProviderId } from '@/lib/agents-api'
+import { RemoteProviderLogo, providerIconFor, providerRemoteIconUrl } from '@/components/chat/provider-model-selector'
+import { getProviderSnapshot, subscribeToProviders } from '@/lib/provider-store'
+import { SourceControlRepository } from './source-control-repository'
 import { ArchitectureWorkspace } from './architecture-workspace'
 import { canDetachTab, closeTodosTab, hasTodosTab, TODOS_TAB_ID, TODOS_TAB_PATH, upsertTodosTab } from './project-todos-tab'
 import { Button } from '@/components/ui/button'
+import { LoadingState } from '@/components/ui/loading-state'
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { SidePanelHeader } from '@/components/ui/side-panel'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { FileIcon, FolderIcon } from '@/components/icons/file-icons'
 import { useResolvedTheme } from '@/hooks/use-resolved-theme'
@@ -38,7 +42,7 @@ import {
   resolveDragEndSize,
   resolvePersistedResizeSize,
 } from './project-panel-layout'
-import type { FsChangesPayload } from '@jait/shared'
+import { providerTypeFromId, type FsChangesPayload } from '@jait/shared'
 import { fsChangesIncludeFile, getFsWatcherRefreshDirs } from './project-fs-changes'
 import { DEVELOPER_SIDEBAR_MAX_WIDTH, DEVELOPER_SIDEBAR_MIN_WIDTH } from '@/lib/developer-sidebar'
 import {
@@ -61,10 +65,7 @@ function TodosTabContent() {
   return (
     <Suspense
       fallback={
-        <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Loading...
-        </div>
+        <LoadingState label="Loading todo items…" className="h-full" />
       }
     >
       <TodoPage />
@@ -2795,7 +2796,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             onClick={() => { void handleShareManagedPreview() }}
             disabled={previewBusy}
           >
-            <Bot className="mr-1 h-3 w-3" />
+            <Sparkles className="mr-1 h-3 w-3" />
             {managedPreviewSession.sharedWithAgent ? 'Sharing with Agent' : 'Share with Agent'}
           </Button>
         </TooltipHint>
@@ -4660,6 +4661,20 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     }
     setCommitMsgGenerating(false)
   }, [projectNodeId, remoteRoot, changedFileCount, commitMsgGenerating, gitActionBusy, provider, cliModel])
+  const commitProvider = useSyncExternalStore(
+    subscribeToProviders,
+    () => getProviderSnapshot().providers.find((entry) => entry.id === provider),
+    () => undefined,
+  )
+  const commitProviderType = provider ? providerTypeFromId(provider) : undefined
+  const CommitProviderIcon = provider ? providerIconFor(commitProviderType, provider) : PencilLine
+  const commitProviderLogo = provider ? providerRemoteIconUrl(commitProviderType, provider, commitProvider?.icon) : undefined
+  const generateCommitMessageLabel = `Generate commit message with ${commitProvider?.name ?? provider ?? 'AI'}`
+  const renderCommitMessageIcon = (className: string) => {
+    if (commitMsgGenerating) return <Loader2 className={cn(className, 'animate-spin')} />
+    if (commitProviderLogo) return <RemoteProviderLogo url={commitProviderLogo} className={className} />
+    return <CommitProviderIcon className={className} />
+  }
   const canGenerateCommitMessage = changedFileCount > 0 && !commitMsgGenerating && !gitActionBusy
   const contextTabIndex = tabContextMenu ? openTabs.findIndex((t) => t.id === tabContextMenu.tabId) : -1
   const canRunPrimaryGitAction = !gitActionBusy && (changedFileCount > 0 || canSyncChanges(gitStatus))
@@ -4669,14 +4684,14 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   const primaryGitAction = getPrimaryGitAction(changedFileCount, gitStatus)
 
   const renderSourceControlViewToggle = (mobile = false) => (
-    <div className="ml-auto inline-flex items-center rounded-md border border-input bg-background/90 p-0.5 shadow-sm">
+    <div className="ml-auto inline-flex items-center gap-0.5 rounded-lg bg-muted/40 p-0.5">
       <TooltipHint content="List view">
       <button
         type="button"
         className={cn(
           'inline-flex items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground',
-          mobile ? 'h-7 w-7' : 'h-6 w-6',
-          sourceControlView === 'list' && 'bg-accent text-accent-foreground shadow-sm',
+          mobile ? 'size-11' : 'size-11 sm:[@media(pointer:fine)]:size-8',
+          sourceControlView === 'list' && 'bg-primary/15 text-foreground',
         )}
         onClick={() => setSourceControlView('list')}
         aria-label="List view"
@@ -4690,8 +4705,8 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         type="button"
         className={cn(
           'inline-flex items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground',
-          mobile ? 'h-7 w-7' : 'h-6 w-6',
-          sourceControlView === 'tree' && 'bg-accent text-accent-foreground shadow-sm',
+          mobile ? 'size-11' : 'size-11 sm:[@media(pointer:fine)]:size-8',
+          sourceControlView === 'tree' && 'bg-primary/15 text-foreground',
         )}
         onClick={() => setSourceControlView('tree')}
         aria-label="Tree view"
@@ -4706,7 +4721,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   const renderCommitActions = (mobile = false) => (
     <div className={cn(
       'flex items-center',
-      mobile ? 'gap-1.5' : 'overflow-hidden rounded-[3px]',
+      mobile ? 'gap-1.5' : 'rounded-lg',
     )}>
       <TooltipHint content={primaryGitAction === 'sync'
           ? `Synchronize changes with Git${gitStatus ? ` (Behind ${gitStatus.behindCount}, Ahead ${gitStatus.aheadCount})` : ''}`
@@ -4717,7 +4732,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         className={cn(
           mobile
             ? 'h-8 rounded-md px-2.5 text-xs'
-            : 'h-[22px] min-w-0 gap-1 rounded-r-none border-r-0 px-1.5 text-[11px] shadow-none',
+            : 'h-11 min-w-0 gap-1.5 rounded-r-none border-r-0 px-2.5 shadow-none sm:[@media(pointer:fine)]:h-8',
         )}
         onClick={() => {
           if (primaryGitAction === 'sync') {
@@ -4745,7 +4760,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             className={cn(
               mobile
                 ? 'h-8 rounded-md px-2'
-                : 'h-[22px] w-5 rounded-l-none px-0 shadow-none',
+                : 'size-11 rounded-l-none px-0 shadow-none sm:[@media(pointer:fine)]:size-8',
             )}
             disabled={gitActionBusy}
             aria-label="More commit actions"
@@ -5181,6 +5196,23 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     onReferenceSelection?.(file, trimmed, startLine, endLine)
   }, [onReferenceSelection])
 
+  const sourceControlToolbar = remoteRoot && gitStatus ? (
+    <SourceControlRepository
+      key={JSON.stringify([projectNodeId, remoteRoot])}
+      cwd={remoteRoot}
+      nodeId={projectNodeId}
+      status={gitStatus}
+      busy={gitActionBusy}
+      refreshing={gitStatusLoading}
+      autoFetchMode={String(gitAutoFetchMode)}
+      onAutoFetchChange={handleGitAutoFetchModeChange}
+      onRefresh={fetchGitStatus}
+      onPull={handleGitPull}
+      onSync={handleGitSync}
+      onCommitPush={() => handleGitAction('commit_push')}
+    />
+  ) : null
+
   /* ---- Mobile layout ---- */
   if (isMobile) {
     // Auto-correct tab when its panel is hidden
@@ -5522,13 +5554,11 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
 
               {!hasNativeTree && !hasExtFiles && (
                 <div className="p-3 flex flex-col items-center gap-2">
-                  <p className="text-sm text-muted-foreground text-center">
-                    {remoteTreeLoading
-                      ? 'Loading project files...'
-                      : remoteTreeError
-                        ? `Could not load files: ${remoteTreeError}`
-                        : 'No files loaded yet. The project opens automatically when the agent works with files.'}
-                  </p>
+                  {remoteTreeLoading ? <LoadingState label="Loading project files…" variant="inline" /> : (
+                    <p className="text-sm text-muted-foreground text-center">
+                      {remoteTreeError ? `Could not load files: ${remoteTreeError}` : 'No files loaded yet. The project opens automatically when the agent works with files.'}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -5540,64 +5570,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         {/* Git Changes tab (mobile) */}
         {effectiveMobileTab === 'git' && showTreeProp && (
           <div className="flex-1 flex flex-col min-h-0">
-            <div className="flex items-center gap-1.5 h-7 px-2 border-b bg-muted/10 shrink-0">
-              {gitStatus?.branch && (
-                <span className="text-xs text-muted-foreground truncate flex-1">
-                  <GitBranch className="h-3 w-3 inline mr-0.5 -mt-px" />
-                  {gitStatus.branch}
-                </span>
-              )}
-              {remoteRoot && (
-                <Select value={String(gitAutoFetchMode)} onValueChange={handleGitAutoFetchModeChange}>
-                  <SelectTrigger
-                    className="h-6 w-auto shrink-0 gap-1 rounded border bg-background px-1.5 text-2xs text-muted-foreground"
-                    aria-label="Auto-fetch mode"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="false">Auto-fetch off</SelectItem>
-                    <SelectItem value="true">Auto-fetch origin</SelectItem>
-                    <SelectItem value="all">Auto-fetch all</SelectItem>
-                  </SelectContent>
-                </Select>
-              )}
-              <button
-                className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
-                onClick={fetchGitStatus}
-                disabled={gitStatusLoading}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${gitStatusLoading ? 'animate-spin' : ''}`} />
-              </button>
-              {gitStatus?.behindCount ? (
-                <TooltipHint content={`Pull ${gitStatus.behindCount} commit${gitStatus.behindCount > 1 ? 's' : ''}`}>
-                <button
-                  className="relative p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
-                  onClick={handleGitPull}
-                  disabled={gitActionBusy}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span className="absolute -right-1 -top-1 min-w-[14px] rounded-full bg-primary px-1 text-2xs font-semibold leading-[14px] text-primary-foreground">
-                    {gitStatus.behindCount}
-                  </span>
-                </button>
-                </TooltipHint>
-              ) : null}
-              {gitStatus?.aheadCount ? (
-                <TooltipHint content={`Push ${gitStatus.aheadCount} commit${gitStatus.aheadCount > 1 ? 's' : ''}`}>
-                <button
-                  className="relative p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
-                  onClick={() => handleGitAction('commit_push')}
-                  disabled={gitActionBusy}
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  <span className="absolute -right-1 -top-1 min-w-[14px] rounded-full bg-primary px-1 text-2xs font-semibold leading-[14px] text-primary-foreground">
-                    {gitStatus.aheadCount}
-                  </span>
-                </button>
-                </TooltipHint>
-              ) : null}
-            </div>
+            {sourceControlToolbar}
             {/* Commit message + actions (mobile) */}
             {remoteRoot && gitStatus && (
             <div className="px-2 py-2 border-b bg-muted/5 shrink-0 space-y-2">
@@ -5610,15 +5583,14 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                   onChange={(e) => setCommitMessage(e.target.value)}
                   disabled={gitActionBusy || commitMsgGenerating}
                 />
-                <TooltipHint content="Generate commit message with AI">
+                <TooltipHint content={generateCommitMessageLabel}>
                 <button
                   className="absolute top-1.5 right-1.5 p-0.5 rounded text-muted-foreground hover:text-primary transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  aria-label={generateCommitMessageLabel}
                   onClick={handleGenerateCommitMessage}
                   disabled={!canGenerateCommitMessage}
                 >
-                  {commitMsgGenerating
-                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    : <Bot className="h-3.5 w-3.5" />}
+                  {renderCommitMessageIcon('h-3.5 w-3.5')}
                 </button>
                 </TooltipHint>
               </div>
@@ -5633,10 +5605,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             )}
             <ScrollArea className="flex-1 min-h-0">
               {gitStatusLoading && !gitStatus && (
-                <div className="flex items-center justify-center gap-2 p-4 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading...
-                </div>
+                <LoadingState label="Loading repository changes…" />
               )}
               {gitStatus && changedFileCount === 0 && (
                 <div className="p-4 text-sm text-muted-foreground text-center">No changes detected.</div>
@@ -5674,10 +5643,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             )}
             <div className="relative flex-1 min-h-0 overflow-auto">
               {scDiffLoading ? (
-                <div className="h-full flex items-center justify-center text-sm text-muted-foreground gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading diff...
-                </div>
+                <LoadingState label="Loading diff…" className="h-full min-h-0" />
               ) : activeTab?.type === 'diff' && activeTab.diffMode === 'review' ? (
                 <DiffView
                   filePath={activeTab.path}
@@ -5717,10 +5683,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                   <TodosTabContent />
                 </div>
               ) : loadingFile ? (
-                <div className="h-full flex items-center justify-center text-sm text-muted-foreground gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading...
-                </div>
+                <LoadingState label="Loading file…" className="h-full min-h-0" />
               ) : activeTab?.type === 'file' && isProjectPdf(activeTab.path) ? (
                 <ProjectPdfViewer key={activeTab.id} src={activeTab.content ?? ''} path={activeTab.path} />
               ) : activeTab?.type === 'file' && isProjectImage(activeTab.path) ? (
@@ -5967,84 +5930,83 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         data-browser-sidebar
         data-desktop-side-panel
         className={cn(
-          'border-r bg-background transition-colors flex flex-col overflow-hidden',
+          'border-r border-border/60 bg-background transition-colors flex flex-col overflow-hidden',
           showEditorProp ? 'shrink-0' : 'flex-1 min-w-0',
         )}
         style={showEditorProp ? { width: tree.collapsed ? 0 : tree.size } : undefined}
       >
       {effectiveShowTree && (<>
-        {/* Sidebar heading; uncontrolled panels retain their local tabs. */}
-        <div className="flex items-center h-[35px] border-b bg-muted/20 shrink-0 px-1 gap-0.5 overflow-hidden">
+        <SidePanelHeader actions={
+          <TooltipHint content={treeTab === 'git' ? 'Hide source control' : 'Hide files'}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="shrink-0 text-muted-foreground sm:[@media(pointer:fine)]:size-8"
+              aria-label={treeTab === 'git' ? 'Hide source control' : 'Hide files'}
+              onClick={() => {
+                if (onToggleTree) {
+                  onToggleTree()
+                  return
+                }
+                if (!showEditorProp && onToggleEditor) onToggleEditor()
+                tree.collapse()
+              }}
+            >
+              <EyeOff aria-hidden="true" />
+            </Button>
+          </TooltipHint>
+        }>
           {treeTabProp ? (
-            <span className="px-2 text-xs font-medium">
-              {treeTab === 'git' ? `Source Control (${changedFileCount})` : 'Files'}
-            </span>
-          ) : (<>
-          <button
-            className={`flex h-7 items-center gap-1 px-2 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              treeTab === 'files' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-            }`}
-            onClick={() => { setTreeTab('files'); setScDiffFile(null) }}
-          >
-            <FolderOpen className="h-3 w-3 shrink-0" />
-            Files
-          </button>
-          <button
-            className={`flex h-7 items-center gap-1 px-2 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              treeTab === 'git' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-            }`}
-            onClick={() => { setTreeTab('git'); setScDiffFile(null) }}
-          >
-            <GitBranch className="h-3 w-3 shrink-0" />
-            Source Control
-            {changedFileCount > 0 && (
-              <span className="ml-0.5 text-2xs bg-primary/20 text-primary rounded-full px-1.5 leading-tight font-bold">
-                {changedFileCount}
-              </span>
-            )}
-          </button>
-          </>)}
-          <div className="flex-1" />
-          <button
-            onClick={() => {
-              if (onToggleTree) {
-                onToggleTree()
-                return
-              }
-              if (!showEditorProp && onToggleEditor) onToggleEditor()
-              tree.collapse()
-            }}
-            className="flex h-7 items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors rounded px-1 hover:bg-muted"
-          >
-            <EyeOff className="h-3 w-3" />
-          </button>
-        </div>
+            <h2 className="truncate">
+              {treeTab === 'git' ? 'Source control' : 'Files'}
+              {treeTab === 'git' && changedFileCount > 0 && ` (${changedFileCount})`}
+            </h2>
+          ) : (
+            <div className="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label="Project panel view">
+              <Button type="button" size="sm" variant={treeTab === 'files' ? 'selected' : 'ghost'}
+                aria-pressed={treeTab === 'files'} onClick={() => { setTreeTab('files'); setScDiffFile(null) }}>
+                <FolderOpen aria-hidden="true" />
+                Files
+              </Button>
+              <Button type="button" size="sm" variant={treeTab === 'git' ? 'selected' : 'ghost'}
+                aria-pressed={treeTab === 'git'} onClick={() => { setTreeTab('git'); setScDiffFile(null) }}>
+                <GitBranch aria-hidden="true" />
+                Source control{changedFileCount > 0 && ` (${changedFileCount})`}
+              </Button>
+            </div>
+          )}
+        </SidePanelHeader>
 
         {/* Files tab */}
         {treeTab === 'files' && (
         <>
-        {/* Search bar */}
-        <div className="flex items-center gap-1 px-1.5 py-1 border-b shrink-0">
-          <Search className="h-3 w-3 text-muted-foreground shrink-0" />
-          <input
-            type="text"
-            placeholder={fileSearchMode === 'content' ? 'Search in files…' : 'Search file names…'}
-            value={fileSearchQuery}
-            onChange={(e) => setFileSearchQuery(e.target.value)}
-            className="min-w-0 flex-1 h-6 bg-transparent [font-size:0.9rem] outline-none placeholder:text-muted-foreground/60"
-          />
+        <div className="flex shrink-0 items-center gap-1 px-2 py-2">
+          <div className="flex h-11 min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring sm:[@media(pointer:fine)]:h-8">
+            <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
+            <input
+              type="text"
+              aria-label={fileSearchMode === 'content' ? 'Search in files' : 'Search file names'}
+              placeholder={fileSearchMode === 'content' ? 'Search in files…' : 'Search file names…'}
+              value={fileSearchQuery}
+              onChange={(e) => setFileSearchQuery(e.target.value)}
+              className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-sm outline-none placeholder:text-muted-foreground"
+            />
+          </div>
           {fileSearchQuery && (
-            <button onClick={() => { setFileSearchQuery(''); setFileSearchResults(null) }} className="p-0.5 rounded hover:bg-muted text-muted-foreground">
-              <X className="h-3 w-3" />
-            </button>
+            <Button type="button" variant="ghost" size="icon" aria-label="Clear file search"
+              className="shrink-0 text-muted-foreground sm:[@media(pointer:fine)]:size-8"
+              onClick={() => { setFileSearchQuery(''); setFileSearchResults(null) }}>
+              <X aria-hidden="true" />
+            </Button>
           )}
           <TooltipHint content={fileSearchMode === 'files' ? 'Switch to content search' : 'Switch to filename search'}>
-          <button
-            onClick={() => setFileSearchMode(m => m === 'files' ? 'content' : 'files')}
-            className={`px-1.5 h-5 rounded text-2xs font-medium shrink-0 ${fileSearchMode === 'content' ? 'bg-primary/20 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
-          >
-            {fileSearchMode === 'files' ? 'Name' : 'Content'}
-          </button>
+            <Button type="button" variant={fileSearchMode === 'content' ? 'selected' : 'ghost'} size="sm"
+              className="h-11 shrink-0 px-2 sm:[@media(pointer:fine)]:h-8"
+              aria-label="Search file contents" aria-pressed={fileSearchMode === 'content'}
+              onClick={() => setFileSearchMode(m => m === 'files' ? 'content' : 'files')}>
+              {fileSearchMode === 'files' ? 'Name' : 'Content'}
+            </Button>
           </TooltipHint>
         </div>
 
@@ -6173,13 +6135,11 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
 
             {!hasNativeTree && !hasExtFiles && (
               <div className="p-3 flex flex-col items-center gap-2">
-                <p className="text-xs text-muted-foreground">
-                  {remoteTreeLoading
-                    ? 'Loading project files...'
-                    : remoteTreeError
-                      ? `Could not load files: ${remoteTreeError}`
-                      : 'No files loaded yet. The project opens automatically when the agent works with files.'}
-                </p>
+                {remoteTreeLoading ? <LoadingState label="Loading project files…" variant="inline" /> : (
+                  <p className="text-xs text-muted-foreground">
+                    {remoteTreeError ? `Could not load files: ${remoteTreeError}` : 'No files loaded yet. The project opens automatically when the agent works with files.'}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -6191,79 +6151,16 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         {/* Source Control tab */}
         {treeTab === 'git' && (
         <div className="flex-1 min-h-0 flex flex-col">
-          {/* Branch + refresh header */}
-          <div className="flex h-[35px] items-center gap-1.5 px-2 border-b bg-muted/10 shrink-0 min-w-0">
-            {gitStatus?.branch && (
-              <TooltipHint content={gitStatus.branch}>
-              <span className="ui-caption truncate flex-1 min-w-0">
-                <GitBranch className="h-3 w-3 inline mr-0.5 -mt-px" />
-                {gitStatus.branch}
-              </span>
-              </TooltipHint>
-            )}
-            {!gitStatus?.branch && <span className="ui-caption flex-1 min-w-0">No repo</span>}
-            {remoteRoot && (
-              <Select value={String(gitAutoFetchMode)} onValueChange={handleGitAutoFetchModeChange}>
-                <SelectTrigger
-                  className="h-7 w-auto shrink-0 gap-1 rounded-md border border-input bg-background/90 px-2 text-xs text-muted-foreground shadow-sm"
-                  aria-label="Auto-fetch mode"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="false">Auto-fetch off</SelectItem>
-                  <SelectItem value="true">Auto-fetch origin</SelectItem>
-                  <SelectItem value="all">Auto-fetch all</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-            <TooltipHint content="Refresh git status">
-            <button
-              className="ui-inline-action p-1"
-              onClick={fetchGitStatus}
-              disabled={gitStatusLoading} aria-label="Refresh git status"
-            >
-              <RefreshCw className={`h-3 w-3 ${gitStatusLoading ? 'animate-spin' : ''}`} />
-            </button>
-            </TooltipHint>
-            {gitStatus?.behindCount ? (
-              <TooltipHint content={`Pull ${gitStatus.behindCount} commit${gitStatus.behindCount > 1 ? 's' : ''}`}>
-              <button
-                className="relative ui-inline-action p-1"
-                onClick={handleGitPull}
-                disabled={gitActionBusy}
-              >
-                <Download className="h-3 w-3" />
-                <span className="absolute -right-1 -top-1 min-w-[14px] rounded-full bg-primary px-1 text-2xs font-semibold leading-[14px] text-primary-foreground">
-                  {gitStatus.behindCount}
-                </span>
-              </button>
-              </TooltipHint>
-            ) : null}
-            {gitStatus?.aheadCount ? (
-              <TooltipHint content={`Push ${gitStatus.aheadCount} commit${gitStatus.aheadCount > 1 ? 's' : ''}`}>
-              <button
-                className="relative ui-inline-action p-1"
-                onClick={() => handleGitAction('commit_push')}
-                disabled={gitActionBusy}
-              >
-                <Upload className="h-3 w-3" />
-                <span className="absolute -right-1 -top-1 min-w-[14px] rounded-full bg-primary px-1 text-2xs font-semibold leading-[14px] text-primary-foreground">
-                  {gitStatus.aheadCount}
-                </span>
-              </button>
-              </TooltipHint>
-            ) : null}
-          </div>
-
+          {sourceControlToolbar}
           {/* Commit message + actions */}
           {remoteRoot && gitStatus && (
-          <div className="px-2 py-1.5 border-b bg-muted/5 shrink-0 space-y-1.5">
+          <div className="shrink-0 space-y-2 border-b border-border/60 px-3 pb-3 pt-1">
             <div className="relative">
               <Textarea
-                className="min-h-[68px] resize-none pr-9 text-sm"
+                className="min-h-[72px] resize-none pr-14 text-base sm:text-sm"
                 rows={2}
                 placeholder="Commit message"
+                aria-label="Commit message"
                 value={commitMessage}
                 onChange={(e) => setCommitMessage(e.target.value)}
                 onKeyDown={(e) => {
@@ -6278,15 +6175,14 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 }}
                 disabled={gitActionBusy || commitMsgGenerating}
               />
-              <TooltipHint content="Generate commit message with AI">
+              <TooltipHint content={generateCommitMessageLabel}>
               <button
-                className="absolute top-2 right-2 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                className="ui-inline-action absolute right-1 top-1 size-11 justify-center disabled:opacity-40 sm:[@media(pointer:fine)]:size-8"
+                aria-label={generateCommitMessageLabel}
                 onClick={handleGenerateCommitMessage}
                 disabled={!canGenerateCommitMessage}
               >
-                {commitMsgGenerating
-                  ? <Loader2 className="h-3 w-3 animate-spin" />
-                  : <Bot className="h-3 w-3" />}
+                {renderCommitMessageIcon('size-icon-md')}
               </button>
               </TooltipHint>
             </div>
@@ -6295,7 +6191,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
               {renderSourceControlViewToggle()}
             </div>
             {gitActionError && (
-              <div className="ui-caption px-0.5 text-red-500">{gitActionError}</div>
+              <div role="alert" className="text-sm text-destructive">{gitActionError}</div>
             )}
           </div>
           )}
@@ -6303,14 +6199,11 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
           {/* Changed files list */}
           <ScrollArea className="flex-1 min-h-0">
             {gitStatusLoading && !gitStatus && (
-              <div className="flex items-center justify-center gap-2 p-4 text-xs text-muted-foreground">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                Loading...
-              </div>
+              <LoadingState label="Loading repository changes…" />
             )}
             {gitStatus && changedFileCount === 0 && (
-              <div className="p-3 text-xs text-muted-foreground text-center">
-                No changes detected.
+              <div className="px-3 py-4 text-sm text-muted-foreground">
+                No local changes.
               </div>
             )}
             {gitStatus && changedFileCount > 0 && (
@@ -6567,10 +6460,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         {/* Editor content area */}
         <div className="relative flex-1 min-h-0">
         {scDiffLoading ? (
-          <div className="h-full flex items-center justify-center text-sm text-muted-foreground gap-2">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading diff...
-          </div>
+          <LoadingState label="Loading diff…" className="h-full min-h-0" />
         ) : activeTab?.type === 'diff' && activeTab.diffMode === 'review' ? (
           <DiffView
             filePath={activeTab.path}
@@ -6606,10 +6496,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             <TodosTabContent />
           </div>
         ) : loadingFile && activeTab?.id === activeTabId ? (
-          <div className="h-full flex items-center justify-center text-sm text-muted-foreground gap-2">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading...
-          </div>
+          <LoadingState label="Loading file…" className="h-full min-h-0" />
         ) : activeTab?.type === 'file' && isProjectPdf(activeTab.path) ? (
           <ProjectPdfViewer key={activeTab.id} src={activeTab.content ?? ''} path={activeTab.path} />
         ) : activeTab?.type === 'file' && isProjectImage(activeTab.path) ? (

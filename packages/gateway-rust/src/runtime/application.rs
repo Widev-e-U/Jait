@@ -1615,6 +1615,7 @@ impl Application {
             )
         });
         let git_routes = GitRoutes::new(auth.clone())
+            .with_device_inventory(Arc::downgrade(&ws_hub))
             .with_authority(super::git_mount::git_authority(
                 &auth,
                 Some(git_network.clone()),
@@ -2673,11 +2674,10 @@ impl Application {
             shutdown.await;
             shutdown_provider_login_watches.stop();
             shutdown_terminal_monitor.close();
-            // Match TypeScript shutdown: stop live terminal surfaces before cancelling
-            // scheduled work so a killed shell cannot leave backgrounded descendants
-            // running after the gateway has stopped.
-            shutdown_surfaces.stop_all(Some("shutdown")).await;
+            // Signal scheduled work before stopping terminal surfaces so a scheduled
+            // command observes cancellation even if its shell exits during shutdown.
             scheduler_stop.cancel();
+            shutdown_surfaces.stop_all(Some("shutdown")).await;
             retention_stop.cancel();
             disk_janitor_stop.cancel();
             devtools_cleanup_stop.cancel();

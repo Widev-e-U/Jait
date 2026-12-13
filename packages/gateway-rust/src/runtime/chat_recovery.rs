@@ -8,6 +8,9 @@ use crate::{
     security::consent_executor::ToolResult,
 };
 use serde_json::{Value, json};
+use std::collections::VecDeque;
+
+const PROVIDER_HISTORY_ID_PREFIX: &str = "jait-provider-history-";
 
 pub(super) const UNKNOWN_OUTCOME: &str =
     "The outcome is unknown. Verify any side effects before retrying.";
@@ -178,7 +181,7 @@ impl ProviderHistory {
         let mut results = Vec::new();
         for (log_id, name, args, result) in batch {
             // External providers can reuse their call IDs across process starts.
-            let id = format!("jait-provider-history-{log_id}");
+            let id = format!("{PROVIDER_HISTORY_ID_PREFIX}{log_id}");
             tool_calls.push(OpenAiToolCall {
                 id: id.clone(),
                 kind: "function".into(),
@@ -200,4 +203,57 @@ impl ProviderHistory {
         });
         history.extend(results);
     }
+}
+
+/// ACP receives text instead of separate tool-role messages. Reuse the sanitized
+/// provider history and give only its latest bounded records to the new agent.
+pub(super) fn acp_tool_evidence(history: &[Value]) -> String {
+    const MAX_RECORDS: usize = 12;
+    const MAX_BYTES: usize = 16 * 1024;
+    let mut calls = &[][..];
+    let mut records = VecDeque::new();
+    let mut bytes = 0;
+    for message in history {
+        match message["role"].as_str() {
+            Some("assistant") => {
+                calls = message["tool_calls"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+            }
+            Some("tool") => {
+                let Some(id) = message["tool_call_id"]
+                    .as_str()
+                    .filter(|id| id.starts_with(PROVIDER_HISTORY_ID_PREFIX))
+                else {
+                    continue;
+                };
+                let Some(call) = calls.iter().find(|call| call["id"] == id) else {
+                    continue;
+                };
+                let (Some(arguments), Some(result)) = (
+                    call["function"]["arguments"].as_str(),
+                    message["content"].as_str(),
+                ) else {
+                    continue;
+                };
+                // Both strings were serialized by the gateway. A record occupies one
+                // line, including when provider output contained newline characters.
+                let record = format!("{{\"call\":{arguments},\"result\":{result}}}\n");
+                if record.len() > MAX_BYTES {
+                    continue;
+                }
+                bytes += record.len();
+                records.push_back(record);
+                while records.len() > MAX_RECORDS || bytes > MAX_BYTES {
+                    bytes -= records
+                        .pop_front()
+                        .expect("over-budget evidence has records")
+                        .len();
+                }
+            }
+            _ => calls = &[],
+        }
+    }
+    records.into_iter().collect()
 }

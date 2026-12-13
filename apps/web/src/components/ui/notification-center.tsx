@@ -33,24 +33,30 @@ export function unreadCountLabel(count: number): string {
   return count > 99 ? '99+' : String(count)
 }
 
-function NotificationPopoverContent({ onClose }: { onClose: () => void }) {
+type NotificationSide = 'top' | 'right' | 'bottom'
+
+function NotificationPopoverContent({ onClose, side = 'bottom' }: { onClose: () => void; side?: NotificationSide }) {
   const notifications = useNotifications()
 
   return (
     <PopoverContent
       align="end"
-      side="bottom"
+      side={side}
       sideOffset={8}
       collisionPadding={12}
-      className="z-[102] w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-xl"
+      className="z-[102] w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-lg motion-reduce:animate-none"
       onOpenAutoFocus={event => event.preventDefault()}
     >
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
+      <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
         <span className="text-sm font-semibold tracking-tight text-foreground">
           Notifications
         </span>
         <span className="text-xs tabular-nums text-muted-foreground">
-          {notifications.length > 0 ? `${unreadCountLabel(notifications.length)} unread` : 'All read'}
+          {notifications.length > 0 ? (
+            <button type="button" className="min-h-6 rounded px-1.5 font-medium text-primary hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring" onClick={markAllNotificationsRead}>
+              Mark all read
+            </button>
+          ) : 'All read'}
         </span>
       </div>
 
@@ -59,11 +65,11 @@ function NotificationPopoverContent({ onClose }: { onClose: () => void }) {
           No unread notifications.
         </div>
       ) : (
-        <ul className="max-h-[min(22rem,60vh)] divide-y divide-border overflow-y-auto">
+        <ul className="max-h-[min(22rem,60vh)] space-y-0.5 overflow-y-auto p-1.5">
           {notifications.map(item => (
             <li
               key={item.id}
-              className="group flex items-start gap-2.5 px-4 py-3 transition-colors hover:bg-muted/40"
+              className="group flex items-start gap-2.5 rounded-md bg-muted/40 px-2.5 py-2.5 transition-colors hover:bg-muted"
             >
               {item.agentAvatar ? (
                 <AgentAvatar avatar={item.agentAvatar} className="h-8 w-8" />
@@ -117,20 +123,6 @@ function NotificationPopoverContent({ onClose }: { onClose: () => void }) {
         </ul>
       )}
 
-      {notifications.length > 0 && (
-        <div className="flex items-center justify-between border-t border-border px-4 py-2.5">
-          <button
-            type="button"
-            className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:underline"
-            onClick={() => {
-              markAllNotificationsRead()
-              onClose()
-            }}
-          >
-            Mark all read
-          </button>
-        </div>
-      )}
     </PopoverContent>
   )
 }
@@ -164,7 +156,7 @@ export function NotificationCornerControls({ top }: { top: number }) {
 }
 
 /** App header bell with an unread count and notification popover. */
-export function NotificationBell({ className }: { className?: string }) {
+export function NotificationBell({ className, side = 'bottom' }: { className?: string; side?: NotificationSide }) {
   const count = useNotifications().length
   const [open, setOpen] = useState(false)
 
@@ -190,7 +182,7 @@ export function NotificationBell({ className }: { className?: string }) {
           )}
         </button>
       </PopoverTrigger>
-      <NotificationPopoverContent onClose={() => setOpen(false)} />
+      <NotificationPopoverContent side={side} onClose={() => setOpen(false)} />
     </Popover>
   )
 }

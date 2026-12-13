@@ -5178,7 +5178,8 @@
           "context_flow",
           "thinking",
           "persona",
-          "author_user_id"
+          "author_user_id",
+          "usage_provider"
         ]
       },
       {

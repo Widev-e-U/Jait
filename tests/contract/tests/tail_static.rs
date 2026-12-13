@@ -11149,7 +11149,7 @@ fn tailstatic_packages_gateway_src_routes_remote_threads_test_ts_237_3() {
     tail_assertions::check(
         r#"gateway-src-routes-remote-threads-test-c32ca767"#,
         r#"tailstatic_packages_gateway_src_routes_remote_threads_test_ts_237_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"expected":{"ok":true,"branch":"jait/test-branch"}},{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"checkout \"main\""},{"matcher":"toContain","negate":false,"expected":"checkout -b \"jait/test-branch\""}]"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"expected":{"ok":true,"branch":"jait/test-branch"}},{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"checkout \"main\""},{"matcher":"toBe","negate":false,"expected":"checkout -b jait/test-branch"}]"#,
     );
 }
 
@@ -41192,7 +41192,7 @@ fn tailstatic_packages_gateway_src_tools_user_notify_tool_test_ts_6_1() {
     tail_assertions::check(
         r#"gateway-src-tools-user-notify-tool-test-e3df1f82"#,
         r#"tailstatic_packages_gateway_src_tools_user_notify_tool_test_ts_6_1"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"ok":false}},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalledWith","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["owner",{"__jait_matcher":"objectContaining","value":{"synchronized":true,"title":"James","body":{"__jait_observed":0},"agentId":"j","link":"/threads?threadId=run"}}],"hybrid":true},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true}},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"ok":false}},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalledWith","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["owner",{"__jait_matcher":"objectContaining","value":{"synchronized":true,"title":"James","body":{"__jait_observed":0},"agentId":"j","link":"/chat?sessionId=agent-chat"}}],"hybrid":true},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true}},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
     );
 }
 

@@ -7,6 +7,7 @@ import { MAX_ATTACHMENT_BYTES, type MessengerMessage } from '@/lib/messenger/mod
 import { MessengerAttachment } from './messenger-message'
 import { MessengerPeerAvatar } from './messenger-peer'
 import { useMessenger } from './messenger-provider'
+import { LoadingIndicator, LoadingState } from '@/components/ui/loading-state'
 
 const STATUS_LIFETIME = 24 * 60 * 60 * 1000
 const STATUS_DURATION = 7000
@@ -126,7 +127,7 @@ function StatusStory({ thread, index, onNext, onPrevious, onClose }: {
       {!attachment && <p className="max-h-[65%] overflow-auto whitespace-pre-wrap break-words px-10 text-center text-xl font-medium leading-relaxed [overflow-wrap:anywhere]"><MessageText>{item.body || 'Media unavailable'}</MessageText></p>}
       {attachment && tooLarge && <p className="px-12 text-center text-sm text-white/80">This attachment exceeds the 20 MB preview limit.</p>}
       {attachment && !tooLarge && !previewable && <div className="space-y-2 px-12 text-center text-sm text-white/80"><p>This attachment cannot be previewed here.</p><MessengerAttachment attachment={attachment} /></div>}
-      {attachment && !tooLarge && previewable && load === 'loading' && !url && <p role="status" className="px-12 text-center text-sm text-white/80">Loading status…</p>}
+      {attachment && !tooLarge && previewable && load === 'loading' && !url && <LoadingState label="Loading status…" className="px-12 text-white/80" />}
       {attachment && !tooLarge && previewable && load === 'error' && <div className="space-y-3 px-12 text-center text-sm"><p role="alert">Could not load this status.</p><button type="button" className="rounded-full border border-white/60 px-4 py-2" onClick={() => setAttempt(value => value + 1)}>Retry</button></div>}
       {url && attachment?.image && <img src={url} alt={attachment.name} className="h-full w-full object-contain" onLoad={() => setLoad('ready')} onError={() => setLoad('error')} />}
       {url && video && <video ref={mediaRef as React.RefObject<HTMLVideoElement>} src={url} className="h-full w-full object-contain" playsInline muted={muted} preload="auto" onCanPlay={() => setLoad('ready')} onTimeUpdate={updateMediaProgress} onEnded={onNext} onPlay={() => setPaused(false)} onPause={() => setPaused(true)} onError={() => setLoad('error')} />}
@@ -201,7 +202,9 @@ export function MessengerStatusView({ messages, hasEarlier, loadingEarlier, onLo
         <ChevronRight aria-hidden className="h-4 w-4 text-muted-foreground" />
       </button>)}
       {threads.length === 0 && <div className="space-y-2 py-12 text-center text-sm text-muted-foreground"><ImageIcon className="mx-auto h-8 w-8 opacity-50" /><p>No recent status updates.</p><p className="text-xs">WhatsApp status updates are available for 24 hours.</p></div>}
-      {hasEarlier && <button type="button" disabled={loadingEarlier} onClick={onLoadEarlier} className="mx-2 mt-4 rounded-md border px-3 py-2 text-xs hover:bg-muted disabled:opacity-50">{loadingEarlier ? 'Loading updates…' : 'Load more updates'}</button>}
+      {hasEarlier && <button type="button" disabled={loadingEarlier} aria-busy={loadingEarlier || undefined} onClick={onLoadEarlier} className="mx-2 mt-4 inline-flex items-center gap-2 rounded-md border px-3 py-2 text-xs hover:bg-muted disabled:opacity-50">
+        {loadingEarlier ? <><LoadingIndicator /> Loading updates…</> : 'Load more updates'}
+      </button>}
     </div>
     <Dialog open={!!item} onOpenChange={open => { if (!open) setSelection(null) }}>
       <DialogContent showCloseButton={false} overlayClassName="bg-black/90" className="flex h-[100dvh] w-screen max-w-none flex-col overflow-hidden border-0 bg-black p-0 text-white sm:h-[min(88dvh,780px)] sm:w-[min(480px,90vw)]" onCloseAutoFocus={event => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus() } }} onKeyDown={event => { if (event.key === 'ArrowRight') { event.preventDefault(); next() } else if (event.key === 'ArrowLeft') { event.preventDefault(); previous() } }}>

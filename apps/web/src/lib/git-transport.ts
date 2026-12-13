@@ -71,6 +71,19 @@ export interface GitListBranchesResult {
   isRepo: boolean
 }
 
+export interface GitInventory {
+  branches: { name: string; remote: boolean; head: string }[]
+  worktrees: {
+    path: string
+    branch: string | null
+    head: string | null
+    current: boolean
+    bare: boolean
+    locked: boolean
+    prunable: boolean
+  }[]
+}
+
 export interface GitStepResult {
   commit: { status: 'created' | 'skipped_no_changes'; commitSha?: string; subject?: string }
   push: { status: 'pushed' | 'skipped_not_requested' | 'skipped_up_to_date' | 'skipped_no_remote' | 'failed'; branch?: string; upstreamBranch?: string; setUpstream?: boolean; createPrUrl?: string; error?: string }
@@ -214,6 +227,10 @@ async function gitPost<T>(path: string, body: unknown): Promise<T> {
 // ── Public API ───────────────────────────────────────────────────────
 
 export const gitApi = {
+  inventory(cwd: string, nodeId?: string | null): Promise<GitInventory> {
+    return gitPost<GitInventory>('inventory', withNodeId({ cwd }, nodeId))
+  },
+
   status(cwd: string, branch?: string, nodeId?: string | null): Promise<GitStatusResult> {
     return gitPost<GitStatusResult>('status', withNodeId({
       cwd,
@@ -255,12 +272,17 @@ export const gitApi = {
     return gitPost<void>('checkout', { cwd, branch })
   },
 
+  switchBranch(cwd: string, branch: string, nodeId?: string | null): Promise<void> {
+    return gitPost<void>('checkout', withNodeId({ cwd, branch, localBranch: true }, nodeId))
+  },
+
   createBranch(
     cwd: string,
     branch: string,
     baseBranch?: string,
+    nodeId?: string | null,
   ): Promise<{ ok: boolean; branch: string }> {
-    return gitPost<{ ok: boolean; branch: string }>('create-branch', { cwd, branch, baseBranch })
+    return gitPost<{ ok: boolean; branch: string }>('create-branch', withNodeId({ cwd, branch, baseBranch }, nodeId))
   },
 
   /** Discard changes for specific files, or all if paths is omitted/empty. */
@@ -314,8 +336,9 @@ export const gitApi = {
     baseBranch: string,
     newBranch: string,
     path?: string,
+    nodeId?: string | null,
   ): Promise<GitWorktreeResult> {
-    return gitPost<GitWorktreeResult>('create-worktree', { cwd, baseBranch, newBranch, ...(path ? { path } : {}) })
+    return gitPost<GitWorktreeResult>('create-worktree', withNodeId({ cwd, baseBranch, newBranch, ...(path ? { path } : {}) }, nodeId))
   },
 
   removeWorktree(cwd: string, path: string, force = false): Promise<void> {

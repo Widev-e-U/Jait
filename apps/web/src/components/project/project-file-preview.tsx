@@ -1,10 +1,10 @@
 import { scrollBehavior } from '@/lib/motion'
 import { loadPdfRenderer } from '@/lib/pdf-renderer'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AssistantMarkdown, type OnOpenPath } from '@/components/chat/assistant-markdown'
 import './project-pdf-text-layer.css'
+import { LoadingState } from '@/components/ui/loading-state'
 
 function dataUrlToBytes(dataUrl: string): Uint8Array {
   const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
@@ -271,7 +271,7 @@ export function ProjectPdfViewer({ src, path }: { src: string | Blob; path: stri
         <Button variant="ghost" size="sm" aria-label="Close PDF search" onClick={() => { setSearchOpen(false); setQuery('') }}>×</Button>
       </div>}
       <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4">
-        {state === 'loading' && <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading PDF…</div>}
+        {state === 'loading' && <LoadingState label="Loading PDF…" className="absolute inset-0 min-h-0" />}
         {state === 'error' && <p role="alert" className="text-sm text-muted-foreground">Unable to display {path.split(/[/\\]/).pop()}.</p>}
         <div ref={containerRef} />
       </div>

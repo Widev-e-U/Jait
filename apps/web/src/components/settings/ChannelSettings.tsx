@@ -11,6 +11,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { getApiUrl } from '@/lib/gateway-url'
+import { LoadingState } from '@/components/ui/loading-state'
 
 const API_URL = getApiUrl()
 
@@ -567,7 +568,7 @@ export function ChannelSettings({ token }: { token: string | null }) {
       )}
 
       {loading && channels.length === 0 ? (
-        <Card className="p-5"><p className="text-sm text-muted-foreground">Loading channels…</p></Card>
+        <Card className="p-5"><LoadingState label="Loading channels…" variant="inline" className="text-sm" /></Card>
       ) : channels.length === 0 ? (
         <Card className="p-5">
           <p className="text-sm text-muted-foreground">

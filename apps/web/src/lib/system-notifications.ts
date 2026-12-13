@@ -400,8 +400,9 @@ function emitToast(notif: SystemNotificationInput): void {
       agentAvatar: notif.agentAvatar,
       link: link ?? undefined,
       replaceId: notif.replaceId,
+      actionLabel: !window.jaitDesktop && !notif.kind && link?.startsWith('/chat?') ? 'View reply' : undefined,
       onOpen: () => openNotificationEntry({ id, link: link ?? undefined }),
-    }), { id, onDismiss: dismiss })
+    }), { id, icon: null, onDismiss: dismiss })
     return
   }
 

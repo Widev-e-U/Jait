@@ -58,9 +58,10 @@ function getFocusedTick(scroll: HTMLDivElement) {
   return focused?.parentElement === scroll && focused.matches(':focus-visible') ? focused : null
 }
 
-export const ConversationMessageRail = memo(function ConversationMessageRail({ entries, onJump }: {
+export const ConversationMessageRail = memo(function ConversationMessageRail({ entries, onJump, transcriptToFollow }: {
   entries: readonly MessageRailEntry[]
   onJump: (entry: MessageRailEntry) => void
+  transcriptToFollow: HTMLDivElement | null
 }) {
   const railRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -122,6 +123,25 @@ export const ConversationMessageRail = memo(function ConversationMessageRail({ e
       window.removeEventListener('resize', alignToPageCenter)
     }
   }, [])
+
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    if (!scroll || !transcriptToFollow) return
+
+    const scrollToLatest = () => {
+      // Leave keyboard focus in view while the user navigates the markers.
+      if (!getFocusedTick(scroll)) scroll.scrollTop = scroll.scrollHeight
+    }
+
+    scrollToLatest()
+    transcriptToFollow.addEventListener('scroll', scrollToLatest, { passive: true })
+    const observer = new ResizeObserver(scrollToLatest)
+    observer.observe(scroll)
+    return () => {
+      transcriptToFollow.removeEventListener('scroll', scrollToLatest)
+      observer.disconnect()
+    }
+  }, [entries.length, transcriptToFollow])
 
   return (
     <nav ref={railRef} className="chat-message-rail" aria-label="Chat message navigation">

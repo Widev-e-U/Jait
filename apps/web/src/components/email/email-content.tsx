@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import DOMPurify from 'dompurify'
 import { Button } from '@/components/ui/button'
 import { emailApi } from '@/lib/email-api'
+import { LoadingIndicator } from '@/components/ui/loading-state'
 
 /** Sanitization plus a CSP/sandbox: mail never inherits the workbench's origin. */
 export function prepareEmailHtml(html: string, images: Record<string, string> = {}) {
@@ -57,7 +58,7 @@ export function EmailContent({ bodyHtml, bodyText, accountId, expanded = false }
       {prepared.urls.length > 0 && (
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-2.5 text-[11px] text-muted-foreground sm:mb-2 sm:gap-2 sm:text-xs">
           <span>{images.html === bodyHtml ? 'External images requested.' : 'External images are blocked for privacy.'}</span>
-          {accountId && <Button size="sm" variant="outline" onClick={() => { void loadImages() }} disabled={loading || images.html === bodyHtml} className="h-6 px-2 text-[11px] sm:h-7 sm:px-3 sm:text-xs">{loading ? 'Loading images…' : 'Load images'}</Button>}
+          {accountId && <Button size="sm" variant="outline" onClick={() => { void loadImages() }} disabled={loading || images.html === bodyHtml} aria-busy={loading || undefined} className="h-6 px-2 text-[11px] sm:h-7 sm:px-3 sm:text-xs">{loading ? <><LoadingIndicator /> Loading images…</> : 'Load images'}</Button>}
           {imageError && <span role="status">{imageError}</span>}
         </div>
       )}

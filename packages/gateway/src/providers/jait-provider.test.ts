@@ -227,7 +227,7 @@ describe("native thread execution regressions", () => {
     return { provider, events, executor };
   }
 
-  it.each(["delivery", "delegation"])("applies the call ceiling by thread kind: %s", async (kind) => {
+  it.each(["delivery", "delegation"])("allows progressing threads past 120 calls without a fixed ceiling: %s", async (kind) => {
     const { provider, events, executor } = setup(kind);
     executor.mockImplementation(async (_name, input: any) => ({ ok: true, message: `fact ${input.index}` }));
     runAgentLoopMock.mockImplementation(async (options, execute) => {
@@ -240,18 +240,11 @@ describe("native thread execution regressions", () => {
     });
     const session = await provider.startSession({ threadId: "persistent-thread", workingDirectory: "/repo-worktree", mode: "full-access" });
     await provider.sendTurn(session.id, "Continue progressing");
-    if (kind === "delivery") {
-      expect(executor).toHaveBeenCalledTimes(125);
-      expect(events.filter(event => event.type === "turn.completed")).toHaveLength(1);
-      await provider.sendTurn(session.id, "Continue the next item");
-      expect(executor).toHaveBeenCalledTimes(250);
-      expect(events.filter(event => event.type === "turn.completed")).toHaveLength(2);
-    } else {
-      expect(executor).toHaveBeenCalledTimes(120);
-      expect(events.filter(event => event.type === "turn.completed")).toHaveLength(0);
-      expect(events).toContainEqual({ type: "session.error", sessionId: session.id,
-        error: "Execution stopped at 120 tool calls. Review the checkpoint before resuming." });
-    }
+    expect(executor).toHaveBeenCalledTimes(125);
+    expect(events.filter(event => event.type === "turn.completed")).toHaveLength(1);
+    await provider.sendTurn(session.id, "Continue the next item");
+    expect(executor).toHaveBeenCalledTimes(250);
+    expect(events.filter(event => event.type === "turn.completed")).toHaveLength(2);
   });
 
   it("resolves tool callers to the persistent thread, not a transient provider session", async () => {
@@ -408,5 +401,66 @@ describe("thread host file paths", () => {
   it("rejects traversal through relative and sandbox aliases", () => {
     expect(() => prepareThreadFileInput("file.write", { path: "../main/owned.ts" }, "/tmp/delivery")).toThrow("boundary");
     expect(() => prepareThreadFileInput("file.read", { path: "/project/../../etc/passwd" }, "/tmp/delivery")).toThrow("boundary");
+  });
+  it("remaps absolute main-repo paths into the thread worktree root", () => {
+    expect(prepareThreadFileInput("file.read", { path: "/repo/packages/gateway/src/index.ts" }, "/tmp/worktree-1", "/repo"))
+      .toEqual({ path: "/tmp/worktree-1/packages/gateway/src/index.ts" });
+    expect(prepareThreadFileInput("file.read", { path: "/other/file.ts" }, "/tmp/worktree-1", "/repo"))
+      .toEqual({ path: "/other/file.ts" });
+  });
+});
+
+describe("JaitProvider thread safeguards", () => {
+  it("filters chat-only LOOP_TOOL_NAMES out of thread disabledTools", async () => {
+    runAgentLoopMock.mockResolvedValue({ content: "ok", executedToolCalls: [] });
+    const provider = new JaitProvider({
+      config: { openaiBaseUrl: "http://localhost:11434/v1", openaiModel: "test", ollamaUrl: "http://localhost:11434", ollamaModel: "test", ollamaContextWindow: 0, agentMaxRounds: 0 } as any,
+      threadService: { getById: () => ({ userId: "user-1", kind: "delivery" }) } as any,
+      userService: { getSettings: () => ({ apiKeys: {}, jaitBackend: "ollama", disabledTools: ["web.search"] }) } as any,
+    });
+    const session = await provider.startSession({ threadId: "thread-loop-filter", workingDirectory: "/repo", mode: "full-access" });
+    await provider.sendTurn(session.id, "Check status");
+    const loopOptions = runAgentLoopMock.mock.calls.at(-1)?.[0];
+    expect(loopOptions.disabledTools.has("loop.check")).toBe(true);
+    expect(loopOptions.disabledTools.has("loop.goal")).toBe(true);
+    expect(loopOptions.disabledTools.has("web.search")).toBe(true);
+  });
+
+  it("suppresses session.completed when disposed for gateway shutdown", async () => {
+    const provider = new JaitProvider({
+      config: { openaiBaseUrl: "http://localhost:11434/v1", openaiModel: "test", ollamaUrl: "http://localhost:11434", ollamaModel: "test", ollamaContextWindow: 0, agentMaxRounds: 0 } as any,
+      threadService: { getById: () => ({ userId: "user-1", kind: "delivery" }) } as any,
+      userService: { getSettings: () => ({ apiKeys: {}, jaitBackend: "ollama" }) } as any,
+    });
+    const events: any[] = [];
+    provider.onEvent(e => events.push(e));
+    await provider.startSession({ threadId: "thread-shutdown", workingDirectory: "/repo", mode: "full-access" });
+    await provider.dispose({ shutdown: true });
+    expect(events.some(e => e.type === "session.completed")).toBe(false);
+  });
+
+  it("uses Docker sandbox by default when user defaultAgentSandbox is enabled unless sandbox: false is passed", async () => {
+    const sandboxManager = {
+      startCommandSandbox: vi.fn(async () => ({ containerName: "jait-agent-sb-default", projectRoot: "/repo", sandboxProjectRoot: "/project" })),
+      stopContainer: vi.fn(async () => {}),
+    };
+    const executor = vi.fn(async () => ({ ok: true, message: "ok" }));
+    const provider = new JaitProvider({
+      config: { openaiBaseUrl: "http://localhost:11434/v1", openaiModel: "test", ollamaUrl: "http://localhost:11434", ollamaModel: "test", ollamaContextWindow: 0, agentMaxRounds: 0 } as any,
+      threadService: { getById: () => ({ userId: "user-1", kind: "delivery" }) } as any,
+      userService: { getSettings: () => ({ apiKeys: {}, jaitBackend: "ollama", defaultAgentSandbox: true }) } as any,
+      toolRegistry: new ToolRegistry(),
+      toolExecutor: executor,
+      sandboxManager,
+    });
+    const session = await provider.startSession({ threadId: "thread-sb-default", workingDirectory: "/repo", mode: "full-access" });
+    await (provider as any).executeTool("execute", { command: "echo hi" }, session.id, { userId: "user-1" }, undefined, undefined, "/repo");
+    expect(sandboxManager.startCommandSandbox).toHaveBeenCalledTimes(1);
+    expect(executor.mock.calls[0]?.[1]).toMatchObject({ command: "echo hi", sandbox: true });
+    expect(executor.mock.calls[0]?.[2]).toMatchObject({ sandboxContainerName: "jait-agent-sb-default" });
+
+    await (provider as any).executeTool("execute", { command: "echo host", sandbox: false }, session.id, { userId: "user-1" }, undefined, undefined, "/repo");
+    expect(executor.mock.calls[1]?.[2]?.sandboxContainerName).toBeUndefined();
+    await provider.dispose({ shutdown: true });
   });
 });

@@ -7,7 +7,7 @@ import type { JaitDB } from "../db/connection.js";
 import { messages, teamRooms, teamMessages, teamDeliveries } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import type { SessionService } from "./sessions.js";
-import type { ThreadService } from "./threads.js";
+import type { ThreadRow, ThreadService } from "./threads.js";
 import { isAgentHaltedError } from "./agent-control.js";
 import { intersectTeamTools, normalizeProjectPathForScope, publicTeamMessage, readTeamHandoffAuthority, sessionTeamHandoffAuthority,
   teamProfileToolScope, type TeamHandoffAuthority } from "./team-handoff-authority.js";
@@ -525,6 +525,9 @@ export class TeamChatService {
     const sourceInRoom = sourceId && this.workForSession(userId, sourceId)?.roomId === roomId;
     const executable = input.sender.kind !== "agent" || !!input.targetSessionId ||
       ["assignment", "question", "review"].includes(input.kind ?? "discussion");
+    if (!coordinationEvent && input.sender.kind === "agent" && executable && !input.targetSessionId && recipients.includes(input.sender.id)) {
+      throw new Error("You cannot assign a new work thread to yourself. Continue in your current thread, pass targetSessionId to follow up on an existing thread, or address another team member.");
+    }
     if (handoffAuthority && executable && recipients.length && boundProject && room.projectPath && !sourceInRoom &&
       normalizeProjectPathForScope(boundProject) !== normalizeProjectPathForScope(room.projectPath)) {
       throw new Error("This handoff is scoped to the source project. Ask the user to start work in the other project directly.");
@@ -557,7 +560,13 @@ export class TeamChatService {
       for (const agentId of executable ? recipients : []) {
         const deliveryId = uuidv7();
         const agent = members.find(member => member.id === agentId)!;
-        const thread = input.targetSessionId ? { id: input.targetSessionId } : this.profiles.create({
+        const reusable = !input.targetSessionId && input.sender.kind === "agent" && ["review", "question"].includes(input.kind ?? "discussion")
+          ? this.preferredAgentRoomThread(userId, roomId, agent, handoffAuthority, {
+              runningOnly: this.agent(input.sender.id, userId)?.reportsToId !== agentId,
+            })
+          : undefined;
+        const resolvedTargetId = input.targetSessionId ?? reusable?.id;
+        const thread = resolvedTargetId ? { id: resolvedTargetId } : this.profiles.create({
           userId, personaAgentId: agentId, providerId: agent.providerId, model: agent.model ?? undefined,
           title: agent.name + " · " + message.content.slice(0, 65),
           workingDirectory: room.projectPath ?? (handoffAuthority ? boundProject ?? input.sourceProjectRoot : undefined)
@@ -565,7 +574,7 @@ export class TeamChatService {
           runtimeMode: handoffAuthority?.runtimeMode === "supervised" ? "supervised" : "full-access",
           kind: "delivery", skillIds: agent.usesAllSkills ? null : agent.skillIds,
         });
-        if (agent.paused && !input.targetSessionId) this.profiles.markError(thread.id, "Agent is paused.");
+        if (agent.paused && !resolvedTargetId) this.profiles.markError(thread.id, "Agent is paused.");
         tx.insert(teamDeliveries).values({ id: deliveryId, roomId, messageId: message.id, agentId, sessionId: thread.id,
           status: agent.paused ? "failed" : "queued", error: agent.paused ? "Agent is paused." : null }).run();
       }
@@ -824,7 +833,7 @@ export class TeamChatService {
       "Delegate to the member whose role fits the task. Escalate blockers, conflicts and decisions beyond your role to your manager; the coordinator resolves cross-team priorities. Use recipientIds with the listed IDs, and preserve existing authorization boundaries. Paused members cannot take work.",
       (room ? "Team room: " + room.id : "Team room: not created yet; team.chat action=send with agentId=" + agent.id + " creates the hierarchy room for team coordination") + ". Members: " + JSON.stringify(members),
       "Use team.chat action=send with recipientIds for assignments, questions and review requests. The harness executes assignments, questions and review requests in persona-linked Threads. Group chat is for coordination; Threads are the primary work surface.",
-      "Orchestrate independent work within the assigned scope and available provider/resource capacity. A saved identity may own concurrent persona-linked Threads. Claim each bounded task and use isolated worktrees for concurrent edits; coordinate dependencies and handoffs through team.chat. Distinct tasks may be addressed to yourself with kind=assignment. Follow-ups within one thread are queued in order. Preserve consent, pause state and independent review; avoid duplicate execution and self-review.",
+      "Orchestrate independent work within the assigned scope and available provider/resource capacity. A saved identity may own concurrent persona-linked Threads. Claim each bounded task and use isolated worktrees for concurrent edits; coordinate dependencies and handoffs through team.chat. Do not address kind=assignment to yourself — continue work in your current thread instead of spawning a duplicate thread for yourself. Follow-ups within one thread are queued in order. Preserve consent, pause state and independent review; avoid duplicate execution and self-review.",
       "Use targetSessionId with the threadId from action=get for follow-ups to existing work. Omit it only for a distinct new task. Legacy work chat IDs remain supported.",
       "Use kind=assignment, question or review only when the recipient must do new work. Discussion, result, verification and blocked updates are passive mentions. Use recipientIds=[] for routine updates; do not send acknowledgement-only handoffs.",
       "Do the assigned work in this thread; post one concise result with evidence or one actionable blocker. Ask one independent reviewer when needed. Do not repeat setup, tests or status requests without new evidence. Use kind=verification only after performing verification.",
@@ -855,7 +864,26 @@ export class TeamChatService {
     return thread?.status === "interrupted" && this.profiles.getRecovery(thread.id)?.pending !== true;
   }
   async recover() {
-    this.db.update(teamDeliveries).set({ status: "interrupted", error: "Gateway restarted. Review the work chat before retrying." }).where(eq(teamDeliveries.status, "running")).run();
+    const runningDeliveries = this.db.select().from(teamDeliveries).where(eq(teamDeliveries.status, "running")).all();
+    for (const delivery of runningDeliveries) {
+      const thread = this.profiles.getById(delivery.sessionId);
+      const autoRecovering = Boolean(
+        thread && (
+          thread.status === "running"
+          || (thread.status === "interrupted" && this.profiles.getRecovery(thread.id)?.pending === true)
+        ),
+      );
+      if (autoRecovering) {
+        // Automatic restart recovery (ExecutionSessions) owns resuming this thread.
+        // Release the running delivery row without marking it failed or blocked so
+        // the recovered turn can continue and notify the room normally.
+        this.db.update(teamDeliveries).set({ status: "delivered", error: null })
+          .where(eq(teamDeliveries.id, delivery.id)).run();
+      } else {
+        this.db.update(teamDeliveries).set({ status: "interrupted", error: "Gateway restarted. Review the work chat before retrying." })
+          .where(eq(teamDeliveries.id, delivery.id)).run();
+      }
+    }
     // Messages are the durable event source. Reconcile the gap between an
     // outcome/failure commit and its review enqueue without replaying work.
     for (const row of this.db.select().from(teamRooms).all()) {
@@ -870,6 +898,7 @@ export class TeamChatService {
           && !!delivery.sessionId && this.profiles.getById(delivery.sessionId)?.status === "error";
         if (!blockedExhausted && (delivery.status !== "failed" || !delivery.error || delivery.error.startsWith("Execution blocked:"))) continue;
         if (room.goal && (room.goal.status !== "active" || !this.historyAfter(row.userId, row.id, room.goal.verificationAfterId ?? "").some(message => message.id === delivery.messageId))) continue;
+        if (this.profiles.getRecovery(delivery.sessionId)?.pending === true) continue;
         const agent = this.agent(delivery.agentId, row.userId);
         if (agent && !agent.paused && !this.abandonedByStop(delivery.sessionId)) this.requestRecovery(row.userId, delivery, agent, delivery.error ?? "Execution blocked.");
       }
@@ -921,9 +950,42 @@ export class TeamChatService {
     }
   }
   /**
+   * Pick the best existing room thread to reuse when waking a teammate or
+   * manager: always prefer a currently running compatible thread so wakeups
+   * steer live work instead of spawning clone threads.
+   */
+  private preferredAgentRoomThread(
+    userId: string,
+    roomId: string,
+    agent: PersonaAgentProfile,
+    sourceAuthority?: TeamHandoffAuthority,
+    options: { runningOnly?: boolean } = {},
+  ): ThreadRow | undefined {
+    const compatible = (thread: ThreadRow | undefined): thread is ThreadRow => Boolean(
+      thread
+      && !this.abandonedByStop(thread.id)
+      && (sourceAuthority?.runtimeMode !== "supervised" || thread.runtimeMode === "supervised")
+      && (!(agent.allowedTools.length || sourceAuthority?.allowedTools) || thread.providerId === "jait"),
+    );
+    const candidates: ThreadRow[] = [];
+    const seen = new Set<string>();
+    const deliveries = this.deliveries(userId, roomId);
+    for (let index = deliveries.length - 1; index >= 0; index--) {
+      const delivery = deliveries[index]!;
+      if (delivery.agentId !== agent.id || seen.has(delivery.sessionId)) continue;
+      seen.add(delivery.sessionId);
+      const thread = this.threadById(userId, delivery.sessionId);
+      if (compatible(thread)) candidates.push(thread);
+    }
+    const active = candidates.find(thread => thread.status === "running");
+    if (active) return active;
+    if (options.runningOnly) return undefined;
+    return candidates.find(thread => thread.status !== "error") ?? candidates[0];
+  }
+  /**
    * A parent is accountable for the milestone its report just changed. Wake
-   * that parent once per status transition, reusing its latest room thread
-   * when the authority still permits it. This is the upward half of the
+   * that parent once per status transition, reusing its active or latest room
+   * thread when the authority still permits it. This is the upward half of the
    * goal cascade; the context builder supplies the downward half.
    */
   private notifyMilestoneChange(userId: string, room: TeamRoom, milestone: TeamGoalMilestone, sender: TeamSender) {
@@ -934,12 +996,8 @@ export class TeamChatService {
       !this.roomMembers(userId, room.id).some(member => member.id === manager.id)) return;
     const work = this.workForSession(userId, sender.sourceSessionId);
     if (!work || work.roomId !== room.id) return;
-    const existing = this.deliveries(userId, room.id).filter(delivery => delivery.agentId === manager.id &&
-      this.threadById(userId, delivery.sessionId)).at(-1);
-    const target = existing ? this.threadById(userId, existing.sessionId) : undefined;
     const sourceAuthority = this.postAuthority(userId, { sender });
-    const canResume = target && (sourceAuthority?.runtimeMode !== "supervised" || target.runtimeMode === "supervised")
-      && (!(manager.allowedTools.length || sourceAuthority?.allowedTools) || target.providerId === "jait");
+    const target = this.preferredAgentRoomThread(userId, room.id, manager, sourceAuthority);
     const evidence = milestone.evidence.at(-1)?.trim();
     const details = [
       milestone.status === "blocked" && milestone.blockedReason ? "Blocker: " + milestone.blockedReason.slice(0, 1000) : "",
@@ -949,7 +1007,7 @@ export class TeamChatService {
       sender, kind: "review", recipientIds: [manager.id],
       clientKey: "goal:" + (room.goal?.revision ?? 1) + ":milestone:" + milestone.criterion + ":" + milestone.status,
       parentMessageId: work.messageId,
-      ...(canResume ? { targetSessionId: target.id } : {}),
+      ...(target ? { targetSessionId: target.id } : {}),
       content: "Hey @" + manager.name + ", milestone #" + (milestone.criterion + 1) + " \"" +
         milestone.title.slice(0, 160) + "\" is now " + milestone.status + "." + (details ? " " + details : ""),
       workSessionId: sender.sourceSessionId,
@@ -981,12 +1039,8 @@ export class TeamChatService {
     const manager = worker?.reportsToId ? this.agent(worker.reportsToId, userId) : undefined;
     if (!manager || manager.paused || !this.roomMembers(userId, room.id).some(member => member.id === manager.id)) return;
     // Resume existing persona work in this room. Legacy work chats are not execution targets.
-    const existing = this.deliveries(userId, room.id).filter(delivery => delivery.agentId === manager.id &&
-      this.threadById(userId, delivery.sessionId)).at(-1);
-    const target = existing ? this.threadById(userId, existing.sessionId) : undefined;
     const sourceAuthority = this.postAuthority(userId, { sender: outcome.sender });
-    const canResume = target && (sourceAuthority?.runtimeMode !== "supervised" || target.runtimeMode === "supervised")
-      && (!(manager.allowedTools.length || sourceAuthority?.allowedTools) || target.providerId === "jait");
+    const target = this.preferredAgentRoomThread(userId, room.id, manager, sourceAuthority);
     // A finished task is not covered by a finished or missing goal. The parent
     // still owns the next step, so ask it for the goal instead of staying
     // quiet; only an active goal turns the result into a verification review.
@@ -998,7 +1052,7 @@ export class TeamChatService {
     this.persistMessage(userId, room.id, {
       sender: outcome.sender, kind: "review", recipientIds: [manager.id],
       clientKey: work.id + (activeGoal ? ":completion-check" : ":goal-request"), parentMessageId: outcome.id,
-      ...(canResume ? { targetSessionId: target.id } : {}),
+      ...(target ? { targetSessionId: target.id } : {}),
       content: "Hey @" + manager.name + ", " + request,
       workSessionId: work.sessionId,
       ...(this.threadById(userId, work.sessionId) ? { workThreadId: work.sessionId } : {}),
@@ -1030,7 +1084,7 @@ export class TeamChatService {
     const work = deliveries.findLast(delivery => delivery.agentId === coordinator.id);
     if (!work || (work.status !== "completed" && work.status !== "delivered")) return;
     const threadIds = new Set(deliveries.map(delivery => delivery.sessionId));
-    if ([...threadIds].some(id => this.threadById(userId, id)?.status === "running")) return;
+    if ([...threadIds].some(id => this.threadById(userId, id)?.status === "running" || this.profiles.getRecovery(id)?.pending === true)) return;
     const anchor = goal.verificationAfterId ?? "";
     if (work.messageId !== anchor && !this.historyAfter(userId, roomId, anchor).some(message => message.id === work.messageId)) return;
 
@@ -1067,9 +1121,13 @@ export class TeamChatService {
     // The same backend cannot review a harness/provider fault: its recovery
     // turn would hit the identical exhausted, busy or schema-rejecting path.
     if (manager.providerId === agent.providerId && manager.model === agent.model && isHarnessFailure(reason)) return;
+    const sender: TeamSender = { kind: "agent", id: agent.id, name: agent.name, avatar: agent.avatar, sourceSessionId: delivery.sessionId };
+    const sourceAuthority = this.postAuthority(userId, { sender });
+    const target = this.preferredAgentRoomThread(userId, room.id, manager, sourceAuthority);
     this.persistMessage(userId, room.id, {
-      sender: { kind: "agent", id: agent.id, name: agent.name, avatar: agent.avatar, sourceSessionId: delivery.sessionId },
+      sender,
       kind: "review", recipientIds: [manager.id], clientKey: delivery.id + ":recovery", parentMessageId: assignment.id,
+      ...(target ? { targetSessionId: target.id } : {}),
       content: "Hey @" + manager.name + ", I'm blocked on this task. Can you help me unblock it?",
       workSessionId: delivery.sessionId,
       ...(this.threadById(userId, delivery.sessionId) ? { workThreadId: delivery.sessionId } : {}),

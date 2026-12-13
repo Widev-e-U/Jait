@@ -249,7 +249,7 @@ describe("remote provider e2e flow", () => {
     const gitCalls = mockWs.fsOpCalls.filter((c) => c.op === "git");
     expect(gitCalls.length).toBe(2); // checkout main, then checkout -b
     expect(gitCalls[0]!.params.args).toContain('checkout "main"');
-    expect(gitCalls[1]!.params.args).toContain('checkout -b "jait/test-branch"');
+    expect(gitCalls[1]!.params.args).toBe("checkout -b jait/test-branch");
   });
 
   // ── Test: Remote worktree creation ───────────────────────────────

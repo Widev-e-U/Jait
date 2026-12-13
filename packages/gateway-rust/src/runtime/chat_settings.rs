@@ -510,6 +510,14 @@ impl ChatFactory for SettingsChatFactory {
                 return Err(PrepareError::refused(409, "TODO_REQUIRES_NATIVE_JAIT"));
             }
             let question_branch = metadata["branch"]["kind"] == "question";
+            // ACP adapters can act directly on the host without an ACP permission callback.
+            if selection.ask_mode && (external_provider.is_some() || default_acp) {
+                return Err(PrepareError::refused(
+                    400,
+                    "CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER",
+                ));
+            }
+            let read_only = question_branch || selection.ask_mode;
             let todo_allowed_tools: Option<HashSet<String>> = todo_delivery
                 .and_then(|todo| todo["allowedTools"].as_array())
                 .map(|tools| {
@@ -570,7 +578,7 @@ impl ChatFactory for SettingsChatFactory {
                     )
                     .map(with_acp_summary);
             }
-            let allowed_tools = if question_branch {
+            let allowed_tools = if read_only {
                 Some(
                     ask_mode_tools()
                         .iter()
@@ -670,7 +678,7 @@ impl ChatFactory for SettingsChatFactory {
             );
             // Loop tools are mounted for every chat, as in the reference registry,
             // so a fresh chat can create its first goal (with checks) by tool call.
-            let mut system = system_prompt(selection.response_style.as_deref(), question_branch);
+            let mut system = system_prompt(selection.response_style.as_deref(), read_only);
             if tools.iter().any(|tool| tool.name == "decision.evaluate")
                 && crate::services::system_one::resolve_system_one(Some(&api_keys)).is_some()
             {

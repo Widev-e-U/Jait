@@ -744,6 +744,45 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         (502, unavailable)
     );
 
+    let read_inventory = |jwt: &str, cwd: &str| {
+        let request = client
+            .post(format!("{}/api/git/inventory", gateway.base))
+            .bearer_auth(jwt)
+            .json(&json!({"cwd": cwd, "nodeId": "test-node"}));
+        async move { request.send().await.unwrap() }
+    };
+    assert_eq!(
+        read_inventory(other_token, windows_root).await.status(),
+        403
+    );
+    assert_eq!(read_inventory(token, "C:\\different").await.status(), 403);
+    let pending = tokio::spawn(read_inventory(token, windows_root));
+    let inventory_request = node_ws_read(&mut message).await;
+    assert_eq!(inventory_request["type"], "fs.op-request");
+    assert_eq!(inventory_request["payload"]["op"], "git-inventory");
+    assert_eq!(inventory_request["payload"]["path"], windows_root);
+    node_ws_send(&mut message, json!({
+        "type": "fs.op-response",
+        "payload": {
+            "requestId": inventory_request["payload"]["requestId"],
+            "result": {
+                "root": format!("{windows_root}\n"),
+                "refs": "refs/heads/desktop-branch\0abc123\0\n",
+                "listing": format!("worktree {windows_root}\0HEAD abc123\0branch refs/heads/desktop-branch\0\0"),
+            },
+        },
+    })).await;
+    let response = pending.await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({
+            "branches": [{"name": "desktop-branch", "head": "abc123", "remote": false}],
+            "worktrees": [{"path": windows_root, "head": "abc123", "branch": "desktop-branch", "current": true,
+                "bare": false, "locked": false, "prunable": false}],
+        })
+    );
+
     let (status, shared) = project_detail(other_token).await;
     assert_eq!(status, 200);
     assert_eq!(shared["canManageProject"], false);
@@ -1405,9 +1444,44 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
     .unwrap();
     std::fs::write(home.join("remote-marker.txt"), "only on the remote").unwrap();
     std::fs::write(home.join(".hidden-marker"), "hidden").unwrap();
+    for args in [
+        &["init", "-b", "device-branch"][..],
+        &[
+            "-c",
+            "user.name=Device Test",
+            "-c",
+            "user.email=device@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ][..],
+    ] {
+        let output = Command::new("git")
+            .args(args)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&home)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let indirection = home.join("indirect-project");
+    std::fs::create_dir(&indirection).unwrap();
+    std::fs::write(indirection.join(".git"), "gitdir: ../.git\n").unwrap();
 
     let mut project_urls = Vec::new();
-    for (root, expected) in [(&home, "available"), (&home.join("absent"), "missing")] {
+    for (root, expected) in [
+        (&home, "available"),
+        (&home.join("absent"), "missing"),
+        (&indirection, "available"),
+    ] {
         let project = client
             .post(format!("{}/api/projects", gateway.base))
             .bearer_auth(token)
@@ -1447,6 +1521,7 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
     let child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
         .env_clear()
         .env("HOME", &home)
+        .env("PATH", std::env::var_os("PATH").unwrap())
         .env("JAIT_STATE_DIR", &state)
         .env("JAIT_PRIMARY_GATEWAY", &gateway.base)
         .env("JAIT_PRIMARY_TOKEN", "unused-when-paired")
@@ -1483,6 +1558,20 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
             ))
             .bearer_auth(token)
     };
+    let inventory = |path: &std::path::Path, node: Option<&str>| {
+        client
+            .post(format!("{}/api/git/inventory", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"cwd": path, "nodeId": node}))
+    };
+    assert_eq!(
+        inventory(&home, Some("remote-binary"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
     assert_eq!(read("roots").send().await.unwrap().status(), 502);
     assert_eq!(root_status(&project_urls[0].0).await, "unreachable");
     node_ws_send(
@@ -1496,6 +1585,41 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
     assert_eq!(
         node_ws_read(&mut observer).await["type"],
         "nodes.permissions"
+    );
+    let response = inventory(&home, Some("remote-binary"))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let result: Value = response.json().await.unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["branches"][0]["name"], "device-branch");
+    assert_eq!(result["worktrees"][0]["path"], json!(home));
+    assert_eq!(result["worktrees"][0]["current"], true);
+    assert_eq!(inventory(&home, None).send().await.unwrap().status(), 403);
+    assert_eq!(
+        inventory(&home, Some("wrong-node"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        inventory(&home.join(".git"), Some("remote-binary"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        inventory(&indirection, Some("remote-binary"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        502
     );
     for (url, expected) in project_urls {
         assert_eq!(root_status(&url).await, expected);
@@ -1563,6 +1687,14 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
     .await
     .unwrap();
     assert_eq!(read("roots").send().await.unwrap().status(), 502);
+    assert_eq!(
+        inventory(&home, Some("remote-binary"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        503
+    );
 }
 
 #[cfg(unix)]

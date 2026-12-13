@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { BookOpen, ChevronDown, ChevronRight, ExternalLink, FileText, Layers, PanelRightClose, PanelRightOpen, Wrench } from 'lucide-react'
 import { JAIT_PAGES } from '@jait/shared'
 import { Button } from '@/components/ui/button'
@@ -21,7 +21,7 @@ interface CatalogueDetailsProps {
   focusedPage: boolean
   searching: boolean
   showInstalledSkills: boolean
-  skillsMessage?: string
+  skillsMessage?: ReactNode
   destinationLabel?: string
   onToggle: () => void
   onChoose: (node: CatalogueNode) => void
@@ -97,7 +97,7 @@ export function CatalogueDetails({ nodes, path, selected, collapsed, focusedPage
               <span className="ml-auto text-xs tabular-nums text-muted-foreground">{entries.length}</span>
               <ChevronDown aria-hidden="true" className="size-4 text-muted-foreground motion-safe:transition-transform group-open:rotate-180" />
             </summary>
-            {!entries.length ? <p className="px-3 py-2 text-sm text-muted-foreground">{skillsMessage}</p> :
+            {!entries.length ? <div className="px-3 py-2 text-sm text-muted-foreground">{skillsMessage}</div> :
               <ul className="space-y-0.5 pb-1" role="list">
                 {entries.map((node) => <li key={node.id}>
                   <button type="button" aria-current={node.id === selectedId ? 'true' : undefined} onClick={(event) => selectFromList(node, event.detail === 0)}

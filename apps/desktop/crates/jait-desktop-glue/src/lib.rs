@@ -414,6 +414,13 @@ impl HostState {
                     }
                     "mkdir" => Ok(to_json(core::fsops::mkdir(&p))?),
                     "exists" => Ok(json!(core::fsops::exists(&p))),
+                    "gitinventory" => tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|error| error.to_string())?
+                        .block_on(core::gitops::read_git_inventory(std::path::Path::new(
+                            &path,
+                        ))),
                     "reveal" | "revealinfilemanager" | "revealpath" | "revealinexplorer" => {
                         core::fsops::reveal_in_explorer(&p)?;
                         Ok(json!(true))
@@ -3474,6 +3481,59 @@ exit 2
             assert_eq!(resolve_fs_path("~/notes.txt"), home.join("notes.txt"));
             assert_eq!(resolve_fs_path("~"), home);
         }
+    }
+
+    #[test]
+    fn fs_op_git_inventory_reads_only_the_exact_repository_root() {
+        let st = state();
+        let temp = temp_dir().canonicalize().unwrap();
+        let repo = temp.join("repo with spaces");
+        std::fs::create_dir(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "inventory-test"][..],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "seed",
+            ],
+        ] {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let inventory = |path: &std::path::Path| {
+            st.dispatch(
+                "desktop:fs-op",
+                &[json!("git-inventory"), json!({"path": path})],
+            )
+        };
+        let output = inventory(&repo).unwrap();
+        let root = output["root"].as_str().unwrap().trim_end();
+        assert_eq!(std::path::Path::new(root).canonicalize().unwrap(), repo);
+        assert!(output["refs"]
+            .as_str()
+            .unwrap()
+            .starts_with("refs/heads/inventory-test\0"));
+        assert!(output["listing"]
+            .as_str()
+            .unwrap()
+            .contains("branch refs/heads/inventory-test\0"));
+
+        let nested = repo.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        assert!(inventory(&nested).is_err());
+        assert!(inventory(std::path::Path::new("relative")).is_err());
+        std::fs::write(nested.join(".git"), "gitdir: ../.git\n").unwrap();
+        assert!(inventory(&nested).is_err());
+        std::fs::remove_dir_all(&temp).unwrap();
     }
 
     #[test]

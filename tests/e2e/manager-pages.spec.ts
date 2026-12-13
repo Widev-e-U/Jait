@@ -49,9 +49,12 @@ test('manager pages have separate routes and keep server saved agents', async ({
   const sections = page.getByRole('navigation', { name: 'Agent sections' })
   await expect(sections.getByRole('button', { name: 'Skills' })).toBeVisible()
   await sections.getByRole('button', { name: 'Tasks & runs' }).click()
+  await page.getByRole('button', { name: 'New task', exact: true }).click()
   await page.getByRole('textbox', { name: 'Task name' }).fill('Weekly brief')
   await page.getByRole('textbox', { name: 'Task instructions' }).fill('Summarize the most important updates')
-  await page.getByRole('textbox', { name: 'Task cron schedule' }).fill('0 9 * * 1')
+  await page.getByRole('combobox', { name: 'Schedule', exact: true }).click()
+  await page.getByRole('option', { name: 'Custom schedule' }).click()
+  await page.getByRole('textbox', { name: 'Cron expression' }).fill('0 9 * * 1')
   await Promise.all([
     page.waitForResponse((response) => response.url().endsWith('/api/jobs') && response.request().method() === 'POST' && response.ok()),
     page.getByRole('button', { name: 'Add task' }).click(),

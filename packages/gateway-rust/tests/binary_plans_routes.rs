@@ -102,8 +102,10 @@ impl Gateway {
                 .unwrap();
             body["invitation"] = invite["invitation"].clone();
         }
+        // Password hashing in debug builds competes with the other gateways in this suite.
         let response = client
             .post(format!("{}/api/auth/register", self.base))
+            .timeout(Duration::from_secs(30))
             .json(&body)
             .send()
             .await

@@ -1,8 +1,12 @@
 //! The configured primary owns remote admission and filesystem grants. This
 //! runtime serves the read-only filesystem discovery messages on that link.
-use super::{application::local_filesystem_environment, blocking::BlockingLane};
+use super::{
+    application::local_filesystem_environment, blocking::BlockingLane,
+    git_mount::read_device_inventory,
+};
 use crate::{
     app_config::AppConfig,
+    execution::process_runner::ProcessPool,
     routes::filesystem::{BrowseEnvironment, absolute, local_browse, local_roots},
     services::primary_link::{
         INITIAL_RECONNECT_DELAY_MS, Inbound, MAX_RECONNECT_DELAY_MS, ResponseKind, browse_response,
@@ -43,6 +47,7 @@ pub struct PrimaryLink {
     registration: Value,
     environment: BrowseEnvironment,
     filesystem_lane: BlockingLane,
+    git_processes: ProcessPool,
 }
 
 impl PrimaryLink {
@@ -82,6 +87,7 @@ impl PrimaryLink {
             registration: json!({"type":"fs.register-node","payload":registration}),
             environment,
             filesystem_lane: BlockingLane::new(NonZeroU16::MIN),
+            git_processes: ProcessPool::new(NonZeroU16::MIN),
         }))
     }
 
@@ -281,6 +287,23 @@ impl PrimaryLink {
                         request_id,
                         "Filesystem existence check unavailable",
                     ),
+                })
+            }
+            Inbound::FsOpRequest {
+                request_id: Some(request_id),
+                op,
+                args,
+            } if op == "git-inventory" => {
+                let request_id = Some(request_id);
+                let result = match args.get("path").and_then(Value::as_str) {
+                    Some(path) if Path::new(path).is_absolute() && !path.contains('\0') => {
+                        read_device_inventory(&self.git_processes, PathBuf::from(path)).await
+                    }
+                    _ => Err("Invalid device repository path"),
+                };
+                Some(match result {
+                    Ok(inventory) => result_response(ResponseKind::FsOp, request_id, inventory),
+                    Err(error) => error_response(ResponseKind::FsOp, request_id, error),
                 })
             }
             _ => None,

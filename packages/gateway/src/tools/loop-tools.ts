@@ -38,7 +38,7 @@ export function describeLoop(tool: string, loop: unknown): string {
 }
 
 export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
-  type LoopInput = { checks?: Array<{ command: string; criterion?: number; timeoutSeconds?: number }>; maxTurns?: number; steering?: "review" | "off";
+  type LoopInput = { loopId?: string; checks?: Array<{ command: string; criterion?: number; timeoutSeconds?: number }>; maxTurns?: number; steering?: "review" | "off";
     goal: string; criteria: string[]; executionCriteria?: number[]; milestones?: string[]; completedMilestones?: number; revision: number; outcome: "continue" | "complete" | "waiting"; summary: string; nextMessage?: string; evidence?: string[]; waitForExecution?: { terminalId: string; executionId: string }; executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }> };
   const execute = (tool: string, run: (input: LoopInput, context: ToolContext) => unknown) => async (input: unknown, context: ToolContext): Promise<ToolResult> => {
     try {
@@ -46,7 +46,10 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
       if (context.personaAgentId) throw new Error("Loop tools are not available in agent chats. Agents decide their own continuation and delegate through threads (thread.control / team.chat) instead.");
       // Hidden check commands never reach the model.
       const data = publicLoopView((await run(input as LoopInput, context)) as ChatLoop | null);
-      return { ok: true, message: describeLoop(tool, data), data };
+      const history = tool === "loop.status" ? service.history(context.sessionId, context.userId) : [];
+      const saved = history.map(loop => `${loop.id} · ${loop.status} · ${clip(loop.goal)}`);
+      if (tool === "loop.status" && data?.id) saved.unshift(`${data.id} · ${data.status} · ${clip(data.goal)}`);
+      return { ok: true, message: [describeLoop(tool, data), ...(saved.length ? ["Saved loops (loopId · status · goal):", ...saved] : [])].join("\n"), data };
     } catch (error) { return { ok: false, message: error instanceof Error ? error.message : "Loop operation failed" }; }
   };
   const base = { page: "chat" as const, risk: "low" as const, defaultConsentLevel: "none" as const, tier: "standard" as const, category: "meta" as const, source: "builtin" as const };
@@ -95,8 +98,8 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
     {
       ...base, name: "loop.resume", displayName: "Resume chat loop",
       description: "Resume this chat's saved goal loop after the user requests continuation. Does not bypass pending questions or approvals.",
-      parameters: { type: "object", properties: {} },
-      execute: execute("loop.resume", (_input, ctx) => service.control(ctx.sessionId, "resume", ctx.userId)),
+      parameters: { type: "object", properties: { loopId: { type: "string", description: "Saved loop ID from loop.status. Required for stopped, completed, or earlier loops." } } },
+      execute: execute("loop.resume", (input, ctx) => service.control(ctx.sessionId, "resume", ctx.userId, input?.loopId)),
     },
   ];
 }

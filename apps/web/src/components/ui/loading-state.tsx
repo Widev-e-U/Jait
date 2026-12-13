@@ -5,12 +5,21 @@ import './loading-state.css'
 
 export function LoadingIndicator({ className }: { className?: string }) {
   return (
-    <span aria-hidden="true" className={cn('loading-indicator inline-flex shrink-0 items-center gap-[3px]', className)}>
+    <span aria-hidden="true" className={cn('loading-indicator', className)}>
       <span />
       <span />
       <span />
     </span>
   )
+}
+
+/** Use the same indicator in DOM-owned content, such as a new presentation tab. */
+export function createLoadingIndicator(document: Document) {
+  const indicator = document.createElement('span')
+  indicator.className = 'loading-indicator'
+  indicator.setAttribute('aria-hidden', 'true')
+  indicator.append(document.createElement('span'), document.createElement('span'), document.createElement('span'))
+  return indicator
 }
 
 interface LoadingStateProps {

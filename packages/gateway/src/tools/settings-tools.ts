@@ -60,6 +60,7 @@ const UPDATE_SCHEMA: ToolParametersSchema = {
     },
     theme: { type: "string", enum: ["system", "light", "dark"] },
     defaultChatRuntimeMode: { type: "string", enum: ["supervised", "full-access"], description: "Set the default access mode for new chats. Requires explicit approval." },
+    defaultAgentSandbox: { type: "boolean", description: "Run agent shell commands in the local Docker sandbox container by default. Requires explicit approval." },
     sttProvider: { type: "string", enum: ["whisper", "wyoming", "gpt", "elevenlabs"] },
     chatStreamingAction: { type: "string", enum: [...CHAT_STREAMING_ACTION_VALUES] },
     chatProvider: { ...TEXT, pattern: "\\S" },

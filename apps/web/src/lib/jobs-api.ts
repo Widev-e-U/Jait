@@ -138,9 +138,10 @@ export class JobsApi {
     return result.items
   }
 
-  async getJob(jobId: string): Promise<ScheduledJob> {
+  async getJob(jobId: string, signal?: AbortSignal): Promise<ScheduledJob> {
     const response = await fetch(`${API_URL}/api/jobs/${encodeURIComponent(jobId)}`, {
       headers: this.getHeaders(),
+      signal,
     })
 
     if (!response.ok) {

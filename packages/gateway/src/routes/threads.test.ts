@@ -2584,4 +2584,88 @@ describe("thread routes", () => {
     await app.close();
     sqlite.close();
   });
+
+  it("ignores Guardian telemetry, deduplicates enriched tool.start updates by callId, and allows >120 progressing calls", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("codex");
+    providerRegistry.register(provider);
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.create({
+      userId: "user-1", title: "Coordinator thread", providerId: "codex", kind: "delivery", workingDirectory: process.cwd(),
+    });
+    const started = await app.inject({
+      method: "POST", url: `/api/threads/${thread.id}/start`, headers,
+      payload: { message: "Coordinate sprint", titleTask: "" },
+    });
+    expect(started.statusCode).toBe(200);
+    await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
+
+    const sid = "mock-session-1";
+    // Emit 130 real tool calls, each preceded by a Guardian Review and two enriched tool.start updates.
+    for (let i = 0; i < 130; i++) {
+      provider.emit({ type: "tool.start", sessionId: sid, tool: "guardian_assessment", args: {}, callId: `guardian_assessment:${i}` });
+      provider.emit({ type: "tool.result", sessionId: sid, tool: "guardian_assessment", ok: true, message: "approved", callId: `guardian_assessment:${i}` });
+      provider.emit({ type: "tool.start", sessionId: sid, tool: "mcp__jait__team_chat", args: {}, callId: `call-${i}` });
+      provider.emit({ type: "tool.start", sessionId: sid, tool: "mcp__jait__team_chat", args: { action: "send" }, callId: `call-${i}` });
+      provider.emit({ type: "tool.result", sessionId: sid, tool: "mcp__jait__team_chat", ok: true, message: "Posted to Team.", data: { message: { id: `m-${i}` } }, callId: `call-${i}` });
+    }
+    provider.emit({ type: "turn.completed", sessionId: sid });
+    await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+
+    const checkpoint = threadService.getExecutionCheckpoint(thread.id);
+    expect(checkpoint?.calls).toBe(130);
+    expect(checkpoint?.stopReason).toBeUndefined();
+
+    await app.close();
+    sqlite.close();
+  });
+
+  it("refuses starting a second concurrent thread on a managed worktree held by another running thread", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(new MockThreadProvider("codex"));
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+
+    const { getStateDirectory } = await import("../state-directory.js");
+    const { mkdirSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const managedWorktree = join(getStateDirectory(), "worktrees", "test-repo", `jait-conflict-${Date.now()}`);
+    mkdirSync(managedWorktree, { recursive: true });
+    try {
+      await app.ready();
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      const first = threadService.create({
+        userId: "user-1", title: "Writer 1", providerId: "codex", kind: "delivery", workingDirectory: managedWorktree,
+      });
+      const firstStart = await app.inject({
+        method: "POST", url: `/api/threads/${first.id}/start`, headers,
+        payload: { message: "Edit worktree first", titleTask: "" },
+      });
+      expect(firstStart.statusCode).toBe(200);
+      const second = threadService.create({
+        userId: "user-1", title: "Writer 2", providerId: "codex", kind: "delivery", workingDirectory: managedWorktree,
+      });
+      const response = await app.inject({
+        method: "POST", url: `/api/threads/${second.id}/start`, headers,
+        payload: { message: "Edit same worktree", titleTask: "" },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error).toContain(first.id);
+    } finally {
+      rmSync(managedWorktree, { recursive: true, force: true });
+      await app.close();
+      sqlite.close();
+    }
+  });
 });

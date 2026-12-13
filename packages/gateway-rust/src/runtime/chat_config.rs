@@ -131,9 +131,14 @@ impl ChatFactory for ChatConfiguration {
                     "CHAT_OPTION_UNSUPPORTED_FOR_PROVIDER",
                 ));
             }
+            let prompt = if selection.ask_mode {
+                crate::tools::chat_modes::get_system_prompt_for_mode(&json!("ask"))
+            } else {
+                &self.prompt
+            };
             let provider = ConfiguredModel {
                 http: OpenAiHttp::configured(&self.base_url, &self.api_key, &session.id)?,
-                prompt: turn_prompt(&self.prompt, selection.response_style.as_deref()),
+                prompt: turn_prompt(prompt, selection.response_style.as_deref()),
             };
             Ok(PreparedChat {
                 steering: None,

@@ -1166,6 +1166,94 @@ async fn git_worktree_routes_create_and_remove_sibling_worktrees_through_the_bin
         "expected sibling worktree at {worktree:?}"
     );
 
+    // Ref aliases are excluded and worktree paths survive NUL-delimited parsing.
+    let head = git_cli(&repo, &["rev-parse", "HEAD"]);
+    let head = head.trim();
+    git_cli(&repo, &["update-ref", "refs/remotes/origin/main", head]);
+    git_cli(
+        &repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let detached = gateway.directory.join("detached worktree\nnotes");
+    git_cli(
+        &repo,
+        &["worktree", "add", "--detach", detached.to_str().unwrap()],
+    );
+    git_cli(
+        &repo,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "fixture",
+            detached.to_str().unwrap(),
+        ],
+    );
+    let (status, body) = api.post("/api/git/inventory", json!({"cwd": repo})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["branches"],
+        json!([
+            {"name": "feat-wt", "remote": false, "head": head},
+            {"name": "main", "remote": false, "head": head},
+            {"name": "origin/main", "remote": true, "head": head},
+        ])
+    );
+    let trees = body["worktrees"].as_array().unwrap();
+    assert_eq!(trees.len(), 3, "{body}");
+    for (path, branch, current, locked) in [
+        (&repo, Some("main"), true, false),
+        (&worktree, Some("feat-wt"), false, false),
+        (&detached, None, false, true),
+    ] {
+        let path = path.canonicalize().unwrap();
+        assert!(
+            trees.contains(&json!({
+                "path": path, "branch": branch, "head": head, "current": current,
+                "bare": false, "locked": locked, "prunable": false,
+            })),
+            "{body}"
+        );
+    }
+    let (status, _) = api
+        .post("/api/git/inventory", json!({"cwd": detached}))
+        .await;
+    assert_eq!(status, 403);
+    let (status, _) = api
+        .post(
+            "/api/git/inventory",
+            json!({"cwd": repo, "nodeId": "remote"}),
+        )
+        .await;
+    assert_eq!(status, 403);
+
+    // A device-owned project may have a matching directory on the gateway. An omitted
+    // nodeId must not cause the gateway to read that directory as a local project.
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let repo_path = repo.to_str().unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE projects SET node_id='remote' WHERE root_path=?1",
+            [repo_path]
+        )
+        .unwrap(),
+        1
+    );
+    let (status, body) = api.post("/api/git/inventory", json!({"cwd": repo})).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        db.execute(
+            "UPDATE projects SET node_id='gateway' WHERE root_path=?1",
+            [repo_path]
+        )
+        .unwrap(),
+        1
+    );
+
     // Path traversal outside the sibling directory is refused.
     let (status, _) = api
         .post(
