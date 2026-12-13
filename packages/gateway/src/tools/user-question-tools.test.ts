@@ -129,7 +129,8 @@ describe("user.ask tool", () => {
 
 
   it("derives the team room and rejects explicit non-member rooms", async () => {
-    const service = new UserQuestionService({ roomOwner: (r) => r === "room-1" ? "user-1" : null });
+    // #271 regression: asker is user-1 (member), room owner is owner-1.
+    const service = new UserQuestionService({ roomOwner: (r) => r === "room-1" ? "owner-1" : null });
     const resolver = {
       roomIdForSession: (userId: string, sessionId: string) => userId === "user-1" && sessionId === "session-1" ? "room-1" : null,
       isRoomMember: (userId: string, roomId: string) => userId === "user-1" && roomId === "room-1",
@@ -144,7 +145,10 @@ describe("user.ask tool", () => {
     const [request] = service.listPendingForRoom("room-1");
     expect(request?.threadId).toBeNull();
     expect(service.submit(request!.id, { answers: {} })).toBe("forbidden");
-    expect(service.submit(request!.id, { answers: {} }, "user-1")).toBe("submitted");
+    // Asker (user-1) cannot answer their own room question; owner-1 can.
+    expect(service.submit(request!.id, { answers: {} }, "user-1")).toBe("forbidden");
+    expect(service.cancel(request!.id, "user-1")).toBe("forbidden");
+    expect(service.submit(request!.id, { answers: {} }, "owner-1")).toBe("submitted");
     await expect(waiting).resolves.toMatchObject({ ok: true });
   });
 

@@ -144,22 +144,90 @@ describe("detached question continuation", () => {
 
   it("room-linked requests require the room owner and list per room", async () => {
     const service = new UserQuestionService({ roomOwner: (roomId) => roomId === "room-1" ? "owner-1" : null });
+    // #271 core path: asker (member-1) != room owner (owner-1). The old
+    // fixture used asker == owner, which hid the isForbidden ordering bug.
     const asked = service.ask({
-      sessionId: "session-1", userId: "owner-1", roomId: "room-1",
+      sessionId: "session-1", userId: "member-1", roomId: "room-1",
       title: "Room choice",
       questions: [{ id: "choice", header: "Choice", question: "Pick one?" }],
     });
     const [request] = service.listPendingForRoom("room-1");
     expect(request?.id).toBeDefined();
     expect(request?.roomId).toBe("room-1");
+    expect(request?.userId).toBe("member-1");
     service.setRoomMessageId(request!.id, "msg-1");
     expect(service.listPendingForRoom("room-1")[0]!.roomMessageId).toBe("msg-1");
     expect(service.listPendingForRoom("room-other")).toEqual([]);
+    // The asker is request.userId but NOT the room owner: forbidden.
+    expect(service.submit(request!.id, { answers: {} }, "member-1")).toBe("forbidden");
+    expect(service.cancel(request!.id, "member-1")).toBe("forbidden");
     expect(service.submit(request!.id, { answers: {} }, "someone-else")).toBe("forbidden");
     // No user id can never be verified as the room owner.
     expect(service.submit(request!.id, { answers: {} })).toBe("forbidden");
+    expect(service.cancel(request!.id)).toBe("forbidden");
+    // Only the room owner may answer, even though owner-1 != request.userId.
     expect(service.submit(request!.id, { answers: {} }, "owner-1")).toBe("submitted");
     expect(service.submit(request!.id, { answers: {} }, "owner-1")).toBe("answered");
+    await expect(asked).resolves.toEqual({ answers: {} });
+  });
+
+  it("lets the room owner cancel a member-asked room question (asker != owner)", async () => {
+    const service = new UserQuestionService({ roomOwner: (roomId) => roomId === "room-1" ? "owner-1" : null });
+    const asked = service.ask({
+      sessionId: "session-2", userId: "member-1", roomId: "room-1",
+      title: "Room cancel choice",
+      questions: [{ id: "choice", header: "Choice", question: "Pick one?" }],
+    });
+    const [request] = service.listPendingForRoom("room-1");
+    expect(request?.userId).toBe("member-1");
+    expect(service.cancel(request!.id, "member-1")).toBe("forbidden");
+    expect(service.cancel(request!.id, "someone-else")).toBe("forbidden");
+    expect(service.cancel(request!.id)).toBe("forbidden");
+    expect(service.listPendingForRoom("room-1")).toHaveLength(1);
+    // Owner cancel must succeed (200 at the route), not 403.
+    expect(service.cancel(request!.id, "owner-1")).toBe("submitted");
+    await expect(asked).resolves.toBeNull();
+    expect(service.cancel(request!.id, "owner-1")).toBe("answered");
+    expect(service.submit(request!.id, { answers: {} }, "owner-1")).toBe("answered");
+  });
+
+  it("fails closed on room questions when owner resolution is missing, null, or throws", async () => {
+    const roomQuestion = { roomId: "room-1", title: "Unresolvable room choice", questions: [{ id: "choice", header: "Choice", question: "Pick one?" }] };
+
+    // (a) No roomOwner resolver configured at all.
+    const noResolver = new UserQuestionService();
+    void noResolver.ask({ sessionId: "session-3", userId: "member-1", ...roomQuestion });
+    const [noResolverRequest] = noResolver.listPendingForRoom("room-1");
+    expect(noResolver.submit(noResolverRequest!.id, { answers: {} }, "member-1")).toBe("forbidden");
+    expect(noResolver.submit(noResolverRequest!.id, { answers: {} }, "owner-1")).toBe("forbidden");
+    expect(noResolver.cancel(noResolverRequest!.id, "owner-1")).toBe("forbidden");
+    expect(noResolver.submit(noResolverRequest!.id, { answers: {} })).toBe("forbidden");
+    expect(noResolver.listPendingForRoom("room-1")).toHaveLength(1);
+
+    // (b) Resolver exists but cannot resolve this room (returns null).
+    const nullOwner = new UserQuestionService({ roomOwner: () => null });
+    void nullOwner.ask({ sessionId: "session-4", userId: "member-1", ...roomQuestion });
+    const [nullOwnerRequest] = nullOwner.listPendingForRoom("room-1");
+    expect(nullOwner.submit(nullOwnerRequest!.id, { answers: {} }, "owner-1")).toBe("forbidden");
+    expect(nullOwner.cancel(nullOwnerRequest!.id, "owner-1")).toBe("forbidden");
+    expect(nullOwner.listPendingForRoom("room-1")).toHaveLength(1);
+
+    // (c) Resolver throws: forbidden while it throws, request stays pending,
+    // and the owner can still resolve once the lookup recovers.
+    let lookupThrows = true;
+    const throwing = new UserQuestionService({
+      roomOwner: (roomId) => {
+        if (lookupThrows) throw new Error("team service unavailable");
+        return roomId === "room-1" ? "owner-1" : null;
+      },
+    });
+    const asked = throwing.ask({ sessionId: "session-5", userId: "member-1", ...roomQuestion });
+    const [throwingRequest] = throwing.listPendingForRoom("room-1");
+    expect(throwing.submit(throwingRequest!.id, { answers: {} }, "owner-1")).toBe("forbidden");
+    expect(throwing.cancel(throwingRequest!.id, "owner-1")).toBe("forbidden");
+    expect(throwing.listPendingForRoom("room-1")).toHaveLength(1);
+    lookupThrows = false;
+    expect(throwing.submit(throwingRequest!.id, { answers: {} }, "owner-1")).toBe("submitted");
     await expect(asked).resolves.toEqual({ answers: {} });
   });
 });
