@@ -3307,14 +3307,14 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     } catch (error) {
       if (request === agentChatRequest.current) toast.error(error instanceof Error ? error.message : 'Could not open agent chat')
     } finally {
-      if (request === agentChatRequest.current) {
-        setOpeningAgentIds(current => {
-          if (!current.has(agentId)) return current
-          const next = new Set(current)
-          next.delete(agentId)
-          return next
-        })
-      }
+      // Always clear, even when superseded by a newer open: the newer open
+      // adds its own id, so leaving this id behind would spin forever.
+      setOpeningAgentIds(current => {
+        if (!current.has(agentId)) return current
+        const next = new Set(current)
+        next.delete(agentId)
+        return next
+      })
     }
   }
 

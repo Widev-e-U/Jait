@@ -259,6 +259,7 @@ export function SessionRow({
         aria-label={session.name || fallbackLabel}
         aria-describedby={description || undefined}
         aria-current={isActive ? 'page' : undefined}
+        aria-busy={isOpening || undefined}
         onClick={onRowClick}
         data-dnd-key={dndKey}
         {...dragProps}
@@ -272,6 +273,7 @@ export function SessionRow({
     <div
       className={className}
       aria-current={isActive ? 'page' : undefined}
+      aria-busy={isOpening || undefined}
       onClick={onRowClick}
       onContextMenu={onRowContextMenu}
       data-dnd-key={dndKey}
