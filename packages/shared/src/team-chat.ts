@@ -91,7 +91,9 @@ export interface TeamRoomMessage {
   parentMessageId?: string;
   routingDecision?: TeamRoutingDecision;
   /** Persisted gateway event; clients cannot mint these through team.chat. */
-  coordinationEvent?: { kind: "completion" | "recovery" | "progress"; deliveryId: string };
+  coordinationEvent?:
+    | { kind: "completion" | "recovery" | "progress"; deliveryId: string }
+    | { kind: "goal-follow-up"; deliveryId: string; revision: number };
   depth: number;
   targetSessionId?: string;
 }

@@ -1,18 +1,4 @@
-/**
- * Main-chat mount for the agent activity chip (Sprint v2 ticket 3).
- *
- * A persona-attributed message in normal chat is exactly where a user asks "is
- * this agent still working?", so the chip belongs next to that message. It reads
- * the same thread collection the Agents page lists — through one shared snapshot
- * (`@/lib/agent-activity-threads`) — so N rendered messages cost one gateway read
- * per TTL instead of N, and no second data path or gateway surface is added.
- *
- * Truthfulness rules carried over from the frozen vocabulary:
- * - nothing renders until an execution for this agent is known, or a read failed;
- * - a failed read reports "status unavailable" and never implies `idle`;
- * - the chip offers no recipient selection, so the retired picker cannot return.
- */
-
+/** Reads the activity of the work thread explicitly linked to a message. */
 import { useCallback, useEffect, useState } from 'react'
 import { AgentActivityChip } from './agent-activity-chip'
 import { useAgentActivity } from '@/hooks/useAgentActivity'
@@ -90,6 +76,7 @@ export function MessageAgentActivityChip({
 
 export interface MessageAgentActivityProps {
   agent: AgentActivityAgentIdentity
+  threadId: string
   visibility?: AgentActivityVisibility
   /** Render the panel already expanded (deep links and tests). */
   initialOpen?: boolean
@@ -104,6 +91,7 @@ export interface MessageAgentActivityProps {
  */
 export function MessageAgentActivity({
   agent,
+  threadId,
   visibility,
   initialOpen,
   className,
@@ -148,7 +136,7 @@ export function MessageAgentActivity({
       {threads !== null && (
         <MessageAgentActivityChip
           agent={agent}
-          threads={threads}
+          threads={threads.filter(thread => thread.id === threadId)}
           statusUnavailable={snapshotUnavailable}
           onRetry={retrySnapshot}
           visibility={visibility}

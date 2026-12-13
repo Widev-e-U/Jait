@@ -115,6 +115,7 @@ export interface ThreadRouteDeps {
   /** When present, refuses new autonomous work while the user is halted. */
   agentControl?: AgentControlService;
   cancelQueuedTeamDeliveries?: (threadId: string, reason: string) => void;
+  onThreadTurnSettled?: (threadId: string) => void;
   threadService: ThreadService;
   providerRegistry: ProviderRegistry;
   userService?: UserService;
@@ -907,7 +908,9 @@ export function registerThreadRoutes(
             if (resumed || threadService.getById(threadId)?.status !== "running") return;
             threadService.markCompleted(threadId);
             broadcastThreadStatus(threadId, "completed");
-            void drainQueuedThreadMessages();
+            void drainQueuedThreadMessages()
+              .then(() => deps.onThreadTurnSettled?.(threadId))
+              .catch(error => app.log.warn({ error, threadId }, "Could not check for open team work"));
             void persistThreadDiffStats(threadId);
           })
           .catch((error) => {

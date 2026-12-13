@@ -29,7 +29,7 @@ async function setup(
 function askRoomQuestion(service: UserQuestionService) {
   void service.ask({
     sessionId: "session-1",
-    userId: "asker-1",
+    userId: "owner-1",
     requestedBy: "user.ask",
     title: "Ship it?",
     roomId: "room-1",
