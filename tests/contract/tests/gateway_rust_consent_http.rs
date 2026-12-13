@@ -97,6 +97,8 @@ async fn compare(call: Value) {
             }
             Ok(ownership["owners"][s] == u || ownership["threads"][s] == u)
         }),
+        owns_workflow_session: None,
+        origin_workflows: None,
         audit: Arc::new(move |mut event| {
             let id = uuid::Uuid::parse_str(event["actionId"].as_str().unwrap()).unwrap();
             assert_eq!(id.get_version_num(), 7);
@@ -299,6 +301,8 @@ async fn native_origin_deleted_user_and_closed_lane_deny_before_consent_effects(
             reads.fetch_add(1, Ordering::SeqCst);
             Ok(true)
         }),
+        owns_workflow_session: None,
+        origin_workflows: None,
         audit: Arc::new(move |_| {
             writes.fetch_add(1, Ordering::SeqCst);
             Ok(())
