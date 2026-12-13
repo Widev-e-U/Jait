@@ -24,6 +24,64 @@ macro_rules! impl_mailbox_client {
             ) -> futures_util::future::BoxFuture<'a, Result<SentMessage, String>> {
                 Box::pin(<$client>::send_message(self, token, input))
             }
+            fn create_draft<'a>(
+                &'a self,
+                token: &'a str,
+                input: DraftMessageInput,
+            ) -> futures_util::future::BoxFuture<'a, Result<SavedDraft, String>> {
+                Box::pin(<$client>::create_draft(self, token, input))
+            }
+            fn create_conversation_draft<'a>(
+                &'a self,
+                token: &'a str,
+                id: &'a str,
+                action: &'a str,
+                comment: Option<&'a str>,
+                to: Option<&'a str>,
+            ) -> futures_util::future::BoxFuture<'a, Result<SavedDraft, String>> {
+                Box::pin(<$client>::create_conversation_draft(
+                    self, token, id, action, comment, to,
+                ))
+            }
+            fn update_draft<'a>(
+                &'a self,
+                token: &'a str,
+                id: &'a str,
+                patch: &'a serde_json::Value,
+            ) -> futures_util::future::BoxFuture<'a, Result<SavedDraft, String>> {
+                Box::pin(<$client>::update_draft(self, token, id, patch))
+            }
+            fn send_draft<'a>(
+                &'a self,
+                token: &'a str,
+                id: &'a str,
+            ) -> futures_util::future::BoxFuture<'a, Result<serde_json::Value, String>> {
+                Box::pin(<$client>::send_draft(self, token, id))
+            }
+            fn remove_draft_attachment<'a>(
+                &'a self,
+                token: &'a str,
+                id: &'a str,
+                attachment_id: &'a str,
+            ) -> futures_util::future::BoxFuture<'a, Result<(), String>> {
+                Box::pin(<$client>::remove_draft_attachment(
+                    self,
+                    token,
+                    id,
+                    attachment_id,
+                ))
+            }
+            fn add_draft_attachment<'a>(
+                &'a self,
+                token: &'a str,
+                id: &'a str,
+                name: &'a str,
+                content: &'a [u8],
+            ) -> futures_util::future::BoxFuture<'a, Result<MailAttachmentSummary, String>> {
+                Box::pin(<$client>::add_draft_attachment(
+                    self, token, id, name, content,
+                ))
+            }
             fn tag_message<'a>(
                 &'a self,
                 token: &'a str,

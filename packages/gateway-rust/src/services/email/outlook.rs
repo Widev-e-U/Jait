@@ -4,12 +4,80 @@ use super::{
     inline_images::{embed_inline_images, inline_image_data},
     transport::{self, Transport, array, enc, required, text},
 };
+use crate::execution::process_runner::ProcessCancellation;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 #[derive(Clone)]
 pub struct OutlookClient {
     http: Transport,
+    cleanup_runtime: Option<tokio::runtime::Handle>,
 }
+pub(crate) enum OutlookFolderMutation<'a> {
+    Create {
+        name: &'a str,
+        parent: Option<&'a str>,
+    },
+    Rename {
+        id: &'a str,
+        name: &'a str,
+    },
+    Transfer {
+        id: &'a str,
+        destination: &'a str,
+        copy: bool,
+    },
+    Delete {
+        id: &'a str,
+    },
+}
+
+fn folder_path(id: &str) -> Result<String, String> {
+    if matches!(id, "" | "." | "..") {
+        return Err("Invalid Outlook identifier.".into());
+    }
+    Ok(format!("/me/mailFolders/{}", enc(id)))
+}
+
+fn folder_collection(parent: Option<&str>) -> Result<String, String> {
+    match parent {
+        Some(id) => Ok(format!("{}/childFolders", folder_path(id)?)),
+        None => Ok("/me/mailFolders".into()),
+    }
+}
+
+fn graph_page_path(collection: &str, cursor: &str) -> Result<String, String> {
+    let invalid = "Invalid Outlook pagination cursor for this collection.";
+    let next = url::Url::parse(cursor).map_err(|_| invalid)?;
+    if next.scheme() != "https"
+        || next.host_str() != Some("graph.microsoft.com")
+        || next.port().is_some()
+        || !next.username().is_empty()
+        || next.password().is_some()
+        || next.fragment().is_some()
+        || next.path() != format!("/v1.0{collection}")
+    {
+        return Err(invalid.into());
+    }
+    let mut path = collection.to_owned();
+    if let Some(query) = next.query() {
+        path.push('?');
+        path.push_str(query);
+    }
+    Ok(path)
+}
+
+fn describe_folder(folder: &Value) -> Result<EmailFolder, String> {
+    Ok(EmailFolder {
+        id: required(folder, "id")?,
+        name: required(folder, "displayName")?,
+        unread_count: folder["unreadItemCount"].as_f64(),
+        parent_folder_id: folder["parentFolderId"].as_str().map(String::from),
+        child_folder_count: folder["childFolderCount"].as_u64(),
+        total_count: folder["totalItemCount"].as_u64(),
+    })
+}
+
 fn recipient(v: &Value) -> String {
     let e = &v["emailAddress"];
     let address = text(e, "address");
@@ -38,6 +106,50 @@ fn to_recipients(s: &str) -> Vec<Value> {
         .map(|s| json!({"emailAddress":{"address":s}}))
         .collect()
 }
+fn draft_patch_body(patch: &Value) -> Result<Value, String> {
+    let object = patch
+        .as_object()
+        .ok_or_else(|| "Invalid Outlook draft update".to_string())?;
+    let field = |key: &str| -> Result<Option<Value>, String> {
+        match object.get(key) {
+            None => Ok(None),
+            Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_str()
+                .map(|s| Some(json!(s)))
+                .ok_or_else(|| "Invalid Outlook draft update".to_string()),
+        }
+    };
+    let mut body = serde_json::Map::new();
+    if let Some(subject) = field("subject")? {
+        body.insert("subject".into(), subject);
+    }
+    if let Some(body_text) = field("body")? {
+        let html = match object.get("html") {
+            None | Some(Value::Null) => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| "Invalid Outlook draft update".to_string())?,
+        };
+        body.insert(
+            "body".into(),
+            json!({"contentType": if html { "HTML" } else { "Text" }, "content": body_text}),
+        );
+    }
+    for (source, target) in [
+        ("to", "toRecipients"),
+        ("cc", "ccRecipients"),
+        ("bcc", "bccRecipients"),
+    ] {
+        if let Some(recipients) = field(source)? {
+            body.insert(
+                target.into(),
+                json!(to_recipients(recipients.as_str().unwrap_or_default())),
+            );
+        }
+    }
+    Ok(Value::Object(body))
+}
 fn summary(m: &Value) -> Result<EmailMessageSummary, String> {
     Ok(EmailMessageSummary {
         id: required(m, "id")?,
@@ -61,7 +173,10 @@ fn summary(m: &Value) -> Result<EmailMessageSummary, String> {
 }
 impl OutlookClient {
     pub fn new(http: Transport) -> Self {
-        Self { http }
+        Self {
+            http,
+            cleanup_runtime: tokio::runtime::Handle::try_current().ok(),
+        }
     }
     async fn request(
         &self,
@@ -161,6 +276,216 @@ impl OutlookClient {
         self.request(token,"/me/sendMail","POST",Some(json!({"message":{"subject":input.subject,"body":{"contentType":if input.html==Some(true){"HTML"}else{"Text"},"content":input.body},"toRecipients":to_recipients(&input.to),"ccRecipients":to_recipients(input.cc.as_deref().unwrap_or("")),"bccRecipients":to_recipients(input.bcc.as_deref().unwrap_or(""))},"saveToSentItems":true}))).await?;
         Ok(SentMessage { id: String::new() })
     }
+    pub async fn create_draft(
+        &self,
+        token: &str,
+        input: DraftMessageInput,
+    ) -> Result<SavedDraft, String> {
+        let input = super::connection::provider_draft_email(input)?;
+        let body = json!({
+            "subject": input.subject,
+            "body": {
+                "contentType": if input.html == Some(true) { "HTML" } else { "Text" },
+                "content": input.body,
+            },
+            "toRecipients": to_recipients(&input.to),
+            "ccRecipients": to_recipients(input.cc.as_deref().unwrap_or("")),
+            "bccRecipients": to_recipients(input.bcc.as_deref().unwrap_or("")),
+        });
+        let draft = self
+            .request(token, "/me/messages", "POST", Some(body))
+            .await?;
+        Ok(SavedDraft {
+            folder: "drafts".into(),
+            message_id: required(&draft, "id").ok(),
+            thread_id: {
+                let thread = text(&draft, "conversationId");
+                if thread.is_empty() {
+                    None
+                } else {
+                    Some(thread)
+                }
+            },
+        })
+    }
+    pub async fn create_conversation_draft(
+        &self,
+        token: &str,
+        id: &str,
+        action: &str,
+        comment: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<SavedDraft, String> {
+        let endpoint = match action {
+            "reply" => "createReply",
+            "replyAll" => "createReplyAll",
+            "forward" => "createForward",
+            _ => return Err("Invalid Outlook conversation draft action".into()),
+        };
+        let mut body = serde_json::Map::new();
+        if let Some(comment) = comment.filter(|value| !value.trim().is_empty()) {
+            body.insert("comment".into(), json!(comment));
+        }
+        if endpoint == "createForward" {
+            let to = to
+                .filter(|value| !value.trim().is_empty())
+                .ok_or("Provide to for a forward. Outlook supplies recipients for replies.")?;
+            body.insert("toRecipients".into(), json!(to_recipients(to)));
+        } else if let Some(to) = to.filter(|value| !value.trim().is_empty()) {
+            let _ = to;
+            return Err(
+                "Provide to for a forward. Outlook supplies recipients for replies.".into(),
+            );
+        }
+        let draft = self
+            .request(
+                token,
+                &format!("/me/messages/{}/{endpoint}", enc(id)),
+                "POST",
+                Some(Value::Object(body)),
+            )
+            .await?;
+        Ok(SavedDraft {
+            folder: "drafts".into(),
+            message_id: required(&draft, "id").ok(),
+            thread_id: {
+                let thread = text(&draft, "conversationId");
+                if thread.is_empty() {
+                    None
+                } else {
+                    Some(thread)
+                }
+            },
+        })
+    }
+    pub async fn update_draft(
+        &self,
+        token: &str,
+        id: &str,
+        patch: &Value,
+    ) -> Result<SavedDraft, String> {
+        self.assert_draft(token, id).await?;
+        let draft = self
+            .request(
+                token,
+                &format!("/me/messages/{}", enc(id)),
+                "PATCH",
+                Some(draft_patch_body(patch)?),
+            )
+            .await?;
+        Ok(SavedDraft {
+            folder: "drafts".into(),
+            message_id: required(&draft, "id").ok(),
+            thread_id: {
+                let thread = text(&draft, "conversationId");
+                if thread.is_empty() {
+                    None
+                } else {
+                    Some(thread)
+                }
+            },
+        })
+    }
+    pub async fn send_draft(&self, token: &str, id: &str) -> Result<Value, String> {
+        self.request(
+            token,
+            &format!("/me/messages/{}/send", enc(id)),
+            "POST",
+            None,
+        )
+        .await?;
+        Ok(json!({ "draftMessageId": id }))
+    }
+    pub async fn add_draft_attachment(
+        &self,
+        token: &str,
+        id: &str,
+        name: &str,
+        content: &[u8],
+    ) -> Result<MailAttachmentSummary, String> {
+        if content.len() > transport::OUTLOOK_ATTACHMENT_LIMIT {
+            return Err("Outlook draft attachment exceeds the 25 MiB upload limit.".into());
+        }
+        self.assert_draft(token, id).await?;
+        let path = format!("/me/messages/{}/attachments", enc(id));
+        if content.len() >= 3_000_000 {
+            let session = self.request(token, &format!("{path}/createUploadSession"), "POST", Some(json!({
+                "AttachmentItem": {"attachmentType":"file", "name": name, "size": content.len()},
+            }))).await?;
+            let current_runtime = tokio::runtime::Handle::current();
+            let attachment_id = transport::outlook_upload(
+                &text(&session, "uploadUrl"),
+                content,
+                self.cleanup_runtime.as_ref().unwrap_or(&current_runtime),
+            )
+            .await?;
+            return Ok(MailAttachmentSummary {
+                id: attachment_id.unwrap_or_default(),
+                name: name.into(),
+                size: Some(content.len() as u64),
+                kind: Some("fileAttachment".into()),
+                ..MailAttachmentSummary::default()
+            });
+        }
+        let attachment = self
+            .request(
+                token,
+                &path,
+                "POST",
+                Some(json!({
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    "name": name,
+                    "contentBytes": STANDARD.encode(content),
+                })),
+            )
+            .await?;
+        Ok(MailAttachmentSummary {
+            id: text(&attachment, "id"),
+            name: text(&attachment, "name"),
+            size: attachment["size"].as_u64(),
+            content_type: attachment["contentType"].as_str().map(str::to_owned),
+            is_inline: attachment["isInline"].as_bool(),
+            kind: attachment["@odata.type"].as_str().map(|kind| {
+                kind.strip_prefix("#microsoft.graph.")
+                    .unwrap_or(kind)
+                    .to_owned()
+            }),
+        })
+    }
+    pub async fn remove_draft_attachment(
+        &self,
+        token: &str,
+        id: &str,
+        attachment_id: &str,
+    ) -> Result<(), String> {
+        self.assert_draft(token, id).await?;
+        self.request(
+            token,
+            &format!(
+                "/me/messages/{}/attachments/{}",
+                enc(id),
+                enc(attachment_id)
+            ),
+            "DELETE",
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+    async fn assert_draft(&self, token: &str, id: &str) -> Result<(), String> {
+        let message = self
+            .request(
+                token,
+                &format!("/me/messages/{}?$select=isDraft", enc(id)),
+                "GET",
+                None,
+            )
+            .await?;
+        if message["isDraft"].as_bool() != Some(true) {
+            return Err("This Outlook message is already sent or is not a draft.".into());
+        }
+        Ok(())
+    }
     pub async fn tag_message(
         &self,
         token: &str,
@@ -203,27 +528,147 @@ impl OutlookClient {
             .await?;
         Ok(())
     }
-    pub async fn list_folders(&self, token: &str) -> Result<Vec<EmailFolder>, String> {
-        let data = self
+    pub(super) async fn transfer_message(
+        &self,
+        token: &str,
+        id: &str,
+        destination: &str,
+        copy: bool,
+    ) -> Result<Value, String> {
+        let action = if copy { "copy" } else { "move" };
+        let path = format!("/me/messages/{}/{action}", enc(id));
+        let message = self
             .request(
                 token,
-                "/me/mailFolders?$top=50&$select=id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount",
-                "GET",
-                None,
+                &path,
+                "POST",
+                Some(json!({"destinationId": destination})),
             )
             .await?;
-        array(&data, "value")?
-            .iter()
-            .take(50)
-            .map(|f| {
-                Ok(EmailFolder {
-                    id: required(f, "id")?,
-                    name: required(f, "displayName")?,
-                    unread_count: f["unreadItemCount"].as_f64(),
-                })
-            })
-            .collect()
+        let mut data = json!({"id": required(&message, "id")?});
+        if let Some(folder) = message.get("parentFolderId") {
+            data["folderId"] = folder.clone();
+        }
+        Ok(data)
     }
+
+    pub(super) async fn transfer_messages(
+        &self,
+        token: &str,
+        ids: &[&str],
+        destination: &str,
+        copy: bool,
+        cancellation: &ProcessCancellation,
+    ) -> Value {
+        let mut transferred = Vec::new();
+        for (index, id) in ids.iter().enumerate() {
+            if cancellation.is_cancelled() {
+                return json!({"transferred":transferred,"remainingIds":ids[index..],"error":"Transfer cancelled."});
+            }
+            let result = tokio::select! {
+                biased;
+                result = self.transfer_message(token, id, destination, copy) => result,
+                _ = cancellation.wait_cancelled() => Err("Transfer cancelled.".into()),
+            };
+            match result {
+                Ok(mut data) => {
+                    data["sourceId"] = json!(id);
+                    transferred.push(data);
+                }
+                Err(error) => {
+                    return json!({
+                        "transferred":transferred,"remainingIds":ids[index + 1..],
+                        "unconfirmedId":id,"error":error,
+                    });
+                }
+            }
+        }
+        json!({"transferred":transferred,"remainingIds":[]})
+    }
+
+    pub(super) async fn set_message_state(
+        &self,
+        token: &str,
+        id: &str,
+        patch: Value,
+    ) -> Result<Value, String> {
+        let path = format!("/me/messages/{}", enc(id));
+        let message = self.request(token, &path, "PATCH", Some(patch)).await?;
+        let mut data =
+            json!({"id": required(&message, "id")?, "unread": message["isRead"] == false});
+        if let Some(flag) = message["flag"].get("flagStatus") {
+            data["flagStatus"] = flag.clone();
+        }
+        if let Some(importance) = message.get("importance") {
+            data["importance"] = importance.clone();
+        }
+        Ok(data)
+    }
+
+    pub async fn list_folders(&self, token: &str) -> Result<Vec<EmailFolder>, String> {
+        Ok(self.list_folder_page(token, None, None).await?.0)
+    }
+
+    pub(super) async fn list_folder_page(
+        &self,
+        token: &str,
+        parent: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<(Vec<EmailFolder>, Option<String>), String> {
+        let collection = folder_collection(parent)?;
+        let path = match cursor {
+            Some(cursor) => graph_page_path(&collection, cursor)?,
+            None => format!(
+                "{collection}?$top=50&$select=id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount"
+            ),
+        };
+        let data = self.request(token, &path, "GET", None).await?;
+        let folders = array(&data, "value")?
+            .iter()
+            .map(describe_folder)
+            .collect::<Result<_, _>>()?;
+        let next = data["@odata.nextLink"].as_str().map(String::from);
+        Ok((folders, next))
+    }
+
+    pub(super) async fn mutate_folder(
+        &self,
+        token: &str,
+        mutation: OutlookFolderMutation<'_>,
+    ) -> Result<Option<EmailFolder>, String> {
+        let (method, path, body) = match mutation {
+            OutlookFolderMutation::Create { name, parent } => (
+                "POST",
+                folder_collection(parent)?,
+                Some(json!({"displayName": name})),
+            ),
+            OutlookFolderMutation::Rename { id, name } => (
+                "PATCH",
+                folder_path(id)?,
+                Some(json!({"displayName": name})),
+            ),
+            OutlookFolderMutation::Transfer {
+                id,
+                destination,
+                copy,
+            } => (
+                "POST",
+                format!(
+                    "{}/{}",
+                    folder_path(id)?,
+                    if copy { "copy" } else { "move" }
+                ),
+                Some(json!({"destinationId": destination})),
+            ),
+            OutlookFolderMutation::Delete { id } => ("DELETE", folder_path(id)?, None),
+        };
+        let data = self.request(token, &path, method, body).await?;
+        if method == "DELETE" {
+            return Ok(None);
+        }
+        describe_folder(&data).map(Some)
+    }
+
     pub async fn get_profile_email(&self, token: &str) -> Result<String, String> {
         let m = self
             .request(token, "/me?$select=mail,userPrincipalName", "GET", None)

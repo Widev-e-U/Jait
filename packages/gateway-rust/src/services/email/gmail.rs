@@ -273,6 +273,69 @@ impl GmailClient {
             id: required(&sent, "id")?,
         })
     }
+    pub async fn create_draft(
+        &self,
+        token: &str,
+        input: DraftMessageInput,
+    ) -> Result<SavedDraft, String> {
+        // TS serializes drafts through Nodemailer without From/reply threading.
+        // The existing Gmail send composer is the Rust equivalent for To/Cc/Bcc,
+        // Subject, MIME-Version, Content-Type, blank line, and body.
+        let converted = super::connection::provider_draft_email(input)?;
+        let mut lines = vec![format!("To: {}", converted.to)];
+        for (name, value) in [
+            ("Cc", converted.cc.as_deref()),
+            ("Bcc", converted.bcc.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|s| !s.is_empty()) {
+                lines.push(format!("{name}: {value}"));
+            }
+        }
+        lines.extend([
+            format!("Subject: {}", converted.subject),
+            "MIME-Version: 1.0".into(),
+            format!(
+                "Content-Type: {}; charset=UTF-8",
+                if converted.html == Some(true) {
+                    "text/html"
+                } else {
+                    "text/plain"
+                }
+            ),
+            String::new(),
+            converted.body,
+        ]);
+        let body = json!({
+            "message": {
+                "raw": URL_SAFE_NO_PAD.encode(lines.join("\r\n"))
+            }
+        });
+        let draft = self.request(token, "/drafts", "POST", Some(body)).await?;
+        let message_id = draft["message"]["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(|| {
+                draft["id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            });
+        Ok(SavedDraft {
+            folder: "drafts".into(),
+            message_id,
+            thread_id: draft["message"]["threadId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .or_else(|| {
+                    draft["threadId"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                }),
+        })
+    }
     pub async fn tag_message(
         &self,
         token: &str,
@@ -330,6 +393,9 @@ impl GmailClient {
                     id: required(l, "id")?,
                     name: required(l, "name")?,
                     unread_count: None,
+                    parent_folder_id: None,
+                    child_folder_count: None,
+                    total_count: None,
                 })
             })
             .collect()
@@ -339,6 +405,44 @@ impl GmailClient {
             &self.request(token, "/profile", "GET", None).await?,
             "emailAddress",
         ))
+    }
+    pub async fn create_conversation_draft(
+        &self,
+        _token: &str,
+        _id: &str,
+        _action: &str,
+        _comment: Option<&str>,
+        _to: Option<&str>,
+    ) -> Result<SavedDraft, String> {
+        Err("Conversation drafts are only available for Outlook".into())
+    }
+    pub async fn update_draft(
+        &self,
+        _token: &str,
+        _id: &str,
+        _patch: &Value,
+    ) -> Result<SavedDraft, String> {
+        Err("Draft updates are only available for Outlook".into())
+    }
+    pub async fn send_draft(&self, _token: &str, _id: &str) -> Result<Value, String> {
+        Err("Sending drafts is only available for Outlook".into())
+    }
+    pub async fn remove_draft_attachment(
+        &self,
+        _token: &str,
+        _id: &str,
+        _attachment_id: &str,
+    ) -> Result<(), String> {
+        Err("Removing draft attachments is only available for Outlook".into())
+    }
+    pub async fn add_draft_attachment(
+        &self,
+        _token: &str,
+        _id: &str,
+        _name: &str,
+        _content: &[u8],
+    ) -> Result<MailAttachmentSummary, String> {
+        Err("Adding draft attachments is only available for Outlook".into())
     }
 }
 super::impl_mailbox_client!(GmailClient);

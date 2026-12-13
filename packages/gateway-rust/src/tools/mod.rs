@@ -98,6 +98,7 @@ pub mod agent_github;
 
 pub mod sandbox_background_terminal;
 
+pub mod email_body_format;
 pub mod email_tools;
 
 pub mod channel_tools;

@@ -33,17 +33,17 @@ struct ToolsState {
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     messenger: Arc<MessengerBridge>,
-    calendar: Arc<crate::tools::calendar::CalendarTools>,
+    mail_and_calendar: chat_tools::MailAndCalendarTools,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 }
 
-pub fn tools_routes(
+pub(crate) fn tools_routes(
     auth: &AuthState,
     consent: ConsentManager,
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     messenger: Arc<MessengerBridge>,
-    calendar: Arc<crate::tools::calendar::CalendarTools>,
+    mail_and_calendar: chat_tools::MailAndCalendarTools,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 ) -> Router {
     Router::new()
@@ -55,7 +55,7 @@ pub fn tools_routes(
             project_root,
             ws_hub,
             messenger,
-            calendar,
+            mail_and_calendar,
             chat_terminals,
         })
 }
@@ -69,20 +69,23 @@ const SCHEDULED_SESSION_NAME: &str = "Scheduled jobs";
 /// anything else fails the run. Consent, disabled tools and path confinement are unchanged.
 /// The application token stops these executions during shutdown; effect revocation keeps its
 /// separate per-effect token.
-pub fn scheduled_tool_executor(
+pub(crate) fn scheduled_tool_executor(
     auth: AuthState,
     consent: ConsentManager,
     project_root: PathBuf,
     cancellation: ProcessCancellation,
     messenger: Arc<MessengerBridge>,
-    calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
+    mail_and_calendar: Option<chat_tools::MailAndCalendarTools>,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 ) -> crate::scheduler::service::ExecuteTool {
     std::sync::Arc::new(move |execution: Value| {
         let (auth, consent, gateway_root) = (auth.clone(), consent.clone(), project_root.clone());
         let cancellation = cancellation.clone();
         let messenger = messenger.clone();
-        let calendar = calendar.clone();
+        let calendar = mail_and_calendar
+            .as_ref()
+            .map(|tools| tools.calendar.clone());
+        let email = mail_and_calendar.as_ref().map(|tools| tools.email.clone());
         let chat_terminals = chat_terminals.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -198,6 +201,7 @@ pub fn scheduled_tool_executor(
                     decision_db: Some(auth.worker()),
                     messenger: Some(messenger),
                     calendar,
+                    email,
                     terminals: chat_terminals,
                     ..Default::default()
                 },
@@ -402,7 +406,8 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             proposal_db: session.project_id.as_ref().map(|_| state.auth.worker()),
             decision_db: Some(state.auth.worker()),
             messenger: Some(state.messenger.clone()),
-            calendar: Some(state.calendar.clone()),
+            calendar: Some(state.mail_and_calendar.calendar.clone()),
+            email: Some(state.mail_and_calendar.email.clone()),
             terminals: state.chat_terminals.clone(),
             ..Default::default()
         },

@@ -120,6 +120,10 @@ impl Default for GuardOptions {
 pub enum FileOperation {
     Read(String),
     ReadBinary(String),
+    ReadBinaryLimited {
+        path: String,
+        max_bytes: u64,
+    },
     Write {
         path: String,
         content: String,
@@ -167,7 +171,8 @@ impl FileOperation {
             | Self::DeleteFile(p)
             | Self::DeleteDirectory(p)
             | Self::CreateDirectory(p) => p,
-            Self::Write { path, .. }
+            Self::ReadBinaryLimited { path, .. }
+            | Self::Write { path, .. }
             | Self::Patch { path, .. }
             | Self::Rename { path, .. }
             | Self::Move { path, .. }
@@ -415,8 +420,13 @@ impl FileSystemSurface {
                 })?;
                 Ok(FileReply::Value(json!(text)))
             }
-            FileOperation::ReadBinary(_) => {
-                let bytes = read_bytes(&path)?;
+            FileOperation::ReadBinary(_) | FileOperation::ReadBinaryLimited { .. } => {
+                let bytes = match operation {
+                    FileOperation::ReadBinaryLimited { max_bytes, .. } => {
+                        read_bytes_limited(&guard, &path, max_bytes)?
+                    }
+                    _ => read_bytes(&path)?,
+                };
                 self.output(|root| {
                     format!(
                         "read binary {} ({} bytes)",
@@ -620,6 +630,17 @@ fn relative(root: &Path, path: &Path) -> String {
         result.push(c.as_os_str());
     }
     result.to_string_lossy().into_owned()
+}
+fn read_bytes_limited(guard: &PathGuard, path: &Path, max_bytes: u64) -> FileSystemResult<Vec<u8>> {
+    use crate::security::scoped_file::ScopedFileRoot;
+
+    let root = guard.project_root();
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| FileSystemError::message("Path is outside the project"))?;
+    ScopedFileRoot::open(root)
+        .and_then(|scope| scope.read_limited(relative, max_bytes))
+        .map_err(|e| FileSystemError::io(e, "read", Some(path), None))
 }
 fn read_bytes(path: &Path) -> FileSystemResult<Vec<u8>> {
     fs::read(path).map_err(|e| {

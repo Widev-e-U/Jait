@@ -4,7 +4,7 @@ use super::{
     gmail::GmailClient,
     imap::{ImapMailboxClient, MailProtocolHost},
     oauth::{self, EmailOAuthClient, OAuthClientCredentials},
-    outlook::OutlookClient,
+    outlook::{OutlookClient, OutlookFolderMutation},
     remote_images::ImageResolver,
     transport::Transport,
 };
@@ -13,6 +13,7 @@ use crate::{
         identifiers::uuidv7,
         worker::{DatabaseError, DatabaseWorker},
     },
+    execution::process_runner::ProcessCancellation,
     services::user_secrets::{SaveSecretParams, UserSecretService},
     time::{Clock, default_clock, iso},
 };
@@ -24,6 +25,23 @@ use std::{
     sync::{Arc, Mutex},
 };
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) enum OutlookMessageMutation<'a> {
+    State {
+        id: &'a str,
+        patch: Value,
+    },
+    Transfer {
+        id: &'a str,
+        destination: &'a str,
+        copy: bool,
+    },
+    TransferMany {
+        ids: Vec<&'a str>,
+        destination: &'a str,
+        copy: bool,
+    },
+}
+
 pub type CredentialsSource =
     Arc<dyn Fn(OAuthEmailProvider) -> Option<OAuthClientCredentials> + Send + Sync>;
 type Client = Arc<dyn MailboxClient<Error = String> + Send + Sync>;
@@ -187,7 +205,7 @@ pub struct EmailService {
     env: CredentialsSource,
     pending: Mutex<HashMap<String, Pending>>,
     gmail: Client,
-    outlook: Client,
+    outlook: Arc<OutlookClient>,
     host: Arc<dyn MailProtocolHost>,
     resolver: ImageResolver,
     loopback_test_host: Option<String>,
@@ -415,9 +433,9 @@ impl EmailService {
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or("OAuth response missing access token")?;
-        let client = match pending.provider {
-            OAuthEmailProvider::Gmail => &self.gmail,
-            OAuthEmailProvider::Outlook => &self.outlook,
+        let client: &(dyn MailboxClient<Error = String> + Send + Sync) = match pending.provider {
+            OAuthEmailProvider::Gmail => self.gmail.as_ref(),
+            OAuthEmailProvider::Outlook => self.outlook.as_ref(),
         };
         let email = client.get_profile_email(access).await?;
         if email.is_empty() {
@@ -826,6 +844,109 @@ impl EmailService {
         }
         Ok(c.send_message(&t, input).await?)
     }
+    pub async fn create_draft(
+        &self,
+        user: Option<&str>,
+        id: Option<&str>,
+        input: Value,
+    ) -> Result<SavedDraft, Error> {
+        let mut input = super::connection::draft_email(input)?;
+        let (a, c, t, _permit) = self.effect(user, id).await?;
+        if input.include_signature != Some(false)
+            && a.signature_enabled != Some(false)
+            && let Some(signature) = a
+                .signature
+                .as_deref()
+                .map(crate::text::js_trim)
+                .filter(|s| !s.is_empty())
+        {
+            if input.html == Some(true) {
+                input.body.push_str("<br><br>-- <br>");
+                input.body.push_str(
+                    &signature
+                        .replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;")
+                        .replace('"', "&quot;")
+                        .replace("\r\n", "\n")
+                        .replace('\n', "<br>"),
+                );
+            } else {
+                input.body.push_str("\n\n-- \n");
+                input.body.push_str(signature);
+            }
+        }
+        Ok(c.create_draft(&t, input).await?)
+    }
+    pub async fn create_conversation_draft(
+        &self,
+        user: Option<&str>,
+        account: Option<&str>,
+        id: &str,
+        action: &str,
+        comment: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<SavedDraft, Error> {
+        let (a, c, t, _permit) = self.effect(user, account).await?;
+        if a.provider != EmailProvider::Outlook {
+            return Err("Conversation drafts are only available for Outlook".into());
+        }
+        Ok(c.create_conversation_draft(&t, id, action, comment, to)
+            .await?)
+    }
+    pub async fn update_draft(
+        &self,
+        user: Option<&str>,
+        account: Option<&str>,
+        id: &str,
+        patch: &Value,
+    ) -> Result<SavedDraft, Error> {
+        let (a, c, t, _permit) = self.effect(user, account).await?;
+        if a.provider != EmailProvider::Outlook {
+            return Err("Draft updates are only available for Outlook".into());
+        }
+        Ok(c.update_draft(&t, id, patch).await?)
+    }
+    pub async fn send_draft(
+        &self,
+        user: Option<&str>,
+        account: Option<&str>,
+        id: &str,
+    ) -> Result<Value, Error> {
+        let (a, c, t, _permit) = self.effect(user, account).await?;
+        if a.provider != EmailProvider::Outlook {
+            return Err("Sending drafts is only available for Outlook".into());
+        }
+        Ok(c.send_draft(&t, id).await?)
+    }
+    pub async fn add_draft_attachment(
+        &self,
+        user: Option<&str>,
+        account: Option<&str>,
+        id: &str,
+        name: &str,
+        read: impl Future<Output = Result<Vec<u8>, Error>>,
+    ) -> Result<MailAttachmentSummary, Error> {
+        let (a, c, t, _permit) = self.effect(user, account).await?;
+        if a.provider != EmailProvider::Outlook {
+            return Err("Adding draft attachments is only available for Outlook".into());
+        }
+        let content = read.await?;
+        Ok(c.add_draft_attachment(&t, id, name, &content).await?)
+    }
+    pub async fn remove_draft_attachment(
+        &self,
+        user: Option<&str>,
+        account: Option<&str>,
+        id: &str,
+        attachment_id: &str,
+    ) -> Result<(), Error> {
+        let (a, c, t, _permit) = self.effect(user, account).await?;
+        if a.provider != EmailProvider::Outlook {
+            return Err("Removing draft attachments is only available for Outlook".into());
+        }
+        Ok(c.remove_draft_attachment(&t, id, attachment_id).await?)
+    }
     pub async fn tag_message(
         &self,
         user: Option<&str>,
@@ -850,6 +971,95 @@ impl EmailService {
         self.invalidate_inbox(&account.id);
         Ok(())
     }
+    pub(crate) async fn list_folder_page(
+        &self,
+        user: Option<&str>,
+        account: Option<&str>,
+        parent: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<Value, Error> {
+        let (account, client, token, _permit) = self.effect(user, account).await?;
+        let (folders, next) = if account.provider == EmailProvider::Outlook {
+            self.outlook
+                .list_folder_page(&token, parent, cursor)
+                .await?
+        } else {
+            if parent.is_some() || cursor.is_some() {
+                return Err(
+                    "Folder hierarchy and pagination are available for Outlook accounts.".into(),
+                );
+            }
+            (client.list_folders(&token).await?, None)
+        };
+        let mut data = json!({"accountId": account.id, "folders": folders});
+        if let Some(next) = next {
+            data["nextCursor"] = json!(next);
+        }
+        Ok(data)
+    }
+
+    pub(crate) async fn mutate_outlook_folder(
+        &self,
+        user: Option<&str>,
+        id: Option<&str>,
+        mutation: OutlookFolderMutation<'_>,
+    ) -> Result<(String, Option<EmailFolder>), Error> {
+        let _permit = self.operation_permit()?;
+        let account = self.resolve_account(user, id).await?;
+        if account.provider != EmailProvider::Outlook {
+            return Err("This operation requires a connected Outlook account.".into());
+        }
+        let (_, token) = self.prepare_mailbox(user, &account).await?;
+        let result = self.outlook.mutate_folder(&token, mutation).await;
+        self.invalidate_inbox(&account.id);
+        Ok((account.id, result?))
+    }
+
+    pub(crate) async fn mutate_outlook_message(
+        &self,
+        user: Option<&str>,
+        id: Option<&str>,
+        mutation: OutlookMessageMutation<'_>,
+        cancellation: &ProcessCancellation,
+    ) -> Result<(String, Value), Error> {
+        let _permit = self.operation_permit()?;
+        let (account, token) = tokio::select! {
+            _ = cancellation.wait_cancelled() => return Err("Email operation cancelled".into()),
+            result = async {
+                let account = self.resolve_account(user, id).await?;
+                if account.provider != EmailProvider::Outlook {
+                    return Err::<_, Error>("This operation requires a connected Outlook account.".into());
+                }
+                let (_, token) = self.prepare_mailbox(user, &account).await?;
+                Ok((account, token))
+            } => result?,
+        };
+        let result = match mutation {
+            OutlookMessageMutation::State { id, patch } => {
+                self.outlook.set_message_state(&token, id, patch).await
+            }
+            OutlookMessageMutation::Transfer {
+                id,
+                destination,
+                copy,
+            } => {
+                self.outlook
+                    .transfer_message(&token, id, destination, copy)
+                    .await
+            }
+            OutlookMessageMutation::TransferMany {
+                ids,
+                destination,
+                copy,
+            } => Ok(self
+                .outlook
+                .transfer_messages(&token, &ids, destination, copy, cancellation)
+                .await),
+        };
+        self.invalidate_inbox(&account.id);
+        Ok((account.id, result?))
+    }
+
     pub async fn list_folders(
         &self,
         user: Option<&str>,

@@ -133,11 +133,14 @@ mod linux {
             Ok(metadata)
         }
         pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            self.read_limited(path, 1024 * 1024)
+        }
+        pub(crate) fn read_limited(&self, path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
             let mut data = Vec::new();
             self.open_regular(path)?
-                .take(1024 * 1024 + 1)
+                .take(max_bytes.saturating_add(1))
                 .read_to_end(&mut data)?;
-            if data.len() > 1024 * 1024 {
+            if data.len() as u64 > max_bytes {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "file exceeds read limit",

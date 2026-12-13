@@ -497,7 +497,6 @@ async fn account_owner_oauth_replay_signature_and_disconnect() {
     })
     .await
     .unwrap();
-    let (_, cancelled) = tokio::sync::watch::channel(false);
     let tools = crate::tools::email_tools::EmailTools {
         email: email.clone(),
         authorize: Arc::new(|_, _, _| Box::pin(async { Err("fixture policy denied".into()) })),
@@ -506,18 +505,21 @@ async fn account_owner_oauth_replay_signature_and_disconnect() {
     let context = crate::tools::email_tools::EmailToolContext {
         user_id: Some("owner".into()),
         session_id: "fixture-session".into(),
-        cancelled,
+        cancellation: Default::default(),
+        attachment_project: None,
     };
     let result = tools
         .execute("email_delete", &json!({"id":"1"}), &context)
         .await;
     assert_eq!(result["ok"], false);
     assert_eq!(result["message"], "fixture policy denied");
-    let (_, cancelled) = tokio::sync::watch::channel(true);
+    let cancellation = crate::execution::process_runner::ProcessCancellation::default();
+    cancellation.cancel();
     let context = crate::tools::email_tools::EmailToolContext {
         user_id: Some("owner".into()),
         session_id: "fixture-session".into(),
-        cancelled,
+        cancellation,
+        attachment_project: None,
     };
     let result = tools
         .execute("email_send", &json!({"body":"never send"}), &context)
@@ -539,4 +541,288 @@ async fn gmail_full_preserves_padded_bodies_and_embeds_existing_inline_helper() 
     assert_eq!(message.body_text, "Hello");
     assert!(message.body_html.contains("data:image/png;base64,AA=="));
     assert!(message.summary.has_attachments);
+}
+
+#[tokio::test]
+async fn outlook_adds_small_attachment_only_to_an_unsent_draft() {
+    let bytes = [0, 0xff, b'\n'];
+    let (http, requests) = fixture(vec![
+        json!({"isDraft": true}),
+        json!({"id":"attachment", "name":"sample.bin", "size":3, "isInline":false,
+            "@odata.type":"#microsoft.graph.fileAttachment"}),
+    ]);
+    let attachment = outlook::OutlookClient::new(http)
+        .add_draft_attachment("graph-token", "draft/1", "sample.bin", &bytes)
+        .await
+        .unwrap();
+    assert_eq!(
+        json!(attachment),
+        json!({"id":"attachment","name":"sample.bin","size":3,
+        "isInline":false,"kind":"fileAttachment"})
+    );
+    {
+        let recorded = requests.lock().unwrap();
+        assert!(recorded[0].url.ends_with("/draft%2F1?$select=isDraft"));
+        assert!(recorded[1].url.ends_with("/draft%2F1/attachments"));
+        assert_eq!(recorded[1].method, "POST");
+        let body: Value = serde_json::from_str(recorded[1].body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"@odata.type":"#microsoft.graph.fileAttachment", "name":"sample.bin", "contentBytes":"AP8K"})
+        );
+    }
+
+    let (http, requests) = fixture(vec![json!({"isDraft": false})]);
+    let error = outlook::OutlookClient::new(http)
+        .add_draft_attachment("graph-token", "sent", "sample.bin", &bytes)
+        .await
+        .unwrap_err();
+    assert!(error.contains("already sent"));
+    assert_eq!(requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn outlook_rejects_an_upload_endpoint_outside_the_microsoft_origin() {
+    let (http, requests) = fixture(vec![
+        json!({"isDraft": true}),
+        json!({"uploadUrl":"https://outlook.office.com.invalid/api/v2.0/me/AttachmentSessions('a')?secret=sensitive"}),
+    ]);
+    let error = outlook::OutlookClient::new(http)
+        .add_draft_attachment("graph-token", "draft", "sample.bin", &vec![0; 3_000_000])
+        .await
+        .unwrap_err();
+    assert_eq!(error, "Outlook returned an unexpected upload endpoint.");
+    let recorded = requests.lock().unwrap();
+    assert!(
+        recorded[1]
+            .url
+            .ends_with("/draft/attachments/createUploadSession")
+    );
+    let body: Value = serde_json::from_str(recorded[1].body.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        json!({"AttachmentItem":{"attachmentType":"file","name":"sample.bin","size":3_000_000}})
+    );
+}
+
+#[tokio::test]
+async fn outlook_folder_pages_keep_cursor_requests_on_the_same_graph_collection() {
+    let cursor = "https://graph.microsoft.com/v1.0/me/mailFolders/a%2Fb/childFolders?%24skiptoken=first%2Bsecond";
+    let folder = json!({
+        "id":"child", "displayName":"My Folder", "parentFolderId":"a/b",
+        "childFolderCount":2, "unreadItemCount":3, "totalItemCount":4
+    });
+    let (http, requests) = fixture(vec![
+        json!({"value":[folder], "@odata.nextLink":cursor}),
+        json!({"value":[]}),
+    ]);
+    let client = outlook::OutlookClient::new(http);
+    let (folders, next) = client
+        .list_folder_page("token", Some("a/b"), None)
+        .await
+        .unwrap();
+    assert_eq!(next.as_deref(), Some(cursor));
+    assert_eq!(
+        serde_json::to_value(&folders).unwrap(),
+        json!([{
+            "id":"child", "name":"My Folder", "parentFolderId":"a/b",
+            "childFolderCount":2, "unreadCount":3, "totalCount":4
+        }])
+    );
+    let (folders, next) = client
+        .list_folder_page("token", Some("a/b"), next.as_deref())
+        .await
+        .unwrap();
+    assert!(folders.is_empty());
+    assert!(next.is_none());
+    for invalid in [
+        "https://example.test/v1.0/me/mailFolders/a%2Fb/childFolders?skip=1",
+        "https://graph.microsoft.com:444/v1.0/me/mailFolders/a%2Fb/childFolders?skip=1",
+        "https://graph.microsoft.com/v1.0/me/mailFolders/other/childFolders?skip=1",
+        "https://graph.microsoft.com/v1.0/me/mailFolders/a%2Fb/childFolders#fragment",
+    ] {
+        assert!(
+            client
+                .list_folder_page("token", Some("a/b"), Some(invalid))
+                .await
+                .is_err()
+        );
+    }
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].url.starts_with(
+        "https://graph.microsoft.com/v1.0/me/mailFolders/a%2Fb/childFolders?$top=50&$select="
+    ));
+    assert_eq!(requests[1].url, cursor);
+}
+
+#[tokio::test]
+async fn outlook_folder_mutations_send_graph_requests_with_exact_scoped_ids() {
+    use outlook::OutlookFolderMutation::{Create, Delete, Rename, Transfer};
+    let folder = json!({"id":"a/b", "displayName":"Folder"});
+    let (http, requests) = fixture(vec![
+        folder.clone(),
+        folder.clone(),
+        folder.clone(),
+        folder,
+        json!({}),
+    ]);
+    let client = outlook::OutlookClient::new(http);
+    for mutation in [
+        Create {
+            name: "Folder",
+            parent: Some("parent"),
+        },
+        Rename {
+            id: "a/b",
+            name: "Folder",
+        },
+        Transfer {
+            id: "a/b",
+            destination: "msgfolderroot",
+            copy: false,
+        },
+        Transfer {
+            id: "a/b",
+            destination: "msgfolderroot",
+            copy: true,
+        },
+    ] {
+        assert_eq!(
+            client
+                .mutate_folder("token", mutation)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            "a/b"
+        );
+    }
+    assert!(
+        client
+            .mutate_folder("token", Delete { id: "a/b" })
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let requests = requests.lock().unwrap();
+    let expected = [
+        (
+            "POST",
+            "parent/childFolders",
+            Some(json!({"displayName":"Folder"})),
+        ),
+        ("PATCH", "a%2Fb", Some(json!({"displayName":"Folder"}))),
+        (
+            "POST",
+            "a%2Fb/move",
+            Some(json!({"destinationId":"msgfolderroot"})),
+        ),
+        (
+            "POST",
+            "a%2Fb/copy",
+            Some(json!({"destinationId":"msgfolderroot"})),
+        ),
+        ("DELETE", "a%2Fb", None),
+    ];
+    assert_eq!(requests.len(), expected.len());
+    for (request, (method, path, body)) in requests.iter().zip(expected) {
+        assert_eq!(request.method, method);
+        assert_eq!(
+            request.url,
+            format!("https://graph.microsoft.com/v1.0/me/mailFolders/{path}")
+        );
+        assert_eq!(
+            request
+                .body
+                .as_deref()
+                .map(|body| serde_json::from_str::<Value>(body).unwrap()),
+            body
+        );
+    }
+}
+
+#[tokio::test]
+async fn outlook_message_state_only_patches_supplied_fields() {
+    let (http, requests) = fixture(vec![
+        json!({"id":"a/b","isRead":false,"flag":{"flagStatus":"complete"}}),
+    ]);
+    let client = outlook::OutlookClient::new(http);
+    let patch = json!({"isRead":false,"flag":{"flagStatus":"complete"}});
+    assert_eq!(
+        client
+            .set_message_state("token", "a/b", patch.clone())
+            .await
+            .unwrap(),
+        json!({"id":"a/b","unread":true,"flagStatus":"complete"}),
+    );
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "PATCH");
+    assert_eq!(
+        requests[0].url,
+        "https://graph.microsoft.com/v1.0/me/messages/a%2Fb"
+    );
+    let body: Value = serde_json::from_str(requests[0].body.as_deref().unwrap()).unwrap();
+    assert_eq!(body, patch);
+}
+
+#[tokio::test]
+async fn outlook_message_transfers_stop_at_the_first_unconfirmed_message() {
+    use crate::execution::process_runner::ProcessCancellation;
+
+    let (http, requests) = fixture(vec![
+        json!({"id":"copy-1","parentFolderId":"archive-id"}),
+        json!({"id":"moved-1","parentFolderId":"archive-id"}),
+        json!({}),
+    ]);
+    let client = outlook::OutlookClient::new(http);
+    let copied = client
+        .transfer_message("token", "copy/source", "archive", true)
+        .await
+        .unwrap();
+    assert_eq!(copied, json!({"id":"copy-1","folderId":"archive-id"}));
+
+    let cancellation = ProcessCancellation::default();
+    let result = client
+        .transfer_messages(
+            "token",
+            &["first", "unconfirmed", "remaining"],
+            "archive",
+            false,
+            &cancellation,
+        )
+        .await;
+    assert_eq!(
+        result["transferred"],
+        json!([{"sourceId":"first","id":"moved-1","folderId":"archive-id"}])
+    );
+    assert_eq!(result["unconfirmedId"], "unconfirmed");
+    assert_eq!(result["remainingIds"], json!(["remaining"]));
+    assert!(result["error"].is_string());
+
+    cancellation.cancel();
+    let stopped = client
+        .transfer_messages("token", &["unsent"], "archive", false, &cancellation)
+        .await;
+    assert_eq!(
+        stopped,
+        json!({"transferred":[],"remainingIds":["unsent"],"error":"Transfer cancelled."})
+    );
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    for (request, path) in
+        requests
+            .iter()
+            .zip(["copy%2Fsource/copy", "first/move", "unconfirmed/move"])
+    {
+        assert_eq!(
+            request.url,
+            format!("https://graph.microsoft.com/v1.0/me/messages/{path}")
+        );
+        assert_eq!(request.method, "POST");
+        let body: Value = serde_json::from_str(request.body.as_deref().unwrap()).unwrap();
+        assert_eq!(body, json!({"destinationId":"archive"}));
+    }
 }

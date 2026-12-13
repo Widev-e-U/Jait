@@ -36,10 +36,12 @@ use crate::{
         core_io::{HostError, HostPort},
         core_jait::JaitPort,
         decision,
+        email_tools::{self, EmailAttachmentProject, EmailToolContext, EmailTools},
         file_tools::{
             FileTool, create_file_list_tool, create_file_patch_tool, create_file_read_tool,
             create_file_stat_tool, create_file_write_tool, metadata,
         },
+        filesystem_resolver::FileSystemResolver,
         links,
         messenger::{MessengerTools, runnable_definitions as messenger_definitions},
         meta_tools, project_skill_proposals,
@@ -57,7 +59,7 @@ use std::{
     num::{NonZeroU16, NonZeroUsize},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex, Weak},
 };
 
 struct NoTrust;
@@ -412,6 +414,109 @@ fn execute_port(tool: Rc<FileTool<Ctx>>) -> ExecutePort<RegistryAuthority> {
     })
 }
 
+fn email_definitions() -> &'static [Value] {
+    static DEFINITIONS: std::sync::LazyLock<Vec<Value>> =
+        std::sync::LazyLock::new(|| match email_tools::metadata(true) {
+            Value::Array(definitions) => definitions,
+            _ => unreachable!("email metadata must be an array"),
+        });
+    &DEFINITIONS
+}
+
+#[derive(Clone)]
+pub(crate) struct MailAndCalendarTools {
+    pub calendar: Arc<CalendarTools>,
+    pub email: EmailToolMount,
+}
+
+#[derive(Clone)]
+pub(crate) struct EmailToolMount {
+    tools: Arc<EmailTools>,
+    resolver: FileSystemResolver,
+    surfaces: Arc<crate::surfaces::registry::SurfaceRegistry>,
+}
+
+impl EmailToolMount {
+    pub(crate) fn new(
+        auth: crate::routes::auth::AuthState,
+        email: Arc<crate::services::email::EmailService>,
+        root: std::path::PathBuf,
+        surfaces: crate::surfaces::registry::SurfaceRegistry,
+        hub: Weak<Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    ) -> Result<Self, String> {
+        use crate::surfaces::filesystem::FileSystemSurfaceFactory;
+        let lane = super::blocking::BlockingLane::new(std::num::NonZeroU16::new(4).unwrap());
+        surfaces.register_if_absent(Arc::new(FileSystemSurfaceFactory::new(
+            Default::default(),
+            lane.clone(),
+        )));
+        let tools = Arc::new(EmailTools {
+            email,
+            // The common executor checks consent and revalidates the project.
+            // Require a mailbox owner and an active owned session at dispatch too.
+            authorize: Arc::new(move |_, owner, session| {
+                let auth = auth.clone();
+                Box::pin(async move {
+                    let owner = owner
+                        .filter(|id| !id.is_empty())
+                        .ok_or("Authentication required")?;
+                    let active = auth
+                        .with_database(move |db| {
+                            Ok(crate::services::sessions::SessionService::new(db)
+                                .get(&session, Some(&owner))?
+                                .is_some_and(|session| session.status.as_deref() == Some("active")))
+                        })
+                        .await
+                        .map_err(|_| "Could not verify the email tool session")?;
+                    active
+                        .then_some(())
+                        .ok_or_else(|| "Email tool session is unavailable".into())
+                })
+            }),
+            ui: Some(Arc::new(move |session, owner, data| {
+                let hub = hub.clone();
+                Box::pin(async move {
+                    let owner = owner.ok_or("Authentication required")?;
+                    let hub = hub.upgrade().ok_or("Email page control is unavailable")?;
+                    let slot = hub
+                        .lock()
+                        .map_err(|_| "Email page control is unavailable")?;
+                    let hub = slot.as_ref().ok_or("Email page control is unavailable")?;
+                    hub.send_ui_command(
+                        &owner,
+                        Some(&session),
+                        json!({"command":"email.control","data":data}),
+                    );
+                    Ok(())
+                })
+            })),
+        });
+        Ok(Self {
+            tools,
+            resolver: FileSystemResolver::new(root, lane)?,
+            surfaces: Arc::new(surfaces),
+        })
+    }
+
+    async fn execute(&self, name: &str, input: &Value, execution: &ToolExecutionContext) -> Value {
+        let context = EmailToolContext {
+            user_id: Some(execution.user_id.clone()),
+            session_id: execution.session_id.clone(),
+            cancellation: execution.cancellation.clone(),
+            attachment_project: (name == "email_draft_attachment_add").then(|| {
+                EmailAttachmentProject {
+                    root: execution.project_root.to_string_lossy().into_owned(),
+                    // The native project executor admits gateway-local projects only.
+                    execution_node_id: Some("gateway".into()),
+                    registry: self.surfaces.clone(),
+                    resolver: self.resolver.clone(),
+                }
+            }),
+        };
+        self.tools.execute(name, input, &context).await
+    }
+}
+
 fn calendar_definitions() -> &'static [Value] {
     crate::tools::calendar::metadata()
         .as_array()
@@ -467,6 +572,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
+    .chain(email_definitions().iter().cloned())
     .collect())
 }
 
@@ -573,6 +679,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub decision_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
+    pub email: Option<EmailToolMount>,
     pub allowed_tools: Option<&'a HashSet<String>>,
     /// Origin session of a stored team handoff: consent prompts and approve-all
     /// lookups are keyed to it, and supervised handoffs suppress approve-all.
@@ -619,6 +726,7 @@ pub(crate) fn project_tools_with_terminals(
         decision_db,
         messenger,
         calendar,
+        email,
         allowed_tools,
         consent_session_id,
         supervised_team_handoff,
@@ -668,6 +776,14 @@ pub(crate) fn project_tools_with_terminals(
     if calendar.is_some() {
         turn_tools.extend(
             calendar_definitions()
+                .iter()
+                .map(|definition| turn_tool(definition, "")),
+        );
+    }
+    let has_email = email.is_some();
+    if has_email {
+        turn_tools.extend(
+            email_definitions()
                 .iter()
                 .map(|definition| turn_tool(definition, "")),
         );
@@ -884,6 +1000,23 @@ pub(crate) fn project_tools_with_terminals(
                                     let result =
                                         calendar.execute(&name, &input, Some(&owner)).await;
                                     Ok(rendered_result(result))
+                                })
+                            }),
+                        );
+                    }
+                }
+                if let Some(email) = email {
+                    for definition in email_definitions() {
+                        let email = email.clone();
+                        registry.register(
+                            definition.clone(),
+                            Rc::new(move |definition, input, ctx| {
+                                let email = email.clone();
+                                let name = definition["name"].as_str().unwrap_or_default().to_owned();
+                                let input = input.value();
+                                let execution = ctx.capabilities.execution().clone();
+                                Box::pin(async move {
+                                    Ok(rendered_result(email.execute(&name, &input, &execution).await))
                                 })
                             }),
                         );
@@ -1114,6 +1247,26 @@ pub(crate) fn project_tools_with_terminals(
             definition["description"].as_str().unwrap_or_default(),
         ))
     }));
+    if has_email {
+        permissions.extend(email_definitions().iter().filter_map(|definition| {
+            let name = definition["name"].as_str()?;
+            let risk = match definition["risk"].as_str() {
+                Some("low") => Risk::Low,
+                Some("medium") => Risk::Medium,
+                _ => Risk::High,
+            };
+            Some(permission(
+                name,
+                if definition["defaultConsentLevel"] == "always" {
+                    ConsentLevel::Always
+                } else {
+                    ConsentLevel::Once
+                },
+                risk,
+                definition["description"].as_str().unwrap_or_default(),
+            ))
+        }));
+    }
     permissions.extend(messenger_definitions.into_iter().map(|definition| {
         let name = definition["name"].as_str().unwrap_or_default();
         let (level, risk) = match name {

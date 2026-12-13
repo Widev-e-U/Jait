@@ -76,6 +76,7 @@ pub struct SettingsChatFactory {
     terminals: Option<super::chat_terminal::ChatTerminals>,
     messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
+    email: Option<super::chat_tools::EmailToolMount>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
 
@@ -182,6 +183,7 @@ impl SettingsChatFactory {
             terminals: None,
             messenger: None,
             calendar: None,
+            email: None,
             loops: None,
         }
     }
@@ -229,6 +231,11 @@ impl SettingsChatFactory {
         messenger: Arc<crate::services::messenger_bridge::MessengerBridge>,
     ) -> Self {
         self.messenger = Some(messenger);
+        self
+    }
+
+    pub(crate) fn with_email(mut self, email: super::chat_tools::EmailToolMount) -> Self {
+        self.email = Some(email);
         self
     }
 
@@ -317,6 +324,7 @@ impl SettingsChatFactory {
                 decision_db: Some(self.auth.worker()),
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
+                email: self.email.clone(),
                 allowed_tools: None,
                 consent_session_id: None,
                 supervised_team_handoff: false,
@@ -665,6 +673,7 @@ impl ChatFactory for SettingsChatFactory {
                     decision_db: Some(self.auth.worker()),
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
+                    email: self.email.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id,
                     supervised_team_handoff,

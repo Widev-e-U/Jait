@@ -156,6 +156,14 @@ pub trait ImapSession: Send {
         uid: u64,
         folder: &'a str,
     ) -> BoxFuture<'a, Result<(), String>>;
+    fn append<'a>(
+        &'a mut self,
+        folder: &'a str,
+        raw: &'a [u8],
+    ) -> BoxFuture<'a, Result<Option<ImapMessageId>, String>> {
+        let _ = (folder, raw);
+        Box::pin(async move { Err("IMAP APPEND is not supported by this session".into()) })
+    }
 }
 #[derive(Clone, Debug)]
 pub struct SmtpMessage {
@@ -461,6 +469,69 @@ impl ImapMailboxClient {
         })
         .await
     }
+    pub async fn create_draft(
+        &self,
+        _token: &str,
+        input: DraftMessageInput,
+    ) -> Result<SavedDraft, String> {
+        bounded(async {
+            let converted = super::connection::provider_draft_email(input)?;
+            let mut session = self.connect().await?;
+            let folders = session.folders(200).await?;
+            let folder = folders
+                .iter()
+                .find(|item| {
+                    item.special_use.as_deref() == Some("\\Drafts")
+                        || item.name.trim().eq_ignore_ascii_case("Drafts")
+                })
+                .ok_or_else(|| {
+                    "No IMAP Drafts folder was advertised by this server.".to_string()
+                })?;
+            let folder_path = folder.path.clone();
+            let display_name = self.config.display_name.as_deref().unwrap_or_default();
+            let from = if display_name.trim().is_empty() {
+                self.config.email.clone()
+            } else {
+                format!("{display_name} <{}>", self.config.email)
+            };
+            let mut lines = vec![format!("From: {from}")];
+            if !converted.to.trim().is_empty() {
+                lines.push(format!("To: {}", converted.to));
+            }
+            if let Some(cc) = converted.cc.as_deref().filter(|s| !s.is_empty()) {
+                lines.push(format!("Cc: {cc}"));
+            }
+            if let Some(bcc) = converted.bcc.as_deref().filter(|s| !s.is_empty()) {
+                lines.push(format!("Bcc: {bcc}"));
+            }
+            lines.extend([
+                format!("Subject: {}", converted.subject),
+                "MIME-Version: 1.0".into(),
+                format!(
+                    "Content-Type: {}; charset=UTF-8",
+                    if converted.html == Some(true) {
+                        "text/html"
+                    } else {
+                        "text/plain"
+                    }
+                ),
+                String::new(),
+                converted.body,
+            ]);
+            let appended = session
+                .append(&folder_path, lines.join("\r\n").as_bytes())
+                .await?;
+            let message_id = appended.map(|id| {
+                URL_SAFE_NO_PAD.encode(json!([folder_path, id.validity, id.uid]).to_string())
+            });
+            Ok(SavedDraft {
+                folder: folder_path,
+                message_id,
+                thread_id: None,
+            })
+        })
+        .await
+    }
     pub async fn tag_message(
         &self,
         _token: &str,
@@ -544,6 +615,9 @@ impl ImapMailboxClient {
                     id: f.path,
                     name: f.name,
                     unread_count: None,
+                    parent_folder_id: None,
+                    child_folder_count: None,
+                    total_count: None,
                 })
                 .collect())
         })
@@ -551,6 +625,44 @@ impl ImapMailboxClient {
     }
     pub async fn get_profile_email(&self, _token: &str) -> Result<String, String> {
         Ok(self.config.email.clone())
+    }
+    pub async fn create_conversation_draft(
+        &self,
+        _token: &str,
+        _id: &str,
+        _action: &str,
+        _comment: Option<&str>,
+        _to: Option<&str>,
+    ) -> Result<SavedDraft, String> {
+        Err("Conversation drafts are only available for Outlook".into())
+    }
+    pub async fn update_draft(
+        &self,
+        _token: &str,
+        _id: &str,
+        _patch: &serde_json::Value,
+    ) -> Result<SavedDraft, String> {
+        Err("Draft updates are only available for Outlook".into())
+    }
+    pub async fn send_draft(&self, _token: &str, _id: &str) -> Result<serde_json::Value, String> {
+        Err("Sending drafts is only available for Outlook".into())
+    }
+    pub async fn remove_draft_attachment(
+        &self,
+        _token: &str,
+        _id: &str,
+        _attachment_id: &str,
+    ) -> Result<(), String> {
+        Err("Removing draft attachments is only available for Outlook".into())
+    }
+    pub async fn add_draft_attachment(
+        &self,
+        _token: &str,
+        _id: &str,
+        _name: &str,
+        _content: &[u8],
+    ) -> Result<MailAttachmentSummary, String> {
+        Err("Adding draft attachments is only available for Outlook".into())
     }
 }
 super::impl_mailbox_client!(ImapMailboxClient);

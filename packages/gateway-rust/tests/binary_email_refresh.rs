@@ -320,3 +320,288 @@ async fn email_inbox_refresh_warms_owner_cache_through_the_binary() {
     let res = http.get(&cached).bearer_auth(&other).send().await.unwrap();
     assert_eq!(res.status().as_u16(), 400);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_through_the_binary() {
+    use axum::body::Bytes;
+
+    let uploads = Arc::new(AtomicUsize::new(0));
+    let deletions = Arc::new(AtomicUsize::new(0));
+    let app = Router::new().route(
+        "/{*path}",
+        any({
+            let uploads = uploads.clone();
+            let deletions = deletions.clone();
+            move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
+                let deletions = deletions.clone();
+                let uploads = uploads.clone();
+                async move {
+                let (status, result) = match (method, uri.path()) {
+                    (Method::POST, "/login.microsoftonline.com/common/oauth2/v2.0/token") => (
+                        StatusCode::OK,
+                        json!({"access_token":"test-access-token","refresh_token":"test-refresh-token","expires_in":3600}),
+                    ),
+                    (Method::GET, "/graph.microsoft.com/v1.0/me") => (
+                        StatusCode::OK,
+                        json!({"mail":"outlook-owner@example.test"}),
+                    ),
+                    (Method::GET, "/graph.microsoft.com/v1.0/me/messages/draft-123") => (
+                        StatusCode::OK,
+                        json!({"isDraft":true}),
+                    ),
+                    (Method::POST, "/graph.microsoft.com/v1.0/me/messages/draft-123/attachments") => {
+                        assert_eq!(headers["authorization"], "Bearer test-access-token");
+                        let body: Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(body["name"], "attachment.bin");
+                        assert_eq!(body["contentBytes"], "AID/");
+                        uploads.fetch_add(1, Ordering::SeqCst);
+                        (StatusCode::CREATED, json!({"id":"attachment-123","name":"attachment.bin","size":3}))
+                    }
+                    (Method::DELETE, "/graph.microsoft.com/v1.0/me/mailFolders/obsolete") => {
+                        assert_eq!(headers["authorization"], "Bearer test-access-token");
+                        deletions.fetch_add(1, Ordering::SeqCst);
+                        (StatusCode::NO_CONTENT, json!({}))
+                    }
+                    (Method::POST, "/graph.microsoft.com/v1.0/me/messages/first/move") => {
+                        assert_eq!(headers["authorization"], "Bearer test-access-token");
+                        let body: Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(body, json!({"destinationId":"archive"}));
+                        (StatusCode::CREATED, json!({"id":"moved-1","parentFolderId":"archive-id"}))
+                    }
+                    (Method::POST, "/graph.microsoft.com/v1.0/me/messages/unconfirmed/move") => (
+                        StatusCode::NOT_FOUND,
+                        json!({"error":{"code":"ErrorItemNotFound","message":"Message not found"}}),
+                    ),
+                    (Method::POST, "/graph.microsoft.com/v1.0/me/messages/remaining/move") => (
+                        StatusCode::CREATED,
+                        json!({"id":"unexpected","parentFolderId":"archive-id"}),
+                    ),
+                    _ => (StatusCode::NOT_FOUND, json!({})),
+                };
+                (status, Json(result))
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let gw = Gateway::spawn(&upstream);
+    let url = |path: &str| format!("{}{path}", gw.base);
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let owner = register(&http, &gw.base, "outlook-owner", None).await;
+    http.post(url("/api/email/config/outlook"))
+        .bearer_auth(&owner)
+        .json(&json!({"clientId":"test-client","clientSecret":"test-secret"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let connect: Value = http
+        .get(url("/api/email/connect/outlook"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let auth_url = url::Url::parse(connect["authUrl"].as_str().unwrap()).unwrap();
+    let (_, state) = auth_url
+        .query_pairs()
+        .find(|(key, _)| key == "state")
+        .unwrap();
+    let mut callback_url = url::Url::parse(&url("/api/email/oauth/callback")).unwrap();
+    callback_url
+        .query_pairs_mut()
+        .append_pair("code", "test-code")
+        .append_pair("state", &state);
+    let callback = http
+        .get(callback_url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!callback.contains("Connection failed"), "{callback}");
+    let accounts: Value = http
+        .get(url("/api/email/accounts"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let account_id = accounts["accounts"][0]["id"].as_str().unwrap();
+    let session: Value = http
+        .post(url("/api/sessions"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    std::fs::write(gw.directory.join("attachment.bin"), [0, 0x80, 0xff]).unwrap();
+    let run_tool = |bearer: &str, session_id: &Value, tool: &str, input: Value, action: &str| {
+        let request = http
+            .post(url("/api/tools/execute"))
+            .bearer_auth(bearer)
+            .json(&json!({"tool":tool,"sessionId":session_id,"input":input}));
+        let bearer = bearer.to_owned();
+        let action = action.to_owned();
+        let (http, url) = (&http, &url);
+        let decide = async move {
+            let approval = tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    let pending: Value = http
+                        .get(url("/api/consent/pending"))
+                        .bearer_auth(&bearer)
+                        .send()
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    if let Some(id) = pending["requests"][0]["id"].as_str() {
+                        break id.to_owned();
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .expect("Outlook mutation must request consent");
+            http.post(url(&format!("/api/consent/{approval}/{action}")))
+                .bearer_auth(&bearer)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        };
+        async move {
+            let (response, ()) = tokio::join!(request.send(), decide);
+            response
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+
+    let upload = |path: &str, action: &str| {
+        run_tool(
+            &owner,
+            &session["id"],
+            "email_draft_attachment_add",
+            json!({"id":"draft-123","accountId":account_id,"path":path}),
+            action,
+        )
+    };
+    let denied = upload("attachment.bin", "reject").await;
+    assert_eq!(denied["ok"], false, "{denied}");
+    assert_eq!(denied["data"]["consentRejected"], true, "{denied}");
+    let out_of_scope = upload("../attachment.bin", "approve").await;
+    assert_eq!(out_of_scope["ok"], false, "{out_of_scope}");
+    assert!(
+        out_of_scope["message"]
+            .as_str()
+            .unwrap()
+            .contains("relative file path")
+    );
+    assert_eq!(uploads.load(Ordering::SeqCst), 0);
+    let attached = upload("attachment.bin", "approve").await;
+    assert_eq!(attached["ok"], true, "{attached}");
+    assert_eq!(attached["data"]["id"], "attachment-123", "{attached}");
+    assert_eq!(uploads.load(Ordering::SeqCst), 1);
+
+    let delete = |bearer: &str, session_id: &Value, action: &str| {
+        run_tool(
+            bearer,
+            session_id,
+            "email_folder_delete",
+            json!({"accountId":account_id,"folderId":"obsolete"}),
+            action,
+        )
+    };
+    let denied = delete(&owner, &session["id"], "reject").await;
+    assert_eq!(denied["data"]["consentRejected"], true, "{denied}");
+    assert_eq!(deletions.load(Ordering::SeqCst), 0);
+
+    let invitation: Value = http
+        .post(url("/api/auth/invitations"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other = register(
+        &http,
+        &gw.base,
+        "outlook-other",
+        invitation["invitation"].as_str(),
+    )
+    .await;
+    let other_session: Value = http
+        .post(url("/api/sessions"))
+        .bearer_auth(&other)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let foreign = delete(&other, &other_session["id"], "approve").await;
+    assert_eq!(foreign["ok"], false, "{foreign}");
+    assert_eq!(deletions.load(Ordering::SeqCst), 0);
+    let deleted = delete(&owner, &session["id"], "approve").await;
+    assert_eq!(deleted["ok"], true, "{deleted}");
+    assert_eq!(deleted["data"]["accountId"], account_id);
+    assert_eq!(deletions.load(Ordering::SeqCst), 1);
+
+    let partial = run_tool(&owner, &session["id"], "email_message_transfer_many", json!({
+        "accountId":account_id, "ids":["first","unconfirmed","remaining"], "destinationId":"archive", "action":"move",
+    }), "approve").await;
+    assert_eq!(partial["ok"], false, "{partial}");
+    assert_eq!(partial["data"]["accountId"], account_id, "{partial}");
+    assert_eq!(
+        partial["data"]["transferred"],
+        json!([{"sourceId":"first","id":"moved-1","folderId":"archive-id"}]),
+        "{partial}"
+    );
+    assert_eq!(partial["data"]["unconfirmedId"], "unconfirmed", "{partial}");
+    assert_eq!(
+        partial["data"]["remainingIds"],
+        json!(["remaining"]),
+        "{partial}"
+    );
+    server.abort();
+}

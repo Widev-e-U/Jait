@@ -103,12 +103,71 @@ pub fn account_settings(value: Value) -> Result<EmailAccountSettings, String> {
 pub fn send_email(value: Value) -> Result<SendMessageInput, String> {
     send_with_limit(value, 2 * 1024 * 1024)
 }
+pub fn draft_email(value: Value) -> Result<DraftMessageInput, String> {
+    strict(
+        &value,
+        &[
+            "to",
+            "cc",
+            "bcc",
+            "replyToMessageId",
+            "subject",
+            "body",
+            "html",
+            "includeSignature",
+        ],
+    )?;
+    optional_types(
+        &value,
+        &["cc", "bcc", "subject", "body"],
+        &["html", "includeSignature"],
+    )?;
+    if let Some(to) = value.get("to") {
+        if !to.is_string() && !to.is_null() {
+            return Err("Invalid to".into());
+        }
+    }
+    if let Some(reply) = value.get("replyToMessageId") {
+        if !reply.is_string() && !reply.is_null() {
+            return Err("Invalid replyToMessageId".into());
+        }
+    }
+    let mut input: DraftMessageInput =
+        serde_json::from_value(value).map_err(|_| "Invalid email draft")?;
+    input.subject = js_trim(&input.subject).into();
+    for h in [
+        Some(&input.to),
+        Some(&input.subject),
+        input.cc.as_ref(),
+        input.bcc.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if units(h) > 10_000 || !clean(h) {
+            return Err("Mail headers cannot contain line breaks".into());
+        }
+    }
+    if units(&input.body) > 2 * 1024 * 1024 {
+        return Err("Email body is too large".into());
+    }
+    Ok(input)
+}
 pub(crate) fn provider_send_email(input: SendMessageInput) -> Result<SendMessageInput, String> {
     // Service signatures are appended after validating the user's 2 MiB body.
     send_with_limit(
         serde_json::to_value(input).map_err(|e| e.to_string())?,
         2 * 1024 * 1024 + 70_000,
     )
+}
+pub(crate) fn provider_draft_email(input: DraftMessageInput) -> Result<DraftMessageInput, String> {
+    // Drafts are validated before the service appends its account signature.
+    let mut input = draft_email(serde_json::to_value(input).map_err(|e| e.to_string())?)?;
+    if units(&input.body) > 2 * 1024 * 1024 + 70_000 {
+        return Err("Email body is too large".into());
+    }
+    input.subject = js_trim(&input.subject).into();
+    Ok(input)
 }
 fn send_with_limit(value: Value, max_body_units: usize) -> Result<SendMessageInput, String> {
     strict(

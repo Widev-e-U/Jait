@@ -158,6 +158,156 @@ pub fn loopback_transport(raw_base: &str) -> Result<Transport, String> {
     }))
 }
 
+pub(crate) const OUTLOOK_ATTACHMENT_LIMIT: usize = 25 * 1024 * 1024;
+const OUTLOOK_CHUNK_SIZE: usize = 2 * 1024 * 1024;
+
+fn outlook_upload_url(raw_url: &str) -> Result<url::Url, String> {
+    let invalid = || "Outlook returned an unexpected upload endpoint.".to_owned();
+    let url = url::Url::parse(raw_url).map_err(|_| invalid())?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("outlook.office.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || !url.path().starts_with("/api/v2.0/")
+        || !url.path().contains("/AttachmentSessions(")
+    {
+        return Err(invalid());
+    }
+    Ok(url)
+}
+
+pub(crate) async fn outlook_upload(
+    raw_url: &str,
+    content: &[u8],
+    cleanup_runtime: &tokio::runtime::Handle,
+) -> Result<Option<String>, String> {
+    let url = outlook_upload_url(raw_url)?;
+    // The session URL is its own credential. Do not copy Graph headers, follow
+    // redirects, or return request errors that can include the URL.
+    let unconfirmed = || {
+        "Outlook did not confirm the attachment upload. Check the draft's attachments before retrying.".to_owned()
+    };
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| unconfirmed())?;
+    upload_outlook_session(&client, &url, content, cleanup_runtime)
+        .await
+        .map_err(|()| unconfirmed())
+}
+
+struct OutlookUploadCleanup<'a> {
+    client: &'a reqwest::Client,
+    url: &'a url::Url,
+    runtime: &'a tokio::runtime::Handle,
+    armed: bool,
+}
+
+impl Drop for OutlookUploadCleanup<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            // The chat registry can shut down with the tool future. Cleanup
+            // belongs to the gateway runtime and must not report the private URL.
+            let (client, url) = (self.client.clone(), self.url.clone());
+            self.runtime.spawn(async move {
+                delete_outlook_upload_session(&client, &url).await;
+            });
+        }
+    }
+}
+
+async fn delete_outlook_upload_session(client: &reqwest::Client, url: &url::Url) {
+    let _ = client
+        .delete(url.clone())
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await;
+}
+
+async fn upload_outlook_session(
+    client: &reqwest::Client,
+    url: &url::Url,
+    content: &[u8],
+    runtime: &tokio::runtime::Handle,
+) -> Result<Option<String>, ()> {
+    let mut cleanup = OutlookUploadCleanup {
+        client,
+        url,
+        runtime,
+        armed: true,
+    };
+    let result = upload_outlook_chunks(client, url, content).await;
+    if result.is_err() {
+        delete_outlook_upload_session(client, url).await;
+    }
+    cleanup.armed = false;
+    result
+}
+
+async fn upload_outlook_chunks(
+    client: &reqwest::Client,
+    url: &url::Url,
+    content: &[u8],
+) -> Result<Option<String>, ()> {
+    let total = content.len();
+    for (index, chunk) in content.chunks(OUTLOOK_CHUNK_SIZE).enumerate() {
+        let start = index * OUTLOOK_CHUNK_SIZE;
+        let end = start + chunk.len();
+        let mut response = client
+            .put(url.clone())
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .header(reqwest::header::CONTENT_LENGTH, chunk.len())
+            .header(
+                reqwest::header::CONTENT_RANGE,
+                format!("bytes {start}-{}/{total}", end - 1),
+            )
+            .body(chunk.to_vec())
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if end == total && response.status() == reqwest::StatusCode::CREATED {
+            let id = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|location| location.to_str().ok())
+                .and_then(outlook_attachment_id);
+            return Ok(id);
+        }
+        if end == total || response.status() != reqwest::StatusCode::OK {
+            return Err(());
+        }
+        let mut progress = Vec::new();
+        while let Some(bytes) = response.chunk().await.map_err(|_| ())? {
+            if progress.len().saturating_add(bytes.len()) > 16 * 1024 {
+                return Err(());
+            }
+            progress.extend_from_slice(&bytes);
+        }
+        let progress: Value = serde_json::from_slice(&progress).map_err(|_| ())?;
+        if progress["nextExpectedRanges"][0].as_str() != Some(end.to_string().as_str()) {
+            return Err(());
+        }
+    }
+    Err(())
+}
+
+fn outlook_attachment_id(location: &str) -> Option<String> {
+    static ID_PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i-u)/Attachments\('((?:[\w+=/-]|%2[bf]|%3d)+)'\)/?$")
+            .expect("valid Outlook attachment location pattern")
+    });
+    let encoded = ID_PATTERN.captures(location)?.get(1)?.as_str();
+    percent_encoding::percent_decode_str(encoded)
+        .decode_utf8()
+        .ok()
+        .map(|id| id.into_owned())
+}
+
 pub(crate) async fn api(
     http: &Transport,
     provider: &str,
@@ -1135,6 +1285,8 @@ impl ImapSession for NativeImap {
                 let special_use = flags.iter().find_map(|v| {
                     if atom(Some(v)).eq_ignore_ascii_case("\\Trash") {
                         Some("\\Trash".into())
+                    } else if atom(Some(v)).eq_ignore_ascii_case("\\Drafts") {
+                        Some("\\Drafts".into())
                     } else {
                         None
                     }
@@ -1418,8 +1570,83 @@ impl ImapSession for NativeImap {
             Ok(())
         })
     }
+    fn append<'a>(
+        &'a mut self,
+        folder: &'a str,
+        raw: &'a [u8],
+    ) -> BoxFuture<'a, Result<Option<ImapMessageId>, String>> {
+        Box::pin(async move {
+            let quoted = quote(&folder_encode(folder)?)?;
+            let mut wire = self.wire.take().ok_or("IMAP session is closed")?;
+            wire.begin();
+            let mut effect = self.effect.clone();
+            effect.operation = "write";
+            control(
+                &wire.cancel,
+                wire.end,
+                wire.limits.socket_ms,
+                (self.authorize)(effect),
+            )
+            .await?
+            .map_err(|_| "Email operation is not authorized")?;
+            let result = async {
+                wire.write(
+                    format!("J1 APPEND {quoted} (\\Draft \\Seen) {{{}}}\r\n", raw.len()).as_bytes(),
+                )
+                .await?;
+                // Awaiting the continuation prompt prevents sending before the
+                // server acknowledges the literal.
+                let prompt = wire.line(4096).await?;
+                if prompt.first() != Some(&b'+') {
+                    return Err("IMAP APPEND was rejected".into());
+                }
+                wire.write(raw).await?;
+                wire.write(b"\r\n").await?;
+                for _ in 0..32 {
+                    let f = frame(&mut wire, 4096).await?;
+                    if atom(f.first()) == "J1" {
+                        if atom(f.get(1)).eq_ignore_ascii_case("OK") {
+                            return Ok(appenduid(&f));
+                        }
+                        return Err("IMAP APPEND was rejected".into());
+                    }
+                }
+                Err("IMAP APPEND response was incomplete".into())
+            }
+            .await;
+            if result.is_ok() {
+                self.wire = Some(wire);
+            }
+            result
+        })
+    }
 }
 
+fn appenduid(frame: &[Token]) -> Option<ImapMessageId> {
+    // The IMAP tokenizer keeps a bracketed response code in one atom.
+    let code = atom(frame.get(2)).strip_prefix('[')?.strip_suffix(']')?;
+    let mut fields = code.split_ascii_whitespace();
+    if !fields.next()?.eq_ignore_ascii_case("APPENDUID") {
+        return None;
+    }
+    let validity = fields.next()?;
+    let uid = fields.next()?;
+    if fields.next().is_some()
+        || !validity.bytes().all(|b| b.is_ascii_digit())
+        || !uid.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let uid = uid.parse::<u32>().ok()?;
+    if validity.parse::<u32>().ok()? == 0 || uid == 0 {
+        return None;
+    }
+    Some(ImapMessageId {
+        folder: String::new(),
+        validity: validity.into(),
+        uid: u64::from(uid),
+    })
+}
 async fn smtp_reply(wire: &mut Wire, expected: u16) -> Result<Vec<String>, String> {
     let mut lines = Vec::new();
     for _ in 0..64 {

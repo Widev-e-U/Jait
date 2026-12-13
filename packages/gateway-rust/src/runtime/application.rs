@@ -1249,6 +1249,22 @@ impl Application {
             )
             .with_secrets(secret_input.clone())
         });
+        let email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
+            .await
+            .map_err(std::io::Error::other)?;
+        let email = email_routes.email.clone();
+        let email_tools = super::chat_tools::EmailToolMount::new(
+            auth.clone(),
+            email.clone(),
+            config.project_root.clone(),
+            terminals.registry().clone(),
+            Arc::downgrade(&ws_hub),
+        )
+        .map_err(ApplicationError::from)?;
+        let mail_and_calendar = super::chat_tools::MailAndCalendarTools {
+            calendar: calendar_tools.clone(),
+            email: email_tools.clone(),
+        };
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Reconcile scheduler state before starting services that retain database ownership.
         let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
@@ -1260,7 +1276,7 @@ impl Application {
                 config.project_root.clone(),
                 scheduler_stop.clone(),
                 messenger_bridge.clone(),
-                Some(calendar_tools.clone()),
+                Some(mail_and_calendar.clone()),
                 chat_terminals.clone(),
             ),
         );
@@ -1361,6 +1377,7 @@ impl Application {
                 .with_questions(questions.clone())
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
+                .with_email(email_tools.clone())
                 .with_saved_loops(
                     repository_events.clone(),
                     {
@@ -1631,10 +1648,6 @@ impl Application {
         );
         pull_requests.reads = Some(pull_request_port.clone());
         pull_requests.writes = Some(pull_request_port);
-        let email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
-            .await
-            .map_err(std::io::Error::other)?;
-        let email = email_routes.email.clone();
         let channel_events_hub = Arc::downgrade(&ws_hub);
         let channels = super::channels_host::native_channel_host(
             &auth,
@@ -1663,7 +1676,7 @@ impl Application {
                 config.project_root.clone(),
                 ws_hub.clone(),
                 messenger_bridge.clone(),
-                calendar_tools.clone(),
+                mail_and_calendar.clone(),
                 chat_terminals.clone(),
             ))
             .merge(projects.router())
@@ -2008,7 +2021,7 @@ impl Application {
                     consent.clone(),
                     config.project_root.clone(),
                     messenger_bridge.clone(),
-                    calendar_tools.clone(),
+                    mail_and_calendar.clone(),
                     chat_terminals.clone(),
                     (questions.clone(), acp_mcp.clone()),
                 )

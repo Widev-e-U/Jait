@@ -794,3 +794,163 @@ async fn destination_policy_cannot_authorize_a_normalized_different_identity() {
     config.config.user = " fixture-user ".into();
     assert!(host.effect(&config, "imap", "connect").is_err());
 }
+
+#[tokio::test]
+async fn imap_append_writes_literal_after_continuation_and_reads_appenduid() {
+    let (wire, mut server, _cancel) = pair();
+    let mut client = session(wire);
+    let fixture = async {
+        assert_eq!(
+            read_line(&mut server).await,
+            "J1 APPEND \"Drafts\" (\\Draft \\Seen) {5}\r\n"
+        );
+        server.write_all(b"+ Send literal\r\n").await.unwrap();
+        let mut literal = [0; 7];
+        server.read_exact(&mut literal).await.unwrap();
+        assert_eq!(&literal, b"draft\r\n");
+        server
+            .write_all(b"* 1 EXISTS\r\nJ1 OK [APPENDUID 123 42] Saved\r\n")
+            .await
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(client.append("Drafts", b"draft"), fixture);
+    let id = result.unwrap().unwrap();
+    assert_eq!(id.validity, "123");
+    assert_eq!(id.uid, 42);
+}
+
+#[test]
+fn outlook_upload_validates_session_urls_and_decodes_attachment_ids() {
+    assert!(
+        outlook_upload_url(
+            "https://outlook.office.com/api/v2.0/me/AttachmentSessions('id')?secret=a"
+        )
+        .is_ok()
+    );
+    for url in [
+        "http://outlook.office.com/api/v2.0/AttachmentSessions('id')",
+        "https://outlook.office.com:444/api/v2.0/AttachmentSessions('id')",
+        "https://login@outlook.office.com/api/v2.0/AttachmentSessions('id')",
+        "https://outlook.office.com/api/v2.0/AttachmentSessions('id')#secret",
+        "https://outlook.office.com/api/v2.0/../AttachmentSessions('id')",
+    ] {
+        assert!(outlook_upload_url(url).is_err());
+    }
+    assert_eq!(
+        outlook_attachment_id("/Attachments('abc%2F%2b%3D')/").as_deref(),
+        Some("abc/+=")
+    );
+    assert!(outlook_attachment_id("/Attachments('abc')?secret=token").is_none());
+}
+
+#[tokio::test]
+async fn outlook_upload_sends_exact_binary_ranges_without_graph_credentials() {
+    use axum::{
+        Router,
+        body::Bytes,
+        extract::DefaultBodyLimit,
+        http::{HeaderMap, StatusCode},
+        response::IntoResponse,
+        routing::put,
+    };
+    let total = OUTLOOK_CHUNK_SIZE + 3;
+    let router = Router::new()
+        .route(
+            "/upload",
+            put(move |headers: HeaderMap, body: Bytes| async move {
+                assert!(!headers.contains_key("authorization"));
+                assert_eq!(headers["content-type"], "application/octet-stream");
+                assert_eq!(headers["content-length"], body.len().to_string());
+                match body.len() {
+                    OUTLOOK_CHUNK_SIZE => {
+                        assert!(body.iter().all(|byte| *byte == 0xff));
+                        assert_eq!(
+                            headers["content-range"],
+                            format!("bytes 0-{}/{total}", OUTLOOK_CHUNK_SIZE - 1)
+                        );
+                        axum::Json(json!({"nextExpectedRanges": [OUTLOOK_CHUNK_SIZE.to_string()]}))
+                            .into_response()
+                    }
+                    3 => {
+                        assert_eq!(body.as_ref(), &[0, 0x80, b'\n']);
+                        assert_eq!(
+                            headers["content-range"],
+                            format!("bytes {OUTLOOK_CHUNK_SIZE}-{}/{total}", total - 1)
+                        );
+                        (
+                            StatusCode::CREATED,
+                            [("location", "/Attachments('opaque%2Fid')")],
+                        )
+                            .into_response()
+                    }
+                    length => panic!("unexpected Outlook chunk size {length}"),
+                }
+            }),
+        )
+        .layer(DefaultBodyLimit::max(OUTLOOK_CHUNK_SIZE));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url =
+        url::Url::parse(&format!("http://{}/upload", listener.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let mut bytes = vec![0xff; OUTLOOK_CHUNK_SIZE];
+    bytes.extend([0, 0x80, b'\n']);
+    let result = upload_outlook_chunks(&client, &url, &bytes).await;
+    server.abort();
+    assert_eq!(result.unwrap().as_deref(), Some("opaque/id"));
+}
+
+#[tokio::test]
+async fn cancelling_outlook_upload_deletes_the_private_session() {
+    use axum::{
+        Router,
+        http::{HeaderMap, StatusCode, Uri},
+        routing::put,
+    };
+    let chunk_started = std::sync::Arc::new(tokio::sync::Notify::new());
+    let session_deleted = std::sync::Arc::new(tokio::sync::Notify::new());
+    let router = Router::new().route(
+        "/upload",
+        put({
+            let chunk_started = chunk_started.clone();
+            move || async move {
+                chunk_started.notify_one();
+                std::future::pending::<StatusCode>().await
+            }
+        })
+        .delete({
+            let session_deleted = session_deleted.clone();
+            move |uri: Uri, headers: HeaderMap| async move {
+                assert_eq!(uri.query(), Some("secret=test"));
+                assert!(!headers.contains_key("authorization"));
+                session_deleted.notify_one();
+                StatusCode::NO_CONTENT
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = url::Url::parse(&format!(
+        "http://{}/upload?secret=test",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let cleanup_runtime = tokio::runtime::Handle::current();
+    let upload = tokio::spawn(async move {
+        upload_outlook_session(&client, &url, b"attachment", &cleanup_runtime).await
+    });
+    tokio::time::timeout(Duration::from_secs(5), chunk_started.notified())
+        .await
+        .unwrap();
+    upload.abort();
+    assert!(upload.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(5), session_deleted.notified())
+        .await
+        .unwrap();
+    server.abort();
+}

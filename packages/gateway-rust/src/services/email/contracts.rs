@@ -2,6 +2,7 @@
 use crate::contracts::js_number;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OAuthEmailProvider {
@@ -88,6 +89,12 @@ pub struct EmailFolder {
         with = "js_number::optional"
     )]
     pub unread_count: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_folder_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_folder_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_count: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ListMessagesOptions {
@@ -118,6 +125,62 @@ pub struct SendMessageInput {
     pub html: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_signature: Option<bool>,
+}
+fn optional_nullable_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftMessageInput {
+    #[serde(default)]
+    pub to: String,
+    #[serde(default)]
+    pub subject: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cc: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bcc: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_nullable_string"
+    )]
+    pub reply_to_message_id: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_signature: Option<bool>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailAttachmentSummary {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "contentType"
+    )]
+    pub content_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_inline: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedDraft {
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MailServerConfig {
@@ -161,13 +224,8 @@ pub struct DiscoveredMailSettings {
     pub imap: PublicMailServerConfig,
     pub smtp: PublicMailServerConfig,
 }
-fn optional_nullable_string<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(deserializer).map(Some)
-}
 pub trait MailboxClient {
-    type Error;
+    type Error: From<&'static str>;
     fn list_messages<'a>(
         &'a self,
         access_token: &'a str,
@@ -183,6 +241,63 @@ pub trait MailboxClient {
         access_token: &'a str,
         input: SendMessageInput,
     ) -> BoxFuture<'a, Result<SentMessage, Self::Error>>;
+    fn create_draft<'a>(
+        &'a self,
+        access_token: &'a str,
+        input: DraftMessageInput,
+    ) -> BoxFuture<'a, Result<SavedDraft, Self::Error>>;
+    // Outlook-only draft operations; non-Outlook providers keep the default refusal.
+    fn create_conversation_draft<'a>(
+        &'a self,
+        access_token: &'a str,
+        _id: &'a str,
+        _action: &'a str,
+        _comment: Option<&'a str>,
+        _to: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<SavedDraft, Self::Error>> {
+        let _ = access_token;
+        Box::pin(async move { Err("Conversation drafts are only available for Outlook".into()) })
+    }
+    fn update_draft<'a>(
+        &'a self,
+        access_token: &'a str,
+        _id: &'a str,
+        _patch: &'a Value,
+    ) -> BoxFuture<'a, Result<SavedDraft, Self::Error>> {
+        let _ = access_token;
+        Box::pin(async move { Err("Draft updates are only available for Outlook".into()) })
+    }
+    fn send_draft<'a>(
+        &'a self,
+        access_token: &'a str,
+        _id: &'a str,
+    ) -> BoxFuture<'a, Result<Value, Self::Error>> {
+        let _ = access_token;
+        Box::pin(async move { Err("Sending drafts is only available for Outlook".into()) })
+    }
+    fn remove_draft_attachment<'a>(
+        &'a self,
+        access_token: &'a str,
+        _id: &'a str,
+        _attachment_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), Self::Error>> {
+        let _ = access_token;
+        Box::pin(
+            async move { Err("Removing draft attachments is only available for Outlook".into()) },
+        )
+    }
+    fn add_draft_attachment<'a>(
+        &'a self,
+        access_token: &'a str,
+        _id: &'a str,
+        _name: &'a str,
+        _content: &'a [u8],
+    ) -> BoxFuture<'a, Result<MailAttachmentSummary, Self::Error>> {
+        let _ = access_token;
+        Box::pin(
+            async move { Err("Adding draft attachments is only available for Outlook".into()) },
+        )
+    }
     fn tag_message<'a>(
         &'a self,
         access_token: &'a str,

@@ -2,17 +2,36 @@
 //! authorization, cancellation, and optional session-scoped UI delivery.
 use crate::{
     contracts::bounded_json::Utf16Text,
-    services::email::{EmailService, contracts::ListMessagesOptions, service::Error},
+    execution::process_runner::ProcessCancellation,
+    services::email::{
+        EmailService,
+        contracts::ListMessagesOptions,
+        outlook::OutlookFolderMutation,
+        service::{Error, OutlookMessageMutation},
+    },
+    surfaces::{
+        filesystem::{FileOperation, FileReply, FileSystemSurface},
+        registry::SurfaceRegistry,
+        remote_filesystem::RemoteFileSystemSurface,
+    },
+    tools::email_body_format::{assert_email_body_formatting, email_body_guidance},
+    tools::filesystem_resolver::{FileSystemContext, FileSystemResolver},
     tools::list_preview::{ellipsize_text, format_ellipsed_list},
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
-use tokio::sync::watch;
 pub struct EmailToolContext {
     pub user_id: Option<String>,
     pub session_id: String,
-    pub cancelled: watch::Receiver<bool>,
+    pub cancellation: ProcessCancellation,
+    pub attachment_project: Option<EmailAttachmentProject>,
+}
+pub struct EmailAttachmentProject {
+    pub root: String,
+    pub execution_node_id: Option<String>,
+    pub resolver: FileSystemResolver,
+    pub registry: Arc<SurfaceRegistry>,
 }
 /// Must run the existing authenticated tool policy/consent path. No tool input
 /// can assert authority. Read calls also need identity and session authorization.
@@ -26,6 +45,111 @@ pub struct EmailTools {
     pub email: Arc<EmailService>,
     pub authorize: EmailToolAuthorize,
     pub ui: Option<EmailUiControl>,
+}
+fn attachment_path(input: &Value) -> Result<&str, Error> {
+    string(input, "path")
+        .filter(|path| {
+            path.encode_utf16().count() <= 2048
+                && !path.contains(':')
+                && path.chars().all(|ch| ch >= ' ' && ch != '\u{7f}')
+                && path
+                    .split(['/', '\\'])
+                    .all(|part| !matches!(part, "" | "." | ".."))
+        })
+        .ok_or_else(|| "Use a relative file path within the active project.".into())
+}
+async fn read_project_attachment(context: &EmailToolContext, path: &str) -> Result<Vec<u8>, Error> {
+    use crate::services::email::transport::OUTLOOK_ATTACHMENT_LIMIT;
+    let project = context
+        .attachment_project
+        .as_ref()
+        .filter(|project| !project.root.is_empty())
+        .ok_or("Open a project before transferring Outlook attachments.")?;
+    let surface = project
+        .resolver
+        .get_fs(
+            &project.registry,
+            &FileSystemContext {
+                session_id: &context.session_id,
+                project_root: &project.root,
+            },
+            None,
+        )
+        .await?;
+    let Some((registered, owner)) = project.registry.surface_with_owner(surface.id()) else {
+        return Err("The filesystem surface is no longer available.".into());
+    };
+    if !Arc::ptr_eq(&registered, &surface)
+        || owner
+            .as_deref()
+            .is_some_and(|owner| Some(owner) != context.user_id.as_deref())
+    {
+        return Err("The filesystem surface must belong to the active project before transferring Outlook attachments.".into());
+    }
+    let snapshot = surface.snapshot()?;
+    let metadata = &snapshot.metadata;
+    if snapshot.session_id != context.session_id
+        || metadata
+            .get("projectRoot")
+            .and_then(Value::as_str)
+            .is_none_or(|root| {
+                root.replace('\\', "/").trim_end_matches('/')
+                    != project.root.replace('\\', "/").trim_end_matches('/')
+            })
+    {
+        return Err("The filesystem surface must belong to the active project before transferring Outlook attachments.".into());
+    }
+    let surface = surface.as_ref() as &dyn std::any::Any;
+    let remote = surface.downcast_ref::<RemoteFileSystemSurface>();
+    if project.execution_node_id.as_deref().is_some_and(|node| {
+        if node == "gateway" {
+            remote.is_some()
+        } else {
+            remote.is_none()
+                || owner.is_none()
+                || metadata.get("nodeId").and_then(Value::as_str) != Some(node)
+        }
+    }) {
+        return Err(
+            "Open the remote project on its device before transferring Outlook attachments.".into(),
+        );
+    }
+    let invalid = || "Choose a project file up to 25 MiB.";
+    if let Some(remote) = remote {
+        let info = remote
+            .stat_file(path)
+            .await
+            .map_err(|error| error.to_string())?;
+        if info["isDirectory"].as_bool() != Some(false)
+            || info["size"]
+                .as_u64()
+                .is_none_or(|size| size > OUTLOOK_ATTACHMENT_LIMIT as u64)
+        {
+            return Err(invalid().into());
+        }
+        let bytes = remote
+            .read_binary(path)
+            .await
+            .map_err(|error| error.to_string())?;
+        if bytes.len() > OUTLOOK_ATTACHMENT_LIMIT {
+            return Err(invalid().into());
+        }
+        return Ok(bytes);
+    }
+    let fs = surface
+        .downcast_ref::<FileSystemSurface>()
+        .ok_or_else(invalid)?;
+    match fs
+        .execute(FileOperation::ReadBinaryLimited {
+            path: path.into(),
+            max_bytes: OUTLOOK_ATTACHMENT_LIMIT as u64,
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        FileReply::Bytes(bytes) => Ok(bytes),
+        _ => Err(invalid().into()),
+    }
 }
 fn failure(message: impl ToString) -> Value {
     json!({"ok":false,"message":message.to_string()})
@@ -64,7 +188,39 @@ fn utf16(s: &str) -> Utf16Text {
 fn render(s: Utf16Text) -> String {
     String::from_utf16_lossy(&s.0)
 }
+fn optional_string_field<'a>(
+    input: &'a Value,
+    key: &str,
+    valid: impl FnOnce(&str) -> bool,
+) -> Result<Option<&'a str>, String> {
+    match input.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_str()
+            .filter(|value| valid(value))
+            .map(Some)
+            .ok_or_else(|| format!("{key}: Invalid value")),
+    }
+}
+
+fn outlook_identifier(value: &str) -> bool {
+    !matches!(value, "" | "." | "..") && value.encode_utf16().count() <= 2048
+}
+
+fn require_only_fields(input: &Value, allowed: &[&str]) -> Result<(), String> {
+    let fields = input
+        .as_object()
+        .ok_or("Email tool input must be an object")?;
+    if let Some(extra) = fields.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(format!("input: Unrecognized key: {extra}"));
+    }
+    Ok(())
+}
+
 pub fn metadata(has_ui: bool) -> Value {
+    let identifier = json!({"type":"string","minLength":1,"maxLength":2048});
+    let transfer_action = json!({"type":"string","enum":["move","copy"]});
+    let display_name = json!({"type":"string","minLength":1,"maxLength":255});
     let mut result = Vec::new();
     for (name, risk, description, properties, required) in [
         (
@@ -73,6 +229,69 @@ pub fn metadata(has_ui: bool) -> Value {
             "List connected email account ids and addresses. Use accountId when multiple mailboxes are connected.",
             json!({}),
             vec![],
+        ),
+        (
+            "email_folders",
+            "low",
+            "List mailbox folders with IDs. For Outlook, pass parentFolderId to list subfolders and use nextCursor to page.",
+            json!({"accountId":identifier,"parentFolderId":identifier,"cursor":{"type":"string","minLength":1,"maxLength":8192}}),
+            vec![],
+        ),
+        (
+            "email_folder_create",
+            "medium",
+            "Create a top-level Outlook folder or a subfolder under parentFolderId.",
+            json!({"accountId":identifier,"parentFolderId":identifier,"name":display_name}),
+            vec!["name"],
+        ),
+        (
+            "email_folder_rename",
+            "medium",
+            "Rename an Outlook folder.",
+            json!({"accountId":identifier,"folderId":identifier,"name":display_name}),
+            vec!["folderId", "name"],
+        ),
+        (
+            "email_folder_move",
+            "medium",
+            "Move an Outlook folder and its contents under a different parent. Use msgfolderroot for the mailbox root.",
+            json!({"accountId":identifier,"folderId":identifier,"destinationId":identifier}),
+            vec!["folderId", "destinationId"],
+        ),
+        (
+            "email_folder_copy",
+            "medium",
+            "Copy an Outlook folder and its contents under a different parent. Use msgfolderroot for the mailbox root.",
+            json!({"accountId":identifier,"folderId":identifier,"destinationId":identifier}),
+            vec!["folderId", "destinationId"],
+        ),
+        (
+            "email_folder_delete",
+            "high",
+            "Delete an Outlook folder and its contents.",
+            json!({"accountId":identifier,"folderId":identifier}),
+            vec!["folderId"],
+        ),
+        (
+            "email_message_state",
+            "medium",
+            "Mark an Outlook message read or unread, set its importance, or set, clear or complete its native follow-up flag. Provide at least one change.",
+            json!({"accountId":identifier,"id":identifier,"isRead":{"type":"boolean"},"flagStatus":{"type":"string","enum":["flagged","notFlagged","complete"]},"importance":{"type":"string","enum":["low","normal","high"]}}),
+            vec!["id"],
+        ),
+        (
+            "email_message_transfer",
+            "medium",
+            "Move or copy an Outlook message to a folder. To archive, move it to 'archive'. Returns the new message ID.",
+            json!({"accountId":identifier,"id":identifier,"action":transfer_action,"destinationId":identifier}),
+            vec!["id", "action", "destinationId"],
+        ),
+        (
+            "email_message_transfer_many",
+            "medium",
+            "Move or copy up to 10 explicitly selected Outlook messages, in order. Stops at the first error and returns each successful transfer's new message ID and the remaining IDs.",
+            json!({"accountId":identifier,"ids":{"type":"array","items":identifier,"minItems":1,"maxItems":10,"uniqueItems":true},"action":transfer_action,"destinationId":identifier}),
+            vec!["ids", "action", "destinationId"],
         ),
         (
             "email_list",
@@ -92,8 +311,50 @@ pub fn metadata(has_ui: bool) -> Value {
             "email_send",
             "medium",
             "Send an email, or reply to an existing message when replyToMessageId is set. Provide to/subject/body for a new message.",
-            json!({"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"},"cc":{"type":"string"},"bcc":{"type":"string"},"replyToMessageId":{"type":"string"},"html":{"type":"boolean"},"includeSignature":{"type":"boolean"},"accountId":{"type":"string"}}),
+            json!({"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string","description":email_body_guidance()},"cc":{"type":"string"},"bcc":{"type":"string"},"replyToMessageId":{"type":"string"},"html":{"type":"boolean"},"includeSignature":{"type":"boolean"},"accountId":{"type":"string"}}),
             vec!["body"],
+        ),
+        (
+            "email_draft",
+            "medium",
+            "Save a new unsent email in the selected mailbox's Drafts folder. The recipient and subject can be left blank for later editing.",
+            json!({"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string","description":email_body_guidance()},"cc":{"type":"string"},"bcc":{"type":"string"},"html":{"type":"boolean"},"includeSignature":{"type":"boolean"},"accountId":{"type":"string"}}),
+            vec!["body"],
+        ),
+        (
+            "email_conversation_draft",
+            "medium",
+            "Save an unsent Outlook reply, reply-all, or forward draft from an existing message. Outlook supplies the quoted message. Forward requires recipients.",
+            json!({"id":{"type":"string"},"action":{"type":"string","enum":["reply","replyAll","forward"]},"comment":{"type":"string"},"to":{"type":"string"},"accountId":{"type":"string"}}),
+            vec!["id", "action"],
+        ),
+        (
+            "email_draft_update",
+            "medium",
+            "Edit an existing Outlook draft in place. Omitted fields stay as they are. Empty recipient fields clear those recipients.",
+            json!({"id":{"type":"string"},"patch":{"type":"object"},"accountId":{"type":"string"}}),
+            vec!["id", "patch"],
+        ),
+        (
+            "email_draft_send",
+            "high",
+            "Send an existing Outlook draft as it currently stands, including its recipients, body and attachments. Use email_read and email_attachments to review it first.",
+            json!({"id":{"type":"string"},"accountId":{"type":"string"}}),
+            vec!["id"],
+        ),
+        (
+            "email_draft_attachment_add",
+            "high",
+            "Attach a project file up to 25 MiB to an unsent Outlook draft. The file is uploaded to your Outlook mailbox for later sending.",
+            json!({"id":{"type":"string"},"path":{"type":"string","minLength":1,"maxLength":2048},"accountId":{"type":"string"}}),
+            vec!["id", "path"],
+        ),
+        (
+            "email_draft_attachment_remove",
+            "medium",
+            "Remove an attachment from an unsent Outlook draft.",
+            json!({"id":{"type":"string"},"attachmentId":{"type":"string"},"accountId":{"type":"string"}}),
+            vec!["id", "attachmentId"],
         ),
         (
             "email_tag",
@@ -124,19 +385,19 @@ pub fn metadata(has_ui: bool) -> Value {
         if !required.is_empty() {
             params["required"] = json!(required);
         }
-        result.push(json!({"name":name,"description":description,"tier":"standard","category":"web","source":"builtin","risk":risk,"parameters":params}));
+        if name == "email_folders"
+            || name.starts_with("email_folder_")
+            || name.starts_with("email_message_")
+        {
+            params["additionalProperties"] = json!(false);
+        }
+        let mut definition = json!({"name":name,"description":description,"tier":"standard","category":"web","source":"builtin","risk":risk,"parameters":params});
+        if name == "email_folder_delete" {
+            definition["defaultConsentLevel"] = json!("always");
+        }
+        result.push(definition);
     }
     json!(result)
-}
-async fn cancelled(mut rx: watch::Receiver<bool>) {
-    loop {
-        if *rx.borrow() {
-            return;
-        }
-        if rx.changed().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    }
 }
 impl EmailTools {
     async fn control(&self, context: &EmailToolContext, data: Value) -> Result<(), String> {
@@ -152,14 +413,29 @@ impl EmailTools {
         .map_err(|_| "Email page control timed out".to_string())?
     }
     pub async fn execute(&self, name: &str, input: &Value, context: &EmailToolContext) -> Value {
-        if *context.cancelled.borrow() {
+        if context.cancellation.is_cancelled() {
             return failure("Email operation cancelled");
         }
         if ![
+            "email_folders",
+            "email_folder_create",
+            "email_folder_rename",
+            "email_folder_move",
+            "email_folder_copy",
+            "email_folder_delete",
+            "email_message_state",
+            "email_message_transfer",
+            "email_message_transfer_many",
             "email_accounts",
             "email_list",
             "email_read",
             "email_send",
+            "email_draft",
+            "email_conversation_draft",
+            "email_draft_update",
+            "email_draft_send",
+            "email_draft_attachment_remove",
+            "email_draft_attachment_add",
             "email_tag",
             "email_delete",
             "email_view",
@@ -171,20 +447,239 @@ impl EmailTools {
         // A trusted no-auth local owner may be represented by None, matching
         // the service; only the host's authorization callback can permit it.
         let work = async {
-            (self.authorize)(
+            let authorize = (self.authorize)(
                 name.into(),
                 context.user_id.clone(),
                 context.session_id.clone(),
-            )
-            .await?;
+            );
+            tokio::select! {
+                _ = context.cancellation.wait_cancelled() => return Err("Email operation cancelled".into()),
+                result = authorize => result?,
+            }
             self.dispatch(name, input, context).await
         };
         tokio::select! {
             biased;
-            _=cancelled(context.cancelled.clone())=>failure("Email operation cancelled; any in-flight send may have completed"),
+            _=context.cancellation.wait_cancelled(), if name != "email_message_transfer_many" =>failure("Email operation cancelled; any in-flight send may have completed"),
             result=tokio::time::timeout(Duration::from_secs(60),work)=>match result {Ok(Ok(v))=>v,Ok(Err(e))=>failure(e),Err(_)=>failure("Email operation timed out; any in-flight send may have completed")}
         }
     }
+    async fn dispatch_folders(
+        &self,
+        name: &str,
+        input: &Value,
+        context: &EmailToolContext,
+    ) -> Result<Value, Error> {
+        let user = context.user_id.as_deref();
+        let allowed: &[&str] = match name {
+            "email_folders" => &["accountId", "parentFolderId", "cursor"],
+            "email_folder_create" => &["accountId", "name", "parentFolderId"],
+            "email_folder_rename" => &["accountId", "folderId", "name"],
+            "email_folder_move" | "email_folder_copy" => {
+                &["accountId", "folderId", "destinationId"]
+            }
+            "email_folder_delete" => &["accountId", "folderId"],
+            _ => return Err("Unknown email folder tool".into()),
+        };
+        require_only_fields(input, allowed)?;
+        let identifier = |key| optional_string_field(input, key, outlook_identifier);
+        let account = identifier("accountId")?;
+        if name == "email_folders" {
+            let parent = identifier("parentFolderId")?;
+            let cursor = optional_string_field(input, "cursor", |value| {
+                !value.is_empty() && value.encode_utf16().count() <= 8192
+            })?;
+            let data = self
+                .email
+                .list_folder_page(user, account, parent, cursor)
+                .await?;
+            let count = data["folders"]
+                .as_array()
+                .ok_or("Invalid email folder response")?
+                .len();
+            return Ok(json!({"ok":true,"message":format!("{count} folder(s)."),"data":data}));
+        }
+        let required_id = |key| identifier(key)?.ok_or_else(|| format!("{key}: Required"));
+        let display_name = || {
+            optional_string_field(input, "name", |value| {
+                let size = value.trim().encode_utf16().count();
+                (1..=255).contains(&size)
+            })?
+            .map(str::trim)
+            .ok_or_else(|| "name: Required".to_string())
+        };
+        let (mutation, message) = match name {
+            "email_folder_create" => (
+                OutlookFolderMutation::Create {
+                    name: display_name()?,
+                    parent: identifier("parentFolderId")?,
+                },
+                "Outlook folder created.",
+            ),
+            "email_folder_rename" => (
+                OutlookFolderMutation::Rename {
+                    id: required_id("folderId")?,
+                    name: display_name()?,
+                },
+                "Outlook folder renamed.",
+            ),
+            "email_folder_move" | "email_folder_copy" => {
+                let copy = name == "email_folder_copy";
+                (
+                    OutlookFolderMutation::Transfer {
+                        id: required_id("folderId")?,
+                        destination: required_id("destinationId")?,
+                        copy,
+                    },
+                    if copy {
+                        "Outlook folder copied."
+                    } else {
+                        "Outlook folder moved."
+                    },
+                )
+            }
+            "email_folder_delete" => (
+                OutlookFolderMutation::Delete {
+                    id: required_id("folderId")?,
+                },
+                "Outlook folder deleted.",
+            ),
+            _ => return Err("Unknown email folder mutation".into()),
+        };
+        let (account_id, folder) = self
+            .email
+            .mutate_outlook_folder(user, account, mutation)
+            .await?;
+        let _ = self
+            .control(context, json!({"action":"refresh","accountId":account_id}))
+            .await;
+        let mut data = match folder {
+            Some(folder) => serde_json::to_value(folder)?,
+            None => json!({}),
+        };
+        data["accountId"] = json!(account_id);
+        Ok(json!({"ok":true,"message":message,"data":data}))
+    }
+
+    async fn dispatch_outlook_message(
+        &self,
+        name: &str,
+        input: &Value,
+        context: &EmailToolContext,
+    ) -> Result<Value, Error> {
+        let identify = |key| optional_string_field(input, key, outlook_identifier);
+        let required_id = |key| identify(key)?.ok_or_else(|| format!("{key}: Required"));
+        let (mutation, success, batch_size) = if name == "email_message_state" {
+            require_only_fields(
+                input,
+                &["accountId", "id", "isRead", "flagStatus", "importance"],
+            )?;
+            let mut patch = json!({});
+            if let Some(read) = input.get("isRead") {
+                patch["isRead"] = json!(read.as_bool().ok_or("isRead: Invalid value")?);
+            }
+            if let Some(flag) = optional_string_field(input, "flagStatus", |flag| {
+                matches!(flag, "flagged" | "notFlagged" | "complete")
+            })? {
+                patch["flag"] = json!({"flagStatus": flag});
+            }
+            if let Some(importance) = optional_string_field(input, "importance", |importance| {
+                matches!(importance, "low" | "normal" | "high")
+            })? {
+                patch["importance"] = json!(importance);
+            }
+            if patch == json!({}) {
+                return Err("Provide isRead, flagStatus or importance.".into());
+            }
+            (
+                OutlookMessageMutation::State {
+                    id: required_id("id")?,
+                    patch,
+                },
+                "Outlook message updated.",
+                None,
+            )
+        } else {
+            let many = name == "email_message_transfer_many";
+            let key = if many { "ids" } else { "id" };
+            require_only_fields(input, &["accountId", key, "action", "destinationId"])?;
+            let destination = required_id("destinationId")?;
+            let action =
+                optional_string_field(input, "action", |action| matches!(action, "move" | "copy"))?
+                    .ok_or("action: Required")?;
+            let copy = action == "copy";
+            if many {
+                let values = input["ids"]
+                    .as_array()
+                    .filter(|ids| (1..=10).contains(&ids.len()))
+                    .ok_or("Provide between 1 and 10 message IDs.")?;
+                let mut ids = Vec::with_capacity(values.len());
+                for value in values {
+                    let id = value
+                        .as_str()
+                        .filter(|id| outlook_identifier(id))
+                        .ok_or("ids: Invalid value")?;
+                    if ids.contains(&id) {
+                        return Err("Provide distinct message IDs.".into());
+                    }
+                    ids.push(id);
+                }
+                let size = ids.len();
+                (
+                    OutlookMessageMutation::TransferMany {
+                        ids,
+                        destination,
+                        copy,
+                    },
+                    "",
+                    Some(size),
+                )
+            } else {
+                (
+                    OutlookMessageMutation::Transfer {
+                        id: required_id("id")?,
+                        destination,
+                        copy,
+                    },
+                    "Outlook message transferred.",
+                    None,
+                )
+            }
+        };
+        let (account, mut data) = self
+            .email
+            .mutate_outlook_message(
+                context.user_id.as_deref(),
+                identify("accountId")?,
+                mutation,
+                &context.cancellation,
+            )
+            .await?;
+        let _ = self
+            .control(context, json!({"action":"refresh","accountId":account}))
+            .await;
+        data["accountId"] = json!(account);
+        let mut message = success.to_owned();
+        let error = data["error"].as_str();
+        if let Some(total) = batch_size {
+            let transferred = data["transferred"]
+                .as_array()
+                .ok_or("Invalid transfer response")?
+                .len();
+            message = format!("{transferred}/{total} Outlook messages transferred.");
+            if let Some(error) = error {
+                message.push(' ');
+                message.push_str(error);
+                if data.get("unconfirmedId").is_some() {
+                    message.push_str(
+                        " Check the destination for the unconfirmed message before retrying.",
+                    );
+                }
+            }
+        }
+        Ok(json!({"ok":error.is_none(),"message":message,"data":data}))
+    }
+
     async fn dispatch(
         &self,
         name: &str,
@@ -197,6 +692,15 @@ impl EmailTools {
         let user = context.user_id.as_deref();
         let account = string(input, "accountId");
         match name {
+            "email_folders"
+            | "email_folder_create"
+            | "email_folder_rename"
+            | "email_folder_move"
+            | "email_folder_copy"
+            | "email_folder_delete" => self.dispatch_folders(name, input, context).await,
+            "email_message_state" | "email_message_transfer" | "email_message_transfer_many" => {
+                self.dispatch_outlook_message(name, input, context).await
+            }
             "email_accounts" => {
                 let accounts=self.email.list_accounts(user).await?.into_iter().map(|a|json!({"id":a.id,"email":a.email,"provider":a.provider,"displayName":a.display_name,"status":a.status})).collect::<Vec<_>>();
                 Ok(
@@ -305,6 +809,11 @@ impl EmailTools {
                 for key in ["to", "subject"] {
                     body.entry(key.to_string()).or_insert(json!(""));
                 }
+                // Mirror TS email-tools: assert formatting before sending.
+                assert_email_body_formatting(
+                    string(input, "body"),
+                    input.get("html").and_then(Value::as_bool).unwrap_or(false),
+                )?;
                 self.email
                     .send_message(user, account, Value::Object(body))
                     .await?;
@@ -321,6 +830,110 @@ impl EmailTools {
                         )
                     },
                 ))
+            }
+            "email_draft" => {
+                let mut body = serde_json::Map::new();
+                for key in [
+                    "to",
+                    "subject",
+                    "body",
+                    "cc",
+                    "bcc",
+                    "html",
+                    "includeSignature",
+                ] {
+                    if let Some(value) = input.get(key) {
+                        body.insert(key.into(), value.clone());
+                    }
+                }
+                for key in ["to", "subject"] {
+                    body.entry(key.to_string()).or_insert(json!(""));
+                }
+                assert_email_body_formatting(
+                    string(input, "body"),
+                    input.get("html").and_then(Value::as_bool).unwrap_or(false),
+                )?;
+                let saved = self
+                    .email
+                    .create_draft(user, account, Value::Object(body))
+                    .await?;
+                let _ = self
+                    .control(context, json!({"action":"refresh","accountId":account}))
+                    .await;
+                Ok(json!({"ok":true,"message":"Email saved to Drafts.","data":saved}))
+            }
+            "email_conversation_draft" => {
+                let id = string(input, "id").ok_or_else(|| "Missing id".to_string())?;
+                let action = string(input, "action").ok_or_else(|| "Missing action".to_string())?;
+                if !["reply", "replyAll", "forward"].contains(&action) {
+                    Err::<Value, String>("Invalid conversation draft action".into())?;
+                }
+                let saved = self
+                    .email
+                    .create_conversation_draft(
+                        user,
+                        account,
+                        id,
+                        action,
+                        string(input, "comment"),
+                        string(input, "to"),
+                    )
+                    .await?;
+                Ok(json!({"ok":true,"message":"Outlook conversation draft saved.","data":saved}))
+            }
+            "email_draft_update" => {
+                let id = string(input, "id").ok_or_else(|| "Missing id".to_string())?;
+                let patch = input
+                    .get("patch")
+                    .ok_or_else(|| "Missing patch".to_string())?;
+                assert_email_body_formatting(
+                    string(patch, "body"),
+                    patch.get("html").and_then(Value::as_bool).unwrap_or(false),
+                )?;
+                let saved = self.email.update_draft(user, account, id, patch).await?;
+                Ok(json!({"ok":true,"message":"Outlook draft updated.","data":saved}))
+            }
+            "email_draft_send" => {
+                let id = string(input, "id").ok_or_else(|| "Missing id".to_string())?;
+                let _ = self.email.send_draft(user, account, id).await?;
+                let _ = self
+                    .control(context, json!({"action":"refresh","accountId":account}))
+                    .await;
+                Ok(success("Outlook accepted the draft for sending."))
+            }
+            "email_draft_attachment_add" => {
+                if input.as_object().is_some_and(|object| {
+                    object
+                        .keys()
+                        .any(|key| !matches!(key.as_str(), "id" | "path" | "accountId"))
+                }) {
+                    return Err("Unknown Outlook draft attachment field".into());
+                }
+                let id = required(input, "id")?;
+                let path = attachment_path(input)?;
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                let attachment = self
+                    .email
+                    .add_draft_attachment(
+                        user,
+                        account,
+                        id,
+                        name,
+                        read_project_attachment(context, path),
+                    )
+                    .await?;
+                Ok(
+                    json!({"ok":true,"message":"File attached to the Outlook draft.","data":attachment}),
+                )
+            }
+            "email_draft_attachment_remove" => {
+                let id = string(input, "id").ok_or_else(|| "Missing id".to_string())?;
+                let attachment_id = string(input, "attachmentId")
+                    .ok_or_else(|| "Missing attachmentId".to_string())?;
+                self.email
+                    .remove_draft_attachment(user, account, id, attachment_id)
+                    .await?;
+                Ok(success("Outlook draft attachment removed."))
             }
             "email_tag" => {
                 self.email
