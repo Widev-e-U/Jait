@@ -2992,6 +2992,16 @@ failed before watcher wiring because it received no event for `first.txt`. With
 watcher wiring and the fixture directory opted in, the same assertions passed
 for event delivery, surface replacement, and subscriber scoping.
 
+### Windows project file tools
+
+The Windows chat file tools use directory handles for reads, listings, metadata,
+and exclusive creation, including private Messenger attachments. They refuse
+reparse points and alternate names, and reads require a single-link regular file.
+Existing-file replacement and `file.patch` still require a Windows implementation.
+Scanner templates and config are staged in a directory restricted to the gateway
+account. The composed candidate passed a Windows x64 cross-check. Focused file and
+staging fixtures passed under Wine. Native Windows runtime acceptance is pending.
+
 ## Verified components
 
 The historical 141-component frozen-source checkpoint covers 141 of the then-364 gateway
