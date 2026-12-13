@@ -122,15 +122,17 @@ pub fn draft_email(value: Value) -> Result<DraftMessageInput, String> {
         &["cc", "bcc", "subject", "body"],
         &["html", "includeSignature"],
     )?;
-    if let Some(to) = value.get("to") {
-        if !to.is_string() && !to.is_null() {
-            return Err("Invalid to".into());
-        }
+    if value
+        .get("to")
+        .is_some_and(|to| !to.is_string() && !to.is_null())
+    {
+        return Err("Invalid to".into());
     }
-    if let Some(reply) = value.get("replyToMessageId") {
-        if !reply.is_string() && !reply.is_null() {
-            return Err("Invalid replyToMessageId".into());
-        }
+    if value
+        .get("replyToMessageId")
+        .is_some_and(|reply| !reply.is_string() && !reply.is_null())
+    {
+        return Err("Invalid replyToMessageId".into());
     }
     let mut input: DraftMessageInput =
         serde_json::from_value(value).map_err(|_| "Invalid email draft")?;
