@@ -113,6 +113,7 @@ function flattenSelectOptions(config: Extract<SessionConfigOption, { type: "sele
 }
 
 function findModelConfig(configOptions: SessionConfigOption[] | null | undefined): {
+  configId: string;
   currentModelId: string | null;
   models: ProviderModelInfo[];
 } | null {
@@ -136,7 +137,7 @@ function findModelConfig(configOptions: SessionConfigOption[] | null | undefined
   const currentModelId = typeof config.currentValue === "string"
     ? config.currentValue.trim() || null
     : null;
-  return { currentModelId, models };
+  return { configId: config.id, currentModelId, models };
 }
 
 function findReasoningEffortConfig(configOptions: SessionConfigOption[] | null | undefined): {
@@ -710,15 +711,34 @@ export class AcpProvider implements CliProviderAdapter {
             const match = /^([^\[]+)\[([^\]]+)\]$/.exec(variant.modelId);
             if (!match) continue;
             const [, modelId, reasoningEffort] = match;
+            if (!modelId || !reasoningEffort) continue;
             const efforts = codexEfforts.get(modelId) ?? [];
             const description = variant.description?.trim();
             efforts.push({ reasoningEffort, ...(description ? { description } : {}) });
             codexEfforts.set(modelId, efforts);
           }
         }
+        // A session config describes the selected model only. Query unknown
+        // models on this disposable discovery session, within one time budget.
+        const deadline = Date.now() + ACP_PROBE_TIMEOUT_MS;
         for (const model of modelConfig.models) {
           const isDefault = model.id === modelConfig.currentModelId;
-          const efforts = (!isDefault && codexEfforts.get(model.id)) || effortConfig?.efforts || codexEfforts.get(model.id);
+          let efforts = isDefault ? effortConfig?.efforts ?? codexEfforts.get(model.id) : codexEfforts.get(model.id);
+          const remaining = deadline - Date.now();
+          if (!isDefault && !efforts && remaining > 0) {
+            try {
+              const result = await withTimeout(probe.connection.setSessionConfigOption({
+                sessionId: newSession.sessionId,
+                configId: modelConfig.configId,
+                value: model.id,
+              }), remaining);
+              if (findModelConfig(result.configOptions)?.currentModelId === model.id) {
+                efforts = findReasoningEffortConfig(result.configOptions)?.efforts;
+              }
+            } catch {
+              // Keep the advertised model even if selecting it fails.
+            }
+          }
           models.push({
             ...model,
             isDefault,
@@ -735,7 +755,7 @@ export class AcpProvider implements CliProviderAdapter {
             name: model.name,
             description: model.description ?? undefined,
             isDefault: model.modelId === modelState.currentModelId,
-            ...(effortConfig ? {
+            ...(model.modelId === modelState.currentModelId && effortConfig ? {
               reasoningEffortSupported: true,
               supportedReasoningEfforts: effortConfig.efforts,
             } : {}),
@@ -1396,7 +1416,7 @@ export class AcpProvider implements CliProviderAdapter {
         // The model id comes from the same agent's advertised config options.
         await connection.setSessionConfigOption({
           sessionId: newSession.sessionId,
-          configId: "model",
+          configId: findModelConfig(configOptions)?.configId ?? "model",
           value: options.model,
         }).then((result) => {
           configOptions = result?.configOptions ?? configOptions;

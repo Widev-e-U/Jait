@@ -77,7 +77,6 @@ export function ProviderActionsMenu({ label, className, children, busy, canRefre
       </div>
       <DropdownMenuContent
         align="start"
-        className="motion-menu-enter"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           rowRef.current?.querySelector<HTMLElement>('[role="option"]')?.focus()

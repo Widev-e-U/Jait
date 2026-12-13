@@ -1,6 +1,28 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
+test('the mobile header clears Android system bars and cutouts', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/agent-controls.tsx'))
+
+  const header = page.locator('[data-app-header]')
+  await expect(header).toHaveCSS('top', '8px')
+  await expect(header).toHaveCSS('left', '8px')
+  await expect(header).toHaveCSS('right', '8px')
+
+  // Simulate the CSS properties supplied by Capacitor's Android SystemBars plugin.
+  await page.evaluate(() => {
+    const style = document.documentElement.style
+    style.setProperty('--safe-area-inset-top', '30px')
+    style.setProperty('--safe-area-inset-left', '12px')
+    style.setProperty('--safe-area-inset-right', '20px')
+  })
+  await expect(header).toHaveCSS('top', '38px')
+  await expect(header).toHaveCSS('left', '20px')
+  await expect(header).toHaveCSS('right', '28px')
+})
+
 for (const width of [1280, 390, 320]) {
   test(`agent control opens a menu without stopping work at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 })

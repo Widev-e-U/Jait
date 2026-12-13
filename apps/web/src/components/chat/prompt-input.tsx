@@ -3,7 +3,7 @@ import { createInlineImageNode, createInlineNodeRef, readInlineImageNode } from 
 import { EmojiPickerPanel } from '../messenger/messenger-emoji-picker'
 import { mergeAttachmentsIntoSegments } from '@/lib/message-segment-builders'
 import { createPastedTextAttachment, isLongPaste } from '@/lib/pasted-text-attachment'
-import { useState, useRef, useEffect, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from 'react'
 import { ArrowUp, CornerDownLeft, ListPlus, Mic, MicOff, Square, Loader2, Paperclip, Copy, Check, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider, TooltipHint } from '@/components/ui/tooltip'
@@ -1252,6 +1252,32 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showResponseStyleSelector = variant === 'assistant' && Boolean(responseStyle && onResponseStyleChange)
   const showProviderRuntimeSelector = variant === 'assistant' && Boolean(provider && providerRuntimeMode && onProviderRuntimeModeChange)
   const showModeSelector = variant === 'assistant' && !providerLoading && Boolean(mode && onModeChange && sendTarget !== 'thread' && sendTarget !== 'swarm' && (!provider || provider === 'jait'))
+  const providerControlsRef = useRef<HTMLDivElement>(null)
+  const previousProviderRef = useRef(provider)
+  useLayoutEffect(() => {
+    const previousProvider = previousProviderRef.current
+    previousProviderRef.current = provider
+    const controls = providerControlsRef.current
+    if (!previousProvider || !provider || previousProvider === provider || !controls?.animate) return
+
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (motionPreference.matches) return
+
+    const style = getComputedStyle(controls)
+    const animation = controls.animate(
+      [{ translate: '4px 0', opacity: 0.8 }, { translate: '0px 0', opacity: 1 }],
+      {
+        duration: Number.parseFloat(style.getPropertyValue('--motion-feedback')),
+        easing: style.getPropertyValue('--motion-ease-out').trim(),
+      },
+    )
+    const stopMotion = () => animation.cancel()
+    motionPreference.addEventListener('change', stopMotion)
+    return () => {
+      motionPreference.removeEventListener('change', stopMotion)
+      stopMotion()
+    }
+  }, [provider])
   const shouldShowSendTargetSelector = variant === 'assistant' && showSendTargetSelector && Boolean(sendTarget && onSendTargetChange)
   const projectDisplayName = projectName?.trim() || projectPath?.trim() || null
   const hasFooterControls = shouldShowSendTargetSelector || showProviderModelSelector || showResponseStyleSelector || showProviderRuntimeSelector || showModeSelector || Boolean(footerLeadingContent)
@@ -3140,38 +3166,42 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                       {showProviderModelSelector && showChatNodeSelector && (
                         <ChatNodeSelector nodeId={effectiveNodeId} onChange={personalChat ? personalNode.selectNode : onDraftChatNodeChange!} disabled={selectorsDisabled || isLoading || providerLoading} compact={compactFooterControls} error={personalChat ? personalNode.error : null} onRetry={personalNode.retry} />
                       )}
-                      {showProviderModelSelector && (
-                        <ProviderModelSelector
-                          provider={provider!}
-                          model={cliModel ?? null}
-                          onProviderChange={onProviderChange!}
-                          onModelChange={onCliModelChange!}
-                          reconcileSelection={reconcileProviderModelSelection}
-                          disabled={selectorsDisabled}
-                          loading={providerLoading}
-                          compact={compactFooterControls}
-                          repoRuntime={repoRuntime}
-                          onMoveToGateway={onMoveToGateway}
-                          sessionInfo={sessionInfo}
-                          projectNodeId={showChatNodeSelector ? effectiveNodeId : projectNodeId}
-                          projectId={projectId}
-                          reasoningEffort={reasoningEffort}
-                          onReasoningEffortChange={onReasoningEffortChange}
-                          tooltipSide="bottom"
-                          separateEffortControl
-                        />
-                      )}
-                      {showProviderRuntimeSelector && (
-                        <ProviderRuntimeSelector
-                          provider={provider!}
-                          value={providerRuntimeMode!}
-                          onChange={onProviderRuntimeModeChange!}
-                          disabled={selectorsDisabled || providerLoading || runtimeSelectorDisabled}
-                          compact={compactFooterControls}
-                        />
-                      )}
-                      {showModeSelector && (
-                        <ModeSelector mode={mode!} onChange={onModeChange!} disabled={selectorsDisabled} compact={compactFooterControls} />
+                      {(showProviderModelSelector || showProviderRuntimeSelector || showModeSelector) && (
+                        <div ref={providerControlsRef} className="flex items-center gap-1">
+                          {showProviderModelSelector && (
+                            <ProviderModelSelector
+                              provider={provider!}
+                              model={cliModel ?? null}
+                              onProviderChange={onProviderChange!}
+                              onModelChange={onCliModelChange!}
+                              reconcileSelection={reconcileProviderModelSelection}
+                              disabled={selectorsDisabled}
+                              loading={providerLoading}
+                              compact={compactFooterControls}
+                              repoRuntime={repoRuntime}
+                              onMoveToGateway={onMoveToGateway}
+                              sessionInfo={sessionInfo}
+                              projectNodeId={showChatNodeSelector ? effectiveNodeId : projectNodeId}
+                              projectId={projectId}
+                              reasoningEffort={reasoningEffort}
+                              onReasoningEffortChange={onReasoningEffortChange}
+                              tooltipSide="bottom"
+                              separateEffortControl
+                            />
+                          )}
+                          {showProviderRuntimeSelector && (
+                            <ProviderRuntimeSelector
+                              provider={provider!}
+                              value={providerRuntimeMode!}
+                              onChange={onProviderRuntimeModeChange!}
+                              disabled={selectorsDisabled || providerLoading || runtimeSelectorDisabled}
+                              compact={compactFooterControls}
+                            />
+                          )}
+                          {showModeSelector && (
+                            <ModeSelector mode={mode!} onChange={onModeChange!} disabled={selectorsDisabled} compact={compactFooterControls} />
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>

@@ -488,22 +488,19 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                     };
                     let mut entries = Vec::new();
                     for entry in read_dir.flatten() {
-                        let metadata = entry.metadata().ok();
-                        entries.push(json!({
-                            "name": entry.file_name().to_string_lossy(),
-                            "path": entry.path().strip_prefix(&root)
-                                .map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
-                            "isDirectory": metadata.as_ref().is_some_and(|m| m.is_dir()),
-                            "size": metadata.as_ref().map(|m| m.len()).unwrap_or(0),
-                        }));
+                        let mut name = entry.file_name().to_string_lossy().into_owned();
+                        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                            name.push('/');
+                        }
+                        entries.push(name);
                     }
-                    entries.sort_by(|a, b| {
-                        a["name"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .cmp(b["name"].as_str().unwrap_or_default())
-                    });
-                    response(200, json!({ "entries": entries }))
+                    entries.sort();
+                    let path = if relative.is_empty() {
+                        root.to_string_lossy().into_owned()
+                    } else {
+                        relative
+                    };
+                    response(200, json!({ "path": path, "entries": entries }))
                 })
                 .await
                 .unwrap_or_else(|_| {

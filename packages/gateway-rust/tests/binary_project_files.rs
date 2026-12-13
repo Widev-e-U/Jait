@@ -169,13 +169,11 @@ async fn project_files_are_confined_and_owned_through_the_binary() {
 
     let (status, listing) = call(M::GET, q("list", ""), owner.clone(), None).await;
     assert_eq!(status, 200, "{listing}");
-    assert!(
-        listing["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["name"] == "hello.txt")
-    );
+    assert_eq!(listing["path"], work.to_string_lossy().as_ref());
+    assert_eq!(listing["entries"], json!(["hello.txt", "sub/"]));
+    let (status, nested) = call(M::GET, q("list", "&path=sub"), owner.clone(), None).await;
+    assert_eq!(status, 200, "{nested}");
+    assert_eq!(nested, json!({"path":"sub", "entries":["inner.txt"]}));
     let (status, file) = call(M::GET, q("read", "&path=hello.txt"), owner.clone(), None).await;
     assert_eq!(status, 200, "{file}");
     assert_eq!(file["content"], "hello needle");
@@ -319,14 +317,8 @@ async fn project_files_are_confined_and_owned_through_the_binary() {
     )
     .await;
     assert_eq!(status, 200, "{listing}");
-    assert!(
-        listing["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["name"] == "hello.txt"),
-        "{listing}"
-    );
+    assert_eq!(listing["path"], work_path);
+    assert_eq!(listing["entries"], json!(["hello.txt", "sub/"]));
     let (status, body) = call(
         M::GET,
         format!("/api/project/list?surfaceId={current}&path="),

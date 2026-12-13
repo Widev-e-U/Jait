@@ -1471,7 +1471,7 @@ export function SessionSelector({
                               />
                             </DropdownMenuTrigger>
                           )}
-                          <DropdownMenuContent align="end" side="right" className="motion-menu-enter min-w-[10rem]">
+                          <DropdownMenuContent align="end" side="right" className="min-w-[10rem]">
                             {onNewChatInProject && (
                               <DropdownMenuItem className="gap-2" disabled={offline}
                                 onSelect={() => { onDismiss?.(); onNewChatInProject(project.id) }}>

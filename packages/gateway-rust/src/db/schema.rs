@@ -1950,7 +1950,7 @@ browserWorkflows,browserWorkflowRuns"
     #[test]
     fn column_and_index_inventory_matches_source() {
         let columns = all_columns();
-        assert_eq!(columns.len(), 506);
+        assert_eq!(columns.len(), 511);
         let extra: Vec<&TableIndex> = TABLES.iter().flat_map(|table| table.extra.iter()).collect();
         assert_eq!(extra.len(), 82);
         let kind_count = |kind: IndexKind| extra.iter().filter(|entry| entry.kind == kind).count();
