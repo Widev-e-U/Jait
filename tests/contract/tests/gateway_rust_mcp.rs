@@ -190,10 +190,8 @@ async fn tool_calls_match_reference_for_advertised_names_and_collisions() {
     fs::create_dir_all(&dir).unwrap();
     let expected =
         internal_driver::call(&root, &dir, json!({"version":1,"calls":[call]}), &|| false).unwrap();
-    let context = McpToolContext {
-        session_id: Some("fixture".into()),
-        ..Default::default()
-    };
+    let mut context = McpToolContext::default();
+    context.session_id = Some("fixture".into());
     let mut results = Vec::new();
     for (name, set) in requests {
         let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":{}}});

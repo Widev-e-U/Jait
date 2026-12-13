@@ -1573,28 +1573,22 @@ mod mcp_server {
     #[tokio::test]
     async fn tool_calls_receive_the_users_saved_api_keys() {
         let keys = HashMap::from([("JEV_API_KEY".to_string(), "secret-key".to_string())]);
-        let seen = call_with(McpToolContext {
-            session_id: Some("sess-1".into()),
-            user_id: Some("user-1".into()),
-            api_keys: Some(keys.clone()),
-            ..Default::default()
-        })
-        .await;
+        let mut authenticated = McpToolContext::default();
+        authenticated.session_id = Some("sess-1".into());
+        authenticated.user_id = Some("user-1".into());
+        authenticated.api_keys = Some(keys.clone());
+        let seen = call_with(authenticated).await;
         assert_eq!(seen, Some(keys));
-        let unauthenticated = call_with(McpToolContext {
-            session_id: Some("sess-1".into()),
-            ..Default::default()
-        })
-        .await;
+        let mut unauthenticated_ctx = McpToolContext::default();
+        unauthenticated_ctx.session_id = Some("sess-1".into());
+        let unauthenticated = call_with(unauthenticated_ctx).await;
         assert_eq!(unauthenticated, None);
     }
 
     #[test]
     fn debug_output_never_prints_api_keys() {
-        let ctx = McpToolContext {
-            api_keys: Some(HashMap::from([("JEV_API_KEY".into(), "secret-key".into())])),
-            ..Default::default()
-        };
+        let mut ctx = McpToolContext::default();
+        ctx.api_keys = Some(HashMap::from([("JEV_API_KEY".into(), "secret-key".into())]));
         let printed = format!("{ctx:?}");
         assert!(!printed.contains("secret-key"), "{printed}");
         assert!(printed.contains("has_api_keys: true"), "{printed}");
