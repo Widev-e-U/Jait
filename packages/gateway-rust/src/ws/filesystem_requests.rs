@@ -37,6 +37,7 @@ pub(super) enum FilesystemRead {
     Browse,
     Exists,
     GitInventory,
+    LegacyGitInventory,
 }
 
 impl FilesystemRead {
@@ -44,7 +45,7 @@ impl FilesystemRead {
         match self {
             Self::Roots => "fs.roots-response",
             Self::Browse => "fs.browse-response",
-            Self::Exists | Self::GitInventory => "fs.op-response",
+            Self::Exists | Self::GitInventory | Self::LegacyGitInventory => "fs.op-response",
         }
     }
 
@@ -53,7 +54,7 @@ impl FilesystemRead {
             Self::Roots => "Roots request timed out",
             Self::Browse => "Browse request timed out",
             Self::Exists => "Filesystem existence request timed out",
-            Self::GitInventory => "Git inventory request timed out",
+            Self::GitInventory | Self::LegacyGitInventory => "Git inventory request timed out",
         })
     }
 
@@ -85,6 +86,27 @@ impl FilesystemRead {
                         "Invalid Git inventory response".into(),
                     ));
                 }
+            }
+            Self::LegacyGitInventory => {
+                let result = &payload["result"];
+                if result["exitCode"].as_i64().is_some_and(|code| code != 0) {
+                    return Err(FilesystemRequestError::Remote(
+                        result["stderr"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|error| !error.is_empty())
+                            .unwrap_or("Unable to read repository details")
+                            .to_owned(),
+                    ));
+                }
+                Value::String(
+                    result["stdout"]
+                        .as_str()
+                        .ok_or_else(|| {
+                            FilesystemRequestError::Remote("Invalid Git command response".into())
+                        })?
+                        .to_owned(),
+                )
             }
             Self::Roots => json!(payload["roots"].as_array().cloned().unwrap_or_default()),
             Self::Browse => json!({
@@ -182,14 +204,49 @@ impl WsHub {
         node: &str,
         path: &str,
     ) -> Result<Value, FilesystemRequestError> {
-        self.request_paired_filesystem_read(
-            user,
-            node,
-            FilesystemRead::GitInventory,
-            "fs.op-request",
-            json!({"op": "git-inventory", "path": path}),
-        )
-        .await
+        match self
+            .request_paired_filesystem_read(
+                user,
+                node,
+                FilesystemRead::GitInventory,
+                "fs.op-request",
+                json!({"op": "git-inventory", "path": path}),
+            )
+            .await
+        {
+            // Older TypeScript device clients report this exact error for the native operation.
+            // Keep the owner, grant and socket checks for every fixed read-only command.
+            Err(FilesystemRequestError::Remote(message))
+                if message == "Unsupported fs op: git-inventory" => {}
+            result => return result,
+        }
+        let read = |command| {
+            self.request_paired_filesystem_read(
+                user,
+                node,
+                FilesystemRead::LegacyGitInventory,
+                "fs.op-request",
+                json!({"op": "git", "cwd": path, "args": command}),
+            )
+        };
+        let (local, remote, listing, root) = tokio::try_join!(
+            read("branch --list --no-color --no-abbrev -v"),
+            read("branch --remotes --no-color --no-abbrev -v"),
+            read("worktree list --porcelain -z"),
+            read("rev-parse --show-toplevel"),
+        )?;
+        let stdout = |result: Value| match result {
+            Value::String(output) => Ok(output),
+            _ => Err(FilesystemRequestError::Remote(
+                "Invalid Git command response".into(),
+            )),
+        };
+        Ok(crate::routes::git::parse_legacy_inventory(
+            &stdout(root)?,
+            &stdout(local)?,
+            &stdout(remote)?,
+            &stdout(listing)?,
+        ))
     }
 
     async fn request_paired_filesystem_read(

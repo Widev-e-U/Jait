@@ -783,6 +783,64 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         })
     );
 
+    let pending = tokio::spawn(read_inventory(token, windows_root));
+    let native_request = node_ws_read(&mut message).await;
+    assert_eq!(native_request["payload"]["op"], "git-inventory");
+    node_ws_send(
+        &mut message,
+        json!({
+            "type": "fs.op-response", "payload": {
+                "requestId": native_request["payload"]["requestId"],
+                "error": "Unsupported fs op: git-inventory",
+            }
+        }),
+    )
+    .await;
+    let mut outputs = std::collections::HashMap::from([
+        (
+            "branch --list --no-color --no-abbrev -v",
+            "* desktop-branch abc1234 Current\n".to_owned(),
+        ),
+        (
+            "branch --remotes --no-color --no-abbrev -v",
+            "  origin/HEAD -> origin/main\n  origin/main ddbb000 Remote\n".to_owned(),
+        ),
+        (
+            "worktree list --porcelain -z",
+            format!("worktree {windows_root}\0HEAD abc1234\0branch refs/heads/desktop-branch\0\0"),
+        ),
+        ("rev-parse --show-toplevel", format!("{windows_root}\r\n")),
+    ]);
+    for _ in 0..4 {
+        let request = node_ws_read(&mut message).await;
+        let payload = &request["payload"];
+        assert_eq!(request["type"], "fs.op-request");
+        assert_eq!(payload["op"], "git");
+        assert_eq!(payload["cwd"], windows_root);
+        let args = payload["args"].as_str().unwrap();
+        let stdout = outputs.remove(args).expect("fixed read-only Git command");
+        node_ws_send(
+            &mut message,
+            json!({
+                "type": "fs.op-response", "payload": {
+                    "requestId": payload["requestId"], "result": {"stdout": stdout, "stderr": ""},
+                }
+            }),
+        )
+        .await;
+    }
+    let response = pending.await.unwrap();
+    assert_eq!(response.status(), 200);
+    let inventory = response.json::<Value>().await.unwrap();
+    assert_eq!(
+        inventory["branches"],
+        json!([
+            {"name":"desktop-branch","head":"abc1234","remote":false},
+            {"name":"origin/main","head":"ddbb000","remote":true},
+        ])
+    );
+    assert_eq!(inventory["worktrees"][0]["current"], true);
+
     let (status, shared) = project_detail(other_token).await;
     assert_eq!(status, 200);
     assert_eq!(shared["canManageProject"], false);

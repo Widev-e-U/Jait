@@ -1580,6 +1580,40 @@ fn read_inventory(cwd: &str) -> Result<Value, String> {
     Ok(parse_inventory(&root, &refs, &listing))
 }
 
+pub(crate) fn parse_legacy_inventory(
+    root: &str,
+    local: &str,
+    remote: &str,
+    listing: &str,
+) -> Value {
+    let mut inventory = parse_inventory(root, "", listing);
+    let branches = [(local, false), (remote, true)]
+        .into_iter()
+        .flat_map(|(output, remote)| {
+            output.lines().filter_map(move |line| {
+                // Verbose `git branch` reserves two columns for checkout status.
+                let branch = line.get(2..)?;
+                if branch.starts_with(char::is_whitespace) {
+                    return None;
+                }
+                let mut columns = branch.split_whitespace();
+                let name = columns.next()?;
+                let head = columns.next()?;
+                if !(7..=64).contains(&head.len())
+                    || !head
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                {
+                    return None;
+                }
+                Some(json!({"name":name,"head":head,"remote":remote}))
+            })
+        })
+        .collect::<Vec<_>>();
+    inventory["branches"] = json!(branches);
+    inventory
+}
+
 pub(crate) fn parse_inventory(root: &str, refs: &str, listing: &str) -> Value {
     // Strip Git's record terminator only. Worktree paths can contain whitespace.
     let root = root
