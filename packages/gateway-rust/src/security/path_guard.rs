@@ -56,6 +56,25 @@ fn resolve(base: &Path, target: &Path) -> PathBuf {
 fn escapes(root: &Path, path: &Path) -> bool {
     path.strip_prefix(root).is_err()
 }
+fn path_for_denied_comparison(path: &Path) -> String {
+    let text = path.to_string_lossy().to_lowercase();
+    #[cfg(windows)]
+    {
+        let text = text.replace('/', "\\");
+        if let Some(share) = text.strip_prefix(r"\\?\unc\") {
+            return format!(r"\\{share}");
+        }
+        if let Some(disk) = text.strip_prefix(r"\\?\") {
+            if matches!(disk.as_bytes(), [b'a'..=b'z', b':', b'\\', ..]) {
+                return disk.into();
+            }
+        }
+        text
+    }
+    #[cfg(not(windows))]
+    text
+}
+
 pub struct PathGuard {
     root: PathBuf,
     denied: Vec<String>,
@@ -92,11 +111,15 @@ impl PathGuard {
         if target.contains('\0') {
             return Err(self.error(target, format!("Path contains null byte: {target}")));
         }
-        let text = norm.to_string_lossy().to_lowercase();
+        let text = path_for_denied_comparison(&norm);
         for denied in &self.denied {
             let denied_abs = resolve(&self.root, Path::new(denied));
-            let denied_text = denied_abs.to_string_lossy().to_lowercase();
-            if text == denied_text || text.starts_with(&(denied_text + "/")) {
+            let denied_text = path_for_denied_comparison(&denied_abs);
+            if text == denied_text
+                || text
+                    .strip_prefix(&denied_text)
+                    .is_some_and(|suffix| suffix.starts_with(std::path::MAIN_SEPARATOR))
+            {
                 return Err(self.error(
                     target,
                     format!("Access denied: path matches denied entry '{denied}'"),
@@ -156,8 +179,25 @@ impl PathGuard {
 #[cfg(test)]
 mod tests {
     use super::PathGuard;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_denied_paths_cover_descendants_and_verbatim_prefixes() {
+        let guard = PathGuard::new(Path::new(r"C:\project"), &[], false).unwrap();
+        for denied in [r".SSH\id_ed25519", ".ssh/id_ed25519", r".aws\credentials"] {
+            assert!(guard.validate(denied).is_err(), "allowed {denied}");
+        }
+        assert!(guard.validate(r".ssh-backup\notes").is_ok());
+
+        let guard = PathGuard::new(Path::new(r"\\?\C:\Windows\Temp\project"), &[], false).unwrap();
+        assert!(guard.validate("notes").is_err());
+        let guard = PathGuard::new(Path::new(r"\\?\C:\project"), &[], false).unwrap();
+        assert!(guard.validate(r".ssh\keys").is_err());
+        assert!(guard.validate("notes").is_ok());
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn denied_names_and_outside_paths_are_refused_but_dotdot_names_are_ordinary() {
         let guard = PathGuard::new(Path::new("/srv/project"), &[], false).unwrap();
@@ -167,7 +207,7 @@ mod tests {
         assert!(guard.validate("/etc/passwd").is_err());
         assert_eq!(
             guard.validate("..notes.md").unwrap(),
-            PathBuf::from("/srv/project/..notes.md")
+            Path::new("/srv/project/..notes.md")
         );
         assert_eq!(
             guard.validate("docs/.aws-notes.md").unwrap(),
