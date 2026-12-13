@@ -392,7 +392,10 @@ pub fn metadata(has_ui: bool) -> Value {
             params["additionalProperties"] = json!(false);
         }
         let mut definition = json!({"name":name,"description":description,"tier":"standard","category":"web","source":"builtin","risk":risk,"parameters":params});
-        if name == "email_folder_delete" {
+        if matches!(
+            name,
+            "email_folder_delete" | "email_draft_attachment_add" | "email_draft_send"
+        ) {
             definition["defaultConsentLevel"] = json!("always");
         }
         result.push(definition);
@@ -996,6 +999,26 @@ impl EmailTools {
                 Ok(success(format!("Email page: {action}.")))
             }
             _ => Err("Unknown email tool".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outlook_high_risk_draft_and_folder_tools_require_each_approval() {
+        let metadata = metadata(false);
+        let tools = metadata.as_array().unwrap();
+        for name in [
+            "email_folder_delete",
+            "email_draft_attachment_add",
+            "email_draft_send",
+        ] {
+            let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+            assert_eq!(tool["risk"], "high", "{name}");
+            assert_eq!(tool["defaultConsentLevel"], "always", "{name}");
         }
     }
 }
