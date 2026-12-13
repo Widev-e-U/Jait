@@ -6,6 +6,8 @@
 //! whitespace runs collapse to a single space, and `head`/`script`/`style`/
 //! `template` subtrees are ignored.
 
+use crate::{services::html_entities::decode_entities, text::js_whitespace};
+
 const COMPOSITION_GUIDANCE: &str = "Use at least two lines of content in a non-empty body. Keep the greeting, message, and closing on separate lines when present. \
 Use blank lines between paragraphs and put the sender name on its own line when appropriate. \
 Preserve the user's wording and avoid duplicating a saved signature.";
@@ -49,8 +51,8 @@ fn is_ignored_tag(name: &str) -> bool {
 fn collapse_whitespace(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_run = false;
-    for ch in text.chars() {
-        if ch.is_whitespace() {
+    for ch in decode_entities(text, false).chars() {
+        if js_whitespace(ch) {
             if !in_run {
                 out.push(' ');
                 in_run = true;
@@ -71,7 +73,15 @@ fn html_body_lines(body: &str) -> String {
     let bytes = body.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'<' {
+        if let Some(comment) = body[i..].strip_prefix("<!--") {
+            i = comment
+                .find("-->")
+                .map_or(bytes.len(), |end| i + 4 + end + 3);
+        } else if bytes[i] == b'<'
+            && bytes.get(i + 1).is_some_and(|byte| {
+                matches!(byte, b'!' | b'?' | b'/') || byte.is_ascii_alphabetic()
+            })
+        {
             // Find the end of this tag, respecting quoted attribute values.
             let start = i + 1;
             let mut j = start;
@@ -105,7 +115,28 @@ fn html_body_lines(body: &str) -> String {
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
                 .collect::<String>()
                 .to_ascii_lowercase();
-            let self_closing = raw_trimmed.ends_with('/');
+            if !closing && matches!(name.as_str(), "script" | "style") {
+                // Raw text may contain `<script>` or other tag-looking text. Only a
+                // matching closing tag returns the tokenizer to its HTML state.
+                let content = body.get(j + 1..).unwrap_or_default();
+                let closing = content.match_indices("</").find_map(|(offset, _)| {
+                    let candidate = &content.as_bytes()[offset + 2..];
+                    let (tag, rest) = candidate.split_at_checked(name.len())?;
+                    if tag.eq_ignore_ascii_case(name.as_bytes())
+                        && rest.first().is_some_and(|byte| {
+                            byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>')
+                        })
+                    {
+                        return rest
+                            .iter()
+                            .position(|byte| *byte == b'>')
+                            .map(|end| offset + 2 + tag.len() + end + 1);
+                    }
+                    None
+                });
+                i = closing.map_or(bytes.len(), |len| j + 1 + len);
+                continue;
+            }
             if !name.is_empty() {
                 if closing {
                     if is_ignored_tag(&name) && ignored_depth > 0 {
@@ -121,16 +152,12 @@ fn html_body_lines(body: &str) -> String {
                     if ignored_depth == 0 && (name == "br" || is_block_tag(&name)) {
                         parts.push('\n');
                     }
-                    if self_closing && is_ignored_tag(&name) && ignored_depth > 0 {
-                        // e.g. <script/>: htmlparser2 would fire both open and
-                        // close events, netting depth back to zero.
-                        ignored_depth -= 1;
-                    }
                 }
             }
             i = if j < bytes.len() { j + 1 } else { bytes.len() };
         } else {
             let start = i;
+            i += 1;
             while i < bytes.len() && bytes[i] != b'<' {
                 i += 1;
             }
@@ -144,7 +171,7 @@ fn html_body_lines(body: &str) -> String {
 
 fn content_line_count(text: &str) -> usize {
     text.split(['\n', '\r'])
-        .filter(|line| !line.trim().is_empty())
+        .filter(|line| !line.trim_matches(js_whitespace).is_empty())
         .count()
 }
 
@@ -154,7 +181,7 @@ pub fn assert_email_body_formatting(body: Option<&str>, html: bool) -> Result<()
     let Some(body) = body else {
         return Ok(());
     };
-    if body.trim().is_empty() {
+    if body.trim_matches(js_whitespace).is_empty() {
         return Ok(());
     }
     let lines = if html {

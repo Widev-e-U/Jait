@@ -62,6 +62,7 @@ pub mod background_command_continuation;
 pub mod background_command_monitor;
 pub mod computer_control;
 pub mod email;
+pub(crate) mod html_entities;
 pub mod intervention_run_resume;
 
 pub mod floorplan;
