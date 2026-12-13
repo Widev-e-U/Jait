@@ -164,13 +164,12 @@ async fn run_scenario(steps: &Value) -> Value {
             }
             "ask" => {
                 let input: UserAskInput = serde_json::from_value(step["input"].clone()).unwrap();
-                let context = AskContext {
-                    session_id: text(&step["context"], "sessionId")
-                        .unwrap_or_default()
-                        .into(),
-                    user_id: owned_text(&step["context"], "userId"),
-                    requested_by: owned_text(&step["context"], "requestedBy"),
-                };
+                let mut context = AskContext::default();
+                context.session_id = text(&step["context"], "sessionId")
+                    .unwrap_or_default()
+                    .into();
+                context.user_id = owned_text(&step["context"], "userId");
+                context.requested_by = owned_text(&step["context"], "requestedBy");
                 let fire = step.get("fire").and_then(Value::as_bool) != Some(false);
                 let worker = service.clone();
                 let handle =
@@ -761,11 +760,8 @@ fn optional_fields_default_without_breaking_old_inputs() {
     assert_eq!(empty.title, None);
     assert_eq!(empty.attention, None);
 
-    let context = AskContext {
-        session_id: "s".into(),
-        user_id: None,
-        requested_by: None,
-    };
+    let mut context = AskContext::default();
+    context.session_id = "s".into();
     assert_eq!(
         context.requested_by, None,
         "absent requestedBy is not MCP-origin"
@@ -844,11 +840,10 @@ async fn empty_and_duplicate_question_sets_still_fail_before_any_request() {
             "Each question requires id, header, and question.",
         ),
     ] {
-        let context = AskContext {
-            session_id: "session-a".into(),
-            user_id: Some("owner-a".into()),
-            requested_by: Some("mcp-client".into()),
-        };
+        let mut context = AskContext::default();
+        context.session_id = "session-a".into();
+        context.user_id = Some("owner-a".into());
+        context.requested_by = Some("mcp-client".into());
         let parsed: UserAskInput = serde_json::from_value(input).unwrap();
         let result = user_ask::execute(&service, parsed, &context).await;
         assert_eq!(result["ok"], false);
