@@ -56,10 +56,12 @@ const { join } = await import((typeof Bun!=="undefined"?Bun.resolveSync("path", 
 try {
 await (async()=>{
 
-    __jait_capture(0, (JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE), (PROJECT_ARTIFACT_INSTRUCTIONS));
-    __jait_capture(1, (JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE), (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
-    __jait_capture(2, (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
-    __jait_capture(3, (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
+    __jait_capture(0, (JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE));
+    __jait_capture(1, (JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE));
+    __jait_capture(2, (JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE), (PROJECT_ARTIFACT_INSTRUCTIONS));
+    __jait_capture(3, (JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE), (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
+    __jait_capture(4, (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
+    __jait_capture(5, (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
   
 })();
 
@@ -70,7 +72,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_18_3_each0": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_20_3_each0": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -83,9 +85,9 @@ try {
 await (async()=>{
 
     const prompt = buildSystemPrompt("agent", endpoint, { projectRoot: "/work/project" });
-    __jait_capture(0, (prompt), (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
+    __jait_capture(0, (prompt));
     __jait_capture(1, (prompt));
-    __jait_capture(2, (prompt));
+    __jait_capture(2, (prompt), (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
     __jait_capture(3, (prompt));
     __jait_capture(4, (prompt));
     __jait_capture(5, (prompt));
@@ -99,6 +101,8 @@ await (async()=>{
     __jait_capture(13, (prompt));
     __jait_capture(14, (prompt));
     __jait_capture(15, (prompt));
+    __jait_capture(16, (prompt));
+    __jait_capture(17, (prompt));
   
 })();
 
@@ -110,7 +114,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_18_3_each1": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_20_3_each1": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -123,9 +127,9 @@ try {
 await (async()=>{
 
     const prompt = buildSystemPrompt("agent", endpoint, { projectRoot: "/work/project" });
-    __jait_capture(0, (prompt), (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
+    __jait_capture(0, (prompt));
     __jait_capture(1, (prompt));
-    __jait_capture(2, (prompt));
+    __jait_capture(2, (prompt), (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
     __jait_capture(3, (prompt));
     __jait_capture(4, (prompt));
     __jait_capture(5, (prompt));
@@ -139,6 +143,8 @@ await (async()=>{
     __jait_capture(13, (prompt));
     __jait_capture(14, (prompt));
     __jait_capture(15, (prompt));
+    __jait_capture(16, (prompt));
+    __jait_capture(17, (prompt));
   
 })();
 
@@ -150,7 +156,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_18_3_each2": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_20_3_each2": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -163,9 +169,9 @@ try {
 await (async()=>{
 
     const prompt = buildSystemPrompt("agent", endpoint, { projectRoot: "/work/project" });
-    __jait_capture(0, (prompt), (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
+    __jait_capture(0, (prompt));
     __jait_capture(1, (prompt));
-    __jait_capture(2, (prompt));
+    __jait_capture(2, (prompt), (LIVE_BROWSER_UPDATE_INSTRUCTIONS));
     __jait_capture(3, (prompt));
     __jait_capture(4, (prompt));
     __jait_capture(5, (prompt));
@@ -179,6 +185,8 @@ await (async()=>{
     __jait_capture(13, (prompt));
     __jait_capture(14, (prompt));
     __jait_capture(15, (prompt));
+    __jait_capture(16, (prompt));
+    __jait_capture(17, (prompt));
   
 })();
 
@@ -190,7 +198,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_42_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_46_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -234,7 +242,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_69_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_73_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -268,7 +276,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_86_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_90_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -300,7 +308,7 @@ __jait_record({slot:1,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_101_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_105_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -328,7 +336,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_112_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_116_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -360,7 +368,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_127_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_131_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -395,7 +403,49 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_146_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_149_3": {
+
+const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
+const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
+const { join } = await import((typeof Bun!=="undefined"?Bun.resolveSync("path", __jait_original_dir):__jait_require.resolve("path")));
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const prompt = buildSystemPrompt("agent", {
+      model: "qwen4-35b-a3b",
+      baseUrl: "http://172.16.0.6:11555/v1",
+      backend: "vllm",
+    }, {
+      projectRoot: "/tmp/project",
+      backend: "vllm",
+    });
+
+    const ollamaPrompt = buildSystemPrompt("agent", {
+      model: "llama3.2",
+      baseUrl: "http://localhost:11434/v1",
+      backend: "ollama",
+    }, {
+      projectRoot: "/tmp/project",
+      backend: "ollama",
+    });
+
+    __jait_capture(0, (prompt), (ollamaPrompt));
+    __jait_capture(1, (prompt));
+    __jait_capture(2, (prompt));
+    __jait_capture(3, (prompt));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_175_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -423,7 +473,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_157_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_186_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -471,7 +521,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_188_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_217_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -501,7 +551,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_201_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_230_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -547,7 +597,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_230_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_259_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -583,7 +633,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_249_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_278_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -612,7 +662,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_261_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_290_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -664,7 +714,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_297_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_326_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));
@@ -691,7 +741,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_307_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_336_3": {
 
 const { mkdtempSync, rmSync, writeFileSync } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fs", __jait_original_dir):__jait_require.resolve("fs")));
 const { tmpdir } = await import((typeof Bun!=="undefined"?Bun.resolveSync("os", __jait_original_dir):__jait_require.resolve("os")));

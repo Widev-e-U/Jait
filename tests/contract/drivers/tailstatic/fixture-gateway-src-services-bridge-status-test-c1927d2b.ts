@@ -48,6 +48,30 @@ case "tailstatic_packages_gateway_src_services_bridge_status_test_ts_5_3": {
 try {
 await (async()=>{
 
+    const accounts = normaliseAccounts([
+      { id: 'first', name: 'Sam', signInEmail: 'sam@example.com' },
+      { id: 'second', name: 'legacy@example.com' },
+      { id: 'third', name: 'Guest', signInEmail: 'sam_example.com#EXT#@tenant.onmicrosoft.com' },
+    ]);
+    __jait_capture(0, (accounts?.map(account => account.signInEmail)));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_bridge_status_test_ts_14_3": {
+
+
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     const tenants = normaliseAccounts([{ id: 'account', tenants: [
       { id: '11111111-1111-1111-1111-111111111111', name: 'Expired', state: 'expired', connected: true },
       { id: '22222222-2222-2222-2222-222222222222', name: 'Unknown', state: 'unknown', connected: false },

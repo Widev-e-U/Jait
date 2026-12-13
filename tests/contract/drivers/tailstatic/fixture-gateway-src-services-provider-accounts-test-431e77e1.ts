@@ -100,6 +100,60 @@ const __jait_hook_469 = () => {
 try {
 await (async()=>{
 
+    const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
+    const root = mkdtempSync(join(__jait_fixture_dir, "jait-usage-refresh-")); roots.push(root);
+    const usage = new ProviderUsageService(db);
+    const service = new ProviderAccountService(db, new ProviderRegistry(), [
+      { id: "opencode", name: "OpenCode", description: "Test", command: process.execPath },
+      { id: "codex", name: "Codex", description: "Test", command: process.execPath },
+      { id: "claude-code", name: "Claude Code", description: "Test", command: process.execPath },
+    ], root, usage);
+    try {
+      const gateway = service.create("user-1", "opencode", "Gateway");
+      // Remote devices record their own snapshots; refreshing must not report them as errors.
+      service.create("user-1", "codex", "Windows", "windows");
+      service.create("user-1", "claude-code", "Mac", "mac");
+      service.connectOpenCodeGo(gateway.id, "user-1", "go-key");
+      const window = { status: "ok", percent: 40, resetsAt: "2026-10-09T12:00:00Z" };
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+        .mockResolvedValue(Response.json({ usage: { rolling: window, weekly: window, monthly: window } }));
+      vi.stubGlobal("fetch", fetch);
+
+      __jait_capture(0, (await service.refreshUsage("user-1")), ({ [gateway.id]: "OpenCode Go usage request failed (503)." }));
+      // Automatic refreshes back off after the failure...
+      __jait_capture(1, (await service.refreshUsage("user-1")), ({ [gateway.id]: "OpenCode Go usage request failed (503)." }));
+      __jait_capture(2, (fetch.mock.calls));
+      // ...but the Refresh button asks the provider again instead of replaying the error.
+      __jait_capture(3, (await service.refreshUsage("user-1", { force: true })));
+      __jait_capture(4, (fetch.mock.calls));
+      __jait_capture(5, (usage.listForUser([gateway.id])));
+    } finally {
+      sqlite.close();
+    }
+  
+})();
+
+} finally {
+await __jait_hook_469();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_provider_accounts_test_ts_71_3": {
+
+
+const roots: string[] = [];
+const __jait_hook_469 = () => {
+  vi.unstubAllGlobals();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     const registry = new ProviderRegistry();
@@ -121,12 +175,16 @@ await (async()=>{
     __jait_capture(2, (registry.getForUser(personal.id, "user-1")?.providerType));
     __jait_captureType(3, (registry.getForUser(personal.id, "user-2")));
 
+    __jait_capture(4, (registry.getForUser(personal.id, "user-1")?.info.name));
+    await service.rename(work.id, "user-1", "Studio");
+    __jait_capture(5, (registry.getForUser(work.id, "user-1")?.info.name));
+
     const personalAdapter = registry.get(personal.id) as unknown as { config: { env?: Record<string, string> } };
     const workAdapter = registry.get(work.id) as unknown as { config: { env?: Record<string, string> } };
-    __jait_capture(4, (personalAdapter.config.env?.CODEX_HOME), (join(root, personal.id)));
-    __jait_capture(5, (workAdapter.config.env?.CODEX_HOME), (join(root, work.id)));
-    __jait_capture(6, (personalAdapter.config.env?.CODEX_HOME), (workAdapter.config.env?.CODEX_HOME));
-    __jait_capture(7, (existsSync(join(root, personal.id))));
+    __jait_capture(6, (personalAdapter.config.env?.CODEX_HOME), (join(root, personal.id)));
+    __jait_capture(7, (workAdapter.config.env?.CODEX_HOME), (join(root, work.id)));
+    __jait_capture(8, (personalAdapter.config.env?.CODEX_HOME), (workAdapter.config.env?.CODEX_HOME));
+    __jait_capture(9, (existsSync(join(root, personal.id))));
 
     sqlite.close();
   
@@ -139,7 +197,7 @@ await __jait_hook_469();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_accounts_test_ts_69_3": {
+case "tailstatic_packages_gateway_src_services_provider_accounts_test_ts_107_3": {
 
 
 const roots: string[] = [];
@@ -204,7 +262,7 @@ await __jait_hook_469();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_accounts_test_ts_119_3": {
+case "tailstatic_packages_gateway_src_services_provider_accounts_test_ts_157_3": {
 
 
 const roots: string[] = [];
@@ -250,7 +308,7 @@ await __jait_hook_469();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_accounts_test_ts_145_3": {
+case "tailstatic_packages_gateway_src_services_provider_accounts_test_ts_183_3": {
 
 
 const roots: string[] = [];
@@ -294,7 +352,7 @@ await __jait_hook_469();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_provider_accounts_test_ts_169_3": {
+case "tailstatic_packages_gateway_src_services_provider_accounts_test_ts_207_3": {
 
 
 const roots: string[] = [];

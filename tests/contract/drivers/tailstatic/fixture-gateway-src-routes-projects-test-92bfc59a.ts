@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../../../../packages/gateway/src/config.js";
 import { createServer } from "../../../../packages/gateway/src/server.js";
+import type { CliProviderAdapter, ProviderEvent } from "../../../../packages/gateway/src/providers/contracts.js";
+import { ProviderRegistry } from "../../../../packages/gateway/src/providers/registry.js";
 import { openDatabase, migrateDatabase } from "../../../../packages/gateway/src/db/index.js";
 import { SessionService } from "../../../../packages/gateway/src/services/sessions.js";
 import { ProjectService } from "../../../../packages/gateway/src/services/projects.js";
@@ -55,7 +57,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_32_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_34_3": {
 
 
 const testConfig = {
@@ -92,7 +94,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_89_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_94_3": {
 
 
 const testConfig = {
@@ -110,6 +112,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -117,7 +120,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -128,7 +131,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -140,14 +145,117 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-await __jait_hook_2177();
+await __jait_hook_2364();
+try {
+await (async()=>{
+
+    const owner = userService.createUser("share-owner", "password123");
+    const member = userService.createUser("share-member", "password123");
+    const stranger = userService.createUser("share-stranger", "password123");
+    const ownerHeaders = await authHeaders(owner.id, owner.username, testConfig.jwtSecret);
+    const memberHeaders = await authHeaders(member.id, member.username, testConfig.jwtSecret);
+    const strangerHeaders = await authHeaders(stranger.id, stranger.username, testConfig.jwtSecret);
+    const project = (await app.inject({ method: "POST", url: "/api/projects", headers: ownerHeaders, payload: { title: "Team" } })).json() as { id: string };
+    const shared = (await app.inject({ method: "POST", url: `/api/projects/${project.id}/sessions`, headers: ownerHeaders, payload: { name: "Shared needle" } })).json() as { id: string };
+    const privateChat = (await app.inject({ method: "POST", url: `/api/projects/${project.id}/sessions`, headers: ownerHeaders, payload: { name: "Private needle" } })).json() as { id: string };
+    __jait_capture(0, ((await app.inject({ method: "POST", url: `/api/projects/${project.id}/members`, headers: ownerHeaders, payload: { username: member.username } })).statusCode));
+    __jait_capture(1, ((await app.inject({ method: "GET", url: `/api/sessions/${shared.id}`, headers: memberHeaders })).statusCode));
+    __jait_capture(2, ((await app.inject({ method: "PATCH", url: `/api/sessions/${shared.id}/share`, headers: memberHeaders, payload: { sharedWithProject: true } })).statusCode));
+    __jait_capture(3, ((await app.inject({ method: "PATCH", url: `/api/sessions/${shared.id}/share`, headers: ownerHeaders, payload: { sharedWithProject: true } })).statusCode));
+    const memberSession = await app.inject({ method: "GET", url: `/api/sessions/${shared.id}`, headers: memberHeaders });
+    __jait_capture(4, (memberSession.statusCode));
+    __jait_capture(5, (memberSession.json()));
+    __jait_capture(6, ((await app.inject({ method: "GET", url: `/api/sessions/${shared.id}`, headers: ownerHeaders })).json()));
+    sqlite.prepare("INSERT INTO messages (id, session_id, role, content, tool_calls, segments, thinking, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("share-test-message", shared.id, "assistant", "Visible answer", '[{"secret":"tool-secret"}]', '[{"secret":"segment-secret"}]', "thinking-secret", new Date().toISOString());
+    sqlite.prepare("INSERT INTO messages (id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)").run("share-test-system", shared.id, "system", "system-secret", new Date().toISOString());
+    const messagesResponse = await app.inject({ method: "GET", url: `/api/sessions/${shared.id}/messages`, headers: memberHeaders });
+    __jait_capture(7, (messagesResponse.statusCode));
+    __jait_capture(8, (messagesResponse.body));
+    __jait_capture(9, (messagesResponse.body));
+    __jait_capture(10, ((await app.inject({ method: "GET", url: `/api/sessions/${privateChat.id}`, headers: memberHeaders })).statusCode));
+    __jait_capture(11, ((await app.inject({ method: "GET", url: `/api/sessions/${shared.id}`, headers: strangerHeaders })).statusCode));
+    const listed = (await app.inject({ method: "GET", url: `/api/projects/${project.id}/sessions`, headers: memberHeaders })).json() as { sessions: Array<{ id: string }> };
+    __jait_capture(12, (listed.sessions.map(row => row.id)), ([shared.id]));
+    __jait_capture(13, (listed.sessions[0]));
+    __jait_capture(14, ((await app.inject({ method: "DELETE", url: `/api/projects/${project.id}/members/${member.id}`, headers: ownerHeaders })).statusCode));
+    __jait_capture(15, ((await app.inject({ method: "GET", url: `/api/sessions/${shared.id}`, headers: memberHeaders })).statusCode));
+    __jait_capture(16, ((await app.inject({ method: "GET", url: `/api/sessions/${shared.id}/messages`, headers: memberHeaders })).statusCode));
+  
+})();
+
+} finally {
+await __jait_hook_3156();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_128_3": {
+
+
+const testConfig = {
+  ...loadConfig(),
+  port: 0,
+  wsPort: 0,
+  logLevel: "silent",
+  nodeEnv: "test"
+};
+async function authHeaders(userId: string, username: string, jwtSecret: string) {
+  const token = await signAuthToken({ id: userId, username }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+/*__jait_scope_open__*/{
+let app: Awaited<ReturnType<typeof createServer>>;
+let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
+let userService: UserService;
+let providerRegistry: ProviderRegistry;
+const tempRoots: string[] = [];
+function makeGitProjectRoot() {
+    const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
+    tempRoots.push(root);
+    mkdirSync(join(root, ".git"));
+    return root;
+  }
+const __jait_hook_2364 = async () => {
+    const opened = await openDatabase(":memory:");
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+    const sessionService = new SessionService(opened.db);
+    const projectService = new ProjectService(opened.db);
+    const projectState = new ProjectStateService(opened.db);
+    const repoService = new RepositoryService(opened.db);
+    userService = new UserService(opened.db);
+    const audit = new AuditWriter(opened.db);
+
+    providerRegistry = new ProviderRegistry();
+    app = await createServer(testConfig, {
+      providerRegistry,
+      db: opened.db,
+      sqlite: opened.sqlite,
+      sessionService,
+      projectService,
+      projectState,
+      repoService,
+      gitService: new GitService(),
+      userService,
+      audit
+    });
+  };
+const __jait_hook_3156 = async () => {
+    await app.close();
+    sqlite.close();
+    for (const root of tempRoots.splice(0)) {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -210,13 +318,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_147_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_186_3": {
 
 
 const testConfig = {
@@ -234,6 +342,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -241,7 +350,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -252,7 +361,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -264,14 +375,14 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -309,13 +420,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_180_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_219_3": {
 
 
 const testConfig = {
@@ -333,6 +444,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -340,7 +452,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -351,7 +463,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -363,14 +477,14 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -416,13 +530,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_221_3_each0": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_317_3_each0": {
 
 
 const testConfig = {
@@ -440,6 +554,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -447,7 +562,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -458,7 +573,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -470,7 +587,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -479,7 +596,7 @@ const __jait_hook_2898 = async () => {
   };
 /*__jait_scope_open__*/{
 const content = "<tool_call>";
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -513,14 +630,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_221_3_each1": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_317_3_each1": {
 
 
 const testConfig = {
@@ -538,6 +655,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -545,7 +663,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -556,7 +674,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -568,7 +688,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -577,7 +697,7 @@ const __jait_hook_2898 = async () => {
   };
 /*__jait_scope_open__*/{
 const content = '<tool_call>\n{"name":"terminal","arguments":{}}\n</tool_call>';
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -611,14 +731,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_253_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_349_3": {
 
 
 const testConfig = {
@@ -636,6 +756,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -643,7 +764,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -654,7 +775,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -666,14 +789,14 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -739,13 +862,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_317_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_413_3": {
 
 
 const testConfig = {
@@ -763,6 +886,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -770,7 +894,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -781,7 +905,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -793,14 +919,14 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -862,13 +988,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_374_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_470_3": {
 
 
 const testConfig = {
@@ -886,6 +1012,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -893,7 +1020,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -904,7 +1031,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -916,14 +1045,14 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -986,13 +1115,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_432_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_528_3": {
 
 
 const testConfig = {
@@ -1010,6 +1139,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1017,7 +1147,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1028,7 +1158,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1040,14 +1172,14 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1104,13 +1236,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_484_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_580_3": {
 
 
 const testConfig = {
@@ -1128,6 +1260,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1135,7 +1268,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1146,7 +1279,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1158,14 +1293,14 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1234,13 +1369,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_548_3": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_644_3": {
 
 
 const testConfig = {
@@ -1258,6 +1393,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1265,7 +1401,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1276,7 +1412,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1288,14 +1426,14 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1337,13 +1475,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_600_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_696_5": {
 
 
 const testConfig = {
@@ -1361,6 +1499,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1368,7 +1507,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1379,7 +1518,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1391,7 +1532,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -1408,7 +1549,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1422,14 +1563,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_609_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_705_5": {
 
 
 const testConfig = {
@@ -1447,6 +1588,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1454,7 +1596,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1465,7 +1607,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1477,7 +1621,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -1494,7 +1638,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1506,14 +1650,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_616_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_712_5": {
 
 
 const testConfig = {
@@ -1531,6 +1675,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1538,7 +1683,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1549,7 +1694,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1561,7 +1708,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -1578,7 +1725,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1606,14 +1753,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_639_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_735_5": {
 
 
 const testConfig = {
@@ -1631,6 +1778,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1638,7 +1786,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1649,7 +1797,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1661,7 +1811,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -1678,7 +1828,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1700,14 +1850,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_656_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_752_5": {
 
 
 const testConfig = {
@@ -1725,6 +1875,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1732,7 +1883,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1743,7 +1894,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1755,7 +1908,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -1772,7 +1925,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1799,14 +1952,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_678_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_774_5": {
 
 
 const testConfig = {
@@ -1824,6 +1977,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1831,7 +1985,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1842,7 +1996,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1854,7 +2010,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -1871,7 +2027,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1892,14 +2048,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_694_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_790_5": {
 
 
 const testConfig = {
@@ -1917,6 +2073,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -1924,7 +2081,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -1935,7 +2092,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -1947,7 +2106,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -1964,7 +2123,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -1984,14 +2143,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_709_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_805_5": {
 
 
 const testConfig = {
@@ -2009,6 +2168,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -2016,7 +2176,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -2027,7 +2187,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -2039,7 +2201,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -2056,7 +2218,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -2077,14 +2239,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_725_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_821_5": {
 
 
 const testConfig = {
@@ -2102,6 +2264,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -2109,7 +2272,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -2120,7 +2283,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -2132,7 +2297,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -2149,7 +2314,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -2166,14 +2331,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_737_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_833_5": {
 
 
 const testConfig = {
@@ -2191,6 +2356,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -2198,7 +2364,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -2209,7 +2375,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -2221,7 +2389,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -2238,7 +2406,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -2271,14 +2439,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_765_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_861_5": {
 
 
 const testConfig = {
@@ -2296,6 +2464,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -2303,7 +2472,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -2314,7 +2483,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -2326,7 +2497,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -2343,7 +2514,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -2362,14 +2533,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_test_ts_779_5": {
+case "tailstatic_packages_gateway_src_routes_projects_test_ts_875_5": {
 
 
 const testConfig = {
@@ -2387,6 +2558,7 @@ async function authHeaders(userId: string, username: string, jwtSecret: string) 
 let app: Awaited<ReturnType<typeof createServer>>;
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let userService: UserService;
+let providerRegistry: ProviderRegistry;
 const tempRoots: string[] = [];
 function makeGitProjectRoot() {
     const root = mkdtempSync(join(__jait_fixture_dir, "jait-project-route-"));
@@ -2394,7 +2566,7 @@ function makeGitProjectRoot() {
     mkdirSync(join(root, ".git"));
     return root;
   }
-const __jait_hook_2177 = async () => {
+const __jait_hook_2364 = async () => {
     const opened = await openDatabase(":memory:");
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
@@ -2405,7 +2577,9 @@ const __jait_hook_2177 = async () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -2417,7 +2591,7 @@ const __jait_hook_2177 = async () => {
       audit
     });
   };
-const __jait_hook_2898 = async () => {
+const __jait_hook_3156 = async () => {
     await app.close();
     sqlite.close();
     for (const root of tempRoots.splice(0)) {
@@ -2434,7 +2608,7 @@ const createFolder = async (headers: Record<string, string>, payload: Record<str
       __jait_capture(0, (res.statusCode));
       return JSON.parse(res.body) as { id: string; kind: string; rootPath: string | null; color: string | null; description: string | null };
     };
-await __jait_hook_2177();
+await __jait_hook_2364();
 try {
 await (async()=>{
 
@@ -2455,7 +2629,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2898();
+await __jait_hook_3156();
 }
 }
 }

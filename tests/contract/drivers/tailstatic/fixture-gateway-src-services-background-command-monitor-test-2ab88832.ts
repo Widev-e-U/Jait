@@ -46,7 +46,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_33_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_58_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -117,7 +117,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_58_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_83_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -179,7 +179,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_74_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_99_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -239,7 +239,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_88_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_113_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -303,7 +303,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_106_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_131_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -370,7 +370,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_127_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_152_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -429,7 +429,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_140_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_165_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -494,7 +494,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_159_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_184_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -564,7 +564,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_183_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_208_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -633,7 +633,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_206_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_231_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -692,7 +692,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_219_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_244_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -750,7 +750,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_231_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_256_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -811,7 +811,7 @@ await __jait_hook_1060();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_248_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_273_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -864,7 +864,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_257_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_282_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -912,7 +912,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_261_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_286_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -966,7 +966,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_271_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_296_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1019,7 +1019,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_299_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_324_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1052,9 +1052,9 @@ class ExitSurface extends FakeSurface {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_11619 = () => backgroundCommandMonitor.clearForTests();
-const __jait_hook_11681 = () => backgroundCommandMonitor.clearForTests();
-await __jait_hook_11619();
+const __jait_hook_13051 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_13113 = () => backgroundCommandMonitor.clearForTests();
+await __jait_hook_13051();
 try {
 await (async()=>{
 
@@ -1078,13 +1078,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11681();
+await __jait_hook_13113();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_318_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_343_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1117,9 +1117,73 @@ class ExitSurface extends FakeSurface {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_11619 = () => backgroundCommandMonitor.clearForTests();
-const __jait_hook_11681 = () => backgroundCommandMonitor.clearForTests();
-await __jait_hook_11619();
+const __jait_hook_13051 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_13113 = () => backgroundCommandMonitor.clearForTests();
+await __jait_hook_13051();
+try {
+await (async()=>{
+
+    const quietExecution = {
+      terminalId: "t", executionId: "quiet", status: "completed" as const,
+      output: "done", exitCode: 0, durationMs: 1,
+    };
+    backgroundCommandMonitor.recordCompletedExecution("quiet-session", quietExecution);
+    for (let index = 0; index < 100; index++) {
+      backgroundCommandMonitor.recordCompletedExecution("busy-session", {
+        ...quietExecution, executionId: `busy-${index}`,
+      });
+    }
+
+    __jait_capture(0, (backgroundCommandMonitor.inspectExecution("quiet-session", "t", "quiet")), (quietExecution));
+    __jait_captureType(1, (backgroundCommandMonitor.inspectExecution("busy-session", "t", "quiet")));
+    __jait_captureType(2, (backgroundCommandMonitor.inspectExecution("busy-session", "t", "busy-0")));
+    __jait_capture(3, (backgroundCommandMonitor.inspectExecution("busy-session", "t", "busy-99")?.status));
+  
+})();
+
+} finally {
+await __jait_hook_13113();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_361_3": {
+
+
+class FakeSurface implements MonitorableSurface {
+  private readonly listeners = new Set<(data: string) => void>();
+  addOutputListener(listener: (data: string) => void): void {
+    this.listeners.add(listener);
+  }
+  removeOutputListener(listener: (data: string) => void): void {
+    this.listeners.delete(listener);
+  }
+  emit(data: string): void {
+    for (const listener of [...this.listeners]) listener(data);
+  }
+  get listenerCount(): number {
+    return this.listeners.size;
+  }
+}
+const oscDone = (code: number): string => `\x1b]633;D;${code}\x07`;
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+class ExitSurface extends FakeSurface {
+  private readonly exits = new Set<(exitCode: number | null) => void>();
+  addExitListener(listener: (exitCode: number | null) => void): void {
+    this.exits.add(listener);
+  }
+  removeExitListener(listener: (exitCode: number | null) => void): void {
+    this.exits.delete(listener);
+  }
+  exit(exitCode: number | null): void {
+    for (const listener of [...this.exits]) listener(exitCode);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_13051 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_13113 = () => backgroundCommandMonitor.clearForTests();
+await __jait_hook_13051();
 try {
 await (async()=>{
 
@@ -1137,13 +1201,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11681();
+await __jait_hook_13113();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_331_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_374_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1176,9 +1240,9 @@ class ExitSurface extends FakeSurface {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_11619 = () => backgroundCommandMonitor.clearForTests();
-const __jait_hook_11681 = () => backgroundCommandMonitor.clearForTests();
-await __jait_hook_11619();
+const __jait_hook_13051 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_13113 = () => backgroundCommandMonitor.clearForTests();
+await __jait_hook_13051();
 try {
 await (async()=>{
 
@@ -1188,13 +1252,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11681();
+await __jait_hook_13113();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_336_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_379_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1227,9 +1291,9 @@ class ExitSurface extends FakeSurface {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_11619 = () => backgroundCommandMonitor.clearForTests();
-const __jait_hook_11681 = () => backgroundCommandMonitor.clearForTests();
-await __jait_hook_11619();
+const __jait_hook_13051 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_13113 = () => backgroundCommandMonitor.clearForTests();
+await __jait_hook_13051();
 try {
 await (async()=>{
 
@@ -1255,13 +1319,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11681();
+await __jait_hook_13113();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_357_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_400_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1294,9 +1358,9 @@ class ExitSurface extends FakeSurface {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_11619 = () => backgroundCommandMonitor.clearForTests();
-const __jait_hook_11681 = () => backgroundCommandMonitor.clearForTests();
-await __jait_hook_11619();
+const __jait_hook_13051 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_13113 = () => backgroundCommandMonitor.clearForTests();
+await __jait_hook_13051();
 try {
 await (async()=>{
 
@@ -1314,13 +1378,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11681();
+await __jait_hook_13113();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_370_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_413_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1353,9 +1417,9 @@ class ExitSurface extends FakeSurface {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_11619 = () => backgroundCommandMonitor.clearForTests();
-const __jait_hook_11681 = () => backgroundCommandMonitor.clearForTests();
-await __jait_hook_11619();
+const __jait_hook_13051 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_13113 = () => backgroundCommandMonitor.clearForTests();
+await __jait_hook_13051();
 try {
 await (async()=>{
 
@@ -1374,13 +1438,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11681();
+await __jait_hook_13113();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_384_3": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_427_3": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1413,9 +1477,9 @@ class ExitSurface extends FakeSurface {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_11619 = () => backgroundCommandMonitor.clearForTests();
-const __jait_hook_11681 = () => backgroundCommandMonitor.clearForTests();
-await __jait_hook_11619();
+const __jait_hook_13051 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_13113 = () => backgroundCommandMonitor.clearForTests();
+await __jait_hook_13051();
 try {
 await (async()=>{
 
@@ -1442,13 +1506,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_11681();
+await __jait_hook_13113();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_409_3_each0": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_452_3_each0": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1481,7 +1545,7 @@ class ExitSurface extends FakeSurface {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_16703 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_19092 = () => backgroundCommandMonitor.clearForTests();
 /*__jait_scope_open__*/{
 const completionToken = undefined;
 
@@ -1510,14 +1574,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_16703();
+await __jait_hook_19092();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_409_3_each1": {
+case "tailstatic_packages_gateway_src_services_background_command_monitor_test_ts_452_3_each1": {
 
 
 class FakeSurface implements MonitorableSurface {
@@ -1550,7 +1614,7 @@ class ExitSurface extends FakeSurface {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_16703 = () => backgroundCommandMonitor.clearForTests();
+const __jait_hook_19092 = () => backgroundCommandMonitor.clearForTests();
 /*__jait_scope_open__*/{
 const completionToken = "__JAIT_BACKGROUND_DONE_abc-123__";
 
@@ -1579,7 +1643,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_16703();
+await __jait_hook_19092();
 }
 }
 }

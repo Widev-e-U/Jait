@@ -1,5 +1,6 @@
 // Translated fixture from packages/gateway/src/services/sessions.test.ts; expected literals are in tail_static.rs.
 import { openDatabase, migrateDatabase } from "../../../../packages/gateway/src/db/index.js";
+import { messages, personaAgents } from "../../../../packages/gateway/src/db/schema.js";
 import { SessionService } from "../../../../packages/gateway/src/services/sessions.js";
 import { UserService } from "../../../../packages/gateway/src/services/users.js";
 import { vi } from '../tailmock.ts';
@@ -43,24 +44,82 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_23_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_26_3": {
 
 
 /*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let sessions: SessionService;
 let userId: string;
-const __jait_hook_387 = async () => {
+const __jait_hook_504 = async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
     userId = new UserService(opened.db).createUser("session-owner", "password123").id;
   };
-const __jait_hook_662 = () => {
+const __jait_hook_799 = () => {
     sqlite.close();
   };
-await __jait_hook_387();
+await __jait_hook_504();
+try {
+await (async()=>{
+
+    const direct = sessions.create({ userId, projectId: "outside-sidebar-page" });
+    const personal = sessions.create({ userId });
+    const foreign = sessions.create({ userId: "someone-else" });
+    const profiles = [
+      { id: "direct", userId, sessionId: direct.id },
+      { id: "foreign-profile", userId: "someone-else", sessionId: personal.id },
+      { id: "foreign-chat", userId, sessionId: foreign.id },
+    ];
+    db.insert(personaAgents).values(profiles.map(profile => ({
+      id: profile.id, userId: profile.userId, updatedAt: direct.createdAt,
+      data: JSON.stringify({ chatSessionId: profile.sessionId }),
+    }))).run();
+    db.insert(messages).values([
+      { id: "01-question", role: "user", content: "Question" },
+      { id: "02-reply", role: "assistant", content: "Reply ".repeat(60) },
+      { id: "03-tool", role: "tool", content: "Tool output" },
+      { id: "04-empty", role: "assistant", content: " " },
+    ].map(message => ({ ...message, sessionId: direct.id, createdAt: direct.createdAt }))).run();
+
+    __jait_capture(0, (sessions.listAgentChats(userId)), ([{
+      id: direct.id, createdAt: direct.createdAt, lastActiveAt: direct.lastActiveAt,
+      viewedAt: direct.viewedAt, metadata: direct.metadata, preview: "Reply ".repeat(40),
+    }]));
+  
+})();
+
+} finally {
+await __jait_hook_799();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_52_3": {
+
+
+/*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
+let sessions: SessionService;
+let userId: string;
+const __jait_hook_504 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+    sessions = new SessionService(opened.db);
+    userId = new UserService(opened.db).createUser("session-owner", "password123").id;
+  };
+const __jait_hook_799 = () => {
+    sqlite.close();
+  };
+await __jait_hook_504();
 try {
 await (async()=>{
 
@@ -85,30 +144,32 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_662();
+await __jait_hook_799();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_43_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_72_3": {
 
 
 /*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let sessions: SessionService;
 let userId: string;
-const __jait_hook_387 = async () => {
+const __jait_hook_504 = async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
     userId = new UserService(opened.db).createUser("session-owner", "password123").id;
   };
-const __jait_hook_662 = () => {
+const __jait_hook_799 = () => {
     sqlite.close();
   };
-await __jait_hook_387();
+await __jait_hook_504();
 try {
 await (async()=>{
 
@@ -130,30 +191,32 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_662();
+await __jait_hook_799();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_60_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_89_3": {
 
 
 /*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let sessions: SessionService;
 let userId: string;
-const __jait_hook_387 = async () => {
+const __jait_hook_504 = async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
     userId = new UserService(opened.db).createUser("session-owner", "password123").id;
   };
-const __jait_hook_662 = () => {
+const __jait_hook_799 = () => {
     sqlite.close();
   };
-await __jait_hook_387();
+await __jait_hook_504();
 try {
 await (async()=>{
 
@@ -168,30 +231,32 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_662();
+await __jait_hook_799();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_70_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_99_3": {
 
 
 /*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let sessions: SessionService;
 let userId: string;
-const __jait_hook_387 = async () => {
+const __jait_hook_504 = async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
     userId = new UserService(opened.db).createUser("session-owner", "password123").id;
   };
-const __jait_hook_662 = () => {
+const __jait_hook_799 = () => {
     sqlite.close();
   };
-await __jait_hook_387();
+await __jait_hook_504();
 try {
 await (async()=>{
 
@@ -212,30 +277,32 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_662();
+await __jait_hook_799();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_86_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_115_3": {
 
 
 /*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let sessions: SessionService;
 let userId: string;
-const __jait_hook_387 = async () => {
+const __jait_hook_504 = async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
     userId = new UserService(opened.db).createUser("session-owner", "password123").id;
   };
-const __jait_hook_662 = () => {
+const __jait_hook_799 = () => {
     sqlite.close();
   };
-await __jait_hook_387();
+await __jait_hook_504();
 try {
 await (async()=>{
 
@@ -253,30 +320,32 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_662();
+await __jait_hook_799();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_99_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_128_3": {
 
 
 /*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let sessions: SessionService;
 let userId: string;
-const __jait_hook_387 = async () => {
+const __jait_hook_504 = async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
     userId = new UserService(opened.db).createUser("session-owner", "password123").id;
   };
-const __jait_hook_662 = () => {
+const __jait_hook_799 = () => {
     sqlite.close();
   };
-await __jait_hook_387();
+await __jait_hook_504();
 try {
 await (async()=>{
 
@@ -289,30 +358,32 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_662();
+await __jait_hook_799();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_107_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_136_3": {
 
 
 /*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let sessions: SessionService;
 let userId: string;
-const __jait_hook_387 = async () => {
+const __jait_hook_504 = async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
     userId = new UserService(opened.db).createUser("session-owner", "password123").id;
   };
-const __jait_hook_662 = () => {
+const __jait_hook_799 = () => {
     sqlite.close();
   };
-await __jait_hook_387();
+await __jait_hook_504();
 try {
 await (async()=>{
 
@@ -332,30 +403,32 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_662();
+await __jait_hook_799();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_122_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_151_3": {
 
 
 /*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let sessions: SessionService;
 let userId: string;
-const __jait_hook_387 = async () => {
+const __jait_hook_504 = async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
     userId = new UserService(opened.db).createUser("session-owner", "password123").id;
   };
-const __jait_hook_662 = () => {
+const __jait_hook_799 = () => {
     sqlite.close();
   };
-await __jait_hook_387();
+await __jait_hook_504();
 try {
 await (async()=>{
 
@@ -371,30 +444,32 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_662();
+await __jait_hook_799();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_133_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_162_3": {
 
 
 /*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
 let sessions: SessionService;
 let userId: string;
-const __jait_hook_387 = async () => {
+const __jait_hook_504 = async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
     userId = new UserService(opened.db).createUser("session-owner", "password123").id;
   };
-const __jait_hook_662 = () => {
+const __jait_hook_799 = () => {
     sqlite.close();
   };
-await __jait_hook_387();
+await __jait_hook_504();
 try {
 await (async()=>{
 
@@ -408,7 +483,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_662();
+await __jait_hook_799();
 }
 }
 

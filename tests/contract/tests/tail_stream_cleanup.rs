@@ -26,6 +26,46 @@ mod tail_stream {
         }
 
         #[test]
+        fn transpiler_cache_reuses_only_the_source_roots_private_directory() {
+            let first = directory();
+            let second = directory();
+            let cache = transpiler_cache(&first).unwrap();
+            fs::write(cache.join("compiled"), "fixture").unwrap();
+            assert_eq!(transpiler_cache(&first).unwrap(), cache);
+            assert_ne!(transpiler_cache(&second).unwrap(), cache);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    fs::metadata(&cache).unwrap().permissions().mode() & 0o777,
+                    0o700
+                );
+            }
+            fs::remove_dir_all(first).unwrap();
+            fs::remove_dir_all(second).unwrap();
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn transpiler_cache_rejects_symlinked_ancestors_without_writing_through_them() {
+            for relative in [
+                ".jait",
+                ".jait/artifacts",
+                ".jait/artifacts/contract-bun-cache",
+            ] {
+                let root = directory();
+                let outside = root.join("outside");
+                fs::create_dir(&outside).unwrap();
+                let link = root.join(relative);
+                fs::create_dir_all(link.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink(&outside, &link).unwrap();
+                assert!(transpiler_cache(&root).is_err());
+                assert!(fs::read_dir(outside).unwrap().next().is_none());
+                fs::remove_dir_all(root).unwrap();
+            }
+        }
+
+        #[test]
         fn scanner_cache_accepts_owned_project_directory() {
             let root = scanner_cache_fixture();
             let cache = root.join(".jait/cache");

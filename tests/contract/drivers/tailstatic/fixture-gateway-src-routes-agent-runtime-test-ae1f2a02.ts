@@ -90,7 +90,7 @@ await (async()=>{
         __jait_capture(2, ((await app.inject({ method: "GET", url, headers: otherHeaders })).statusCode));
         const response = await app.inject({ method: "GET", url, headers });
         __jait_capture(3, (response.statusCode));
-        __jait_capture(4, (response.json()), ({ running: true, startedAt }));
+        __jait_capture(4, (response.json()), ({ running: true, startedAt, state: "running" }));
       }
       // A bound session streaming without this persona must not count toward it.
       const readProfiles = async () => (await app.inject({ method: "GET", url: "/api/persona-agents", headers })).json().agents;
@@ -98,17 +98,18 @@ await (async()=>{
       __jait_capture(6, ((await app.inject({ method: "GET", url: "/api/persona-agents", headers: otherHeaders })).json().agents));
       threadService.addActivity(thread.id, "tool.approval", "Approval required", { requestId: "approval-one", tool: "terminal.run" });
       __jait_capture(7, (await readProfiles()));
+      __jait_capture(8, ((await app.inject({ method: "GET", url: `/api/threads/${thread.id}/runtime`, headers })).json()), ({ running: true, startedAt, state: "waiting" }));
       // An unrelated result cannot clear this approval.
       threadService.addActivity(thread.id, "tool.result", "Other tool finished", { tool: "file.read" });
-      __jait_capture(8, (await readProfiles()));
-      threadService.addActivity(thread.id, "tool.approval-response", "Tool approved", { requestId: "approval-one", approved: true });
       __jait_capture(9, (await readProfiles()));
+      threadService.addActivity(thread.id, "tool.approval-response", "Tool approved", { requestId: "approval-one", approved: true });
+      __jait_capture(10, (await readProfiles()));
       __chatTestUtils.activeStreams.delete(session.id);
       // A stale durable marker alone must not show a stopped chat as working.
-      __jait_capture(10, ((await app.inject({ method: "GET", url: `/api/sessions/${session.id}/runtime`, headers })).json()));
+      __jait_capture(11, ((await app.inject({ method: "GET", url: `/api/sessions/${session.id}/runtime`, headers })).json()));
       threadService.markInterrupted(thread.id);
-      __jait_capture(11, (await readProfiles()));
-      __jait_capture(12, ((await app.inject({ method: "GET", url: `/api/threads/${thread.id}/runtime`, headers })).json()));
+      __jait_capture(12, (await readProfiles()));
+      __jait_capture(13, ((await app.inject({ method: "GET", url: `/api/threads/${thread.id}/runtime`, headers })).json()));
     } finally {
       __chatTestUtils.activeStreams.delete(session.id);
       await app.close();

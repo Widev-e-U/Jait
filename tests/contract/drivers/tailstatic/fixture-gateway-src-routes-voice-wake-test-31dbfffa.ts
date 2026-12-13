@@ -68,12 +68,27 @@ await (async()=>{
       payload: { transcript: "Hey Jay, check the network" },
     });
     __jait_capture(0, ((await send()).statusCode));
-    __jait_capture(1, ((await send(`Bearer ${token}`)).json()));
-    __jait_capture(2, (review.mock.calls));
+    const sendBody = (contentType: string, payload: string) => app.inject({
+      method: "POST",
+      url: "/api/voice/wake-candidate",
+      headers: { authorization: `Bearer ${token}`, "content-type": contentType },
+      payload,
+    });
+    const malformed = await sendBody("application/json", "{");
+    __jait_capture(1, (malformed.statusCode));
+    __jait_capture(2, (malformed.json()));
+    const oversized = await sendBody("application/json", JSON.stringify({ transcript: "a".repeat(4096) }));
+    __jait_capture(3, (oversized.statusCode));
+    __jait_capture(4, (oversized.json()));
+    const unsupported = await sendBody("application/octet-stream", "{}");
+    __jait_capture(5, (unsupported.statusCode));
+    __jait_capture(6, (unsupported.json()));
+    __jait_capture(7, ((await send(`Bearer ${token}`)).json()));
+    __jait_capture(8, (review.mock.calls));
     disabledTools = [];
-    __jait_capture(3, ((await send(`Bearer ${token}`)).json()));
-    __jait_capture(4, ((await send(`Bearer ${token}`)).json()));
-    __jait_capture(5, (review.mock.calls));
+    __jait_capture(9, ((await send(`Bearer ${token}`)).json()));
+    __jait_capture(10, ((await send(`Bearer ${token}`)).json()));
+    __jait_capture(11, (review.mock.calls));
     await app.close();
   
 })();

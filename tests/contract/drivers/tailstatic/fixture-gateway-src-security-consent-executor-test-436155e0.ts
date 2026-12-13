@@ -1582,6 +1582,785 @@ await (async()=>{
 
 break;
 }
+case "tailstatic_packages_gateway_src_security_consent_executor_test_ts_307_3_each0": {
+
+
+const context: ToolContext = {
+  sessionId: "consent-sensitive-session",
+  actionId: "consent-sensitive-action",
+  projectRoot: "/tmp/jait-project",
+  requestedBy: "test",
+};
+const consentSensitiveTools = [
+  {
+    name: "terminal.run",
+    input: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedSummary: "Run command: bun test packages/gateway/src/security/consent-executor.test.ts",
+    expectedPreview: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "file.write",
+    input: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedSummary: "Write to file: src/generated-consent-note.ts",
+    expectedPreview: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "gateway.redeploy",
+    input: { version: "1.2.3", skipCanary: true },
+    expectedSummary: "Execute tool: gateway.redeploy",
+    expectedPreview: { version: "1.2.3", skipCanary: true },
+    expectedRisk: "high",
+    expectedConsentLevel: "always",
+  },
+] as const;
+function createMockTool(name: string, execute: ReturnType<typeof vi.fn>): ToolDefinition {
+  return {
+    name,
+    description: `Mock ${name}`,
+    tier: "standard",
+    category: name === "gateway.redeploy" ? "gateway" : name.startsWith("file.") ? "filesystem" : "terminal",
+    source: "builtin",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+    execute: execute as ToolDefinition["execute"],
+  };
+}
+function createExecutor() {
+  const executions = new Map<string, ReturnType<typeof vi.fn>>();
+  const toolRegistry = new ToolRegistry();
+
+  for (const tool of consentSensitiveTools) {
+    const execute = vi.fn(async (_input: unknown): Promise<ToolResult> => ({
+      ok: true,
+      message: `${tool.name} executed`,
+      data: { toolName: tool.name },
+    }));
+    executions.set(tool.name, execute);
+    toolRegistry.register(createMockTool(tool.name, execute));
+  }
+
+  const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+  const sessionApprovals = new Set<string>();
+  const executor = new ConsentAwareExecutor({
+    toolRegistry,
+    consentManager,
+    trustEngine: new TrustEngine(),
+    permissions: getProfile("coding"),
+    sessionApprovals,
+    profileName: "coding",
+  });
+
+  return { consentManager, executor, executions, sessionApprovals };
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const tool = "email_send";
+const input = { to: "review@example.test", subject: "Status", body: "Ready" };
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
+    const execute = vi.fn(async () => ({ ok: true, message: "Done" }));
+    registry.register(createMockTool(tool, execute));
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+    const executor = new ConsentAwareExecutor({ toolRegistry: registry, consentManager,
+      trustEngine: new TrustEngine(), permissions: getProfile("coding"), sessionApprovals: new Set() });
+    const supervised = { ...context, sessionId: "channel:telegram:current-chat" };
+    const denied = executor.execute(tool, input, supervised);
+    __jait_capture(0, (execute.mock.calls));
+    const request = consentManager.listPending()[0]!;
+    __jait_capture(1, (request.preview));
+    consentManager.reject(request.id, "click");
+    __jait_capture(2, ((await denied).ok));
+    __jait_capture(3, (execute.mock.calls));
+    const allowed = executor.execute(tool, input, supervised);
+    consentManager.approve(consentManager.listPending()[0]!.id, "click");
+    __jait_capture(4, ((await allowed).ok));
+    __jait_capture(5, (execute.mock.calls));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_security_consent_executor_test_ts_307_3_each1": {
+
+
+const context: ToolContext = {
+  sessionId: "consent-sensitive-session",
+  actionId: "consent-sensitive-action",
+  projectRoot: "/tmp/jait-project",
+  requestedBy: "test",
+};
+const consentSensitiveTools = [
+  {
+    name: "terminal.run",
+    input: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedSummary: "Run command: bun test packages/gateway/src/security/consent-executor.test.ts",
+    expectedPreview: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "file.write",
+    input: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedSummary: "Write to file: src/generated-consent-note.ts",
+    expectedPreview: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "gateway.redeploy",
+    input: { version: "1.2.3", skipCanary: true },
+    expectedSummary: "Execute tool: gateway.redeploy",
+    expectedPreview: { version: "1.2.3", skipCanary: true },
+    expectedRisk: "high",
+    expectedConsentLevel: "always",
+  },
+] as const;
+function createMockTool(name: string, execute: ReturnType<typeof vi.fn>): ToolDefinition {
+  return {
+    name,
+    description: `Mock ${name}`,
+    tier: "standard",
+    category: name === "gateway.redeploy" ? "gateway" : name.startsWith("file.") ? "filesystem" : "terminal",
+    source: "builtin",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+    execute: execute as ToolDefinition["execute"],
+  };
+}
+function createExecutor() {
+  const executions = new Map<string, ReturnType<typeof vi.fn>>();
+  const toolRegistry = new ToolRegistry();
+
+  for (const tool of consentSensitiveTools) {
+    const execute = vi.fn(async (_input: unknown): Promise<ToolResult> => ({
+      ok: true,
+      message: `${tool.name} executed`,
+      data: { toolName: tool.name },
+    }));
+    executions.set(tool.name, execute);
+    toolRegistry.register(createMockTool(tool.name, execute));
+  }
+
+  const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+  const sessionApprovals = new Set<string>();
+  const executor = new ConsentAwareExecutor({
+    toolRegistry,
+    consentManager,
+    trustEngine: new TrustEngine(),
+    permissions: getProfile("coding"),
+    sessionApprovals,
+    profileName: "coding",
+  });
+
+  return { consentManager, executor, executions, sessionApprovals };
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const tool = "channel.send";
+const input = { channelId: "telegram", conversationId: "another-chat", text: "Ready" };
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
+    const execute = vi.fn(async () => ({ ok: true, message: "Done" }));
+    registry.register(createMockTool(tool, execute));
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+    const executor = new ConsentAwareExecutor({ toolRegistry: registry, consentManager,
+      trustEngine: new TrustEngine(), permissions: getProfile("coding"), sessionApprovals: new Set() });
+    const supervised = { ...context, sessionId: "channel:telegram:current-chat" };
+    const denied = executor.execute(tool, input, supervised);
+    __jait_capture(0, (execute.mock.calls));
+    const request = consentManager.listPending()[0]!;
+    __jait_capture(1, (request.preview));
+    consentManager.reject(request.id, "click");
+    __jait_capture(2, ((await denied).ok));
+    __jait_capture(3, (execute.mock.calls));
+    const allowed = executor.execute(tool, input, supervised);
+    consentManager.approve(consentManager.listPending()[0]!.id, "click");
+    __jait_capture(4, ((await allowed).ok));
+    __jait_capture(5, (execute.mock.calls));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_security_consent_executor_test_ts_307_3_each2": {
+
+
+const context: ToolContext = {
+  sessionId: "consent-sensitive-session",
+  actionId: "consent-sensitive-action",
+  projectRoot: "/tmp/jait-project",
+  requestedBy: "test",
+};
+const consentSensitiveTools = [
+  {
+    name: "terminal.run",
+    input: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedSummary: "Run command: bun test packages/gateway/src/security/consent-executor.test.ts",
+    expectedPreview: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "file.write",
+    input: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedSummary: "Write to file: src/generated-consent-note.ts",
+    expectedPreview: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "gateway.redeploy",
+    input: { version: "1.2.3", skipCanary: true },
+    expectedSummary: "Execute tool: gateway.redeploy",
+    expectedPreview: { version: "1.2.3", skipCanary: true },
+    expectedRisk: "high",
+    expectedConsentLevel: "always",
+  },
+] as const;
+function createMockTool(name: string, execute: ReturnType<typeof vi.fn>): ToolDefinition {
+  return {
+    name,
+    description: `Mock ${name}`,
+    tier: "standard",
+    category: name === "gateway.redeploy" ? "gateway" : name.startsWith("file.") ? "filesystem" : "terminal",
+    source: "builtin",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+    execute: execute as ToolDefinition["execute"],
+  };
+}
+function createExecutor() {
+  const executions = new Map<string, ReturnType<typeof vi.fn>>();
+  const toolRegistry = new ToolRegistry();
+
+  for (const tool of consentSensitiveTools) {
+    const execute = vi.fn(async (_input: unknown): Promise<ToolResult> => ({
+      ok: true,
+      message: `${tool.name} executed`,
+      data: { toolName: tool.name },
+    }));
+    executions.set(tool.name, execute);
+    toolRegistry.register(createMockTool(tool.name, execute));
+  }
+
+  const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+  const sessionApprovals = new Set<string>();
+  const executor = new ConsentAwareExecutor({
+    toolRegistry,
+    consentManager,
+    trustEngine: new TrustEngine(),
+    permissions: getProfile("coding"),
+    sessionApprovals,
+    profileName: "coding",
+  });
+
+  return { consentManager, executor, executions, sessionApprovals };
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const tool = "browser.eval";
+const input = { expression: "document.title" };
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
+    const execute = vi.fn(async () => ({ ok: true, message: "Done" }));
+    registry.register(createMockTool(tool, execute));
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+    const executor = new ConsentAwareExecutor({ toolRegistry: registry, consentManager,
+      trustEngine: new TrustEngine(), permissions: getProfile("coding"), sessionApprovals: new Set() });
+    const supervised = { ...context, sessionId: "channel:telegram:current-chat" };
+    const denied = executor.execute(tool, input, supervised);
+    __jait_capture(0, (execute.mock.calls));
+    const request = consentManager.listPending()[0]!;
+    __jait_capture(1, (request.preview));
+    consentManager.reject(request.id, "click");
+    __jait_capture(2, ((await denied).ok));
+    __jait_capture(3, (execute.mock.calls));
+    const allowed = executor.execute(tool, input, supervised);
+    consentManager.approve(consentManager.listPending()[0]!.id, "click");
+    __jait_capture(4, ((await allowed).ok));
+    __jait_capture(5, (execute.mock.calls));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_security_consent_executor_test_ts_332_3_each0": {
+
+
+const context: ToolContext = {
+  sessionId: "consent-sensitive-session",
+  actionId: "consent-sensitive-action",
+  projectRoot: "/tmp/jait-project",
+  requestedBy: "test",
+};
+const consentSensitiveTools = [
+  {
+    name: "terminal.run",
+    input: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedSummary: "Run command: bun test packages/gateway/src/security/consent-executor.test.ts",
+    expectedPreview: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "file.write",
+    input: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedSummary: "Write to file: src/generated-consent-note.ts",
+    expectedPreview: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "gateway.redeploy",
+    input: { version: "1.2.3", skipCanary: true },
+    expectedSummary: "Execute tool: gateway.redeploy",
+    expectedPreview: { version: "1.2.3", skipCanary: true },
+    expectedRisk: "high",
+    expectedConsentLevel: "always",
+  },
+] as const;
+function createMockTool(name: string, execute: ReturnType<typeof vi.fn>): ToolDefinition {
+  return {
+    name,
+    description: `Mock ${name}`,
+    tier: "standard",
+    category: name === "gateway.redeploy" ? "gateway" : name.startsWith("file.") ? "filesystem" : "terminal",
+    source: "builtin",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+    execute: execute as ToolDefinition["execute"],
+  };
+}
+function createExecutor() {
+  const executions = new Map<string, ReturnType<typeof vi.fn>>();
+  const toolRegistry = new ToolRegistry();
+
+  for (const tool of consentSensitiveTools) {
+    const execute = vi.fn(async (_input: unknown): Promise<ToolResult> => ({
+      ok: true,
+      message: `${tool.name} executed`,
+      data: { toolName: tool.name },
+    }));
+    executions.set(tool.name, execute);
+    toolRegistry.register(createMockTool(tool.name, execute));
+  }
+
+  const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+  const sessionApprovals = new Set<string>();
+  const executor = new ConsentAwareExecutor({
+    toolRegistry,
+    consentManager,
+    trustEngine: new TrustEngine(),
+    permissions: getProfile("coding"),
+    sessionApprovals,
+    profileName: "coding",
+  });
+
+  return { consentManager, executor, executions, sessionApprovals };
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const tool = "email_send";
+const input = { to: "review@example.test", subject: "Status", body: "Ready" };
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
+    const execute = vi.fn(async () => ({ ok: true, message: "Done" }));
+    registry.register(createMockTool(tool, execute));
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+    const executor = new ConsentAwareExecutor({ toolRegistry: registry, consentManager,
+      trustEngine: new TrustEngine(), permissions: getProfile("coding"), sessionApprovals: new Set() });
+    const fullAccess = { ...context, sessionId: "channel:telegram:current-chat", runtimeMode: "full-access" as const };
+    const plan = await executor.execute(tool, input, fullAccess, { dryRun: true });
+    __jait_capture(0, (plan.data));
+    __jait_capture(1, (execute.mock.calls));
+
+    const result = await executor.execute(tool, input, fullAccess);
+    __jait_capture(2, (result.ok));
+    __jait_capture(3, (execute.mock.calls));
+    __jait_capture(4, (consentManager.pendingCount));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_security_consent_executor_test_ts_332_3_each1": {
+
+
+const context: ToolContext = {
+  sessionId: "consent-sensitive-session",
+  actionId: "consent-sensitive-action",
+  projectRoot: "/tmp/jait-project",
+  requestedBy: "test",
+};
+const consentSensitiveTools = [
+  {
+    name: "terminal.run",
+    input: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedSummary: "Run command: bun test packages/gateway/src/security/consent-executor.test.ts",
+    expectedPreview: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "file.write",
+    input: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedSummary: "Write to file: src/generated-consent-note.ts",
+    expectedPreview: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "gateway.redeploy",
+    input: { version: "1.2.3", skipCanary: true },
+    expectedSummary: "Execute tool: gateway.redeploy",
+    expectedPreview: { version: "1.2.3", skipCanary: true },
+    expectedRisk: "high",
+    expectedConsentLevel: "always",
+  },
+] as const;
+function createMockTool(name: string, execute: ReturnType<typeof vi.fn>): ToolDefinition {
+  return {
+    name,
+    description: `Mock ${name}`,
+    tier: "standard",
+    category: name === "gateway.redeploy" ? "gateway" : name.startsWith("file.") ? "filesystem" : "terminal",
+    source: "builtin",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+    execute: execute as ToolDefinition["execute"],
+  };
+}
+function createExecutor() {
+  const executions = new Map<string, ReturnType<typeof vi.fn>>();
+  const toolRegistry = new ToolRegistry();
+
+  for (const tool of consentSensitiveTools) {
+    const execute = vi.fn(async (_input: unknown): Promise<ToolResult> => ({
+      ok: true,
+      message: `${tool.name} executed`,
+      data: { toolName: tool.name },
+    }));
+    executions.set(tool.name, execute);
+    toolRegistry.register(createMockTool(tool.name, execute));
+  }
+
+  const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+  const sessionApprovals = new Set<string>();
+  const executor = new ConsentAwareExecutor({
+    toolRegistry,
+    consentManager,
+    trustEngine: new TrustEngine(),
+    permissions: getProfile("coding"),
+    sessionApprovals,
+    profileName: "coding",
+  });
+
+  return { consentManager, executor, executions, sessionApprovals };
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const tool = "channel.send";
+const input = { channelId: "telegram", conversationId: "another-chat", text: "Ready" };
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
+    const execute = vi.fn(async () => ({ ok: true, message: "Done" }));
+    registry.register(createMockTool(tool, execute));
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+    const executor = new ConsentAwareExecutor({ toolRegistry: registry, consentManager,
+      trustEngine: new TrustEngine(), permissions: getProfile("coding"), sessionApprovals: new Set() });
+    const fullAccess = { ...context, sessionId: "channel:telegram:current-chat", runtimeMode: "full-access" as const };
+    const plan = await executor.execute(tool, input, fullAccess, { dryRun: true });
+    __jait_capture(0, (plan.data));
+    __jait_capture(1, (execute.mock.calls));
+
+    const result = await executor.execute(tool, input, fullAccess);
+    __jait_capture(2, (result.ok));
+    __jait_capture(3, (execute.mock.calls));
+    __jait_capture(4, (consentManager.pendingCount));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_security_consent_executor_test_ts_332_3_each2": {
+
+
+const context: ToolContext = {
+  sessionId: "consent-sensitive-session",
+  actionId: "consent-sensitive-action",
+  projectRoot: "/tmp/jait-project",
+  requestedBy: "test",
+};
+const consentSensitiveTools = [
+  {
+    name: "terminal.run",
+    input: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedSummary: "Run command: bun test packages/gateway/src/security/consent-executor.test.ts",
+    expectedPreview: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "file.write",
+    input: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedSummary: "Write to file: src/generated-consent-note.ts",
+    expectedPreview: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "gateway.redeploy",
+    input: { version: "1.2.3", skipCanary: true },
+    expectedSummary: "Execute tool: gateway.redeploy",
+    expectedPreview: { version: "1.2.3", skipCanary: true },
+    expectedRisk: "high",
+    expectedConsentLevel: "always",
+  },
+] as const;
+function createMockTool(name: string, execute: ReturnType<typeof vi.fn>): ToolDefinition {
+  return {
+    name,
+    description: `Mock ${name}`,
+    tier: "standard",
+    category: name === "gateway.redeploy" ? "gateway" : name.startsWith("file.") ? "filesystem" : "terminal",
+    source: "builtin",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+    execute: execute as ToolDefinition["execute"],
+  };
+}
+function createExecutor() {
+  const executions = new Map<string, ReturnType<typeof vi.fn>>();
+  const toolRegistry = new ToolRegistry();
+
+  for (const tool of consentSensitiveTools) {
+    const execute = vi.fn(async (_input: unknown): Promise<ToolResult> => ({
+      ok: true,
+      message: `${tool.name} executed`,
+      data: { toolName: tool.name },
+    }));
+    executions.set(tool.name, execute);
+    toolRegistry.register(createMockTool(tool.name, execute));
+  }
+
+  const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+  const sessionApprovals = new Set<string>();
+  const executor = new ConsentAwareExecutor({
+    toolRegistry,
+    consentManager,
+    trustEngine: new TrustEngine(),
+    permissions: getProfile("coding"),
+    sessionApprovals,
+    profileName: "coding",
+  });
+
+  return { consentManager, executor, executions, sessionApprovals };
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const tool = "browser.eval";
+const input = { expression: "document.title" };
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
+    const execute = vi.fn(async () => ({ ok: true, message: "Done" }));
+    registry.register(createMockTool(tool, execute));
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+    const executor = new ConsentAwareExecutor({ toolRegistry: registry, consentManager,
+      trustEngine: new TrustEngine(), permissions: getProfile("coding"), sessionApprovals: new Set() });
+    const fullAccess = { ...context, sessionId: "channel:telegram:current-chat", runtimeMode: "full-access" as const };
+    const plan = await executor.execute(tool, input, fullAccess, { dryRun: true });
+    __jait_capture(0, (plan.data));
+    __jait_capture(1, (execute.mock.calls));
+
+    const result = await executor.execute(tool, input, fullAccess);
+    __jait_capture(2, (result.ok));
+    __jait_capture(3, (execute.mock.calls));
+    __jait_capture(4, (consentManager.pendingCount));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_security_consent_executor_test_ts_332_3_each3": {
+
+
+const context: ToolContext = {
+  sessionId: "consent-sensitive-session",
+  actionId: "consent-sensitive-action",
+  projectRoot: "/tmp/jait-project",
+  requestedBy: "test",
+};
+const consentSensitiveTools = [
+  {
+    name: "terminal.run",
+    input: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedSummary: "Run command: bun test packages/gateway/src/security/consent-executor.test.ts",
+    expectedPreview: { command: "bun test packages/gateway/src/security/consent-executor.test.ts" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "file.write",
+    input: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedSummary: "Write to file: src/generated-consent-note.ts",
+    expectedPreview: { path: "src/generated-consent-note.ts", content: "export const generated = true;\n" },
+    expectedRisk: "medium",
+    expectedConsentLevel: "once",
+  },
+  {
+    name: "gateway.redeploy",
+    input: { version: "1.2.3", skipCanary: true },
+    expectedSummary: "Execute tool: gateway.redeploy",
+    expectedPreview: { version: "1.2.3", skipCanary: true },
+    expectedRisk: "high",
+    expectedConsentLevel: "always",
+  },
+] as const;
+function createMockTool(name: string, execute: ReturnType<typeof vi.fn>): ToolDefinition {
+  return {
+    name,
+    description: `Mock ${name}`,
+    tier: "standard",
+    category: name === "gateway.redeploy" ? "gateway" : name.startsWith("file.") ? "filesystem" : "terminal",
+    source: "builtin",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+    execute: execute as ToolDefinition["execute"],
+  };
+}
+function createExecutor() {
+  const executions = new Map<string, ReturnType<typeof vi.fn>>();
+  const toolRegistry = new ToolRegistry();
+
+  for (const tool of consentSensitiveTools) {
+    const execute = vi.fn(async (_input: unknown): Promise<ToolResult> => ({
+      ok: true,
+      message: `${tool.name} executed`,
+      data: { toolName: tool.name },
+    }));
+    executions.set(tool.name, execute);
+    toolRegistry.register(createMockTool(tool.name, execute));
+  }
+
+  const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+  const sessionApprovals = new Set<string>();
+  const executor = new ConsentAwareExecutor({
+    toolRegistry,
+    consentManager,
+    trustEngine: new TrustEngine(),
+    permissions: getProfile("coding"),
+    sessionApprovals,
+    profileName: "coding",
+  });
+
+  return { consentManager, executor, executions, sessionApprovals };
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const tool = "channel.send";
+const input = { channelId: "telegram", conversationId: "another-chat", prompt: "Summarize the status" };
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
+    const execute = vi.fn(async () => ({ ok: true, message: "Done" }));
+    registry.register(createMockTool(tool, execute));
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+    const executor = new ConsentAwareExecutor({ toolRegistry: registry, consentManager,
+      trustEngine: new TrustEngine(), permissions: getProfile("coding"), sessionApprovals: new Set() });
+    const fullAccess = { ...context, sessionId: "channel:telegram:current-chat", runtimeMode: "full-access" as const };
+    const plan = await executor.execute(tool, input, fullAccess, { dryRun: true });
+    __jait_capture(0, (plan.data));
+    __jait_capture(1, (execute.mock.calls));
+
+    const result = await executor.execute(tool, input, fullAccess);
+    __jait_capture(2, (result.ok));
+    __jait_capture(3, (execute.mock.calls));
+    __jait_capture(4, (consentManager.pendingCount));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
 default: throw new Error('unknown tailstatic fixture');
  }
  return __jait_observations;

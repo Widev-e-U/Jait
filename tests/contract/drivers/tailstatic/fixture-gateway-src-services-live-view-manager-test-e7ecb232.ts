@@ -46,10 +46,10 @@ const stopContainer = vi.fn();
 const reserveLocalPort = vi.fn();
 const spawn = vi.fn();
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/security/sandbox-manager.ts",import.meta.url)), () => ({
-  SandboxManager: vi.fn().mockImplementation(() => ({
-    startBrowserSandbox,
-    stopContainer,
-  })),
+  SandboxManager: vi.fn(class {
+    startBrowserSandbox = startBrowserSandbox;
+    stopContainer = stopContainer;
+  }),
   reserveLocalPort,
 }));
 await vi.mock("node:child_process", () => ({
@@ -57,11 +57,11 @@ await vi.mock("node:child_process", () => ({
 }));
 
 /*__jait_scope_open__*/{
-const __jait_hook_462 = () => {
+const __jait_hook_477 = () => {
     vi.clearAllMocks();
     reserveLocalPort.mockResolvedValue(6100);
   };
-await __jait_hook_462();
+await __jait_hook_477();
 try {
 await (async()=>{
 
@@ -98,10 +98,10 @@ const stopContainer = vi.fn();
 const reserveLocalPort = vi.fn();
 const spawn = vi.fn();
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/security/sandbox-manager.ts",import.meta.url)), () => ({
-  SandboxManager: vi.fn().mockImplementation(() => ({
-    startBrowserSandbox,
-    stopContainer,
-  })),
+  SandboxManager: vi.fn(class {
+    startBrowserSandbox = startBrowserSandbox;
+    stopContainer = stopContainer;
+  }),
   reserveLocalPort,
 }));
 await vi.mock("node:child_process", () => ({
@@ -109,11 +109,11 @@ await vi.mock("node:child_process", () => ({
 }));
 
 /*__jait_scope_open__*/{
-const __jait_hook_462 = () => {
+const __jait_hook_477 = () => {
     vi.clearAllMocks();
     reserveLocalPort.mockResolvedValue(6100);
   };
-await __jait_hook_462();
+await __jait_hook_477();
 try {
 await (async()=>{
 

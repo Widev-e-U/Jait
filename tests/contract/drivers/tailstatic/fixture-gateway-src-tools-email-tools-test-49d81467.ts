@@ -43,7 +43,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_18_3_each0": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_20_3_each0": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -53,8 +53,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -74,10 +76,11 @@ await (async()=>{
     __jait_capture(1, (service[method].mock.calls), ([...args]));
     __jait_capture(2, (JSON.stringify(result)));
     if (name === "email_read") __jait_capture(3, (result.data));
-    if (["email_send", "email_tag", "email_delete"].includes(name)) {
-      __jait_capture(4, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
+    if (name === "email_draft") __jait_capture(4, (result.data), (output));
+    if (["email_send", "email_draft", "email_tag", "email_delete"].includes(name)) {
+      __jait_capture(5, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
     } else {
-      __jait_capture(5, (ws.sendUICommand.mock.calls));
+      __jait_capture(6, (ws.sendUICommand.mock.calls));
     }
   
 })();
@@ -90,7 +93,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_33_3_each0": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_36_3_each0": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -100,8 +103,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -129,7 +134,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_18_3_each1": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_20_3_each1": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -139,8 +144,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -159,10 +166,11 @@ await (async()=>{
     __jait_capture(1, (service[method].mock.calls), ([...args]));
     __jait_capture(2, (JSON.stringify(result)));
     if (name === "email_read") __jait_capture(3, (result.data));
-    if (["email_send", "email_tag", "email_delete"].includes(name)) {
-      __jait_capture(4, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
+    if (name === "email_draft") __jait_capture(4, (result.data), (output));
+    if (["email_send", "email_draft", "email_tag", "email_delete"].includes(name)) {
+      __jait_capture(5, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
     } else {
-      __jait_capture(5, (ws.sendUICommand.mock.calls));
+      __jait_capture(6, (ws.sendUICommand.mock.calls));
     }
   
 })();
@@ -175,7 +183,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_33_3_each1": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_36_3_each1": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -185,8 +193,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -213,7 +223,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_18_3_each2": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_20_3_each2": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -223,14 +233,16 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
 /*__jait_scope_open__*/{
-const { name, method, input, args, output } = { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined };
+const { name, method, input, args, output } = { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined };
 /*__jait_scope_open__*/{
 
 try {
@@ -244,10 +256,11 @@ await (async()=>{
     __jait_capture(1, (service[method].mock.calls), ([...args]));
     __jait_capture(2, (JSON.stringify(result)));
     if (name === "email_read") __jait_capture(3, (result.data));
-    if (["email_send", "email_tag", "email_delete"].includes(name)) {
-      __jait_capture(4, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
+    if (name === "email_draft") __jait_capture(4, (result.data));
+    if (["email_send", "email_draft", "email_tag", "email_delete"].includes(name)) {
+      __jait_capture(5, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
     } else {
-      __jait_capture(5, (ws.sendUICommand.mock.calls));
+      __jait_capture(6, (ws.sendUICommand.mock.calls));
     }
   
 })();
@@ -260,7 +273,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_33_3_each2": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_36_3_each2": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -270,14 +283,16 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
 /*__jait_scope_open__*/{
-const { name, method, input, args, output } = { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined };
+const { name, method, input, args, output } = { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined };
 /*__jait_scope_open__*/{
 
 try {
@@ -299,7 +314,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_18_3_each3": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_20_3_each3": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -309,8 +324,101 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
+  { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
+  { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
+];
+/*__jait_scope_open__*/{
+const { name, method, input, args, output } = { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } };
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const service = { [method]: vi.fn().mockResolvedValue(output) };
+    const ws = { sendUICommand: vi.fn() };
+    const tool = createEmailTools(service as unknown as EmailService, ws as unknown as WsControlPlane).find((tool) => tool.name === name)!;
+    const result = await tool.execute(input, context);
+    __jait_capture(0, (result.ok));
+    __jait_capture(1, (service[method].mock.calls), ([...args]));
+    __jait_capture(2, (JSON.stringify(result)));
+    if (name === "email_read") __jait_capture(3, (result.data));
+    if (name === "email_draft") __jait_capture(4, (result.data));
+    if (["email_send", "email_draft", "email_tag", "email_delete"].includes(name)) {
+      __jait_capture(5, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
+    } else {
+      __jait_capture(6, (ws.sendUICommand.mock.calls));
+    }
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_36_3_each3": {
+
+
+const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
+const account = { id: "account-1", email: "owner@example.test", provider: "gmail", accessToken: "must-not-leak" };
+const message = { id: "message-1", subject: "Maintenance window", from: "admin@example.test", date: "2026-10-09T08:00:00Z", bodyText: "", bodyHtml: "<p>Review the <b>asset inventory</b>.</p>" };
+const cases = [
+  { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
+    args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
+  { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
+  { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
+  { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
+];
+/*__jait_scope_open__*/{
+const { name, method, input, args, output } = { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } };
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const service = { [method]: vi.fn().mockRejectedValue(new Error("Mailbox disconnected")) };
+    const ws = { sendUICommand: vi.fn() };
+    const tool = createEmailTools(service as unknown as EmailService, ws as unknown as WsControlPlane).find((tool) => tool.name === name)!;
+    __jait_capture(0, (await tool.execute(input, context)));
+    __jait_capture(1, (ws.sendUICommand.mock.calls));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_20_3_each4": {
+
+
+const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
+const account = { id: "account-1", email: "owner@example.test", provider: "gmail", accessToken: "must-not-leak" };
+const message = { id: "message-1", subject: "Maintenance window", from: "admin@example.test", date: "2026-10-09T08:00:00Z", bodyText: "", bodyHtml: "<p>Review the <b>asset inventory</b>.</p>" };
+const cases = [
+  { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
+    args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
+  { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -329,10 +437,11 @@ await (async()=>{
     __jait_capture(1, (service[method].mock.calls), ([...args]));
     __jait_capture(2, (JSON.stringify(result)));
     if (name === "email_read") __jait_capture(3, (result.data));
-    if (["email_send", "email_tag", "email_delete"].includes(name)) {
-      __jait_capture(4, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
+    if (name === "email_draft") __jait_capture(4, (result.data));
+    if (["email_send", "email_draft", "email_tag", "email_delete"].includes(name)) {
+      __jait_capture(5, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
     } else {
-      __jait_capture(5, (ws.sendUICommand.mock.calls));
+      __jait_capture(6, (ws.sendUICommand.mock.calls));
     }
   
 })();
@@ -345,7 +454,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_33_3_each3": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_36_3_each4": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -355,8 +464,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -383,7 +494,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_18_3_each4": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_20_3_each5": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -393,8 +504,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -413,10 +526,11 @@ await (async()=>{
     __jait_capture(1, (service[method].mock.calls), ([...args]));
     __jait_capture(2, (JSON.stringify(result)));
     if (name === "email_read") __jait_capture(3, (result.data));
-    if (["email_send", "email_tag", "email_delete"].includes(name)) {
-      __jait_capture(4, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
+    if (name === "email_draft") __jait_capture(4, (result.data));
+    if (["email_send", "email_draft", "email_tag", "email_delete"].includes(name)) {
+      __jait_capture(5, (ws.sendUICommand.mock.calls), ([{ command: "email.control", data: { action: "refresh", accountId: "account-1" } },context.sessionId]));
     } else {
-      __jait_capture(5, (ws.sendUICommand.mock.calls));
+      __jait_capture(6, (ws.sendUICommand.mock.calls));
     }
   
 })();
@@ -429,7 +543,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_33_3_each4": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_36_3_each5": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -439,8 +553,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -467,7 +583,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_42_3": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_45_3": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -477,8 +593,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -503,7 +621,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_55_3": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_58_3": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -513,8 +631,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -542,7 +662,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_66_3": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_69_3": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -552,8 +672,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -578,7 +700,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_74_3": {
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_77_3": {
 
 
 const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -588,8 +710,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -604,6 +728,132 @@ await (async()=>{
     __jait_capture(0, (result.ok));
     __jait_capture(1, (service.listAccounts.mock.calls));
     __jait_capture(2, (JSON.stringify(result)));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_89_3_each0": {
+
+
+const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
+const account = { id: "account-1", email: "owner@example.test", provider: "gmail", accessToken: "must-not-leak" };
+const message = { id: "message-1", subject: "Maintenance window", from: "admin@example.test", date: "2026-10-09T08:00:00Z", bodyText: "", bodyHtml: "<p>Review the <b>asset inventory</b>.</p>" };
+const cases = [
+  { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
+    args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
+  { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
+  { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
+  { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
+];
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const name = "email_draft";
+
+try {
+await (async()=>{
+
+    const service = { createDraft: vi.fn(), sendMessage: vi.fn() };
+    const tool = createEmailTools(service as unknown as EmailService).find(tool => tool.name === name)!;
+    for (const body of ["Hello, please review. Regards, Sam", "Hello,\\nPlease review.", "\nPlease review.\n"]) {
+      __jait_capture(0, (await tool.execute({ body }, context)));
+    }
+    __jait_capture(1, (service.createDraft.mock.calls));
+    __jait_capture(2, (service.sendMessage.mock.calls));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_89_3_each1": {
+
+
+const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
+const account = { id: "account-1", email: "owner@example.test", provider: "gmail", accessToken: "must-not-leak" };
+const message = { id: "message-1", subject: "Maintenance window", from: "admin@example.test", date: "2026-10-09T08:00:00Z", bodyText: "", bodyHtml: "<p>Review the <b>asset inventory</b>.</p>" };
+const cases = [
+  { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
+    args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
+  { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
+  { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
+  { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
+];
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const name = "email_send";
+
+try {
+await (async()=>{
+
+    const service = { createDraft: vi.fn(), sendMessage: vi.fn() };
+    const tool = createEmailTools(service as unknown as EmailService).find(tool => tool.name === name)!;
+    for (const body of ["Hello, please review. Regards, Sam", "Hello,\\nPlease review.", "\nPlease review.\n"]) {
+      __jait_capture(0, (await tool.execute({ body }, context)));
+    }
+    __jait_capture(1, (service.createDraft.mock.calls));
+    __jait_capture(2, (service.sendMessage.mock.calls));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_email_tools_test_ts_101_3": {
+
+
+const context = { sessionId: "email-tests", actionId: "email-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
+const account = { id: "account-1", email: "owner@example.test", provider: "gmail", accessToken: "must-not-leak" };
+const message = { id: "message-1", subject: "Maintenance window", from: "admin@example.test", date: "2026-10-09T08:00:00Z", bodyText: "", bodyHtml: "<p>Review the <b>asset inventory</b>.</p>" };
+const cases = [
+  { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
+    args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
+  { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
+  { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
+  { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
+];
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const service = { createDraft: vi.fn().mockResolvedValue({ accountId: account.id }) };
+    const tool = createEmailTools(service as unknown as EmailService).find(tool => tool.name === "email_draft")!;
+    for (const body of ["<p>Hello,\nplease review.</p>", "Hello <!-- <br> --> please review.", "<p>Hello</p><p>&nbsp;</p>"]) {
+      __jait_capture(0, (await tool.execute({ body, html: true }, context)));
+    }
+    __jait_capture(1, (service.createDraft.mock.calls));
+    for (const body of ["<p>Hello,</p><p>Please review.</p>", "Hello,<br>Please review.", ""]) {
+      __jait_capture(2, (await tool.execute({ body, html: true }, context)));
+      __jait_capture(3, (service.createDraft.mock.calls), (["owner-1",undefined,{ body, html: true }]));
+    }
   
 })();
 

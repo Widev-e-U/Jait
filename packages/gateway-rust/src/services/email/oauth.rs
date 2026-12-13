@@ -71,7 +71,7 @@ pub fn build_authorize_url(
         ),
         EmailProvider::Outlook => (
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-            "offline_access https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read",
+            "offline_access https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite https://graph.microsoft.com/User.Read",
             [("response_mode", "query"), ("prompt", "select_account")],
         ),
     };

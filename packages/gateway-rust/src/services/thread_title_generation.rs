@@ -58,7 +58,7 @@ pub async fn generate_title_via_turn(
     loop {
         tokio::select! {
             biased;
-            _ = &mut deadline => return Err(HostError::Error("Title turn timed out".into())),
+            _ = &mut deadline => return Err(HostError::Error("Provider turn timed out".into())),
             event = subscription.events.recv(), if !closed => {
                 let Some(event) = event else { closed=true; continue; };
                 if event["sessionId"].as_str()!=Some(session) { continue; }

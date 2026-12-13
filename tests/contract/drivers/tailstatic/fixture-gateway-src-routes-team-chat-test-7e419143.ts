@@ -1,19 +1,20 @@
 // Translated fixture from packages/gateway/src/routes/team-chat.test.ts; expected literals are in tail_static.rs.
 
-import { messages } from "../../../../packages/gateway/src/db/schema.js";
-import { SessionStateService } from "../../../../packages/gateway/src/services/session-state.js";
-import { __chatTestUtils, getPersonaChatRuntime } from "../../../../packages/gateway/src/routes/chat.js";
-import { EventEmitter } from "node:events";
-import { createServer } from "../../../../packages/gateway/src/server.js";
-import { loadConfig } from "../../../../packages/gateway/src/config.js";
-import { openDatabase, migrateDatabase } from "../../../../packages/gateway/src/db/index.js";
-import { UserService } from "../../../../packages/gateway/src/services/users.js";
-import { SessionService } from "../../../../packages/gateway/src/services/sessions.js";
-import { ThreadService } from "../../../../packages/gateway/src/services/threads.js";
-import { TeamChatService } from "../../../../packages/gateway/src/services/team-chat.js";
-import { ProviderRegistry } from "../../../../packages/gateway/src/providers/registry.js";
-import { ToolRegistry } from "../../../../packages/gateway/src/tools/registry.js";
-import { signAuthToken } from "../../../../packages/gateway/src/security/http-auth.js";
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 import type { CliProviderAdapter, ProviderEvent, ProviderSession, StartSessionOptions } from "../../../../packages/gateway/src/providers/contracts.js";
 import { vi } from '../tailmock.ts';
@@ -57,9 +58,27 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_84_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_96_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -96,11 +115,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -115,14 +135,136 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
+try {
+await (async()=>{
+
+    const url = "/api/persona-agents/Developer/chat";
+    const open = () => app.inject({ method: "POST", url, headers });
+    const [first, second] = await Promise.all([open(), open()]);
+    __jait_capture(1, (first.statusCode));
+    __jait_capture(2, (second.statusCode));
+    const { sessionId } = first.json();
+    __jait_capture(3, (second.json()), (first.json()));
+    __jait_capture(4, (sessions.getById(sessionId, user.id)));
+    __jait_capture(5, (new ThreadService(opened.db).getPersonaAgent("Developer", user.id)), ({ chatSessionId: sessionId }));
+    const outsider = users.createUser("Other user", "test-password");
+    const outsiderHeaders = { authorization: "Bearer " + await signAuthToken(outsider, config.jwtSecret) };
+    __jait_capture(6, ((await app.inject({ method: "POST", url, headers: outsiderHeaders })).statusCode));
+    sessions.archive(sessionId, user.id);
+    const reopened = await open();
+    __jait_capture(7, (reopened.statusCode));
+    __jait_capture(8, (reopened.json().sessionId), (sessionId));
+  
+})();
+
+} finally {
+await __jait_hook_5142();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_116_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+class TeamProvider implements CliProviderAdapter {
+  readonly id = "codex" as const;
+  readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
+  beforeSend?: () => void;
+  progressContent?: string;
+  replyContent = "Work checked and ready.";
+  private events = new EventEmitter();
+  startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => ({
+    id: "provider-" + options.threadId, providerId: this.id, threadId: options.threadId,
+    status: "running", runtimeMode: options.mode, startedAt: new Date().toISOString(),
+  }));
+  sendTurn = vi.fn(async (sessionId: string, _content: string) => {
+    this.beforeSend?.();
+    setTimeout(() => {
+      if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
+      if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
+      this.events.emit("event", { type: "turn.completed", sessionId });
+    }, 0);
+  });
+  stopSession = vi.fn(async () => {});
+  interruptTurn = vi.fn(async () => {});
+  checkAvailability = async () => true;
+  respondToApproval = async () => {};
+  onEvent(handler: (event: ProviderEvent) => void) {
+    this.events.on("event", handler); return () => this.events.off("event", handler);
+  }
+}
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let app: Awaited<ReturnType<typeof createServer>>;
+let users: UserService;
+let sessions: SessionService;
+let user: ReturnType<UserService["createUser"]>;
+let headers: { authorization: string };
+let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
+let registry: ToolRegistry;
+let roomId: string;
+const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
+const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
+const __jait_hook_3379 = async () => {
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    users = new UserService(opened.db); sessions = new SessionService(opened.db);
+    user = users.createUser("Jakob", "test-password");
+    headers = { authorization: "Bearer " + await signAuthToken(user, config.jwtSecret) };
+    const profiles = new ThreadService(opened.db);
+    for (const id of ["Scrum", "Developer", "QA"]) profiles.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id, name: id, persona: "Persona for " + id, role: id, reportsToId: id === "Scrum" ? null : "Scrum",
+      avatar: "Nova", providerId: "codex", model: "saved-model", requiresApproval: true, paused: false,
+      repositoryIds: [], skillIds: [], allowedTools: [], schedule: { kind: "adaptive", rules: "" },
+      notificationChannels: [], notificationEvents: [],
+    }));
+    provider = new TeamProvider();
+    const providers = new ProviderRegistry(); providers.register(provider);
+    registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
+    app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
+    await app.ready();
+    const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
+    __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
+  };
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -149,15 +291,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_106_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_138_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -194,11 +354,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -213,14 +374,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -238,15 +403,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_119_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_151_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -283,11 +466,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -302,14 +486,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -322,15 +510,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_127_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_159_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -367,11 +573,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -386,14 +593,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -431,15 +642,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_160_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_192_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -476,11 +705,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -495,14 +725,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -523,15 +757,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_176_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_208_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -568,11 +820,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -587,14 +840,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -616,15 +873,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_193_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_225_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -661,11 +936,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -680,14 +956,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -713,15 +993,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_214_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_246_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -758,11 +1056,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -777,14 +1076,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -801,28 +1104,47 @@ await (async()=>{
     __jait_capture(7, (state.messages.at(-1).workThreadId), (workId));
     __jait_capture(8, (state.deliveries[0]), ({ threadId: workId, threadStatus: "completed" }));
     __jait_captureType(9, (sessions.getById(workId)));
+    __jait_capture(10, (sendPush.mock.calls), ([user.id,`/threads?threadId=${workId}`]));
     // Repeating the request creates neither a second message nor work session.
     await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
       payload: { content: "Check this ticket", recipientIds: ["Developer"], clientKey: "ticket" } });
-    __jait_capture(10, (provider.startSession.mock.calls));
+    __jait_capture(11, (provider.startSession.mock.calls));
     // A later handoff to the same conversation must surface its own result.
     await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
       payload: { content: "Retest the change", recipientIds: ["Developer"], targetSessionId: workId, clientKey: "retest" } });
-    await vi.waitFor(async () => __jait_capture(11, ((await snapshot()).deliveries.at(-1)?.status)), { timeout: 10_000 });
-    __jait_capture(12, ((await snapshot()).messages.filter((message: { kind: string }) => message.kind === "result")));
+    await vi.waitFor(async () => __jait_capture(12, ((await snapshot()).deliveries.at(-1)?.status)), { timeout: 10_000 });
+    __jait_capture(13, ((await snapshot()).messages.filter((message: { kind: string }) => message.kind === "result")));
   
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_239_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_275_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -859,11 +1181,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -878,14 +1201,139 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
+try {
+await (async()=>{
+
+    const source = sessions.create({ userId: user.id, name: "Project chat" });
+    const started = await app.inject({ method: "POST", url: `/api/team-rooms/${roomId}/messages`, headers,
+      payload: { content: "Review the changes", recipientIds: ["Developer"], clientKey: "review" } });
+    __jait_capture(1, (started.statusCode));
+    await vi.waitFor(async () => __jait_capture(2, ((await snapshot()).deliveries[0]?.status)));
+    const threadId = (await snapshot()).deliveries[0].threadId;
+    provider.replyContent = "Only approval remains.";
+    const tool = registry.get("team.chat")!;
+    const result = await tool.execute({ action: "send", roomId, content: "What remains?", kind: "question",
+      recipientIds: ["Developer"], targetSessionId: threadId },
+    { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), actionId: "ask" });
+    __jait_capture(3, (result.ok));
+    await vi.waitFor(async () => {
+      const history = await app.inject({ method: "GET", url: `/api/sessions/${source.id}/messages`, headers });
+      __jait_capture(4, (history.json().messages), ([threadId]));
+    }, { timeout: 10_000 });
+    __jait_capture(5, (provider.sendTurn.mock.calls));
+    __jait_capture(6, (provider.startSession.mock.calls));
+    __jait_captureType(7, (sessions.getById(threadId)));
+  
+})();
+
+} finally {
+await __jait_hook_5142();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_300_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+class TeamProvider implements CliProviderAdapter {
+  readonly id = "codex" as const;
+  readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
+  beforeSend?: () => void;
+  progressContent?: string;
+  replyContent = "Work checked and ready.";
+  private events = new EventEmitter();
+  startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => ({
+    id: "provider-" + options.threadId, providerId: this.id, threadId: options.threadId,
+    status: "running", runtimeMode: options.mode, startedAt: new Date().toISOString(),
+  }));
+  sendTurn = vi.fn(async (sessionId: string, _content: string) => {
+    this.beforeSend?.();
+    setTimeout(() => {
+      if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
+      if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
+      this.events.emit("event", { type: "turn.completed", sessionId });
+    }, 0);
+  });
+  stopSession = vi.fn(async () => {});
+  interruptTurn = vi.fn(async () => {});
+  checkAvailability = async () => true;
+  respondToApproval = async () => {};
+  onEvent(handler: (event: ProviderEvent) => void) {
+    this.events.on("event", handler); return () => this.events.off("event", handler);
+  }
+}
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let app: Awaited<ReturnType<typeof createServer>>;
+let users: UserService;
+let sessions: SessionService;
+let user: ReturnType<UserService["createUser"]>;
+let headers: { authorization: string };
+let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
+let registry: ToolRegistry;
+let roomId: string;
+const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
+const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
+const __jait_hook_3379 = async () => {
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    users = new UserService(opened.db); sessions = new SessionService(opened.db);
+    user = users.createUser("Jakob", "test-password");
+    headers = { authorization: "Bearer " + await signAuthToken(user, config.jwtSecret) };
+    const profiles = new ThreadService(opened.db);
+    for (const id of ["Scrum", "Developer", "QA"]) profiles.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id, name: id, persona: "Persona for " + id, role: id, reportsToId: id === "Scrum" ? null : "Scrum",
+      avatar: "Nova", providerId: "codex", model: "saved-model", requiresApproval: true, paused: false,
+      repositoryIds: [], skillIds: [], allowedTools: [], schedule: { kind: "adaptive", rules: "" },
+      notificationChannels: [], notificationEvents: [],
+    }));
+    provider = new TeamProvider();
+    const providers = new ProviderRegistry(); providers.register(provider);
+    registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
+    app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
+    await app.ready();
+    const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
+    __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
+  };
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -925,15 +1373,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_274_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_335_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -970,11 +1436,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -989,14 +1456,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -1019,15 +1490,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_292_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_353_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -1064,11 +1553,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -1083,14 +1573,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -1107,15 +1601,33 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_304_3": {
-
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_365_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
@@ -1152,11 +1664,12 @@ let sessions: SessionService;
 let user: ReturnType<UserService["createUser"]>;
 let headers: { authorization: string };
 let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
 let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_2989 = async () => {
+const __jait_hook_3379 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -1171,14 +1684,18 @@ const __jait_hook_2989 = async () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_4558 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_2989();
+const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3379();
 try {
 await (async()=>{
 
@@ -1194,7 +1711,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_4558();
+await __jait_hook_5142();
 }
 }
 

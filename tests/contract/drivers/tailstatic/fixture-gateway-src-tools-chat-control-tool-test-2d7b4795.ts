@@ -50,10 +50,10 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_chat_control_tool_test_ts_46_3": {
+case "tailstatic_packages_gateway_src_tools_chat_control_tool_test_ts_52_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
-const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", jwtSecret: "chat-control-test-secret" };
+const config = { ...loadConfig(), host: "0.0.0.0", port: 43_123, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", jwtSecret: "chat-control-test-secret" };
 async function setup() {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
@@ -77,12 +77,18 @@ async function setup() {
     } }), { headers: { "Content-Type": "text/event-stream" } });
   }));
   const app = await createServer(config, { db, sqlite, userService, sessionService, sessionStateService: sessionState });
+  const chatOrigins: string[] = [];
+  app.addHook("onRequest", async (request) => {
+    if (request.method === "POST" && request.url === "/api/chat") {
+      chatOrigins.push(`${request.protocol}://${request.headers.host}`);
+    }
+  });
   const tool = createChatControlTool({ sessionService, sessionState, userService, config, getApp: () => app });
   const context = { userId: user.id, sessionId: origin.id, actionId: "test", requestedBy: "test" };
   const run = (input: Record<string, unknown>) => tool.execute({ sessionId: target.id, ...input }, context);
-  return { db, sqlite, app, user, origin, target, sessionState, requests, release, run, tool, context, userService, sessionService };
+  return { db, sqlite, app, user, origin, target, sessionState, requests, chatOrigins, release, run, tool, context, userService, sessionService };
 }
-const __jait_hook_742 = () => vi.unstubAllGlobals();
+const __jait_hook_764 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 
 try {
@@ -94,16 +100,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_742();
+await __jait_hook_764();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_chat_control_tool_test_ts_51_3": {
+case "tailstatic_packages_gateway_src_tools_chat_control_tool_test_ts_57_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
-const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", jwtSecret: "chat-control-test-secret" };
+const config = { ...loadConfig(), host: "0.0.0.0", port: 43_123, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", jwtSecret: "chat-control-test-secret" };
 async function setup() {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
@@ -127,12 +133,18 @@ async function setup() {
     } }), { headers: { "Content-Type": "text/event-stream" } });
   }));
   const app = await createServer(config, { db, sqlite, userService, sessionService, sessionStateService: sessionState });
+  const chatOrigins: string[] = [];
+  app.addHook("onRequest", async (request) => {
+    if (request.method === "POST" && request.url === "/api/chat") {
+      chatOrigins.push(`${request.protocol}://${request.headers.host}`);
+    }
+  });
   const tool = createChatControlTool({ sessionService, sessionState, userService, config, getApp: () => app });
   const context = { userId: user.id, sessionId: origin.id, actionId: "test", requestedBy: "test" };
   const run = (input: Record<string, unknown>) => tool.execute({ sessionId: target.id, ...input }, context);
-  return { db, sqlite, app, user, origin, target, sessionState, requests, release, run, tool, context, userService, sessionService };
+  return { db, sqlite, app, user, origin, target, sessionState, requests, chatOrigins, release, run, tool, context, userService, sessionService };
 }
-const __jait_hook_742 = () => vi.unstubAllGlobals();
+const __jait_hook_764 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 
 try {
@@ -146,31 +158,33 @@ await (async()=>{
       __jait_capture(2, (sent.data), ({ accepted: true, queued: false, href: `/chat?sessionId=${env.target.id}` }));
       await vi.waitFor(() => __jait_capture(3, (env.requests.length)));
       __jait_capture(4, (env.requests[0]));
+      __jait_capture(5, (env.chatOrigins));
 
       const busySend = await env.run({ action: "send", message: "Second task" });
-      __jait_capture(5, (busySend.ok));
-      __jait_capture(6, (busySend.message));
+      __jait_capture(6, (busySend.ok));
+      __jait_capture(7, (busySend.message));
 
       const queued = await env.run({ action: "queue", message: "Second task" });
-      __jait_capture(7, (queued.ok));
-      __jait_capture(8, (queued.data));
+      __jait_capture(8, (queued.ok));
+      __jait_capture(9, (queued.data));
       const status = await env.run({ action: "status" });
-      __jait_capture(9, (status.data));
+      __jait_capture(10, (status.data));
 
       const steered = await env.run({ action: "steer", message: "Focus on tests" });
-      __jait_capture(10, (steered.ok));
+      __jait_capture(11, (steered.ok));
 
       const stopped = await env.run({ action: "stop" });
-      __jait_capture(11, (stopped.ok));
-      __jait_capture(12, (stopped.data));
+      __jait_capture(12, (stopped.ok));
+      __jait_capture(13, (stopped.data));
       env.release();
       // Stopping the turn drains the queued message into a new turn.
       await vi.waitFor(async () => {
         const rows = env.db.select().from(messages).where(eq(messages.sessionId, env.target.id)).all();
-        __jait_capture(13, (rows.filter(row => row.role === "user").map(row => row.content)));
-        __jait_capture(14, ((await env.run({ action: "status" })).data));
+        __jait_capture(14, (rows.filter(row => row.role === "user").map(row => row.content)));
+        __jait_capture(15, ((await env.run({ action: "status" })).data));
       }, { timeout: 5000 });
-      __jait_capture(15, (env.db.select().from(messages).where(eq(messages.sessionId, env.origin.id)).all()));
+      __jait_capture(16, (env.chatOrigins), (Array<string>(3).fill("http://127.0.0.1:43123")));
+      __jait_capture(17, (env.db.select().from(messages).where(eq(messages.sessionId, env.origin.id)).all()));
     } finally {
       env.release();
       await env.app.close();
@@ -180,16 +194,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_742();
+await __jait_hook_764();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_chat_control_tool_test_ts_92_3": {
+case "tailstatic_packages_gateway_src_tools_chat_control_tool_test_ts_100_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
-const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", jwtSecret: "chat-control-test-secret" };
+const config = { ...loadConfig(), host: "0.0.0.0", port: 43_123, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", jwtSecret: "chat-control-test-secret" };
 async function setup() {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
@@ -213,12 +227,18 @@ async function setup() {
     } }), { headers: { "Content-Type": "text/event-stream" } });
   }));
   const app = await createServer(config, { db, sqlite, userService, sessionService, sessionStateService: sessionState });
+  const chatOrigins: string[] = [];
+  app.addHook("onRequest", async (request) => {
+    if (request.method === "POST" && request.url === "/api/chat") {
+      chatOrigins.push(`${request.protocol}://${request.headers.host}`);
+    }
+  });
   const tool = createChatControlTool({ sessionService, sessionState, userService, config, getApp: () => app });
   const context = { userId: user.id, sessionId: origin.id, actionId: "test", requestedBy: "test" };
   const run = (input: Record<string, unknown>) => tool.execute({ sessionId: target.id, ...input }, context);
-  return { db, sqlite, app, user, origin, target, sessionState, requests, release, run, tool, context, userService, sessionService };
+  return { db, sqlite, app, user, origin, target, sessionState, requests, chatOrigins, release, run, tool, context, userService, sessionService };
 }
-const __jait_hook_742 = () => vi.unstubAllGlobals();
+const __jait_hook_764 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 
 try {
@@ -247,7 +267,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_742();
+await __jait_hook_764();
 }
 }
 

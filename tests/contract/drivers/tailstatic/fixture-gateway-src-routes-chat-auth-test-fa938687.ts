@@ -1,4 +1,7 @@
 // Translated fixture from packages/gateway/src/routes/chat-auth.test.ts; expected literals are in tail_static.rs.
+import { AuditWriter } from "../../../../packages/gateway/src/services/audit.js";
+import { ToolRegistry } from "../../../../packages/gateway/src/tools/registry.js";
+
 import { createServer } from "../../../../packages/gateway/src/server.js";
 import { loadConfig } from "../../../../packages/gateway/src/config.js";
 import { openDatabase, migrateDatabase } from "../../../../packages/gateway/src/db/index.js";
@@ -47,9 +50,9 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_25_3": {
+case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_28_3": {
 
-
+const { withJaitDestination } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
   ...loadConfig(),
   port: 0,
@@ -89,9 +92,73 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_41_3": {
+case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_44_3": {
 
+const { withJaitDestination } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const testConfig = {
+  ...loadConfig(),
+  port: 0,
+  wsPort: 0,
+  logLevel: "silent",
+  nodeEnv: "test",
+};
+async function authHeaders() {
+  const token = await signAuthToken({ id: "chat-auth-user", username: "tester" }, testConfig.jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+/*__jait_scope_open__*/{
 
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const sessionService = new SessionService(db);
+    const userService = new UserService(db);
+    const owner = userService.createUser("change-owner", "password123");
+    const other = userService.createUser("change-other", "password123");
+    const session = sessionService.create({ userId: owner.id, name: "Recorded changes" });
+    const audit = new AuditWriter(db);
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "settings.change-test", category: "meta", source: "builtin", description: "Test a recorded settings change",
+      parameters: { type: "object", properties: {} },
+      async execute() {
+        return {
+          ok: true, message: "Updated settings", changeFields: ["signature"],
+          data: withJaitDestination({ privateValue: "private value" }, "email.signature", { accountId: "work" }, "View signature"),
+        };
+      },
+    });
+    const result = await registry.execute("settings.change-test", { privateInput: "private input" }, {
+      sessionId: session.id, userId: owner.id, projectRoot: "/project", requestedBy: "test",
+    }, audit);
+    const { destinationLinks } = result.data as { destinationLinks: Array<{ href: string; label: string }> };
+    const recorded = destinationLinks.find(link => link.label === "View recorded change");
+    __jait_captureType(0, (recorded));
+    const changeId = new URL(recorded!.href, "https://jait.test").searchParams.get("changeId");
+    const app = await createServer(testConfig, { db, sqlite, userService, sessionService, audit });
+    const forUser = async (id: string) => ({ authorization: `Bearer ${await signAuthToken({ id, username: "tester" }, testConfig.jwtSecret)}` });
+    const url = `/api/sessions/${session.id}/changes/${changeId}`;
+    const response = await app.inject({ url, headers: await forUser(owner.id) });
+    __jait_capture(1, (response.statusCode));
+    __jait_capture(2, (response.json()));
+    __jait_capture(3, ((await app.inject({ url, headers: await forUser(other.id) })).statusCode));
+    __jait_capture(4, ((await app.inject({ url })).statusCode));
+    await app.close();
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_82_3": {
+
+const { withJaitDestination } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
   ...loadConfig(),
   port: 0,
@@ -131,9 +198,9 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_57_3": {
+case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_98_3": {
 
-
+const { withJaitDestination } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
   ...loadConfig(),
   port: 0,
@@ -183,9 +250,9 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_83_3": {
+case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_124_3": {
 
-
+const { withJaitDestination } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
   ...loadConfig(),
   port: 0,
@@ -245,6 +312,28 @@ await (async()=>{
     __jait_capture(3, (olderResponse.statusCode));
     __jait_capture(4, (olderResponse.json()));
 
+    const promptIndexUrl = `/api/sessions/${session.id}/messages?view=prompt-index`;
+    const indexResponse = await app.inject({ method: "GET", url: promptIndexUrl, headers });
+    __jait_capture(5, (indexResponse.statusCode));
+    __jait_capture(6, (indexResponse.json()), ({ prompts: [0, 2, 4, 6].map(index => ({
+      id: `${session.id}-${index}`, index, preview: `content-${index}`,
+    })) }));
+    const unauthenticated = await app.inject({ method: "GET", url: promptIndexUrl });
+    __jait_capture(7, (unauthenticated.statusCode));
+
+    const forwardResponse = await app.inject({
+      method: "GET", url: `/api/sessions/${session.id}/messages?start=2&limit=3`, headers,
+    });
+    __jait_capture(8, (forwardResponse.statusCode));
+    __jait_capture(9, (forwardResponse.json()), ({
+      start: 2, end: 5, total: 8, hasMore: true,
+      messages: [2, 3, 4].map(index => ({ id: `${session.id}-${index}`, content: `content-${index}` })),
+    }));
+    const finalPage = await app.inject({
+      method: "GET", url: `/api/sessions/${session.id}/messages?start=8&limit=3`, headers,
+    });
+    __jait_capture(10, (finalPage.json()));
+
     await app.close();
   
 })();
@@ -256,9 +345,9 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_150_3": {
+case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_213_3": {
 
-
+const { withJaitDestination } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
   ...loadConfig(),
   port: 0,
@@ -345,9 +434,9 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_237_3": {
+case "tailstatic_packages_gateway_src_routes_chat_auth_test_ts_300_3": {
 
-
+const { withJaitDestination } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const testConfig = {
   ...loadConfig(),
   port: 0,

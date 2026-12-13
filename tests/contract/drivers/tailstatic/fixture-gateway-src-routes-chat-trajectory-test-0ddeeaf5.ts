@@ -116,7 +116,7 @@ async function collectEvents(
   })();
   return { chunks, abort: () => controller.abort() };
 }
-async function setup(): Promise<{ sessionId: string; token: string; url: string }> {
+async function setup(): Promise<{ sessionId: string; token: string; url: string; sessionService: SessionService; userId: string }> {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   const sessionService = new SessionService(db);
@@ -129,7 +129,7 @@ async function setup(): Promise<{ sessionId: string; token: string; url: string 
   const address = app.server.address() as AddressInfo;
   const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
   const url = `http://127.0.0.1:${address.port}/api/sessions/${session.id}/trajectory`;
-  return { sessionId: session.id, token, url };
+  return { sessionId: session.id, token, url, sessionService, userId: user.id };
 }
 const __jait_hook_1228 = async () => {
   await app?.close();
@@ -226,7 +226,7 @@ async function collectEvents(
   })();
   return { chunks, abort: () => controller.abort() };
 }
-async function setup(): Promise<{ sessionId: string; token: string; url: string }> {
+async function setup(): Promise<{ sessionId: string; token: string; url: string; sessionService: SessionService; userId: string }> {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   const sessionService = new SessionService(db);
@@ -239,7 +239,7 @@ async function setup(): Promise<{ sessionId: string; token: string; url: string 
   const address = app.server.address() as AddressInfo;
   const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
   const url = `http://127.0.0.1:${address.port}/api/sessions/${session.id}/trajectory`;
-  return { sessionId: session.id, token, url };
+  return { sessionId: session.id, token, url, sessionService, userId: user.id };
 }
 const __jait_hook_1228 = async () => {
   await app?.close();
@@ -275,7 +275,7 @@ await __jait_hook_1228();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_trajectory_test_ts_139_3": {
+case "tailstatic_packages_gateway_src_routes_chat_trajectory_test_ts_139_3_each0": {
 
 
 const { emitToSubscribers, emitTurnDone } = __chatTestUtils;
@@ -344,7 +344,7 @@ async function collectEvents(
   })();
   return { chunks, abort: () => controller.abort() };
 }
-async function setup(): Promise<{ sessionId: string; token: string; url: string }> {
+async function setup(): Promise<{ sessionId: string; token: string; url: string; sessionService: SessionService; userId: string }> {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   const sessionService = new SessionService(db);
@@ -357,7 +357,257 @@ async function setup(): Promise<{ sessionId: string; token: string; url: string 
   const address = app.server.address() as AddressInfo;
   const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
   const url = `http://127.0.0.1:${address.port}/api/sessions/${session.id}/trajectory`;
-  return { sessionId: session.id, token, url };
+  return { sessionId: session.id, token, url, sessionService, userId: user.id };
+}
+const __jait_hook_1228 = async () => {
+  await app?.close();
+  app = null;
+};
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const endpoint = "trajectory";
+
+try {
+await (async()=>{
+
+    const { sessionId, token, url, sessionService, userId } = await setup();
+    seedTurn(sessionId);
+    const response = await fetch(url.replace(/trajectory$/, endpoint), {
+      headers: { authorization: `Bearer ${token}`, "last-event-id": "0" },
+    });
+    __jait_capture(1, (response.status));
+    const reader = response.body!.getReader();
+    __jait_capture(2, ((await reader.read()).done));
+    sessionService.delete(sessionId, userId);
+    const deadline = Date.now() + 4_000;
+    let closed = false;
+    while (Date.now() < deadline) {
+      const result = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("stream did not close")), 4_000)),
+      ]);
+      if (result.done) { closed = true; break; }
+    }
+    __jait_capture(3, (closed));
+  
+})();
+
+} finally {
+await __jait_hook_1228();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_trajectory_test_ts_139_3_each1": {
+
+
+const { emitToSubscribers, emitTurnDone } = __chatTestUtils;
+type StreamEventLike = Record<string, unknown>;
+const emit = (sessionId: string, event: StreamEventLike) =>
+  emitToSubscribers(sessionId, event as unknown as Parameters<typeof emitToSubscribers>[1]);
+const testConfig = {
+  ...loadConfig(),
+  port: 0,
+  wsPort: 0,
+  logLevel: "silent" as const,
+  nodeEnv: "test",
+  jwtSecret: "trajectory-test-secret",
+};
+let app: Awaited<ReturnType<typeof createServer>> | null = null;
+function seedTurn(sessionId: string): void {
+  emit(sessionId, { type: "request", content: "hello", provider: "jait", mode: "agent" });
+  emit(sessionId, { type: "thinking", content: "let me think" });
+  emit(sessionId, { type: "token", content: "Hi there" });
+  emit(sessionId, { type: "tool_start", tool: "bash", args: { cmd: "ls" }, call_id: "c1" });
+  emit(sessionId, { type: "tool_output", call_id: "c1", content: "file.ts" });
+  emit(sessionId, { type: "tool_result", call_id: "c1", tool: "bash", ok: true, message: "ok" });
+  emitTurnDone(sessionId, { type: "done", session_id: sessionId, prompt_count: 1, remaining_prompts: null } as never);
+}
+type TrajectoryChunk = { type: string; log_id: number; replay: boolean; payload: StreamEventLike };
+function waitFor(chunks: TrajectoryChunk[], count: number): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  return new Promise((resolve, reject) => {
+    const poll = () => {
+      if (chunks.length >= count) return resolve();
+      if (Date.now() > deadline) return reject(new Error(`timed out waiting for ${count} events (got ${chunks.length})`));
+      setTimeout(poll, 10);
+    };
+    poll();
+  });
+}
+async function collectEvents(
+  url: string,
+  token: string,
+): Promise<{ chunks: TrajectoryChunk[]; abort: () => void }> {
+  const controller = new AbortController();
+  const res = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: controller.signal });
+  __jait_capture(0, (res.status));
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const chunks: TrajectoryChunk[] = [];
+  void (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const data = JSON.parse(line.slice(6)) as TrajectoryChunk;
+          if (data.type !== "trajectory_event") continue;
+          chunks.push(data);
+        }
+      }
+    } catch {
+      // aborted by the test — expected
+    }
+  })();
+  return { chunks, abort: () => controller.abort() };
+}
+async function setup(): Promise<{ sessionId: string; token: string; url: string; sessionService: SessionService; userId: string }> {
+  const { db, sqlite } = await openDatabase(":memory:");
+  migrateDatabase(sqlite);
+  const sessionService = new SessionService(db);
+  const userService = new UserService(db);
+  const user = userService.createUser("traj-live-user", "password123");
+  const session = sessionService.create({ userId: user.id, name: "Trajectory" });
+
+  app = await createServer(testConfig, { db, sqlite, sessionService, userService });
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const address = app.server.address() as AddressInfo;
+  const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+  const url = `http://127.0.0.1:${address.port}/api/sessions/${session.id}/trajectory`;
+  return { sessionId: session.id, token, url, sessionService, userId: user.id };
+}
+const __jait_hook_1228 = async () => {
+  await app?.close();
+  app = null;
+};
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const endpoint = "events";
+
+try {
+await (async()=>{
+
+    const { sessionId, token, url, sessionService, userId } = await setup();
+    seedTurn(sessionId);
+    const response = await fetch(url.replace(/trajectory$/, endpoint), {
+      headers: { authorization: `Bearer ${token}`, "last-event-id": "0" },
+    });
+    __jait_capture(1, (response.status));
+    const reader = response.body!.getReader();
+    __jait_capture(2, ((await reader.read()).done));
+    sessionService.delete(sessionId, userId);
+    const deadline = Date.now() + 4_000;
+    let closed = false;
+    while (Date.now() < deadline) {
+      const result = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("stream did not close")), 4_000)),
+      ]);
+      if (result.done) { closed = true; break; }
+    }
+    __jait_capture(3, (closed));
+  
+})();
+
+} finally {
+await __jait_hook_1228();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_trajectory_test_ts_161_3": {
+
+
+const { emitToSubscribers, emitTurnDone } = __chatTestUtils;
+type StreamEventLike = Record<string, unknown>;
+const emit = (sessionId: string, event: StreamEventLike) =>
+  emitToSubscribers(sessionId, event as unknown as Parameters<typeof emitToSubscribers>[1]);
+const testConfig = {
+  ...loadConfig(),
+  port: 0,
+  wsPort: 0,
+  logLevel: "silent" as const,
+  nodeEnv: "test",
+  jwtSecret: "trajectory-test-secret",
+};
+let app: Awaited<ReturnType<typeof createServer>> | null = null;
+function seedTurn(sessionId: string): void {
+  emit(sessionId, { type: "request", content: "hello", provider: "jait", mode: "agent" });
+  emit(sessionId, { type: "thinking", content: "let me think" });
+  emit(sessionId, { type: "token", content: "Hi there" });
+  emit(sessionId, { type: "tool_start", tool: "bash", args: { cmd: "ls" }, call_id: "c1" });
+  emit(sessionId, { type: "tool_output", call_id: "c1", content: "file.ts" });
+  emit(sessionId, { type: "tool_result", call_id: "c1", tool: "bash", ok: true, message: "ok" });
+  emitTurnDone(sessionId, { type: "done", session_id: sessionId, prompt_count: 1, remaining_prompts: null } as never);
+}
+type TrajectoryChunk = { type: string; log_id: number; replay: boolean; payload: StreamEventLike };
+function waitFor(chunks: TrajectoryChunk[], count: number): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  return new Promise((resolve, reject) => {
+    const poll = () => {
+      if (chunks.length >= count) return resolve();
+      if (Date.now() > deadline) return reject(new Error(`timed out waiting for ${count} events (got ${chunks.length})`));
+      setTimeout(poll, 10);
+    };
+    poll();
+  });
+}
+async function collectEvents(
+  url: string,
+  token: string,
+): Promise<{ chunks: TrajectoryChunk[]; abort: () => void }> {
+  const controller = new AbortController();
+  const res = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: controller.signal });
+  __jait_capture(0, (res.status));
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const chunks: TrajectoryChunk[] = [];
+  void (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const data = JSON.parse(line.slice(6)) as TrajectoryChunk;
+          if (data.type !== "trajectory_event") continue;
+          chunks.push(data);
+        }
+      }
+    } catch {
+      // aborted by the test — expected
+    }
+  })();
+  return { chunks, abort: () => controller.abort() };
+}
+async function setup(): Promise<{ sessionId: string; token: string; url: string; sessionService: SessionService; userId: string }> {
+  const { db, sqlite } = await openDatabase(":memory:");
+  migrateDatabase(sqlite);
+  const sessionService = new SessionService(db);
+  const userService = new UserService(db);
+  const user = userService.createUser("traj-live-user", "password123");
+  const session = sessionService.create({ userId: user.id, name: "Trajectory" });
+
+  app = await createServer(testConfig, { db, sqlite, sessionService, userService });
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const address = app.server.address() as AddressInfo;
+  const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+  const url = `http://127.0.0.1:${address.port}/api/sessions/${session.id}/trajectory`;
+  return { sessionId: session.id, token, url, sessionService, userId: user.id };
 }
 const __jait_hook_1228 = async () => {
   await app?.close();
@@ -401,7 +651,7 @@ await __jait_hook_1228();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_trajectory_test_ts_167_3": {
+case "tailstatic_packages_gateway_src_routes_chat_trajectory_test_ts_189_3": {
 
 
 const { emitToSubscribers, emitTurnDone } = __chatTestUtils;
@@ -470,7 +720,7 @@ async function collectEvents(
   })();
   return { chunks, abort: () => controller.abort() };
 }
-async function setup(): Promise<{ sessionId: string; token: string; url: string }> {
+async function setup(): Promise<{ sessionId: string; token: string; url: string; sessionService: SessionService; userId: string }> {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   const sessionService = new SessionService(db);
@@ -483,7 +733,132 @@ async function setup(): Promise<{ sessionId: string; token: string; url: string 
   const address = app.server.address() as AddressInfo;
   const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
   const url = `http://127.0.0.1:${address.port}/api/sessions/${session.id}/trajectory`;
-  return { sessionId: session.id, token, url };
+  return { sessionId: session.id, token, url, sessionService, userId: user.id };
+}
+const __jait_hook_1228 = async () => {
+  await app?.close();
+  app = null;
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { sessionId, token, url } = await setup();
+    seedTurn(sessionId);
+
+    const historyUrl = `${url}?history=1`;
+    __jait_capture(1, ((await fetch(historyUrl)).status));
+    const response = await fetch(historyUrl, { headers: { authorization: `Bearer ${token}` } });
+    __jait_capture(2, (response.status));
+    __jait_capture(3, (response.headers.get("cache-control")));
+    const history = await response.json() as TrajectoryChunk[];
+    __jait_capture(4, (history.map((event) => event.log_id)));
+
+    // An event written after the snapshot must be replayed by the live stream.
+    emit(sessionId, { type: "token", content: "between requests" });
+    const { chunks, abort } = await collectEvents(`${url}?after=${history.at(-1)?.log_id}`, token);
+    try {
+      await waitFor(chunks, 1);
+      emit(sessionId, { type: "token", content: "live" });
+      await waitFor(chunks, 2);
+      __jait_capture(5, (chunks.map(({ log_id, replay }) => [log_id, replay])));
+    } finally {
+      abort();
+    }
+  
+})();
+
+} finally {
+await __jait_hook_1228();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_trajectory_test_ts_214_3": {
+
+
+const { emitToSubscribers, emitTurnDone } = __chatTestUtils;
+type StreamEventLike = Record<string, unknown>;
+const emit = (sessionId: string, event: StreamEventLike) =>
+  emitToSubscribers(sessionId, event as unknown as Parameters<typeof emitToSubscribers>[1]);
+const testConfig = {
+  ...loadConfig(),
+  port: 0,
+  wsPort: 0,
+  logLevel: "silent" as const,
+  nodeEnv: "test",
+  jwtSecret: "trajectory-test-secret",
+};
+let app: Awaited<ReturnType<typeof createServer>> | null = null;
+function seedTurn(sessionId: string): void {
+  emit(sessionId, { type: "request", content: "hello", provider: "jait", mode: "agent" });
+  emit(sessionId, { type: "thinking", content: "let me think" });
+  emit(sessionId, { type: "token", content: "Hi there" });
+  emit(sessionId, { type: "tool_start", tool: "bash", args: { cmd: "ls" }, call_id: "c1" });
+  emit(sessionId, { type: "tool_output", call_id: "c1", content: "file.ts" });
+  emit(sessionId, { type: "tool_result", call_id: "c1", tool: "bash", ok: true, message: "ok" });
+  emitTurnDone(sessionId, { type: "done", session_id: sessionId, prompt_count: 1, remaining_prompts: null } as never);
+}
+type TrajectoryChunk = { type: string; log_id: number; replay: boolean; payload: StreamEventLike };
+function waitFor(chunks: TrajectoryChunk[], count: number): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  return new Promise((resolve, reject) => {
+    const poll = () => {
+      if (chunks.length >= count) return resolve();
+      if (Date.now() > deadline) return reject(new Error(`timed out waiting for ${count} events (got ${chunks.length})`));
+      setTimeout(poll, 10);
+    };
+    poll();
+  });
+}
+async function collectEvents(
+  url: string,
+  token: string,
+): Promise<{ chunks: TrajectoryChunk[]; abort: () => void }> {
+  const controller = new AbortController();
+  const res = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: controller.signal });
+  __jait_capture(0, (res.status));
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const chunks: TrajectoryChunk[] = [];
+  void (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const data = JSON.parse(line.slice(6)) as TrajectoryChunk;
+          if (data.type !== "trajectory_event") continue;
+          chunks.push(data);
+        }
+      }
+    } catch {
+      // aborted by the test — expected
+    }
+  })();
+  return { chunks, abort: () => controller.abort() };
+}
+async function setup(): Promise<{ sessionId: string; token: string; url: string; sessionService: SessionService; userId: string }> {
+  const { db, sqlite } = await openDatabase(":memory:");
+  migrateDatabase(sqlite);
+  const sessionService = new SessionService(db);
+  const userService = new UserService(db);
+  const user = userService.createUser("traj-live-user", "password123");
+  const session = sessionService.create({ userId: user.id, name: "Trajectory" });
+
+  app = await createServer(testConfig, { db, sqlite, sessionService, userService });
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const address = app.server.address() as AddressInfo;
+  const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+  const url = `http://127.0.0.1:${address.port}/api/sessions/${session.id}/trajectory`;
+  return { sessionId: session.id, token, url, sessionService, userId: user.id };
 }
 const __jait_hook_1228 = async () => {
   await app?.close();

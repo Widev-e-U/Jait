@@ -130,6 +130,60 @@ const __jait_hook_1396 = () => vi.unstubAllGlobals();
 try {
 await (async()=>{
 
+    const report = '{"taskId":"task","attemptId":"attempt"}';
+    // Ollama's native /api/chat streams NDJSON.
+    const fetch = vi.fn().mockResolvedValue(new Response([
+      JSON.stringify({ message: { role: "assistant", content: `[INFORM] ${report}` }, done: false }),
+      JSON.stringify({ message: { role: "assistant", content: "" }, done: true, done_reason: "stop" }),
+      "",
+    ].join("\n"), { headers: { "Content-Type": "application/x-ndjson" } }));
+    vi.stubGlobal("fetch", fetch);
+    const { worker } = setup({
+      chatProvider: "claude-code", selectedModel: "opus",
+      apiKeys: { OLLAMA_URL: "http://ollama.fixture.test:11434" },
+    });
+    const planned = { ...request, worker: { kind: "jait" as const, backend: "ollama" as const, model: "deepseek-v4.1-flash:cloud" } };
+    await __jait_captureResolved(0, (worker.run(planned)), ({ text: report }));
+    const [url, init] = fetch.mock.calls[0]!;
+    __jait_capture(1, (String(url)));
+    __jait_capture(2, (JSON.parse(init.body).model));
+  
+})();
+
+} finally {
+await __jait_hook_1396();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_orchestration_in_process_worker_test_ts_75_3": {
+
+
+const request: SubAgentRunRequest = {
+  userId: "workflow-owner", runId: "run", taskId: "task", attemptId: "attempt",
+  prompt: "Summarize the supplied dependency result.", timeoutMs: 1000,
+  claims: { reads: [], writes: [] }, worker: { kind: "jait" }, workspace: null, signal: new AbortController().signal,
+};
+function setup(overrides: Partial<ReturnType<UserService["getSettings"]>> = {}) {
+  const execute = vi.fn();
+  const registry = new ToolRegistry();
+  registry.register({ name: "fixture.write", description: "Write a fixture", parameters: { type: "object", properties: {} }, execute });
+  const settings = {
+    chatProvider: "jait", jaitBackend: "openai", selectedModel: "fixture-model",
+    apiKeys: { OPENAI_API_KEY: "owner-key", OPENAI_BASE_URL: "https://fixture.example.test/v1" },
+    ...overrides,
+  } as ReturnType<UserService["getSettings"]>;
+  const getSettings = vi.fn().mockReturnValue(settings);
+  const worker = createInProcessWorkflowWorker(loadConfig(), { getSettings }, registry);
+  return { worker, getSettings, execute };
+}
+const __jait_hook_1396 = () => vi.unstubAllGlobals();
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
       JSON.stringify({ error: { message: "Incorrect API key provided", code: "invalid_api_key" } }),
       { status: 401, headers: { "Content-Type": "application/json" } },
@@ -146,7 +200,7 @@ await __jait_hook_1396();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_in_process_worker_test_ts_64_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_in_process_worker_test_ts_84_3": {
 
 
 const request: SubAgentRunRequest = {
@@ -191,7 +245,7 @@ await __jait_hook_1396();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_in_process_worker_test_ts_75_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_in_process_worker_test_ts_95_3": {
 
 
 const request: SubAgentRunRequest = {

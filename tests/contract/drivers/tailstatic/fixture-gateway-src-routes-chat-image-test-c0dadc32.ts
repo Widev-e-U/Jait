@@ -1,5 +1,5 @@
 // Translated fixture from packages/gateway/src/routes/chat-image.test.ts; expected literals are in tail_static.rs.
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { createServer } from "../../../../packages/gateway/src/server.js";
 import { loadConfig } from "../../../../packages/gateway/src/config.js";
@@ -62,7 +62,7 @@ const request = (path = imagePath, sessionId = "image-chat") => ({
     url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
     headers,
   });
-const __jait_hook_1063 = async () => {
+const __jait_hook_1073 = async () => {
     await mkdir(artifacts, { recursive: true });
     root = await mkdtemp(join(artifacts, "chat-image-"));
     project = join(root, "project");
@@ -79,11 +79,11 @@ const __jait_hook_1063 = async () => {
     app = await createServer(config, { sessionService });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1983 = async () => {
+const __jait_hook_1993 = async () => {
     await app?.close();
     if (root) await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_1063();
+await __jait_hook_1073();
 try {
 await (async()=>{
 
@@ -95,7 +95,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1983();
+await __jait_hook_1993();
 }
 }
 
@@ -117,7 +117,7 @@ const request = (path = imagePath, sessionId = "image-chat") => ({
     url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
     headers,
   });
-const __jait_hook_1063 = async () => {
+const __jait_hook_1073 = async () => {
     await mkdir(artifacts, { recursive: true });
     root = await mkdtemp(join(artifacts, "chat-image-"));
     project = join(root, "project");
@@ -134,11 +134,11 @@ const __jait_hook_1063 = async () => {
     app = await createServer(config, { sessionService });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1983 = async () => {
+const __jait_hook_1993 = async () => {
     await app?.close();
     if (root) await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_1063();
+await __jait_hook_1073();
 try {
 await (async()=>{
 
@@ -152,7 +152,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1983();
+await __jait_hook_1993();
 }
 }
 
@@ -174,7 +174,7 @@ const request = (path = imagePath, sessionId = "image-chat") => ({
     url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
     headers,
   });
-const __jait_hook_1063 = async () => {
+const __jait_hook_1073 = async () => {
     await mkdir(artifacts, { recursive: true });
     root = await mkdtemp(join(artifacts, "chat-image-"));
     project = join(root, "project");
@@ -191,11 +191,11 @@ const __jait_hook_1063 = async () => {
     app = await createServer(config, { sessionService });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1983 = async () => {
+const __jait_hook_1993 = async () => {
     await app?.close();
     if (root) await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_1063();
+await __jait_hook_1073();
 try {
 await (async()=>{
 
@@ -207,7 +207,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1983();
+await __jait_hook_1993();
 }
 }
 
@@ -229,7 +229,7 @@ const request = (path = imagePath, sessionId = "image-chat") => ({
     url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
     headers,
   });
-const __jait_hook_1063 = async () => {
+const __jait_hook_1073 = async () => {
     await mkdir(artifacts, { recursive: true });
     root = await mkdtemp(join(artifacts, "chat-image-"));
     project = join(root, "project");
@@ -246,13 +246,13 @@ const __jait_hook_1063 = async () => {
     app = await createServer(config, { sessionService });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1983 = async () => {
+const __jait_hook_1993 = async () => {
     await app?.close();
     if (root) await rm(root, { recursive: true, force: true });
   };
 /*__jait_scope_open__*/{
 const path = "../outside.png";
-await __jait_hook_1063();
+await __jait_hook_1073();
 try {
 await (async()=>{
 
@@ -261,7 +261,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1983();
+await __jait_hook_1993();
 }
 }
 }
@@ -284,7 +284,7 @@ const request = (path = imagePath, sessionId = "image-chat") => ({
     url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
     headers,
   });
-const __jait_hook_1063 = async () => {
+const __jait_hook_1073 = async () => {
     await mkdir(artifacts, { recursive: true });
     root = await mkdtemp(join(artifacts, "chat-image-"));
     project = join(root, "project");
@@ -301,13 +301,13 @@ const __jait_hook_1063 = async () => {
     app = await createServer(config, { sessionService });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1983 = async () => {
+const __jait_hook_1993 = async () => {
     await app?.close();
     if (root) await rm(root, { recursive: true, force: true });
   };
 /*__jait_scope_open__*/{
 const path = "escape/outside.png";
-await __jait_hook_1063();
+await __jait_hook_1073();
 try {
 await (async()=>{
 
@@ -316,7 +316,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1983();
+await __jait_hook_1993();
 }
 }
 }
@@ -339,7 +339,7 @@ const request = (path = imagePath, sessionId = "image-chat") => ({
     url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
     headers,
   });
-const __jait_hook_1063 = async () => {
+const __jait_hook_1073 = async () => {
     await mkdir(artifacts, { recursive: true });
     root = await mkdtemp(join(artifacts, "chat-image-"));
     project = join(root, "project");
@@ -356,11 +356,11 @@ const __jait_hook_1063 = async () => {
     app = await createServer(config, { sessionService });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1983 = async () => {
+const __jait_hook_1993 = async () => {
     await app?.close();
     if (root) await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_1063();
+await __jait_hook_1073();
 try {
 await (async()=>{
 
@@ -369,7 +369,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1983();
+await __jait_hook_1993();
 }
 }
 
@@ -391,7 +391,7 @@ const request = (path = imagePath, sessionId = "image-chat") => ({
     url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
     headers,
   });
-const __jait_hook_1063 = async () => {
+const __jait_hook_1073 = async () => {
     await mkdir(artifacts, { recursive: true });
     root = await mkdtemp(join(artifacts, "chat-image-"));
     project = join(root, "project");
@@ -408,11 +408,11 @@ const __jait_hook_1063 = async () => {
     app = await createServer(config, { sessionService });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1983 = async () => {
+const __jait_hook_1993 = async () => {
     await app?.close();
     if (root) await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_1063();
+await __jait_hook_1073();
 try {
 await (async()=>{
 
@@ -421,7 +421,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1983();
+await __jait_hook_1993();
 }
 }
 
@@ -443,7 +443,7 @@ const request = (path = imagePath, sessionId = "image-chat") => ({
     url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
     headers,
   });
-const __jait_hook_1063 = async () => {
+const __jait_hook_1073 = async () => {
     await mkdir(artifacts, { recursive: true });
     root = await mkdtemp(join(artifacts, "chat-image-"));
     project = join(root, "project");
@@ -460,11 +460,125 @@ const __jait_hook_1063 = async () => {
     app = await createServer(config, { sessionService });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1983 = async () => {
+const __jait_hook_1993 = async () => {
     await app?.close();
     if (root) await rm(root, { recursive: true, force: true });
   };
-await __jait_hook_1063();
+await __jait_hook_1073();
+try {
+await (async()=>{
+
+    const query = new URLSearchParams({ path: imagePath });
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/browser/screenshot?" + query,
+      headers,
+    });
+    __jait_capture(0, (response.statusCode));
+    __jait_capture(1, (response.json()));
+  
+})();
+
+} finally {
+await __jait_hook_1993();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_image_test_ts_93_3": {
+
+
+const artifacts = resolve(__jait_original_dir, "../../../../.jait/artifacts");
+/*__jait_scope_open__*/{
+let root: string;
+let project: string;
+let app: Awaited<ReturnType<typeof createServer>>;
+let headers: { authorization: string };
+const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF9sAAAAASUVORK5CYII=", "base64");
+const imagePath = ".jait/shots/provider-selector-390.png";
+const request = (path = imagePath, sessionId = "image-chat") => ({
+    method: "GET" as const,
+    url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
+    headers,
+  });
+const __jait_hook_1073 = async () => {
+    await mkdir(artifacts, { recursive: true });
+    root = await mkdtemp(join(artifacts, "chat-image-"));
+    project = join(root, "project");
+    await mkdir(join(project, ".jait/shots"), { recursive: true });
+    await mkdir(join(root, "gateway"), { recursive: true });
+    await writeFile(join(project, imagePath), bytes);
+    await writeFile(join(root, "outside.png"), bytes);
+    await symlink(root, join(project, "escape"), "dir");
+    const config = { ...loadConfig(), logLevel: "silent" };
+    const sessionService = {
+      getById: (id: string, userId?: string) => id === "image-chat" && userId === "owner"
+        ? { id, userId, projectPath: project } : null,
+    } as unknown as SessionService;
+    app = await createServer(config, { sessionService });
+    headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
+  };
+const __jait_hook_1993 = async () => {
+    await app?.close();
+    if (root) await rm(root, { recursive: true, force: true });
+  };
+await __jait_hook_1073();
+try {
+await (async()=>{
+
+    const path = ".jait/shots/too-large.png";
+    await writeFile(join(project, path), "");
+    await truncate(join(project, path), 32 * 1024 * 1024 + 1);
+    __jait_capture(0, ((await app.inject(request(path))).statusCode));
+  
+})();
+
+} finally {
+await __jait_hook_1993();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_image_test_ts_100_3": {
+
+
+const artifacts = resolve(__jait_original_dir, "../../../../.jait/artifacts");
+/*__jait_scope_open__*/{
+let root: string;
+let project: string;
+let app: Awaited<ReturnType<typeof createServer>>;
+let headers: { authorization: string };
+const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF9sAAAAASUVORK5CYII=", "base64");
+const imagePath = ".jait/shots/provider-selector-390.png";
+const request = (path = imagePath, sessionId = "image-chat") => ({
+    method: "GET" as const,
+    url: "/api/browser/screenshot?" + new URLSearchParams({ path, sessionId }),
+    headers,
+  });
+const __jait_hook_1073 = async () => {
+    await mkdir(artifacts, { recursive: true });
+    root = await mkdtemp(join(artifacts, "chat-image-"));
+    project = join(root, "project");
+    await mkdir(join(project, ".jait/shots"), { recursive: true });
+    await mkdir(join(root, "gateway"), { recursive: true });
+    await writeFile(join(project, imagePath), bytes);
+    await writeFile(join(root, "outside.png"), bytes);
+    await symlink(root, join(project, "escape"), "dir");
+    const config = { ...loadConfig(), logLevel: "silent" };
+    const sessionService = {
+      getById: (id: string, userId?: string) => id === "image-chat" && userId === "owner"
+        ? { id, userId, projectPath: project } : null,
+    } as unknown as SessionService;
+    app = await createServer(config, { sessionService });
+    headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
+  };
+const __jait_hook_1993 = async () => {
+    await app?.close();
+    if (root) await rm(root, { recursive: true, force: true });
+  };
+await __jait_hook_1073();
 try {
 await (async()=>{
 
@@ -474,7 +588,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1983();
+await __jait_hook_1993();
 }
 }
 

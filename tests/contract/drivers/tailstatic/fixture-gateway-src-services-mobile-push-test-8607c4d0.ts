@@ -144,7 +144,7 @@ await (async()=>{
       const service = new MobilePushService(db, { project_id: "test", client_email: "test@example.com", private_key: "unused" }, send as typeof fetch);
       Object.assign(service, { accessToken: { value: "test-token", expiresAt: Date.now() + 3600_000 } });
       service.register("phone", "user-a", "token-a");
-      await service.sendMessengerMessage("user-a", { roomId: "!room:test", eventId: "$photo", title: "Bob", body: "Photo", timestamp: 1234, image: true });
+      await service.sendMessengerMessage("user-a", { roomId: "!room:test", eventId: "$photo", title: "Family", body: "Bob: Photo", timestamp: 1234, image: true, groupSender: "Bob", groupSenderId: "@bob:test" });
       const data = JSON.parse(send.mock.calls[0]![1]!.body as string).message.data;
       __jait_capture(0, (data));
       __jait_capture(1, (JSON.stringify(data)));

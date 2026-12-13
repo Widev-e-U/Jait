@@ -44,6 +44,29 @@ pass frozen validation. Static API/test mappings do not satisfy these gates.
 
 ## Coverage claim gate
 
+### Integration reconciliation — 2026-12-10
+
+The shared `integration/main-20261210` source has 457 gateway source paths.
+Conservative recapture now records all 457 in both inventories: 64 newly
+inventoried native components are explicitly `unreviewed`; 61 changed reference
+files lose verified native credit while retaining their historical reviewed
+hashes and evidence. The remaining 202 verified labels are recorded claims,
+not a new frozen checkpoint. No new native credit is awarded.
+
+The current declaration inventory contains 3,877 declarations including two
+retained contracts. It retains 1,387 historical reviewed claims: unchanged
+declaration text and identical assertion rules can be remapped after line shifts;
+changed declarations and absent variant translations remain pending. The source
+inventory retains 170 bounded reference reviews. Obsolete native/reference
+review entries are retained as invalidated history, not silently re-pinned.
+
+Regenerated fixtures follow the current test source. Reference expectations were
+reviewed for notification instructions, shared title collection, team handoff
+authority, result links/change fields, catalog page ownership, explicit context
+overrides and meeting-note tools. These are harness/reference repairs, not proof
+that the corresponding native production paths are complete. Fresh reports and
+the coverage claim gate are still required before accepting this reconciliation.
+
 Before selecting a port or reporting progress, reconcile the
 [native component ledger](../packages/gateway-rust/native-coverage.json) with live
 source. Several TypeScript files can map to one canonical Rust module. Reuse that

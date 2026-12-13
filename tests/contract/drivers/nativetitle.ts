@@ -9,6 +9,10 @@ async function factory(){
   const binding='import { resolveJaitLlmConfig, callJaitLlmCompletion } from "./jait-llm.js";';
   if(source.split(binding).length!==2)throw Error('Title LLM binding changed');
   source=source.replace(binding,`const resolveJaitLlmConfig=(...args)=>globalThis.__titlePort('resolve',args); const callJaitLlmCompletion=(...args)=>globalThis.__titlePort('complete',args);`);
+  const collector='import { collectProviderTurnText } from "../providers/collect-turn-text.js";';
+  if(source.split(collector).length!==2)throw Error('Title turn collector binding changed');
+  const collectorPath=fileURLToPath(new URL('../../../packages/gateway/src/providers/collect-turn-text.ts',import.meta.url));
+  source=source.replace(collector,`import { collectProviderTurnText } from ${JSON.stringify(collectorPath)};`);
   const timer='const TITLE_TURN_TIMEOUT_MS = 30_000;';
   if(source.split(timer).length!==2)throw Error('Title timeout changed; update virtual-time comparison');
   // Transpile without bundling: keep lexical names in engine TypeError diagnostics.

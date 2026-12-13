@@ -1,8 +1,7 @@
 // Translated fixture from packages/gateway/src/routes/plan-runs.test.ts; expected literals are in tail_static.rs.
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
 import { createFileListTool, createFilePatchTool, createFileReadTool, createFileWriteTool } from "../../../../packages/gateway/src/tools/file-tools.js";
 import type { PlanTask } from "@jait/shared";
@@ -58,9 +57,14 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_plan_runs_test_ts_76_3": {
+case "tailstatic_packages_gateway_src_routes_plan_runs_test_ts_82_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function workflowArtifactsRoot(): Promise<string> {
+  const root = resolve(__jait_original_dir, "../../../../.jait/artifacts");
+  await mkdir(root, { recursive: true });
+  return root;
+}
 const owner = "owner";
 const config = { ...loadConfig(), jwtSecret: "plan-runs-test-secret" };
 const task: PlanTask = {
@@ -81,7 +85,7 @@ let orchestration: OrchestrationService;
 let planService: PlanService;
 let planId: string;
 let halted: boolean;
-const __jait_hook_1873 = async () => {
+const __jait_hook_2050 = async () => {
     database = await openDatabase(":memory:");
     migrateDatabase(database.sqlite);
     app = Fastify();
@@ -105,13 +109,13 @@ const __jait_hook_1873 = async () => {
     });
     registerPlanRoutes(app, config, { planService, repoService, orchestration });
   };
-const __jait_hook_2866 = async () => {
+const __jait_hook_3043 = async () => {
     orchestration.stopForUser(owner);
     await orchestration.settle();
     await app.close();
     database.sqlite.close();
   };
-await __jait_hook_1873();
+await __jait_hook_2050();
 try {
 await (async()=>{
 
@@ -132,15 +136,20 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2866();
+await __jait_hook_3043();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_plan_runs_test_ts_92_3": {
+case "tailstatic_packages_gateway_src_routes_plan_runs_test_ts_98_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function workflowArtifactsRoot(): Promise<string> {
+  const root = resolve(__jait_original_dir, "../../../../.jait/artifacts");
+  await mkdir(root, { recursive: true });
+  return root;
+}
 const owner = "owner";
 const config = { ...loadConfig(), jwtSecret: "plan-runs-test-secret" };
 const task: PlanTask = {
@@ -161,7 +170,7 @@ let orchestration: OrchestrationService;
 let planService: PlanService;
 let planId: string;
 let halted: boolean;
-const __jait_hook_1873 = async () => {
+const __jait_hook_2050 = async () => {
     database = await openDatabase(":memory:");
     migrateDatabase(database.sqlite);
     app = Fastify();
@@ -185,13 +194,13 @@ const __jait_hook_1873 = async () => {
     });
     registerPlanRoutes(app, config, { planService, repoService, orchestration });
   };
-const __jait_hook_2866 = async () => {
+const __jait_hook_3043 = async () => {
     orchestration.stopForUser(owner);
     await orchestration.settle();
     await app.close();
     database.sqlite.close();
   };
-await __jait_hook_1873();
+await __jait_hook_2050();
 try {
 await (async()=>{
 
@@ -209,15 +218,20 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2866();
+await __jait_hook_3043();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_plan_runs_test_ts_105_3": {
+case "tailstatic_packages_gateway_src_routes_plan_runs_test_ts_111_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function workflowArtifactsRoot(): Promise<string> {
+  const root = resolve(__jait_original_dir, "../../../../.jait/artifacts");
+  await mkdir(root, { recursive: true });
+  return root;
+}
 const owner = "owner";
 const config = { ...loadConfig(), jwtSecret: "plan-runs-test-secret" };
 const task: PlanTask = {
@@ -238,7 +252,7 @@ let orchestration: OrchestrationService;
 let planService: PlanService;
 let planId: string;
 let halted: boolean;
-const __jait_hook_1873 = async () => {
+const __jait_hook_2050 = async () => {
     database = await openDatabase(":memory:");
     migrateDatabase(database.sqlite);
     app = Fastify();
@@ -262,13 +276,13 @@ const __jait_hook_1873 = async () => {
     });
     registerPlanRoutes(app, config, { planService, repoService, orchestration });
   };
-const __jait_hook_2866 = async () => {
+const __jait_hook_3043 = async () => {
     orchestration.stopForUser(owner);
     await orchestration.settle();
     await app.close();
     database.sqlite.close();
   };
-await __jait_hook_1873();
+await __jait_hook_2050();
 try {
 await (async()=>{
 
@@ -281,30 +295,42 @@ await (async()=>{
     const request = { method: "POST" as const, url: `/api/plan-runs/${run.id}/resume`, headers };
     __jait_capture(0, ((await app.inject({ ...request, payload: {} })).statusCode));
     __jait_capture(1, ((await app.inject({ ...request, payload: { decisions: [{}] } })).statusCode));
-    const resumed = await app.inject({ ...request, payload: { decisions: [{ taskId: task.id, decision: "retry", note: "Checked workspace" }] } });
-    __jait_capture(2, (resumed.statusCode));
-    __jait_capture(3, (resumed.json().run.tasks), ([{ taskId: task.id, state: "running", attemptCount: 2 }]));
+    const retry = { decisions: [{ taskId: task.id, decision: "retry", note: "Checked workspace" }] };
+    const outsider = await app.inject({ ...request, headers: await auth("outsider"), payload: retry });
+    __jait_capture(2, (outsider.statusCode));
+    __jait_capture(3, (orchestration.getRun(owner, run.id)), ({
+      paused: true,
+      tasks: [{ taskId: task.id, state: "interrupted", attemptCount: 1 }],
+    }));
+    const resumed = await app.inject({ ...request, payload: retry });
+    __jait_capture(4, (resumed.statusCode));
+    __jait_capture(5, (resumed.json().run.tasks), ([{ taskId: task.id, state: "running", attemptCount: 2 }]));
     const url = `/api/plan-runs/${run.id}/tasks/${task.id}/attempts`;
     // The resumed attempt prepares its workspace before the worker starts, so let that step finish first.
     await new Promise((resolve) => setTimeout(resolve, 0));
     const history = await app.inject({ url, headers });
-    __jait_capture(4, (history.statusCode));
-    __jait_capture(5, (history.json().attempts));
-    __jait_capture(6, ((await app.inject({ url, headers: await auth("outsider") })).statusCode));
-    __jait_capture(7, ((await app.inject({ url: `/api/plan-runs/${run.id}/tasks/missing/attempts`, headers })).statusCode));
+    __jait_capture(6, (history.statusCode));
+    __jait_capture(7, (history.json().attempts));
+    __jait_capture(8, ((await app.inject({ url, headers: await auth("outsider") })).statusCode));
+    __jait_capture(9, ((await app.inject({ url: `/api/plan-runs/${run.id}/tasks/missing/attempts`, headers })).statusCode));
   
 })();
 
 } finally {
-await __jait_hook_2866();
+await __jait_hook_3043();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_plan_runs_test_ts_131_3": {
+case "tailstatic_packages_gateway_src_routes_plan_runs_test_ts_144_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function workflowArtifactsRoot(): Promise<string> {
+  const root = resolve(__jait_original_dir, "../../../../.jait/artifacts");
+  await mkdir(root, { recursive: true });
+  return root;
+}
 const owner = "owner";
 const config = { ...loadConfig(), jwtSecret: "plan-runs-test-secret" };
 const task: PlanTask = {
@@ -325,7 +351,7 @@ let orchestration: OrchestrationService;
 let planService: PlanService;
 let planId: string;
 let halted: boolean;
-const __jait_hook_1873 = async () => {
+const __jait_hook_2050 = async () => {
     database = await openDatabase(":memory:");
     migrateDatabase(database.sqlite);
     app = Fastify();
@@ -349,13 +375,13 @@ const __jait_hook_1873 = async () => {
     });
     registerPlanRoutes(app, config, { planService, repoService, orchestration });
   };
-const __jait_hook_2866 = async () => {
+const __jait_hook_3043 = async () => {
     orchestration.stopForUser(owner);
     await orchestration.settle();
     await app.close();
     database.sqlite.close();
   };
-await __jait_hook_1873();
+await __jait_hook_2050();
 try {
 await (async()=>{
 
@@ -370,7 +396,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2866();
+await __jait_hook_3043();
 }
 }
 

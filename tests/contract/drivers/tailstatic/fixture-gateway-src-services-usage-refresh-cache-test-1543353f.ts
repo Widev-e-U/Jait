@@ -1,5 +1,5 @@
 // Translated fixture from packages/gateway/src/services/usage-refresh-cache.test.ts; expected literals are in tail_static.rs.
-import { UsageRefreshCache } from "../../../../packages/gateway/src/services/usage-refresh-cache.js";
+import { UsageRateLimitError, UsageRefreshCache } from "../../../../packages/gateway/src/services/usage-refresh-cache.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
@@ -90,7 +90,7 @@ await (async()=>{
   await cache.run("alice/config2", load);
   await cache.run("alice/config1", load, { force: true });
   __jait_capture(0, (load.mock.calls));
-  now += 30_000;
+  now += 1;
   await cache.run("alice/config1", load, { force: true });
   __jait_capture(1, (load.mock.calls));
 
@@ -135,9 +135,36 @@ await (async()=>{
   await __jait_rejected(4, cache.run("bob", broken));
   await __jait_rejected(5, cache.run("bob", broken, { force: true }));
   __jait_capture(6, (broken.mock.calls));
-  now += 30_000;
-  await __jait_rejected(7, cache.run("bob", broken, { force: true }));
+  await __jait_rejected(7, cache.run("bob", broken));
   __jait_capture(8, (broken.mock.calls));
+
+})();
+
+} finally {
+
+}
+
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_usage_refresh_cache_test_ts_65_1": {
+
+
+
+
+try {
+await (async()=>{
+
+  let now = 0;
+  const cache = new UsageRefreshCache<number>(() => now);
+  const load = vi.fn(async () => { throw new UsageRateLimitError("Claude", "3600", now); });
+  await __jait_rejected(0, cache.run("limited", load));
+  now = 3_599_999;
+  await __jait_rejected(1, cache.run("limited", load));
+  __jait_capture(2, (load.mock.calls));
+  await __jait_rejected(3, cache.run("limited", load, { force: true }));
+  __jait_capture(4, (load.mock.calls));
+  __jait_capture(5, (new UsageRateLimitError("Claude", "Thu, 01 Jan 1970 01:00:00 GMT", 0).retryAt));
 
 })();
 

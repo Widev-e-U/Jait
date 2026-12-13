@@ -1,4 +1,5 @@
 // Translated fixture from packages/gateway/src/tools/agent-loop-compaction.test.ts; expected literals are in tail_static.rs.
+import { computeContextUsage } from "../../../../packages/gateway/src/tools/token-estimator.js";
 import { __testUtils, compactActiveTurnHistory, generateLLMConversationSummary, pruneHistory, type AgentMessage, type LLMConfig } from "../../../../packages/gateway/src/tools/agent-loop.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
@@ -41,7 +42,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_28_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_29_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -55,7 +56,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 function imageRequest(): AgentMessage {
     // Match the content-part array created by routes/chat.ts for attachments.
@@ -79,13 +80,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_37_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_38_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -99,7 +100,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 function imageRequest(): AgentMessage {
     // Match the content-part array created by routes/chat.ts for attachments.
@@ -124,13 +125,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_47_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_48_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -144,7 +145,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 function imageRequest(): AgentMessage {
     // Match the content-part array created by routes/chat.ts for attachments.
@@ -168,13 +169,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_56_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_57_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -188,7 +189,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 function imageRequest(): AgentMessage {
     // Match the content-part array created by routes/chat.ts for attachments.
@@ -218,13 +219,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_73_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_74_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -238,7 +239,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 
 try {
@@ -263,13 +264,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_91_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_92_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -283,7 +284,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 
 try {
@@ -297,20 +298,20 @@ await (async()=>{
     const input = JSON.stringify(requests[0].messages);
     __jait_capture(0, (input));
     __jait_capture(1, (input));
-    // A generous cap costs nothing when unused and leaves reasoning headroom.
-    __jait_capture(2, (requests[0].options.num_predict));
+    const inputTokens = computeContextUsage(requests[0].messages, [], llm.contextWindow).total;
+    __jait_capture(2, (inputTokens + requests[0].options.num_predict), (llm.contextWindow));
     __jait_capture(3, (input));
   
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_105_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_106_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -324,7 +325,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 
 try {
@@ -340,13 +341,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_143_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_144_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -360,7 +361,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 function history(): AgentMessage[] {
     return [
@@ -385,13 +386,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_149_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_150_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -405,7 +406,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 function history(): AgentMessage[] {
     return [
@@ -430,13 +431,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_156_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_157_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -450,7 +451,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 function history(): AgentMessage[] {
     return [
@@ -484,13 +485,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_172_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_173_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -504,7 +505,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 function history(): AgentMessage[] {
     return [
@@ -529,13 +530,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_179_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_compaction_test_ts_180_3": {
 
 
 const llm: LLMConfig = { backend: "ollama", openaiBaseUrl: "http://fixture.invalid/v1", openaiApiKey: "fixture", openaiModel: "fixture", contextWindow: 8000 };
@@ -549,7 +550,7 @@ function model() {
   }));
   return requests;
 }
-const __jait_hook_377 = () => vi.unstubAllGlobals();
+const __jait_hook_437 = () => vi.unstubAllGlobals();
 /*__jait_scope_open__*/{
 function history(): AgentMessage[] {
     return [
@@ -575,7 +576,7 @@ await (async()=>{
       if (body.max_tokens === 8192) return new Response("max_tokens too large", { status: 400 });
       return Response.json({ choices: [{ message: { content: "Objective: verify rollback." }, finish_reason: "stop" }] });
     }));
-    const result = await generateLLMConversationSummary(history(), { ...llm, backend: "openai" });
+    const result = await generateLLMConversationSummary(history(), { ...llm, backend: "openai", contextWindow: 32_000 });
     __jait_capture(0, (budgets));
     __jait_capture(1, (result));
     __jait_capture(2, (result));
@@ -583,7 +584,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_377();
+await __jait_hook_437();
 }
 }
 

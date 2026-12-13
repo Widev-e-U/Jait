@@ -50,7 +50,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_consent_notification_test_ts_47_3": {
+case "tailstatic_packages_gateway_src_routes_consent_notification_test_ts_50_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 /*__jait_scope_open__*/{
@@ -60,6 +60,7 @@ let manager: ConsentManager;
 let sessions: SessionService;
 let headers: { authorization: string };
 const write = vi.fn();
+const onSwitchToFullAccess = vi.fn();
 function request(sessionId: string) {
     return manager.requestConsent({
       sessionId, actionId: "action", toolName: "terminal.run", summary: "Run command", preview: {}, risk: "medium",
@@ -67,7 +68,7 @@ function request(sessionId: string) {
     });
   }
 const approve = (id: string, auth = headers) => app.inject({ method: "POST", url: `/api/consent/${id}/approve-all`, headers: auth });
-const __jait_hook_912 = async () => {
+const __jait_hook_952 = async () => {
     opened = await openDatabase(":memory:");
     migrateDatabase(opened.sqlite);
     sessions = new SessionService(opened.db);
@@ -75,17 +76,19 @@ const __jait_hook_912 = async () => {
     const config = { ...loadConfig(), jwtSecret: "notification-test-secret" };
     app = Fastify();
     write.mockClear();
+    onSwitchToFullAccess.mockReset();
     registerConsentRoutes(app, manager, { write } as unknown as AuditWriter, {
       config, access: new ControlAccess(sessions, undefined, manager),
+      onSwitchToFullAccess,
     });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1526 = async () => {
+const __jait_hook_1632 = async () => {
     manager.cancelAll();
     await app.close();
     opened.sqlite.close();
   };
-await __jait_hook_912();
+await __jait_hook_952();
 try {
 await (async()=>{
 
@@ -95,13 +98,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1526();
+await __jait_hook_1632();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_consent_notification_test_ts_52_3": {
+case "tailstatic_packages_gateway_src_routes_consent_notification_test_ts_55_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 /*__jait_scope_open__*/{
@@ -111,6 +114,7 @@ let manager: ConsentManager;
 let sessions: SessionService;
 let headers: { authorization: string };
 const write = vi.fn();
+const onSwitchToFullAccess = vi.fn();
 function request(sessionId: string) {
     return manager.requestConsent({
       sessionId, actionId: "action", toolName: "terminal.run", summary: "Run command", preview: {}, risk: "medium",
@@ -118,7 +122,7 @@ function request(sessionId: string) {
     });
   }
 const approve = (id: string, auth = headers) => app.inject({ method: "POST", url: `/api/consent/${id}/approve-all`, headers: auth });
-const __jait_hook_912 = async () => {
+const __jait_hook_952 = async () => {
     opened = await openDatabase(":memory:");
     migrateDatabase(opened.sqlite);
     sessions = new SessionService(opened.db);
@@ -126,17 +130,19 @@ const __jait_hook_912 = async () => {
     const config = { ...loadConfig(), jwtSecret: "notification-test-secret" };
     app = Fastify();
     write.mockClear();
+    onSwitchToFullAccess.mockReset();
     registerConsentRoutes(app, manager, { write } as unknown as AuditWriter, {
       config, access: new ControlAccess(sessions, undefined, manager),
+      onSwitchToFullAccess,
     });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1526 = async () => {
+const __jait_hook_1632 = async () => {
     manager.cancelAll();
     await app.close();
     opened.sqlite.close();
   };
-await __jait_hook_912();
+await __jait_hook_952();
 try {
 await (async()=>{
 
@@ -162,13 +168,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1526();
+await __jait_hook_1632();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_consent_notification_test_ts_73_3": {
+case "tailstatic_packages_gateway_src_routes_consent_notification_test_ts_76_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 /*__jait_scope_open__*/{
@@ -178,6 +184,7 @@ let manager: ConsentManager;
 let sessions: SessionService;
 let headers: { authorization: string };
 const write = vi.fn();
+const onSwitchToFullAccess = vi.fn();
 function request(sessionId: string) {
     return manager.requestConsent({
       sessionId, actionId: "action", toolName: "terminal.run", summary: "Run command", preview: {}, risk: "medium",
@@ -185,7 +192,7 @@ function request(sessionId: string) {
     });
   }
 const approve = (id: string, auth = headers) => app.inject({ method: "POST", url: `/api/consent/${id}/approve-all`, headers: auth });
-const __jait_hook_912 = async () => {
+const __jait_hook_952 = async () => {
     opened = await openDatabase(":memory:");
     migrateDatabase(opened.sqlite);
     sessions = new SessionService(opened.db);
@@ -193,17 +200,19 @@ const __jait_hook_912 = async () => {
     const config = { ...loadConfig(), jwtSecret: "notification-test-secret" };
     app = Fastify();
     write.mockClear();
+    onSwitchToFullAccess.mockReset();
     registerConsentRoutes(app, manager, { write } as unknown as AuditWriter, {
       config, access: new ControlAccess(sessions, undefined, manager),
+      onSwitchToFullAccess,
     });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   };
-const __jait_hook_1526 = async () => {
+const __jait_hook_1632 = async () => {
     manager.cancelAll();
     await app.close();
     opened.sqlite.close();
   };
-await __jait_hook_912();
+await __jait_hook_952();
 try {
 await (async()=>{
 
@@ -216,11 +225,83 @@ await (async()=>{
     __jait_capture(3, (manager.listPending(foreign.id)));
     __jait_capture(4, (manager.isApproveAllEnabledForSession(foreign.id)));
     __jait_capture(5, (write.mock.calls));
+    __jait_capture(6, (onSwitchToFullAccess.mock.calls));
   
 })();
 
 } finally {
-await __jait_hook_1526();
+await __jait_hook_1632();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_consent_notification_test_ts_89_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let app: ReturnType<typeof Fastify>;
+let manager: ConsentManager;
+let sessions: SessionService;
+let headers: { authorization: string };
+const write = vi.fn();
+const onSwitchToFullAccess = vi.fn();
+function request(sessionId: string) {
+    return manager.requestConsent({
+      sessionId, actionId: "action", toolName: "terminal.run", summary: "Run command", preview: {}, risk: "medium",
+      policy: { consentLevel: "always", description: "Ask first", knownTool: true, source: "profile" },
+    });
+  }
+const approve = (id: string, auth = headers) => app.inject({ method: "POST", url: `/api/consent/${id}/approve-all`, headers: auth });
+const __jait_hook_952 = async () => {
+    opened = await openDatabase(":memory:");
+    migrateDatabase(opened.sqlite);
+    sessions = new SessionService(opened.db);
+    manager = new ConsentManager({ db: opened.db });
+    const config = { ...loadConfig(), jwtSecret: "notification-test-secret" };
+    app = Fastify();
+    write.mockClear();
+    onSwitchToFullAccess.mockReset();
+    registerConsentRoutes(app, manager, { write } as unknown as AuditWriter, {
+      config, access: new ControlAccess(sessions, undefined, manager),
+      onSwitchToFullAccess,
+    });
+    headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
+  };
+const __jait_hook_1632 = async () => {
+    manager.cancelAll();
+    await app.close();
+    opened.sqlite.close();
+  };
+await __jait_hook_952();
+try {
+await (async()=>{
+
+    const chat = sessions.create({ userId: "owner" });
+    const order: string[] = [];
+    onSwitchToFullAccess.mockImplementation((sessionId: string, userId: string) => {
+      order.push(`switch:${sessionId}:${userId}`);
+    });
+    const pendingDecision = request(chat.id).then((decision) => {
+      order.push(`resolved:${decision.approved}`);
+      return decision;
+    });
+    const id = manager.listPending(chat.id)[0]!.id;
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/consent/${id}/approve-all`,
+      headers,
+      payload: { switchToFullAccess: true },
+    });
+    __jait_capture(0, (response.statusCode));
+    __jait_capture(1, ((await pendingDecision).approved));
+    __jait_capture(2, (order), ([`switch:${chat.id}:owner`, "resolved:true"]));
+  
+})();
+
+} finally {
+await __jait_hook_1632();
 }
 }
 

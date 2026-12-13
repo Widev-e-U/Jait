@@ -97,6 +97,213 @@ await __jait_hook_669();
 try {
 await (async()=>{
 
+  const service = makeService({
+    execute: async () => { throw new Error("provider failed token=abc123secret"); },
+  });
+  const run = service.createRun(USER, { title: "executor failure", tasks: [task("A")] });
+  await service.settle();
+  const view = service.getRun(USER, run.id);
+  const attempts = new OrchestrationStore(db).getAttempts(run.id);
+  __jait_capture(0, (view.status));
+  __jait_capture(1, (attempts[0]));
+  __jait_capture(2, (JSON.stringify({ view, attempts })));
+  __jait_capture(3, (JSON.stringify({ view, attempts })));
+
+})();
+
+} finally {
+await __jait_hook_819();
+}
+
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_77_1": {
+
+
+const USER = "user-1";
+let sqlite: SqliteDatabase;
+let db: JaitDB;
+const passingVerifier: VerificationRunner = { run: async () => ({ passed: true, detail: "ok" }) };
+function gate(): VerificationGate {
+  return { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
+}
+function task(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { id, title: `Task ${id}`, description: "", dependsOn: [], verification: [gate()], ...extra };
+}
+function report(input: TaskExecutionInput, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    taskId: input.taskId,
+    attemptId: input.attemptId,
+    status: "completed",
+    summary: `${input.taskId} done`,
+    changedFiles: [],
+    artifacts: [],
+    followUps: [],
+    ...extra,
+  };
+}
+function stateOf(view: { tasks: Array<{ taskId: string; state: string }> }, taskId: string): string | undefined {
+  return view.tasks.find((item) => item.taskId === taskId)?.state;
+}
+function makeService(executor: TaskExecutor, verifier: VerificationRunner = passingVerifier): OrchestrationService {
+  return new OrchestrationService({ db, executor, verifier, workspaces: inertWorkspaces });
+}
+const __jait_hook_669 = async () => {
+  const opened = await openDatabase(":memory:");
+  sqlite = opened.sqlite;
+  db = opened.db;
+  migrateDatabase(sqlite);
+};
+const __jait_hook_819 = () => {
+  sqlite.close();
+};
+await __jait_hook_669();
+try {
+await (async()=>{
+
+  const service = makeService(
+    { execute: async (input) => report(input) },
+    { run: async () => { throw new Error("gate token=verifiersecret"); } },
+  );
+  const run = service.createRun(USER, { title: "verifier failure", tasks: [task("A", { maxAttempts: 1 })] });
+  await service.settle();
+  const view = service.getRun(USER, run.id);
+  const attempts = new OrchestrationStore(db).getAttempts(run.id);
+  __jait_capture(0, (view.status));
+  const ownerAttempts = service.getTaskAttempts(USER, run.id, "A");
+  for (const result of [attempts, ownerAttempts]) {
+    const serialized = JSON.stringify(result);
+    __jait_capture(1, (serialized));
+    __jait_capture(2, (serialized));
+  }
+  __jait_capture(3, (JSON.stringify(view)));
+
+})();
+
+} finally {
+await __jait_hook_819();
+}
+
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_96_1": {
+
+
+const USER = "user-1";
+let sqlite: SqliteDatabase;
+let db: JaitDB;
+const passingVerifier: VerificationRunner = { run: async () => ({ passed: true, detail: "ok" }) };
+function gate(): VerificationGate {
+  return { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
+}
+function task(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { id, title: `Task ${id}`, description: "", dependsOn: [], verification: [gate()], ...extra };
+}
+function report(input: TaskExecutionInput, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    taskId: input.taskId,
+    attemptId: input.attemptId,
+    status: "completed",
+    summary: `${input.taskId} done`,
+    changedFiles: [],
+    artifacts: [],
+    followUps: [],
+    ...extra,
+  };
+}
+function stateOf(view: { tasks: Array<{ taskId: string; state: string }> }, taskId: string): string | undefined {
+  return view.tasks.find((item) => item.taskId === taskId)?.state;
+}
+function makeService(executor: TaskExecutor, verifier: VerificationRunner = passingVerifier): OrchestrationService {
+  return new OrchestrationService({ db, executor, verifier, workspaces: inertWorkspaces });
+}
+const __jait_hook_669 = async () => {
+  const opened = await openDatabase(":memory:");
+  sqlite = opened.sqlite;
+  db = opened.db;
+  migrateDatabase(sqlite);
+};
+const __jait_hook_819 = () => {
+  sqlite.close();
+};
+await __jait_hook_669();
+try {
+await (async()=>{
+
+  const service = new OrchestrationService({
+    db,
+    executor: { execute: async (input) => report(input) },
+    verifier: passingVerifier,
+    workspaces: { ...inertWorkspaces, checkScope: async () => { throw new Error("scope token=scopesecret"); } },
+  });
+  const run = service.createRun(USER, { title: "scope failure", tasks: [task("A", { maxAttempts: 1, resources: { writes: ["out/result.txt"] } })] });
+  await service.settle();
+  const view = service.getRun(USER, run.id);
+  const attempts = new OrchestrationStore(db).getAttempts(run.id);
+  __jait_capture(0, (view.status));
+  const ownerAttempts = service.getTaskAttempts(USER, run.id, "A");
+  for (const result of [attempts, ownerAttempts]) {
+    const serialized = JSON.stringify(result);
+    __jait_capture(1, (serialized));
+    __jait_capture(2, (serialized));
+  }
+  __jait_capture(3, (JSON.stringify(view)));
+
+})();
+
+} finally {
+await __jait_hook_819();
+}
+
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_117_1": {
+
+
+const USER = "user-1";
+let sqlite: SqliteDatabase;
+let db: JaitDB;
+const passingVerifier: VerificationRunner = { run: async () => ({ passed: true, detail: "ok" }) };
+function gate(): VerificationGate {
+  return { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
+}
+function task(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { id, title: `Task ${id}`, description: "", dependsOn: [], verification: [gate()], ...extra };
+}
+function report(input: TaskExecutionInput, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    taskId: input.taskId,
+    attemptId: input.attemptId,
+    status: "completed",
+    summary: `${input.taskId} done`,
+    changedFiles: [],
+    artifacts: [],
+    followUps: [],
+    ...extra,
+  };
+}
+function stateOf(view: { tasks: Array<{ taskId: string; state: string }> }, taskId: string): string | undefined {
+  return view.tasks.find((item) => item.taskId === taskId)?.state;
+}
+function makeService(executor: TaskExecutor, verifier: VerificationRunner = passingVerifier): OrchestrationService {
+  return new OrchestrationService({ db, executor, verifier, workspaces: inertWorkspaces });
+}
+const __jait_hook_669 = async () => {
+  const opened = await openDatabase(":memory:");
+  sqlite = opened.sqlite;
+  db = opened.db;
+  migrateDatabase(sqlite);
+};
+const __jait_hook_819 = () => {
+  sqlite.close();
+};
+await __jait_hook_669();
+try {
+await (async()=>{
+
   let active!: TaskExecutionInput;
   let complete!: () => void;
   const service = makeService({
@@ -125,7 +332,97 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_87_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_141_3": {
+
+
+const USER = "user-1";
+let sqlite: SqliteDatabase;
+let db: JaitDB;
+const passingVerifier: VerificationRunner = { run: async () => ({ passed: true, detail: "ok" }) };
+function gate(): VerificationGate {
+  return { id: "check", label: "output exists", check: { kind: "artifact", path: "out/result.txt" } };
+}
+function task(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { id, title: `Task ${id}`, description: "", dependsOn: [], verification: [gate()], ...extra };
+}
+function report(input: TaskExecutionInput, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    taskId: input.taskId,
+    attemptId: input.attemptId,
+    status: "completed",
+    summary: `${input.taskId} done`,
+    changedFiles: [],
+    artifacts: [],
+    followUps: [],
+    ...extra,
+  };
+}
+function stateOf(view: { tasks: Array<{ taskId: string; state: string }> }, taskId: string): string | undefined {
+  return view.tasks.find((item) => item.taskId === taskId)?.state;
+}
+function makeService(executor: TaskExecutor, verifier: VerificationRunner = passingVerifier): OrchestrationService {
+  return new OrchestrationService({ db, executor, verifier, workspaces: inertWorkspaces });
+}
+const __jait_hook_669 = async () => {
+  const opened = await openDatabase(":memory:");
+  sqlite = opened.sqlite;
+  db = opened.db;
+  migrateDatabase(sqlite);
+};
+const __jait_hook_819 = () => {
+  sqlite.close();
+};
+/*__jait_scope_open__*/{
+await __jait_hook_669();
+try {
+await (async()=>{
+
+    const completed = new Set<string>();
+    let running = 0;
+    let maxRunning = 0;
+    const executor: TaskExecutor = {
+      async execute(input) {
+        const index = Number(input.taskId.slice(1));
+        if (index >= 10) {
+          __jait_capture(0, (completed.has(`T${index - 10}`)));
+          __jait_capture(1, (completed.has(`T${index - 9}`)));
+        }
+        running += 1;
+        maxRunning = Math.max(maxRunning, running);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        running -= 1;
+        completed.add(input.taskId);
+        return report(input);
+      },
+    };
+    const tasks = Array.from({ length: 200 }, (_, index) => task(`T${index}`, {
+      resources: {},
+      dependsOn: index >= 10 ? [`T${index - 10}`, `T${index - 9}`] : [],
+    }));
+    const service = makeService(executor);
+    const start = performance.now();
+    const run = service.createRun(USER, { title: "200 task scheduling", maxWorkers: 4, tasks });
+    await service.settle();
+    const elapsed = Math.round(performance.now() - start);
+    const final = service.getRun(USER, run.id);
+    __jait_capture(2, (final.status));
+    __jait_capture(3, (final.tasks));
+    __jait_capture(4, (final.tasks.every((item) => item.state === "passed" && item.attemptCount === 1)));
+    __jait_capture(5, (completed.size));
+    __jait_capture(6, (maxRunning));
+    __jait_capture(7, (maxRunning));
+    console.info(`200-task workflow completed in ${elapsed} ms; peak workers: ${maxRunning}`);
+  
+})();
+
+} finally {
+await __jait_hook_819();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_179_3": {
 
 
 const USER = "user-1";
@@ -205,7 +502,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_115_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_207_3": {
 
 
 const USER = "user-1";
@@ -284,7 +581,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_144_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_236_3": {
 
 
 const USER = "user-1";
@@ -350,7 +647,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_158_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_250_3": {
 
 
 const USER = "user-1";
@@ -430,7 +727,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_188_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_280_3": {
 
 
 const USER = "user-1";
@@ -497,7 +794,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_203_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_295_3": {
 
 
 const USER = "user-1";
@@ -559,7 +856,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_213_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_305_3": {
 
 
 const USER = "user-1";
@@ -628,7 +925,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_232_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_324_3": {
 
 
 const USER = "user-1";
@@ -698,7 +995,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_250_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_342_3": {
 
 
 const USER = "user-1";
@@ -778,7 +1075,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_278_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_370_3": {
 
 
 const USER = "user-1";
@@ -862,7 +1159,7 @@ await __jait_hook_819();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_310_3": {
+case "tailstatic_packages_gateway_src_services_orchestration_orchestrator_test_ts_402_3": {
 
 
 const USER = "user-1";
@@ -912,14 +1209,23 @@ await (async()=>{
       repoId: "repo-1",
       userId: USER,
       title: "Plan",
-      tasks: [{ id: "A", title: "Task A", description: "", status: "approved", verification: [gate()] }],
+      tasks: [{ id: "A", title: "Task A", description: "", status: "approved", verification: [
+        { id: "check", label: "Approved command", check: { kind: "command", command: "approved-check" } },
+      ] }],
     });
     const executor: TaskExecutor = { execute: async (input) => report(input) };
-    const service = makeService(executor);
+    const checks: unknown[] = [];
+    const verifier: VerificationRunner = { run: async (input) => {
+      checks.push(input.check);
+      return { passed: true, detail: "ok" };
+    } };
+    const service = makeService(executor, verifier);
     const run = service.createRun(USER, { planId: plan.id });
     plans.update(plan.id, {
       title: "Edited",
-      tasks: [{ id: "Z", title: "Other", description: "", status: "approved", verification: [gate()] }],
+      tasks: [{ id: "Z", title: "Other", description: "", status: "approved", verification: [
+        { id: "check", label: "Changed command", check: { kind: "command", command: "changed-check" } },
+      ] }],
     });
     await service.settle();
     const view = service.getRun(USER, run.id);
@@ -927,6 +1233,7 @@ await (async()=>{
     __jait_capture(1, (view.title));
     __jait_capture(2, (view.tasks.map((item) => item.taskId)));
     __jait_capture(3, (view.status));
+    __jait_capture(4, (checks));
   
 })();
 

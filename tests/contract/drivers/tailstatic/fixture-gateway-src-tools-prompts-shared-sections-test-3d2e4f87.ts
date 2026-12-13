@@ -1,5 +1,5 @@
 // Translated fixture from packages/gateway/src/tools/prompts/shared-sections.test.ts; expected literals are in tail_static.rs.
-import { JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, getSwarmModeInstructions } from "../../../../packages/gateway/src/tools/prompts/shared-sections.js";
+import { PROJECT_ARTIFACT_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, getSwarmModeInstructions } from "../../../../packages/gateway/src/tools/prompts/shared-sections.js";
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
 import { mkdir as __jait_mkdir } from 'node:fs/promises';
@@ -48,6 +48,28 @@ case "tailstatic_packages_gateway_src_tools_prompts_shared_sections_test_ts_5_3"
 try {
 await (async()=>{
 
+    __jait_capture(0, (PROJECT_ARTIFACT_INSTRUCTIONS));
+    __jait_capture(1, (PROJECT_ARTIFACT_INSTRUCTIONS));
+    __jait_capture(2, (PROJECT_ARTIFACT_INSTRUCTIONS));
+    __jait_capture(3, (PROJECT_ARTIFACT_INSTRUCTIONS));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_prompts_shared_sections_test_ts_12_3": {
+
+
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     const instructions = getSwarmModeInstructions();
 
     __jait_capture(0, (instructions));
@@ -68,7 +90,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_shared_sections_test_ts_18_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_shared_sections_test_ts_25_3": {
 
 
 /*__jait_scope_open__*/{
@@ -94,7 +116,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_shared_sections_test_ts_29_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_shared_sections_test_ts_36_3": {
 
 
 /*__jait_scope_open__*/{
@@ -117,7 +139,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_prompts_shared_sections_test_ts_37_3": {
+case "tailstatic_packages_gateway_src_tools_prompts_shared_sections_test_ts_44_3": {
 
 
 /*__jait_scope_open__*/{

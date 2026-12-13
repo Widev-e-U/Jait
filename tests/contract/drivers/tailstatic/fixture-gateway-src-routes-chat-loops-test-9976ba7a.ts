@@ -306,7 +306,7 @@ await (async()=>{
     loops.control(sessionId, "resume", userId);
     await vi.waitFor(() => __jait_capture(3, (loops.get(sessionId))), { timeout: 5000 });
     __jait_capture(4, (calls));
-
+  
 })();
 
 } finally {
@@ -448,7 +448,7 @@ await (async()=>{
     __jait_capture(10, (readMessages()));
     __jait_capture(11, (JSON.stringify(parentTurns.at(-1))));
     __jait_capture(12, (calls));
-
+  
 })();
 
 } finally {
@@ -573,7 +573,7 @@ await (async()=>{
     __jait_capture(5, (JSON.stringify(completionTurns[0])));
     __jait_capture(6, (readMessages().filter(message => message.role === "system")));
     __jait_capture(7, (sessions.list("active", userId).filter(session => session.id !== sessionId)));
-
+  
 })();
 
 } finally {
@@ -1511,7 +1511,7 @@ await (async()=>{
     // New goals leave the process to the agent: a skipped check gets a neutral nudge, not a review script.
     __jait_capture(2, (JSON.stringify(calls[1])));
     __jait_capture(3, (JSON.stringify(calls[1])));
-
+  
 })();
 
 } finally {

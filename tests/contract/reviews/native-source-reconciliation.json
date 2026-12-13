@@ -45,43 +45,6 @@
       ]
     },
     {
-      "path": "packages/gateway/src/security/http-auth.ts",
-      "sha256": "78d20d47af2d2370631eb0fec3fc193d7b33889a26d9f04fe01132adb230e5f5",
-      "review": "Bidirectional signed tokens, exact public paths and bearer parsing, missing/invalid/expired/not-yet-valid tokens, NumericDate types, purpose truthiness, HS256-only signatures, critical headers, cookie precedence and 401 responses. Signed duplicate b64 critical entries are accepted by the reference and retained; unsupported critical names and unencoded critical payloads are rejected.",
-      "cases": [
-        {
-          "id": "public_allowlist_and_bearer_parsing_match_reference_exactly",
-          "source": "tests/contract/tests/gateway_rust_auth.rs",
-          "target": "gateway_rust_auth"
-        },
-        {
-          "id": "signing_and_verifying_are_bidirectionally_compatible_and_keep_original_secret_bytes",
-          "source": "tests/contract/tests/gateway_rust_auth.rs",
-          "target": "gateway_rust_auth"
-        },
-        {
-          "id": "signed_claim_and_header_matrix_matches_jose_including_expiry_and_purpose",
-          "source": "tests/contract/tests/gateway_rust_auth.rs",
-          "target": "gateway_rust_auth"
-        },
-        {
-          "id": "bearer_precedence_cookie_fallback_and_denial_responses_match_reference",
-          "source": "tests/contract/tests/gateway_rust_auth.rs",
-          "target": "gateway_rust_auth"
-        },
-        {
-          "id": "ownership_hides_missing_null_and_foreign_resources_with_exact_response",
-          "source": "tests/contract/tests/gateway_rust_auth.rs",
-          "target": "gateway_rust_auth"
-        },
-        {
-          "id": "signed_base64url_padding_and_ascii_whitespace_match_reference",
-          "source": "tests/contract/tests/gateway_rust_auth.rs",
-          "target": "gateway_rust_auth"
-        }
-      ]
-    },
-    {
       "path": "packages/gateway/src/security/ssrf-guard.ts",
       "sha256": "499b41da0b48973d28c73c4121bae7250085a9b2cf15b7e9d32b0380a3c415d6",
       "review": "Protocol and allowlist precedence, URL normalization, all IPv4 private/reserved subnet boundaries and IPv4-mapped forms, IPv6 private/link-local/multicast/documentation, localhost and explicit private override. Preserves syntactic reference behavior only; DNS, redirects and connection pinning remain transport gates.",
@@ -485,38 +448,6 @@
       "path": "packages/gateway/src/lib/bounded-json.ts",
       "sha256": "236bd21482d68beee5861c8bc9cd7a485aa2850abe657fe02e6cc70ded9e80eb",
       "review": "Exact JSON retention and ECMAScript key/number ordering; progressively bounded compaction, depth/width/byte ceilings, shared/circular object identities, BigInt and undefined handling, UTF-16 surrogate-safe truncation, invalid serialized JSON fallback. Native JSON graph API represents non-JSON programmatic inputs without unsafe code. Finite integer storage budgets are typed at native boundaries.",
-      "cases": [
-        {
-          "id": "bounded_json_retains_order_values_numbers_and_json_escape_semantics",
-          "source": "tests/contract/tests/gateway_rust_audit.rs",
-          "target": "gateway_rust_audit"
-        },
-        {
-          "id": "bounded_json_passes_depth_width_multibyte_limits_and_final_fallback_match_reference",
-          "source": "tests/contract/tests/gateway_rust_audit.rs",
-          "target": "gateway_rust_audit"
-        },
-        {
-          "id": "bounded_json_circular_shared_bigint_undefined_nonfinite_and_lone_surrogates_match_reference",
-          "source": "tests/contract/tests/gateway_rust_audit.rs",
-          "target": "gateway_rust_audit"
-        },
-        {
-          "id": "utf8_and_serialized_limits_retain_valid_shapes_and_do_not_split_pairs",
-          "source": "tests/contract/tests/gateway_rust_audit.rs",
-          "target": "gateway_rust_audit"
-        },
-        {
-          "id": "audit_writer_persists_nullish_bounded_fields_action_lookup_and_timestamp_order",
-          "source": "tests/contract/tests/gateway_rust_audit.rs",
-          "target": "gateway_rust_audit"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/services/audit.ts",
-      "sha256": "a87bfe440c7711f50097b2e3f7ce41e19fb7ab9b6c33629ddaf7971d7a0b2389",
-      "review": "Disposable migrated SQLite comparisons for audit insertion, nullable optional fields, false/zero/empty values, 128000-byte field budgets, action lookup, per-session and all-record timestamp order, and persisted raw rows. Redaction and authorization remain caller responsibilities as in the reference; no live audit state is accessed.",
       "cases": [
         {
           "id": "bounded_json_retains_order_values_numbers_and_json_escape_semantics",
@@ -1214,200 +1145,6 @@
       ]
     },
     {
-      "path": "packages/gateway/src/services/user-questions.ts",
-      "sha256": "8b8939a6b219449b4288854680fa0d6cc99f37a8b072de8e59cb92ac86050cb5",
-      "review": "Pending insertion order; ECMAScript title trimming; nullable owners; session/user filtering; owner-checked submit/cancel; one-shot resolution and reentrant metadata callbacks; no expiry. Refreshed for resumable owner/session-bound waits, answer retention between calls, 60-second pending deadline, one-time collection and MCP tool envelopes; exact metadata, twelve refresh contract tests, three native tests and three restored mutations caught by both suites. Delayed-answer continuation refresh: detached MCP wait observer, single wake after submit/cancel, attached-wait suppression and retained owner/session-bound result collection match TypeScript. Native chat/MCP wiring remains an explicit runtime gate; no additional component credit. Per-wait deadline refresh: explicit millisecond timeout and null indefinite wait, ownership, attached-wait suppression and one-time result collection compare against actual TypeScript (20-check target). No component credit.",
-      "cases": [
-        {
-          "id": "questions_preserve_order_filters_defaults_and_owner_resolution",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "questions_keep_pending_requests_when_receivers_are_dropped_and_callbacks_reenter",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secrets_keep_values_out_of_callbacks_and_cancel_their_timers",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secret_expiry_default_override_and_nonpositive_delays_match_reference",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secret_cancellation_and_reentrant_submission_are_single_resolution",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "completion_notifications_validate_metadata_strip_previews_and_filter_owners",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "notification_ids_use_utf16_limits_and_fallback_eviction_retains_recent_updates",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "legacy_notification_rows_are_validated_without_rewriting_or_deleting",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secret_expiration_accepts_ecmascript_extended_years_and_timer_overflow",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secret_timer_retains_registry_until_expiry_and_concurrent_resolutions_are_atomic",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "metadata_is_exactly_the_constructor_definition",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "pending_wait_retains_answer_until_collected_once",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "waits_are_bound_to_the_exact_session_and_owner",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "cancellation_between_waits_retains_the_request",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "concurrent_waits_share_one_answer",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "cancelled_request_reports_cancellation_not_an_answer",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "mcp_new_request_is_resumable_and_rejects_questions_on_resume",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "resume_after_answer_is_collected_and_then_missing",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "non_mcp_calls_keep_plain_ask_semantics",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "optional_fields_default_without_breaking_old_inputs",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "deadline_is_sixty_seconds_and_cleared_after_answering",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "empty_and_duplicate_question_sets_still_fail_before_any_request",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "delayed_question_and_browser_answers_wake_once_without_losing_results",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "attached_question_wait_resumes_without_a_duplicate_wake",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "explicit_question_wait_deadlines_and_attached_unbounded_wait_match_typescript",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        },
-        {
-          "id": "custom_question_deadline_is_measured_and_matches_reference_timer",
-          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
-          "target": "gateway_rust_user_ask_resume"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/services/secret-input.ts",
-      "sha256": "df0b6b4a23292efbb23c0902452ca2bc81030982e5243ea2a086e6ac82777c12",
-      "review": "Typed secret requests with metadata-only callbacks, owner checks, cancellation, one-shot expiry, default/overridden/fractional/nonpositive/overflowing timers, and ECMAScript TimeClip dates including extended years.",
-      "cases": [
-        {
-          "id": "questions_preserve_order_filters_defaults_and_owner_resolution",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "questions_keep_pending_requests_when_receivers_are_dropped_and_callbacks_reenter",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secrets_keep_values_out_of_callbacks_and_cancel_their_timers",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secret_expiry_default_override_and_nonpositive_delays_match_reference",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secret_cancellation_and_reentrant_submission_are_single_resolution",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "completion_notifications_validate_metadata_strip_previews_and_filter_owners",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "notification_ids_use_utf16_limits_and_fallback_eviction_retains_recent_updates",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "legacy_notification_rows_are_validated_without_rewriting_or_deleting",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secret_expiration_accepts_ecmascript_extended_years_and_timer_overflow",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        },
-        {
-          "id": "secret_timer_retains_registry_until_expiry_and_concurrent_resolutions_are_atomic",
-          "source": "tests/contract/tests/gateway_rust_input.rs",
-          "target": "gateway_rust_input"
-        }
-      ]
-    },
-    {
       "path": "packages/gateway/src/services/chat-notifications.ts",
       "sha256": "bbb89c42828df06dac2c0c5e792793fe38b5dd75c0914c5e774083c7834570be",
       "review": "Real SQLite state and 2048-entry ordered fallback; owner-filtered listing; exact identifier/read validation and UTF-16 limits; preview stripping; legacy rows and durable serialized metadata.",
@@ -1461,100 +1198,6 @@
           "id": "secret_timer_retains_registry_until_expiry_and_concurrent_resolutions_are_atomic",
           "source": "tests/contract/tests/gateway_rust_input.rs",
           "target": "gateway_rust_input"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/services/notifications.ts",
-      "sha256": "347d9bb654730c6655a85515574c70773d0ccf28d700a1a6816742cca3fd5427",
-      "review": "Explicit broadcast adapter, exact envelopes and convenience levels, broadcast failure propagation, best-effort sink failures, mutable shared payload, duplicate callback identity removal and live-array add/remove reentry.",
-      "cases": [
-        {
-          "id": "notification_broadcast_and_best_effort_sinks_match_reference",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "notification_live_array_and_unsubscribe_identity_match_reference",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_summary_preserves_quota_order_labels_plan_precedence_and_error_metadata",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_shares_active_requests_and_bypasses_settled_freshness",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_reuses_failures_and_caps_backoff_then_resets_after_success",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_capacity_and_expired_eviction_match_reference",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_keeps_active_work_when_waiters_drop_and_never_evicts_it",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_manual_refresh_bypasses_settled_failure_backoff",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/services/usage-summary.ts",
-      "sha256": "215c70cefe8ad4bd92499af8ce792561d2cf9291b256637366122a614b49b67a",
-      "review": "Ordered account/backend/quota aggregation with provider labels, first truthy plan, location, backend metadata, error precedence and prototype-named JSON-visible legacy properties.",
-      "cases": [
-        {
-          "id": "notification_broadcast_and_best_effort_sinks_match_reference",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "notification_live_array_and_unsubscribe_identity_match_reference",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_summary_preserves_quota_order_labels_plan_precedence_and_error_metadata",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_shares_active_requests_and_bypasses_settled_freshness",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_reuses_failures_and_caps_backoff_then_resets_after_success",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_capacity_and_expired_eviction_match_reference",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_keeps_active_work_when_waiters_drop_and_never_evicts_it",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
-        },
-        {
-          "id": "usage_cache_manual_refresh_bypasses_settled_failure_backoff",
-          "source": "tests/contract/tests/gateway_rust_feedback.rs",
-          "target": "gateway_rust_feedback"
         }
       ]
     },
@@ -2056,100 +1699,6 @@
       ]
     },
     {
-      "path": "packages/gateway/src/tools/prompts/index.ts",
-      "sha256": "79169d70643026dc208f589d1d017f083155b8d3e535d1fd9798f9db3b7d32dd",
-      "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review.",
-      "cases": [
-        {
-          "id": "every_model_resolver_and_branch_has_exact_prompt_and_reminder_text",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "model_selection_preserves_matcher_prefix_and_registration_precedence",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "full_context_building_preserves_global_folder_skill_style_and_environment_order",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "local_backend_context_and_missing_or_empty_optional_fields_match",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "utf16_graph_and_global_limits_preserve_a_split_surrogate",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "custom_registry_resolution_and_nullish_identity_reminder_rules_match",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "shared_sections_modes_and_styles_are_exact",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "global_instruction_file_precedence_tilde_errors_and_utf8_match",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/tools/prompts/ollama-prompt.ts",
-      "sha256": "cab1cb63e49995ef95062248b54602f75468675bee12436a70cdc1994c29fab4",
-      "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review.",
-      "cases": [
-        {
-          "id": "every_model_resolver_and_branch_has_exact_prompt_and_reminder_text",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "model_selection_preserves_matcher_prefix_and_registration_precedence",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "full_context_building_preserves_global_folder_skill_style_and_environment_order",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "local_backend_context_and_missing_or_empty_optional_fields_match",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "utf16_graph_and_global_limits_preserve_a_split_surrogate",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "custom_registry_resolution_and_nullish_identity_reminder_rules_match",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "shared_sections_modes_and_styles_are_exact",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "global_instruction_file_precedence_tilde_errors_and_utf8_match",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        }
-      ]
-    },
-    {
       "path": "packages/gateway/src/tools/prompts/qwen-prompt.ts",
       "sha256": "492bb1120c725a2cfa0c1aa425abd3cbbfe1b1c94c25c8795f038b7567e5e30a",
       "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review.",
@@ -2240,43 +1789,6 @@
           "id": "global_instruction_file_precedence_tilde_errors_and_utf8_match",
           "source": "tests/contract/tests/gateway_rust_prompts.rs",
           "target": "gateway_rust_prompts"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/tools/token-estimator.ts",
-      "sha256": "4f230e0d2c8c00f99ff9c896200f685ef494cb4455f9d7a0a8ac36d9591f78fa",
-      "review": "Native UTF-16 estimates and provider todo normalization with real TypeScript comparisons and restored mutations; see native-context review. Typed JSON/scalar strings define the native boundary.",
-      "cases": [
-        {
-          "id": "token_estimates_count_utf16_text_json_and_ceiling_boundaries",
-          "source": "tests/contract/tests/gateway_rust_context.rs",
-          "target": "gateway_rust_context"
-        },
-        {
-          "id": "hidden_reasoning_tool_fields_and_priming_are_counted_in_the_correct_categories",
-          "source": "tests/contract/tests/gateway_rust_context.rs",
-          "target": "gateway_rust_context"
-        },
-        {
-          "id": "tool_schema_safety_margin_preserves_binary_float_ceiling",
-          "source": "tests/contract/tests/gateway_rust_context.rs",
-          "target": "gateway_rust_context"
-        },
-        {
-          "id": "todo_data_precedence_aliases_empty_arrays_and_invalid_rows_match",
-          "source": "tests/contract/tests/gateway_rust_context.rs",
-          "target": "gateway_rust_context"
-        },
-        {
-          "id": "provider_todos_map_unknown_statuses_nullish_fields_and_javascript_string_values",
-          "source": "tests/contract/tests/gateway_rust_context.rs",
-          "target": "gateway_rust_context"
-        },
-        {
-          "id": "undefined_json_and_empty_requests_have_the_source_zero_costs",
-          "source": "tests/contract/tests/gateway_rust_context.rs",
-          "target": "gateway_rust_context"
         }
       ]
     },
@@ -2424,83 +1936,9 @@
       ]
     },
     {
-      "path": "packages/gateway/src/services/execution-guard.ts",
-      "sha256": "8bc99d2bf41ed70cfe4275513b0a6d57e708f41bff1f15d153178f0ded35bac3",
-      "review": "Native HTTP input/hook and execution guard contracts with real TypeScript comparison and restored mutations; see native-execution-guard. Focused native inputs and runtime boundaries are documented.",
-      "cases": [
-        {
-          "id": "total_call_and_no_progress_windows_are_sticky_and_survive_checkpoints",
-          "source": "tests/contract/tests/gateway_rust_guard.rs",
-          "target": "gateway_rust_guard"
-        },
-        {
-          "id": "aliases_failure_families_hidden_exit_failures_and_successful_recovery_match",
-          "source": "tests/contract/tests/gateway_rust_guard.rs",
-          "target": "gateway_rust_guard"
-        },
-        {
-          "id": "recurring_failures_share_fingerprints_but_optional_files_do_not_exhaust_environment",
-          "source": "tests/contract/tests/gateway_rust_guard.rs",
-          "target": "gateway_rust_guard"
-        },
-        {
-          "id": "bookkeeping_is_not_evidence_line_numbers_are_stripped_and_retention_is_bounded",
-          "source": "tests/contract/tests/gateway_rust_guard.rs",
-          "target": "gateway_rust_guard"
-        },
-        {
-          "id": "failure_hashes_preserve_utf16_prefixes_and_ascii_word_boundaries",
-          "source": "tests/contract/tests/gateway_rust_guard.rs",
-          "target": "gateway_rust_guard"
-        },
-        {
-          "id": "regexes_preserve_javascript_case_folding_and_line_terminators",
-          "source": "tests/contract/tests/gateway_rust_guard.rs",
-          "target": "gateway_rust_guard"
-        },
-        {
-          "id": "checkpoint_roundtrip_preserves_partial_window_progress_and_recovery",
-          "source": "tests/contract/tests/gateway_rust_guard.rs",
-          "target": "gateway_rust_guard"
-        }
-      ]
-    },
-    {
       "path": "packages/gateway/src/services/user-secrets.ts",
       "sha256": "77f106b2cef6bc65139dfd3835f3d3ec727d457bcc388674fe9b9ddf60b3b752",
       "review": "AES-256-GCM encrypted storage matching node:crypto key derivation and base64 layout; cross-implementation decrypt round-trip, owner/type filters, updates, last_used_at marking and validation errors. See native-secrets review.",
-      "cases": [
-        {
-          "id": "secret_storage_roundtrips_and_is_owner_scoped",
-          "source": "tests/contract/tests/gateway_rust_secrets.rs",
-          "target": "gateway_rust_secrets"
-        },
-        {
-          "id": "native_ciphertext_is_decryptable_by_typescript",
-          "source": "tests/contract/tests/gateway_rust_secrets.rs",
-          "target": "gateway_rust_secrets"
-        },
-        {
-          "id": "typescript_ciphertext_is_decryptable_by_native",
-          "source": "tests/contract/tests/gateway_rust_secrets.rs",
-          "target": "gateway_rust_secrets"
-        },
-        {
-          "id": "secret_routes_authenticate_filter_and_persist",
-          "source": "tests/contract/tests/gateway_rust_secrets.rs",
-          "target": "gateway_rust_secrets"
-        },
-        {
-          "id": "secret_routes_reject_bad_requests_and_unknown_secrets",
-          "source": "tests/contract/tests/gateway_rust_secrets.rs",
-          "target": "gateway_rust_secrets"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/routes/secrets.ts",
-      "sha256": "04a0a31fc30877b92af9eba61a1989b61e3a8127960015d2ff82e0278c0c23b8",
-      "review": "Authenticated secret request and storage routes with rememberable saves, cookie/bearer auth, origin/parser boundaries and unavailable-store responses. See native-secrets review.",
       "cases": [
         {
           "id": "secret_storage_roundtrips_and_is_owner_scoped",
@@ -2594,38 +2032,6 @@
       ]
     },
     {
-      "path": "packages/gateway/src/services/computer-control.ts",
-      "sha256": "8d8a558b68c3f6d0daa132eee97ed7d4e3a75b63f972791bda211bdd22664053",
-      "review": "Real TypeScript comparisons for transient state lifecycles, ownership/exclusivity, retained message references and bounded inline raster/CID decoding; restored mutation per component. See native-ephemeral.md.",
-      "cases": [
-        {
-          "id": "computer_ownership_exclusivity_and_expiry_boundaries",
-          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
-          "target": "gateway_rust_ephemeral"
-        },
-        {
-          "id": "one_assessment_owner_repeat_release_id_reuse_and_concurrent_claims",
-          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
-          "target": "gateway_rust_ephemeral"
-        },
-        {
-          "id": "swarm_rounds_share_live_arrays_and_retained_handles_survive_round_replacement",
-          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
-          "target": "gateway_rust_ephemeral"
-        },
-        {
-          "id": "inline_raster_mimes_node_base64_decoding_and_size_limits",
-          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
-          "target": "gateway_rust_ephemeral"
-        },
-        {
-          "id": "inline_cid_decoding_preserves_missing_invalid_and_empty_replacements",
-          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
-          "target": "gateway_rust_ephemeral"
-        }
-      ]
-    },
-    {
       "path": "packages/gateway/src/plugins/manifest.ts",
       "sha256": "a1647fe90f365e7791134936bf3a27701486ef53bfb5cf4d73787691a5d3b7a6",
       "review": "Real TypeScript contracts for cron/manifest validation, UUID actions and continuation selection/callback lifecycles, including deferred callback replacement; five restored mutations. See native-helpers.md.",
@@ -2662,53 +2068,6 @@
         },
         {
           "id": "replacing_a_resume_callback_during_await_preserves_both_invocations",
-          "source": "tests/contract/tests/gateway_rust_helpers.rs",
-          "target": "gateway_rust_helpers"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/services/intervention-run-resume.ts",
-      "sha256": "d50226d6689f041f92d0b92ae463ca449897b3ae98ee2801bffdd0795692a571",
-      "review": "Real TypeScript contracts for callback lifecycle/identity and replacement across await, plus ChatResumeOptions missing/empty/false/true forwarding with thread isolation; two additional caught/restored mutations for the 2026-10-22 source update. See native-helpers.md.",
-      "cases": [
-        {
-          "id": "cron_checks_five_fields_ranges_steps_safe_integers_and_js_whitespace",
-          "source": "tests/contract/tests/gateway_rust_helpers.rs",
-          "target": "gateway_rust_helpers"
-        },
-        {
-          "id": "manifests_keep_minimal_validation_order_and_ascii_word_ids",
-          "source": "tests/contract/tests/gateway_rust_helpers.rs",
-          "target": "gateway_rust_helpers"
-        },
-        {
-          "id": "public_action_uuid_helper_matches_timestamp_entropy_and_layout",
-          "source": "tests/contract/tests/gateway_rust_helpers.rs",
-          "target": "gateway_rust_helpers"
-        },
-        {
-          "id": "continuation_preserves_metadata_null_overrides_and_external_provider_selection",
-          "source": "tests/contract/tests/gateway_rust_helpers.rs",
-          "target": "gateway_rust_helpers"
-        },
-        {
-          "id": "continuation_database_failures_and_fallback_short_circuit_match",
-          "source": "tests/contract/tests/gateway_rust_helpers.rs",
-          "target": "gateway_rust_helpers"
-        },
-        {
-          "id": "resume_callbacks_preserve_identity_errors_and_separate_chat_thread_keys",
-          "source": "tests/contract/tests/gateway_rust_helpers.rs",
-          "target": "gateway_rust_helpers"
-        },
-        {
-          "id": "replacing_a_resume_callback_during_await_preserves_both_invocations",
-          "source": "tests/contract/tests/gateway_rust_helpers.rs",
-          "target": "gateway_rust_helpers"
-        },
-        {
-          "id": "chat_resume_options_forward_missing_empty_false_and_hidden_without_changing_identity",
           "source": "tests/contract/tests/gateway_rust_helpers.rs",
           "target": "gateway_rust_helpers"
         }
@@ -2863,38 +2222,6 @@
       ]
     },
     {
-      "path": "packages/gateway/src/tools/core/todo.ts",
-      "sha256": "b7d6048ee480dc47d4b98a75c328be175014fb881a9722d8474b4f01668a678e",
-      "review": "Session todos: normalization, counts, live getter/result arrays, list replacement/clear, isolation and failed-update persistence.",
-      "cases": [
-        {
-          "id": "utility_metadata_matches_entire_reference_definitions",
-          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
-          "target": "gateway_rust_utility_tools"
-        },
-        {
-          "id": "internal_links_validate_path_label_control_fragment_and_utf16_boundaries",
-          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
-          "target": "gateway_rust_utility_tools"
-        },
-        {
-          "id": "link_search_preserves_parameters_replaces_duplicates_and_form_encodes_unicode",
-          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
-          "target": "gateway_rust_utility_tools"
-        },
-        {
-          "id": "todos_normalize_full_lists_isolate_sessions_and_preserve_getter_result_identity",
-          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
-          "target": "gateway_rust_utility_tools"
-        },
-        {
-          "id": "todo_invalid_updates_leave_prior_state_and_runtime_values_follow_reference_normalization",
-          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
-          "target": "gateway_rust_utility_tools"
-        }
-      ]
-    },
-    {
       "path": "packages/gateway/src/services/calendar/google.ts",
       "sha256": "3d617c702777c4481414ca5f3fbd3464295ed5822ad1f7714e83d60c00f25dbe",
       "review": "Google Calendar native HTTP client, exact request URLs, optional mapping/filtering, date/attendee defaults and error paths.",
@@ -2945,53 +2272,6 @@
       "path": "packages/gateway/src/services/calendar/oauth.ts",
       "sha256": "305567d6f903df7bf324313075fa0a93e36c4d3d1bb9b525215dda7a7a8bfa1a",
       "review": "Calendar environment credentials, PKCE, authorize URLs, code/refresh forms, token expiry/defaults and provider errors.",
-      "cases": [
-        {
-          "id": "calendar_env_credential_precedence_blank_unicode_and_independent_fallbacks",
-          "source": "tests/contract/tests/gateway_rust_calendar.rs",
-          "target": "gateway_rust_calendar"
-        },
-        {
-          "id": "calendar_authorization_form_encoding_and_pkce_use_sha256_and_fresh_32_byte_entropy",
-          "source": "tests/contract/tests/gateway_rust_calendar.rs",
-          "target": "gateway_rust_calendar"
-        },
-        {
-          "id": "google_calendar_optional_fields_filtering_boolean_defaults_and_provider_failures",
-          "source": "tests/contract/tests/gateway_rust_calendar.rs",
-          "target": "gateway_rust_calendar"
-        },
-        {
-          "id": "google_events_encode_calendar_id_query_and_preserve_all_day_organizer_and_attendees",
-          "source": "tests/contract/tests/gateway_rust_calendar.rs",
-          "target": "gateway_rust_calendar"
-        },
-        {
-          "id": "oauth_code_refresh_forms_tokens_expiry_fallback_and_error_details",
-          "source": "tests/contract/tests/gateway_rust_calendar.rs",
-          "target": "gateway_rust_calendar"
-        },
-        {
-          "id": "native_http_transport_uses_real_loopback_http_redirects_and_json_errors",
-          "source": "tests/contract/tests/gateway_rust_calendar.rs",
-          "target": "gateway_rust_calendar"
-        },
-        {
-          "id": "mail_oauth_env_provider_scopes_authorize_encoding_and_pkce_match",
-          "source": "tests/contract/tests/gateway_rust_calendar.rs",
-          "target": "gateway_rust_calendar"
-        },
-        {
-          "id": "mail_oauth_provider_endpoints_token_forms_and_nullish_refresh_scope_semantics",
-          "source": "tests/contract/tests/gateway_rust_calendar.rs",
-          "target": "gateway_rust_calendar"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/services/email/oauth.ts",
-      "sha256": "24a86bd4406f80ea5af3775f8709817665ca5f718625221d3ce384e852683ee9",
-      "review": "Gmail/Outlook native OAuth URLs, PKCE, credentials, token requests and provider-specific/nullish token semantics.",
       "cases": [
         {
           "id": "calendar_env_credential_precedence_blank_unicode_and_independent_fallbacks",
@@ -3207,75 +2487,6 @@
           "id": "provider_errors_remote_event_queries_and_replayed_failed_oauth",
           "source": "tests/contract/tests/gateway_rust_calendar_http.rs",
           "target": "gateway_rust_calendar_http"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/providers/registry.ts",
-      "sha256": "e08a6812b84e57ec4f201e0671e1afe4357edd586c1bbea50bfc0dc71e1a1e88",
-      "review": "Native insertion-ordered provider registry, owner visibility, remove-before-dispose semantics, settled concurrent availability and current-membership races; explicit MCP ref construction and authenticated router opt-in. Two restored mutations; concrete process adapters remain separate. Scope and residual boundaries: tests/contract/reviews/native-provider-registry.md.",
-      "cases": [
-        {
-          "id": "registry_preserves_map_order_replacement_and_owner_visibility",
-          "source": "tests/contract/tests/gateway_rust_registry.rs",
-          "target": "gateway_rust_registry"
-        },
-        {
-          "id": "unregister_removes_before_disposal_failure_and_optional_disposal_is_supported",
-          "source": "tests/contract/tests/gateway_rust_registry.rs",
-          "target": "gateway_rust_registry"
-        },
-        {
-          "id": "availability_settles_all_checks_and_logs_failures_in_registration_order",
-          "source": "tests/contract/tests/gateway_rust_registry.rs",
-          "target": "gateway_rust_registry"
-        },
-        {
-          "id": "availability_returns_current_registration_after_inflight_replacement_and_removal",
-          "source": "tests/contract/tests/gateway_rust_registry.rs",
-          "target": "gateway_rust_registry"
-        },
-        {
-          "id": "mcp_refs_normalize_hosts_urls_context_and_keep_router_auth_opt_in",
-          "source": "tests/contract/tests/gateway_rust_registry.rs",
-          "target": "gateway_rust_registry"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/providers/acp-terminal.ts",
-      "sha256": "f5f7fb1fbce43898e5c172edb97d63f1d9968df6aa70cb436556127f0b4553e1",
-      "review": "Native captured ACP children with shared admission, literal arguments/cwd/env, exit and signal status, repeated waits, kill/release, UTF-16 suffixes and completion cleanup. Two fail-then-pass reference regressions (failed spawn wait and encoded byte ceiling), actual child comparisons, bounded pipe drain, owner-drop reaping and three restored mutations. Focused Linux boundaries documented; provider dispatch remains separate. Scope and residual boundaries: tests/contract/reviews/native-acp-terminal.md.",
-      "cases": [
-        {
-          "id": "processes_capture_stdout_stderr_cwd_environment_and_exit_codes",
-          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
-          "target": "gateway_rust_acp_terminal"
-        },
-        {
-          "id": "byte_limits_retain_utf16_suffixes_zero_is_unbounded_and_completion_has_own_cap",
-          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
-          "target": "gateway_rust_acp_terminal"
-        },
-        {
-          "id": "kill_release_and_signalled_exit_are_idempotent_and_settle_repeated_waiters",
-          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
-          "target": "gateway_rust_acp_terminal"
-        },
-        {
-          "id": "spawn_failure_and_bad_cwd_settle_all_completion_waiters",
-          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
-          "target": "gateway_rust_acp_terminal"
-        },
-        {
-          "id": "process_admission_rejects_overload_and_drop_reaps_an_ignored_term_child",
-          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
-          "target": "gateway_rust_acp_terminal"
-        },
-        {
-          "id": "completion_cleanup_matches_shell_markers_echo_prompts_sentinels_and_utf16_boundaries",
-          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
-          "target": "gateway_rust_acp_terminal"
         }
       ]
     },
@@ -4201,6 +3412,831 @@
           "target": "gateway_rust_pi_mcp"
         }
       ]
+    }
+  ],
+  "invalidated_sources": [
+    {
+      "path": "packages/gateway/src/security/http-auth.ts",
+      "sha256": "78d20d47af2d2370631eb0fec3fc193d7b33889a26d9f04fe01132adb230e5f5",
+      "review": "Bidirectional signed tokens, exact public paths and bearer parsing, missing/invalid/expired/not-yet-valid tokens, NumericDate types, purpose truthiness, HS256-only signatures, critical headers, cookie precedence and 401 responses. Signed duplicate b64 critical entries are accepted by the reference and retained; unsupported critical names and unencoded critical payloads are rejected.",
+      "cases": [
+        {
+          "id": "public_allowlist_and_bearer_parsing_match_reference_exactly",
+          "source": "tests/contract/tests/gateway_rust_auth.rs",
+          "target": "gateway_rust_auth"
+        },
+        {
+          "id": "signing_and_verifying_are_bidirectionally_compatible_and_keep_original_secret_bytes",
+          "source": "tests/contract/tests/gateway_rust_auth.rs",
+          "target": "gateway_rust_auth"
+        },
+        {
+          "id": "signed_claim_and_header_matrix_matches_jose_including_expiry_and_purpose",
+          "source": "tests/contract/tests/gateway_rust_auth.rs",
+          "target": "gateway_rust_auth"
+        },
+        {
+          "id": "bearer_precedence_cookie_fallback_and_denial_responses_match_reference",
+          "source": "tests/contract/tests/gateway_rust_auth.rs",
+          "target": "gateway_rust_auth"
+        },
+        {
+          "id": "ownership_hides_missing_null_and_foreign_resources_with_exact_response",
+          "source": "tests/contract/tests/gateway_rust_auth.rs",
+          "target": "gateway_rust_auth"
+        },
+        {
+          "id": "signed_base64url_padding_and_ascii_whitespace_match_reference",
+          "source": "tests/contract/tests/gateway_rust_auth.rs",
+          "target": "gateway_rust_auth"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/services/audit.ts",
+      "sha256": "a87bfe440c7711f50097b2e3f7ce41e19fb7ab9b6c33629ddaf7971d7a0b2389",
+      "review": "Disposable migrated SQLite comparisons for audit insertion, nullable optional fields, false/zero/empty values, 128000-byte field budgets, action lookup, per-session and all-record timestamp order, and persisted raw rows. Redaction and authorization remain caller responsibilities as in the reference; no live audit state is accessed.",
+      "cases": [
+        {
+          "id": "bounded_json_retains_order_values_numbers_and_json_escape_semantics",
+          "source": "tests/contract/tests/gateway_rust_audit.rs",
+          "target": "gateway_rust_audit"
+        },
+        {
+          "id": "bounded_json_passes_depth_width_multibyte_limits_and_final_fallback_match_reference",
+          "source": "tests/contract/tests/gateway_rust_audit.rs",
+          "target": "gateway_rust_audit"
+        },
+        {
+          "id": "bounded_json_circular_shared_bigint_undefined_nonfinite_and_lone_surrogates_match_reference",
+          "source": "tests/contract/tests/gateway_rust_audit.rs",
+          "target": "gateway_rust_audit"
+        },
+        {
+          "id": "utf8_and_serialized_limits_retain_valid_shapes_and_do_not_split_pairs",
+          "source": "tests/contract/tests/gateway_rust_audit.rs",
+          "target": "gateway_rust_audit"
+        },
+        {
+          "id": "audit_writer_persists_nullish_bounded_fields_action_lookup_and_timestamp_order",
+          "source": "tests/contract/tests/gateway_rust_audit.rs",
+          "target": "gateway_rust_audit"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/services/user-questions.ts",
+      "sha256": "8b8939a6b219449b4288854680fa0d6cc99f37a8b072de8e59cb92ac86050cb5",
+      "review": "Pending insertion order; ECMAScript title trimming; nullable owners; session/user filtering; owner-checked submit/cancel; one-shot resolution and reentrant metadata callbacks; no expiry. Refreshed for resumable owner/session-bound waits, answer retention between calls, 60-second pending deadline, one-time collection and MCP tool envelopes; exact metadata, twelve refresh contract tests, three native tests and three restored mutations caught by both suites. Delayed-answer continuation refresh: detached MCP wait observer, single wake after submit/cancel, attached-wait suppression and retained owner/session-bound result collection match TypeScript. Native chat/MCP wiring remains an explicit runtime gate; no additional component credit. Per-wait deadline refresh: explicit millisecond timeout and null indefinite wait, ownership, attached-wait suppression and one-time result collection compare against actual TypeScript (20-check target). No component credit.",
+      "cases": [
+        {
+          "id": "questions_preserve_order_filters_defaults_and_owner_resolution",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "questions_keep_pending_requests_when_receivers_are_dropped_and_callbacks_reenter",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secrets_keep_values_out_of_callbacks_and_cancel_their_timers",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secret_expiry_default_override_and_nonpositive_delays_match_reference",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secret_cancellation_and_reentrant_submission_are_single_resolution",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "completion_notifications_validate_metadata_strip_previews_and_filter_owners",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "notification_ids_use_utf16_limits_and_fallback_eviction_retains_recent_updates",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "legacy_notification_rows_are_validated_without_rewriting_or_deleting",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secret_expiration_accepts_ecmascript_extended_years_and_timer_overflow",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secret_timer_retains_registry_until_expiry_and_concurrent_resolutions_are_atomic",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "metadata_is_exactly_the_constructor_definition",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "pending_wait_retains_answer_until_collected_once",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "waits_are_bound_to_the_exact_session_and_owner",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "cancellation_between_waits_retains_the_request",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "concurrent_waits_share_one_answer",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "cancelled_request_reports_cancellation_not_an_answer",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "mcp_new_request_is_resumable_and_rejects_questions_on_resume",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "resume_after_answer_is_collected_and_then_missing",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "non_mcp_calls_keep_plain_ask_semantics",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "optional_fields_default_without_breaking_old_inputs",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "deadline_is_sixty_seconds_and_cleared_after_answering",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "empty_and_duplicate_question_sets_still_fail_before_any_request",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "delayed_question_and_browser_answers_wake_once_without_losing_results",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "attached_question_wait_resumes_without_a_duplicate_wake",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "explicit_question_wait_deadlines_and_attached_unbounded_wait_match_typescript",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        },
+        {
+          "id": "custom_question_deadline_is_measured_and_matches_reference_timer",
+          "source": "tests/contract/tests/gateway_rust_user_ask_resume.rs",
+          "target": "gateway_rust_user_ask_resume"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/services/secret-input.ts",
+      "sha256": "df0b6b4a23292efbb23c0902452ca2bc81030982e5243ea2a086e6ac82777c12",
+      "review": "Typed secret requests with metadata-only callbacks, owner checks, cancellation, one-shot expiry, default/overridden/fractional/nonpositive/overflowing timers, and ECMAScript TimeClip dates including extended years.",
+      "cases": [
+        {
+          "id": "questions_preserve_order_filters_defaults_and_owner_resolution",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "questions_keep_pending_requests_when_receivers_are_dropped_and_callbacks_reenter",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secrets_keep_values_out_of_callbacks_and_cancel_their_timers",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secret_expiry_default_override_and_nonpositive_delays_match_reference",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secret_cancellation_and_reentrant_submission_are_single_resolution",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "completion_notifications_validate_metadata_strip_previews_and_filter_owners",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "notification_ids_use_utf16_limits_and_fallback_eviction_retains_recent_updates",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "legacy_notification_rows_are_validated_without_rewriting_or_deleting",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secret_expiration_accepts_ecmascript_extended_years_and_timer_overflow",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        },
+        {
+          "id": "secret_timer_retains_registry_until_expiry_and_concurrent_resolutions_are_atomic",
+          "source": "tests/contract/tests/gateway_rust_input.rs",
+          "target": "gateway_rust_input"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/services/usage-summary.ts",
+      "sha256": "215c70cefe8ad4bd92499af8ce792561d2cf9291b256637366122a614b49b67a",
+      "review": "Ordered account/backend/quota aggregation with provider labels, first truthy plan, location, backend metadata, error precedence and prototype-named JSON-visible legacy properties.",
+      "cases": [
+        {
+          "id": "notification_broadcast_and_best_effort_sinks_match_reference",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "notification_live_array_and_unsubscribe_identity_match_reference",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_summary_preserves_quota_order_labels_plan_precedence_and_error_metadata",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_shares_active_requests_and_bypasses_settled_freshness",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_reuses_failures_and_caps_backoff_then_resets_after_success",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_capacity_and_expired_eviction_match_reference",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_keeps_active_work_when_waiters_drop_and_never_evicts_it",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_manual_refresh_bypasses_settled_failure_backoff",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/tools/prompts/index.ts",
+      "sha256": "79169d70643026dc208f589d1d017f083155b8d3e535d1fd9798f9db3b7d32dd",
+      "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review.",
+      "cases": [
+        {
+          "id": "every_model_resolver_and_branch_has_exact_prompt_and_reminder_text",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "model_selection_preserves_matcher_prefix_and_registration_precedence",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "full_context_building_preserves_global_folder_skill_style_and_environment_order",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "local_backend_context_and_missing_or_empty_optional_fields_match",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "utf16_graph_and_global_limits_preserve_a_split_surrogate",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "custom_registry_resolution_and_nullish_identity_reminder_rules_match",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "shared_sections_modes_and_styles_are_exact",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "global_instruction_file_precedence_tilde_errors_and_utf8_match",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/tools/prompts/ollama-prompt.ts",
+      "sha256": "cab1cb63e49995ef95062248b54602f75468675bee12436a70cdc1994c29fab4",
+      "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review.",
+      "cases": [
+        {
+          "id": "every_model_resolver_and_branch_has_exact_prompt_and_reminder_text",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "model_selection_preserves_matcher_prefix_and_registration_precedence",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "full_context_building_preserves_global_folder_skill_style_and_environment_order",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "local_backend_context_and_missing_or_empty_optional_fields_match",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "utf16_graph_and_global_limits_preserve_a_split_surrogate",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "custom_registry_resolution_and_nullish_identity_reminder_rules_match",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "shared_sections_modes_and_styles_are_exact",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "global_instruction_file_precedence_tilde_errors_and_utf8_match",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/tools/token-estimator.ts",
+      "sha256": "4f230e0d2c8c00f99ff9c896200f685ef494cb4455f9d7a0a8ac36d9591f78fa",
+      "review": "Native UTF-16 estimates and provider todo normalization with real TypeScript comparisons and restored mutations; see native-context review. Typed JSON/scalar strings define the native boundary.",
+      "cases": [
+        {
+          "id": "token_estimates_count_utf16_text_json_and_ceiling_boundaries",
+          "source": "tests/contract/tests/gateway_rust_context.rs",
+          "target": "gateway_rust_context"
+        },
+        {
+          "id": "hidden_reasoning_tool_fields_and_priming_are_counted_in_the_correct_categories",
+          "source": "tests/contract/tests/gateway_rust_context.rs",
+          "target": "gateway_rust_context"
+        },
+        {
+          "id": "tool_schema_safety_margin_preserves_binary_float_ceiling",
+          "source": "tests/contract/tests/gateway_rust_context.rs",
+          "target": "gateway_rust_context"
+        },
+        {
+          "id": "todo_data_precedence_aliases_empty_arrays_and_invalid_rows_match",
+          "source": "tests/contract/tests/gateway_rust_context.rs",
+          "target": "gateway_rust_context"
+        },
+        {
+          "id": "provider_todos_map_unknown_statuses_nullish_fields_and_javascript_string_values",
+          "source": "tests/contract/tests/gateway_rust_context.rs",
+          "target": "gateway_rust_context"
+        },
+        {
+          "id": "undefined_json_and_empty_requests_have_the_source_zero_costs",
+          "source": "tests/contract/tests/gateway_rust_context.rs",
+          "target": "gateway_rust_context"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/services/execution-guard.ts",
+      "sha256": "8bc99d2bf41ed70cfe4275513b0a6d57e708f41bff1f15d153178f0ded35bac3",
+      "review": "Native HTTP input/hook and execution guard contracts with real TypeScript comparison and restored mutations; see native-execution-guard. Focused native inputs and runtime boundaries are documented.",
+      "cases": [
+        {
+          "id": "total_call_and_no_progress_windows_are_sticky_and_survive_checkpoints",
+          "source": "tests/contract/tests/gateway_rust_guard.rs",
+          "target": "gateway_rust_guard"
+        },
+        {
+          "id": "aliases_failure_families_hidden_exit_failures_and_successful_recovery_match",
+          "source": "tests/contract/tests/gateway_rust_guard.rs",
+          "target": "gateway_rust_guard"
+        },
+        {
+          "id": "recurring_failures_share_fingerprints_but_optional_files_do_not_exhaust_environment",
+          "source": "tests/contract/tests/gateway_rust_guard.rs",
+          "target": "gateway_rust_guard"
+        },
+        {
+          "id": "bookkeeping_is_not_evidence_line_numbers_are_stripped_and_retention_is_bounded",
+          "source": "tests/contract/tests/gateway_rust_guard.rs",
+          "target": "gateway_rust_guard"
+        },
+        {
+          "id": "failure_hashes_preserve_utf16_prefixes_and_ascii_word_boundaries",
+          "source": "tests/contract/tests/gateway_rust_guard.rs",
+          "target": "gateway_rust_guard"
+        },
+        {
+          "id": "regexes_preserve_javascript_case_folding_and_line_terminators",
+          "source": "tests/contract/tests/gateway_rust_guard.rs",
+          "target": "gateway_rust_guard"
+        },
+        {
+          "id": "checkpoint_roundtrip_preserves_partial_window_progress_and_recovery",
+          "source": "tests/contract/tests/gateway_rust_guard.rs",
+          "target": "gateway_rust_guard"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/routes/secrets.ts",
+      "sha256": "04a0a31fc30877b92af9eba61a1989b61e3a8127960015d2ff82e0278c0c23b8",
+      "review": "Authenticated secret request and storage routes with rememberable saves, cookie/bearer auth, origin/parser boundaries and unavailable-store responses. See native-secrets review.",
+      "cases": [
+        {
+          "id": "secret_storage_roundtrips_and_is_owner_scoped",
+          "source": "tests/contract/tests/gateway_rust_secrets.rs",
+          "target": "gateway_rust_secrets"
+        },
+        {
+          "id": "native_ciphertext_is_decryptable_by_typescript",
+          "source": "tests/contract/tests/gateway_rust_secrets.rs",
+          "target": "gateway_rust_secrets"
+        },
+        {
+          "id": "typescript_ciphertext_is_decryptable_by_native",
+          "source": "tests/contract/tests/gateway_rust_secrets.rs",
+          "target": "gateway_rust_secrets"
+        },
+        {
+          "id": "secret_routes_authenticate_filter_and_persist",
+          "source": "tests/contract/tests/gateway_rust_secrets.rs",
+          "target": "gateway_rust_secrets"
+        },
+        {
+          "id": "secret_routes_reject_bad_requests_and_unknown_secrets",
+          "source": "tests/contract/tests/gateway_rust_secrets.rs",
+          "target": "gateway_rust_secrets"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/services/computer-control.ts",
+      "sha256": "8d8a558b68c3f6d0daa132eee97ed7d4e3a75b63f972791bda211bdd22664053",
+      "review": "Real TypeScript comparisons for transient state lifecycles, ownership/exclusivity, retained message references and bounded inline raster/CID decoding; restored mutation per component. See native-ephemeral.md.",
+      "cases": [
+        {
+          "id": "computer_ownership_exclusivity_and_expiry_boundaries",
+          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
+          "target": "gateway_rust_ephemeral"
+        },
+        {
+          "id": "one_assessment_owner_repeat_release_id_reuse_and_concurrent_claims",
+          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
+          "target": "gateway_rust_ephemeral"
+        },
+        {
+          "id": "swarm_rounds_share_live_arrays_and_retained_handles_survive_round_replacement",
+          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
+          "target": "gateway_rust_ephemeral"
+        },
+        {
+          "id": "inline_raster_mimes_node_base64_decoding_and_size_limits",
+          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
+          "target": "gateway_rust_ephemeral"
+        },
+        {
+          "id": "inline_cid_decoding_preserves_missing_invalid_and_empty_replacements",
+          "source": "tests/contract/tests/gateway_rust_ephemeral.rs",
+          "target": "gateway_rust_ephemeral"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/services/intervention-run-resume.ts",
+      "sha256": "d50226d6689f041f92d0b92ae463ca449897b3ae98ee2801bffdd0795692a571",
+      "review": "Real TypeScript contracts for callback lifecycle/identity and replacement across await, plus ChatResumeOptions missing/empty/false/true forwarding with thread isolation; two additional caught/restored mutations for the 2026-10-22 source update. See native-helpers.md.",
+      "cases": [
+        {
+          "id": "cron_checks_five_fields_ranges_steps_safe_integers_and_js_whitespace",
+          "source": "tests/contract/tests/gateway_rust_helpers.rs",
+          "target": "gateway_rust_helpers"
+        },
+        {
+          "id": "manifests_keep_minimal_validation_order_and_ascii_word_ids",
+          "source": "tests/contract/tests/gateway_rust_helpers.rs",
+          "target": "gateway_rust_helpers"
+        },
+        {
+          "id": "public_action_uuid_helper_matches_timestamp_entropy_and_layout",
+          "source": "tests/contract/tests/gateway_rust_helpers.rs",
+          "target": "gateway_rust_helpers"
+        },
+        {
+          "id": "continuation_preserves_metadata_null_overrides_and_external_provider_selection",
+          "source": "tests/contract/tests/gateway_rust_helpers.rs",
+          "target": "gateway_rust_helpers"
+        },
+        {
+          "id": "continuation_database_failures_and_fallback_short_circuit_match",
+          "source": "tests/contract/tests/gateway_rust_helpers.rs",
+          "target": "gateway_rust_helpers"
+        },
+        {
+          "id": "resume_callbacks_preserve_identity_errors_and_separate_chat_thread_keys",
+          "source": "tests/contract/tests/gateway_rust_helpers.rs",
+          "target": "gateway_rust_helpers"
+        },
+        {
+          "id": "replacing_a_resume_callback_during_await_preserves_both_invocations",
+          "source": "tests/contract/tests/gateway_rust_helpers.rs",
+          "target": "gateway_rust_helpers"
+        },
+        {
+          "id": "chat_resume_options_forward_missing_empty_false_and_hidden_without_changing_identity",
+          "source": "tests/contract/tests/gateway_rust_helpers.rs",
+          "target": "gateway_rust_helpers"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/tools/core/todo.ts",
+      "sha256": "b7d6048ee480dc47d4b98a75c328be175014fb881a9722d8474b4f01668a678e",
+      "review": "Session todos: normalization, counts, live getter/result arrays, list replacement/clear, isolation and failed-update persistence.",
+      "cases": [
+        {
+          "id": "utility_metadata_matches_entire_reference_definitions",
+          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
+          "target": "gateway_rust_utility_tools"
+        },
+        {
+          "id": "internal_links_validate_path_label_control_fragment_and_utf16_boundaries",
+          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
+          "target": "gateway_rust_utility_tools"
+        },
+        {
+          "id": "link_search_preserves_parameters_replaces_duplicates_and_form_encodes_unicode",
+          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
+          "target": "gateway_rust_utility_tools"
+        },
+        {
+          "id": "todos_normalize_full_lists_isolate_sessions_and_preserve_getter_result_identity",
+          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
+          "target": "gateway_rust_utility_tools"
+        },
+        {
+          "id": "todo_invalid_updates_leave_prior_state_and_runtime_values_follow_reference_normalization",
+          "source": "tests/contract/tests/gateway_rust_utility_tools.rs",
+          "target": "gateway_rust_utility_tools"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/services/email/oauth.ts",
+      "sha256": "24a86bd4406f80ea5af3775f8709817665ca5f718625221d3ce384e852683ee9",
+      "review": "Gmail/Outlook native OAuth URLs, PKCE, credentials, token requests and provider-specific/nullish token semantics.",
+      "cases": [
+        {
+          "id": "calendar_env_credential_precedence_blank_unicode_and_independent_fallbacks",
+          "source": "tests/contract/tests/gateway_rust_calendar.rs",
+          "target": "gateway_rust_calendar"
+        },
+        {
+          "id": "calendar_authorization_form_encoding_and_pkce_use_sha256_and_fresh_32_byte_entropy",
+          "source": "tests/contract/tests/gateway_rust_calendar.rs",
+          "target": "gateway_rust_calendar"
+        },
+        {
+          "id": "google_calendar_optional_fields_filtering_boolean_defaults_and_provider_failures",
+          "source": "tests/contract/tests/gateway_rust_calendar.rs",
+          "target": "gateway_rust_calendar"
+        },
+        {
+          "id": "google_events_encode_calendar_id_query_and_preserve_all_day_organizer_and_attendees",
+          "source": "tests/contract/tests/gateway_rust_calendar.rs",
+          "target": "gateway_rust_calendar"
+        },
+        {
+          "id": "oauth_code_refresh_forms_tokens_expiry_fallback_and_error_details",
+          "source": "tests/contract/tests/gateway_rust_calendar.rs",
+          "target": "gateway_rust_calendar"
+        },
+        {
+          "id": "native_http_transport_uses_real_loopback_http_redirects_and_json_errors",
+          "source": "tests/contract/tests/gateway_rust_calendar.rs",
+          "target": "gateway_rust_calendar"
+        },
+        {
+          "id": "mail_oauth_env_provider_scopes_authorize_encoding_and_pkce_match",
+          "source": "tests/contract/tests/gateway_rust_calendar.rs",
+          "target": "gateway_rust_calendar"
+        },
+        {
+          "id": "mail_oauth_provider_endpoints_token_forms_and_nullish_refresh_scope_semantics",
+          "source": "tests/contract/tests/gateway_rust_calendar.rs",
+          "target": "gateway_rust_calendar"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/providers/registry.ts",
+      "sha256": "e08a6812b84e57ec4f201e0671e1afe4357edd586c1bbea50bfc0dc71e1a1e88",
+      "review": "Native insertion-ordered provider registry, owner visibility, remove-before-dispose semantics, settled concurrent availability and current-membership races; explicit MCP ref construction and authenticated router opt-in. Two restored mutations; concrete process adapters remain separate. Scope and residual boundaries: tests/contract/reviews/native-provider-registry.md.",
+      "cases": [
+        {
+          "id": "registry_preserves_map_order_replacement_and_owner_visibility",
+          "source": "tests/contract/tests/gateway_rust_registry.rs",
+          "target": "gateway_rust_registry"
+        },
+        {
+          "id": "unregister_removes_before_disposal_failure_and_optional_disposal_is_supported",
+          "source": "tests/contract/tests/gateway_rust_registry.rs",
+          "target": "gateway_rust_registry"
+        },
+        {
+          "id": "availability_settles_all_checks_and_logs_failures_in_registration_order",
+          "source": "tests/contract/tests/gateway_rust_registry.rs",
+          "target": "gateway_rust_registry"
+        },
+        {
+          "id": "availability_returns_current_registration_after_inflight_replacement_and_removal",
+          "source": "tests/contract/tests/gateway_rust_registry.rs",
+          "target": "gateway_rust_registry"
+        },
+        {
+          "id": "mcp_refs_normalize_hosts_urls_context_and_keep_router_auth_opt_in",
+          "source": "tests/contract/tests/gateway_rust_registry.rs",
+          "target": "gateway_rust_registry"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/providers/acp-terminal.ts",
+      "sha256": "f5f7fb1fbce43898e5c172edb97d63f1d9968df6aa70cb436556127f0b4553e1",
+      "review": "Native captured ACP children with shared admission, literal arguments/cwd/env, exit and signal status, repeated waits, kill/release, UTF-16 suffixes and completion cleanup. Two fail-then-pass reference regressions (failed spawn wait and encoded byte ceiling), actual child comparisons, bounded pipe drain, owner-drop reaping and three restored mutations. Focused Linux boundaries documented; provider dispatch remains separate. Scope and residual boundaries: tests/contract/reviews/native-acp-terminal.md.",
+      "cases": [
+        {
+          "id": "processes_capture_stdout_stderr_cwd_environment_and_exit_codes",
+          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
+          "target": "gateway_rust_acp_terminal"
+        },
+        {
+          "id": "byte_limits_retain_utf16_suffixes_zero_is_unbounded_and_completion_has_own_cap",
+          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
+          "target": "gateway_rust_acp_terminal"
+        },
+        {
+          "id": "kill_release_and_signalled_exit_are_idempotent_and_settle_repeated_waiters",
+          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
+          "target": "gateway_rust_acp_terminal"
+        },
+        {
+          "id": "spawn_failure_and_bad_cwd_settle_all_completion_waiters",
+          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
+          "target": "gateway_rust_acp_terminal"
+        },
+        {
+          "id": "process_admission_rejects_overload_and_drop_reaps_an_ignored_term_child",
+          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
+          "target": "gateway_rust_acp_terminal"
+        },
+        {
+          "id": "completion_cleanup_matches_shell_markers_echo_prompts_sentinels_and_utf16_boundaries",
+          "source": "tests/contract/tests/gateway_rust_acp_terminal.rs",
+          "target": "gateway_rust_acp_terminal"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Current source, native credit or recaptured reference claim no longer matches this historical bounded review."
+    },
+    {
+      "path": "packages/gateway/src/services/notifications.ts",
+      "sha256": "347d9bb654730c6655a85515574c70773d0ccf28d700a1a6816742cca3fd5427",
+      "review": "Explicit broadcast adapter, exact envelopes and convenience levels, broadcast failure propagation, best-effort sink failures, mutable shared payload, duplicate callback identity removal and live-array add/remove reentry.",
+      "cases": [
+        {
+          "id": "notification_broadcast_and_best_effort_sinks_match_reference",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "notification_live_array_and_unsubscribe_identity_match_reference",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_summary_preserves_quota_order_labels_plan_precedence_and_error_metadata",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_shares_active_requests_and_bypasses_settled_freshness",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_reuses_failures_and_caps_backoff_then_resets_after_success",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_capacity_and_expired_eviction_match_reference",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_keeps_active_work_when_waiters_drop_and_never_evicts_it",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "usage_cache_manual_refresh_bypasses_settled_failure_backoff",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        }
+      ],
+      "invalidated_at": "2026-12-10",
+      "invalidation_reason": "Cited Rust cases no longer exist: usage_cache_shares_active_requests_and_bypasses_settled_freshness, usage_cache_manual_refresh_bypasses_settled_failure_backoff"
     }
   ]
 }

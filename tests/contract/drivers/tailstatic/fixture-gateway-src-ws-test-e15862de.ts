@@ -6,6 +6,7 @@ import { WsControlPlane } from "../../../../packages/gateway/src/ws.js";
 import type { AppConfig } from "../../../../packages/gateway/src/config.js";
 import { backgroundCommandMonitor } from "../../../../packages/gateway/src/services/background-command-monitor.js";
 import type { BackgroundCommandResult } from "../../../../packages/gateway/src/services/background-command-monitor.js";
+import { NodePermissionsService } from "../../../../packages/gateway/src/services/node-permissions.js";
 import { openDatabase, migrateDatabase } from "../../../../packages/gateway/src/db/index.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
@@ -48,7 +49,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_ws_test_ts_183_3": {
+case "tailstatic_packages_gateway_src_ws_test_ts_184_3": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -196,7 +197,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -209,10 +210,10 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -243,13 +244,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_209_3": {
+case "tailstatic_packages_gateway_src_ws_test_ts_210_3": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -397,7 +398,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -410,10 +411,10 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -427,13 +428,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_222_3": {
+case "tailstatic_packages_gateway_src_ws_test_ts_223_3": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -581,7 +582,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -594,10 +595,10 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -618,13 +619,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_238_3": {
+case "tailstatic_packages_gateway_src_ws_test_ts_239_3": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -772,7 +773,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -785,10 +786,10 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -803,13 +804,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_248_3": {
+case "tailstatic_packages_gateway_src_ws_test_ts_249_3": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -957,7 +958,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -970,10 +971,10 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -992,13 +993,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_263_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_264_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -1146,7 +1147,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -1159,11 +1160,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -1189,14 +1190,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_284_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_285_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -1344,7 +1345,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -1357,11 +1358,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -1384,14 +1385,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_302_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_303_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -1539,7 +1540,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -1552,11 +1553,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -1579,14 +1580,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_320_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_321_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -1734,7 +1735,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -1747,11 +1748,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -1768,14 +1769,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_332_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_333_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -1923,7 +1924,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -1936,11 +1937,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -1962,14 +1963,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_351_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_352_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -2117,7 +2118,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -2130,11 +2131,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -2151,14 +2152,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_363_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_364_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -2306,7 +2307,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -2319,11 +2320,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -2351,14 +2352,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_388_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_389_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -2506,7 +2507,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -2519,11 +2520,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -2568,14 +2569,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_428_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_429_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -2723,7 +2724,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -2736,11 +2737,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -2774,14 +2775,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_457_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_458_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -2929,7 +2930,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -2942,11 +2943,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -2985,14 +2986,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_494_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_495_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -3140,7 +3141,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -3153,11 +3154,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -3178,14 +3179,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_510_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_511_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -3333,7 +3334,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -3346,11 +3347,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -3371,14 +3372,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_528_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_529_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -3526,7 +3527,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -3539,11 +3540,235 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
+try {
+await (async()=>{
+
+      const permissions = new NodePermissionsService(db);
+      permissions.ensureNodeSeen({ id: "first-pc", name: "Desktop (Win32)", platform: "windows", role: "desktop" }, "naming-owner");
+      permissions.updatePermissions("first-pc", { terminal: true });
+      const token = await createToken("naming-owner");
+      const connect = async () => {
+        const client = openWs(port, { token });
+        await waitForOpen(client.ws);
+        await client.collector.next();
+        return client;
+      };
+      const first = await connect();
+      const second = await connect();
+      const register = async (client: typeof first, type: string, id: string, name: string) => {
+        client.ws.send(JSON.stringify({ type, payload: {
+          id, name, platform: "windows", confirmRegistration: true,
+        } }));
+        for (;;) {
+          const message = await client.collector.next();
+          if (message.type === "node.registration") return message.payload;
+        }
+      };
+
+      try {
+        __jait_capture(1, (await register(first, "node.hello", "first-pc", "Desktop (Win32)")));
+        __jait_capture(2, (await register(first, "fs.register-node", "first-pc", "Desktop (Win32)")));
+        __jait_capture(3, (plane.getFsNodes().some(node => node.id === "first-pc")));
+
+        __jait_capture(4, (await register(first, "fs.register-node", "first-pc", "Office PC")));
+        first.ws.close();
+        await vi.waitFor(() => __jait_capture(5, (plane.getFsNodes().some(node => node.id === "first-pc"))));
+
+        for (const type of ["node.hello", "fs.register-node"]) {
+          __jait_capture(6, (await register(second, type, "second-pc", "  OFFICE   pc  ")));
+        }
+        __jait_capture(7, (plane.getFsNodes().some(node => node.id === "second-pc")));
+        __jait_capture(8, (await register(second, "fs.register-node", "second-pc", "Studio PC")));
+
+        __jait_capture(9, (await register(second, "fs.register-node", "first-pc", "Office PC")));
+        second.ws.send(JSON.stringify({ type: "nodes.list" }));
+        __jait_capture(10, ((await nextNodesPermissions(second)).payload.nodes));
+      } finally {
+        first.ws.close();
+        second.ws.close();
+      }
+    
+})();
+
+} finally {
+await __jait_hook_8579();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_ws_test_ts_583_5": {
+
+const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
+const { ScreenShareService } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/screen-share", __jait_original_dir):__jait_require.resolve("@jait/screen-share")));
+const TEST_SECRET = "test-jwt-secret-for-ws-tests";
+function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    port: 0,
+    wsPort: 0,
+    host: "127.0.0.1",
+    logLevel: "silent",
+    corsOrigin: "*",
+    nodeEnv: "test",
+    jwtSecret: TEST_SECRET,
+    ollamaUrl: "http://localhost:11434",
+    ollamaModel: "test",
+    ...overrides,
+  };
+}
+async function createToken(
+  sub: string,
+  secret = TEST_SECRET,
+): Promise<string> {
+  const key = new TextEncoder().encode(secret);
+  return new jose.SignJWT({ sub })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(key);
+}
+function createMessageCollector(ws: WebSocket) {
+  const queue: unknown[] = [];
+  const waiters: Array<(msg: unknown) => void> = [];
+
+  ws.on("message", (raw) => {
+    const parsed = JSON.parse(raw.toString());
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter(parsed);
+    } else {
+      queue.push(parsed);
+    }
+  });
+
+  return {
+    /** Get the next message, waiting up to `ms` milliseconds */
+    next(ms = 3000): Promise<any> {
+      const queued = queue.shift();
+      if (queued) return Promise.resolve(queued);
+      return new Promise((resolve, reject) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          reject(new Error("WS message timeout"));
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Check if a message arrives within `ms` — returns null if not */
+    async maybeNext(ms = 500): Promise<any | null> {
+      const queued = queue.shift();
+      if (queued) return queued;
+      return new Promise((resolve) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          resolve(null);
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Shallow copy of the messages currently queued (no blocking) */
+    peekAll(): unknown[] {
+      return [...queue];
+    },
+    /** Remove and return the message at `index` from the queue */
+    removeAt(index: number): unknown {
+      return queue.splice(index, 1)[0];
+    },
+  };
+}
+function waitForOpen(ws: WebSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (ws.readyState === WebSocket.OPEN) return resolve();
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+}
+function openWs(port: number, opts?: { token?: string; headers?: Record<string, string> }) {
+  const url = opts?.token
+    ? `ws://127.0.0.1:${port}?token=${opts.token}`
+    : `ws://127.0.0.1:${port}`;
+  const ws = new WebSocket(url, { headers: opts?.headers });
+  const collector = createMessageCollector(ws);
+  return { ws, collector };
+}
+async function grantPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+  nodeId: string,
+  grants: Record<string, boolean>,
+): Promise<void> {
+  remote.ws.send(
+    JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }),
+  );
+  // Wait until a `nodes.permissions` broadcast reflecting the applied grants is
+  // queued. The update is processed synchronously, but a stale snapshot (e.g.
+  // from node registration) may already be queued, so we scan the queue for the
+  // target node's updated grant values. Stale snapshots for the target node are
+  // removed so the loop makes progress; all unrelated messages (fs.node-registered,
+  // node.updated, …) are left untouched for the rest of the test to consume.
+  for (;;) {
+    const queue = remote.collector.peekAll();
+    let madeProgress = false;
+    for (let i = 0; i < queue.length; i++) {
+      const msg = queue[i] as any;
+      if (msg.type !== "nodes.permissions") continue;
+      const node = (msg.payload?.nodes ?? []).find(
+        (n: any) => n.id === nodeId || n.nodeId === nodeId,
+      );
+      if (!node) continue;
+      const perms = node.permissions ?? node;
+      const matches = Object.entries(grants).every(
+        ([cap, expected]) => perms[cap] === expected,
+      );
+      remote.collector.removeAt(i);
+      if (matches) return;
+      // Stale snapshot for the target node — drop it and re-scan.
+      madeProgress = true;
+      break;
+    }
+    if (!madeProgress) await new Promise((r) => setTimeout(r, 30));
+  }
+}
+async function nextNodesPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+): Promise<any> {
+  for (;;) {
+    const msg = await remote.collector.next(3000);
+    if (msg.type === "nodes.permissions") return msg;
+  }
+}
+/*__jait_scope_open__*/{
+let plane: WsControlPlane;
+let port: number;
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+const __jait_hook_5835 = async () => {
+    const config = makeConfig({ wsPort: 0 });
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    migrateDatabase(opened.sqlite);
+    plane = new WsControlPlane(config, db);
+    plane.canAccessTerminal = (_id, user) => Boolean(user);
+    plane.canAccessConsent = (_id, user) => Boolean(user);
+    plane.start();
+    const addr = (plane as any).wss?.address();
+    port = typeof addr === "object" ? addr.port : 0;
+    __jait_capture(0, (port));
+  };
+const __jait_hook_8579 = () => {
+    plane.stop();
+  };
+/*__jait_scope_open__*/{
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -3595,14 +3820,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_575_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_630_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -3750,7 +3975,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -3763,11 +3988,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -3825,14 +4050,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_628_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_683_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -3980,7 +4205,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -3993,11 +4218,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -4044,14 +4269,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_670_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_725_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -4199,7 +4424,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -4212,11 +4437,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -4262,14 +4487,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_711_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_766_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -4417,7 +4642,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -4430,11 +4655,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -4474,14 +4699,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_746_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_801_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -4629,7 +4854,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -4642,11 +4867,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -4680,14 +4905,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_775_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_830_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -4835,7 +5060,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -4848,11 +5073,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -4881,14 +5106,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_799_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_854_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -5036,7 +5261,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -5049,11 +5274,208 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
+try {
+await (async()=>{
+
+      const token = await createToken("revoked-owner");
+      let allowed = true;
+      plane.canAccessSession = () => allowed;
+      const { ws, collector } = openWs(port, { token });
+      await waitForOpen(ws);
+      await collector.next();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      ws.send(JSON.stringify({ type: "subscribe", sessionId: "revoked-session" }));
+      await collector.next();
+      const event = { type: "session.updated", sessionId: "revoked-session", timestamp: new Date().toISOString(), payload: {} } as never;
+      plane.broadcast("revoked-session", event);
+      __jait_capture(1, ((await collector.next()).type));
+      allowed = false;
+      plane.broadcast("revoked-session", event);
+      plane.broadcastExcluding("revoked-session", "another-client", event);
+      __jait_captureType(2, (await collector.maybeNext(200)));
+      ws.close();
+    
+})();
+
+} finally {
+await __jait_hook_8579();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_ws_test_ts_874_5": {
+
+const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
+const { ScreenShareService } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/screen-share", __jait_original_dir):__jait_require.resolve("@jait/screen-share")));
+const TEST_SECRET = "test-jwt-secret-for-ws-tests";
+function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    port: 0,
+    wsPort: 0,
+    host: "127.0.0.1",
+    logLevel: "silent",
+    corsOrigin: "*",
+    nodeEnv: "test",
+    jwtSecret: TEST_SECRET,
+    ollamaUrl: "http://localhost:11434",
+    ollamaModel: "test",
+    ...overrides,
+  };
+}
+async function createToken(
+  sub: string,
+  secret = TEST_SECRET,
+): Promise<string> {
+  const key = new TextEncoder().encode(secret);
+  return new jose.SignJWT({ sub })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(key);
+}
+function createMessageCollector(ws: WebSocket) {
+  const queue: unknown[] = [];
+  const waiters: Array<(msg: unknown) => void> = [];
+
+  ws.on("message", (raw) => {
+    const parsed = JSON.parse(raw.toString());
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter(parsed);
+    } else {
+      queue.push(parsed);
+    }
+  });
+
+  return {
+    /** Get the next message, waiting up to `ms` milliseconds */
+    next(ms = 3000): Promise<any> {
+      const queued = queue.shift();
+      if (queued) return Promise.resolve(queued);
+      return new Promise((resolve, reject) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          reject(new Error("WS message timeout"));
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Check if a message arrives within `ms` — returns null if not */
+    async maybeNext(ms = 500): Promise<any | null> {
+      const queued = queue.shift();
+      if (queued) return queued;
+      return new Promise((resolve) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          resolve(null);
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Shallow copy of the messages currently queued (no blocking) */
+    peekAll(): unknown[] {
+      return [...queue];
+    },
+    /** Remove and return the message at `index` from the queue */
+    removeAt(index: number): unknown {
+      return queue.splice(index, 1)[0];
+    },
+  };
+}
+function waitForOpen(ws: WebSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (ws.readyState === WebSocket.OPEN) return resolve();
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+}
+function openWs(port: number, opts?: { token?: string; headers?: Record<string, string> }) {
+  const url = opts?.token
+    ? `ws://127.0.0.1:${port}?token=${opts.token}`
+    : `ws://127.0.0.1:${port}`;
+  const ws = new WebSocket(url, { headers: opts?.headers });
+  const collector = createMessageCollector(ws);
+  return { ws, collector };
+}
+async function grantPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+  nodeId: string,
+  grants: Record<string, boolean>,
+): Promise<void> {
+  remote.ws.send(
+    JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }),
+  );
+  // Wait until a `nodes.permissions` broadcast reflecting the applied grants is
+  // queued. The update is processed synchronously, but a stale snapshot (e.g.
+  // from node registration) may already be queued, so we scan the queue for the
+  // target node's updated grant values. Stale snapshots for the target node are
+  // removed so the loop makes progress; all unrelated messages (fs.node-registered,
+  // node.updated, …) are left untouched for the rest of the test to consume.
+  for (;;) {
+    const queue = remote.collector.peekAll();
+    let madeProgress = false;
+    for (let i = 0; i < queue.length; i++) {
+      const msg = queue[i] as any;
+      if (msg.type !== "nodes.permissions") continue;
+      const node = (msg.payload?.nodes ?? []).find(
+        (n: any) => n.id === nodeId || n.nodeId === nodeId,
+      );
+      if (!node) continue;
+      const perms = node.permissions ?? node;
+      const matches = Object.entries(grants).every(
+        ([cap, expected]) => perms[cap] === expected,
+      );
+      remote.collector.removeAt(i);
+      if (matches) return;
+      // Stale snapshot for the target node — drop it and re-scan.
+      madeProgress = true;
+      break;
+    }
+    if (!madeProgress) await new Promise((r) => setTimeout(r, 30));
+  }
+}
+async function nextNodesPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+): Promise<any> {
+  for (;;) {
+    const msg = await remote.collector.next(3000);
+    if (msg.type === "nodes.permissions") return msg;
+  }
+}
+/*__jait_scope_open__*/{
+let plane: WsControlPlane;
+let port: number;
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+const __jait_hook_5835 = async () => {
+    const config = makeConfig({ wsPort: 0 });
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    migrateDatabase(opened.sqlite);
+    plane = new WsControlPlane(config, db);
+    plane.canAccessTerminal = (_id, user) => Boolean(user);
+    plane.canAccessConsent = (_id, user) => Boolean(user);
+    plane.start();
+    const addr = (plane as any).wss?.address();
+    port = typeof addr === "object" ? addr.port : 0;
+    __jait_capture(0, (port));
+  };
+const __jait_hook_8579 = () => {
+    plane.stop();
+  };
+/*__jait_scope_open__*/{
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -5101,14 +5523,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_842_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_917_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -5256,7 +5678,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -5269,11 +5691,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -5308,14 +5730,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_872_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_947_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -5463,7 +5885,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -5476,11 +5898,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -5507,14 +5929,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_894_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_969_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -5662,7 +6084,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -5675,11 +6097,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -5711,14 +6133,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_921_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_996_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -5866,7 +6288,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -5879,11 +6301,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -5918,14 +6340,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_951_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1026_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -6073,7 +6495,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -6086,11 +6508,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -6156,14 +6578,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1012_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1087_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -6311,7 +6733,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -6324,11 +6746,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -6400,14 +6822,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1088_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1163_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -6555,7 +6977,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -6568,11 +6990,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -6611,14 +7033,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1124_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1199_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -6766,7 +7188,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -6779,11 +7201,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -6832,14 +7254,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1176_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1251_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -6987,7 +7409,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -7000,11 +7422,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -7043,14 +7465,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1210_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1285_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -7198,7 +7620,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -7211,11 +7633,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -7270,14 +7692,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1260_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1335_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -7425,7 +7847,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -7438,11 +7860,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -7459,34 +7881,37 @@ await (async()=>{
         payload: { id: "forget-node", name: "Forget Node", platform: "android", role: "remote" },
       }));
       await new Promise((r) => setTimeout(r, 50));
-      admin.ws.send(JSON.stringify({ type: "nodes.forget", payload: { nodeId: "forget-node" } }));
+      admin.ws.send(JSON.stringify({ type: "nodes.forget", payload: { nodeId: "forget-node", requestId: "forget-online" } }));
       let onlineError: any;
       for (;;) {
         onlineError = await admin.collector.next();
         if (onlineError.type === "error") break;
       }
-      __jait_capture(1, (onlineError.payload.code));
+      __jait_capture(1, (onlineError.payload));
 
       nodeClient.ws.close();
       await new Promise((r) => setTimeout(r, 50));
-      admin.ws.send(JSON.stringify({ type: "nodes.forget", payload: { nodeId: "forget-node" } }));
+      admin.ws.send(JSON.stringify({ type: "nodes.forget", payload: { nodeId: "forget-node", requestId: "forget-offline" } }));
       for (;;) {
         const snapshot = await nextNodesPermissions(admin);
         if (!snapshot.payload.nodes.some((node: any) => node.id === "forget-node")) break;
       }
+      let saved;
+      do { saved = await admin.collector.next(); } while (saved.type !== "nodes.permissions.saved");
+      __jait_capture(2, (saved.payload));
       admin.ws.close();
     
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1292_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1370_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -7634,7 +8059,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -7647,11 +8072,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -7707,14 +8132,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1343_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1421_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -7862,7 +8287,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -7875,11 +8300,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -7921,14 +8346,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1382_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1460_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -8076,7 +8501,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -8089,11 +8514,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -8123,14 +8548,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1407_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1485_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -8278,7 +8703,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -8291,11 +8716,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -8333,14 +8758,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1440_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1518_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -8488,7 +8913,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -8501,11 +8926,210 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
+try {
+await (async()=>{
+
+      plane.canAccessSession = () => false;
+      plane.canAccessTerminal = (id, userId) => id === "terminal-1" && userId === "terminal-owner";
+      const owner = openWs(port, { token: await createToken("terminal-owner") });
+      const other = openWs(port, { token: await createToken("another-user") });
+      await Promise.all([waitForOpen(owner.ws), waitForOpen(other.ws)]);
+      await Promise.all([owner.collector.next(), other.collector.next()]);
+
+      const surface = { id: "terminal-1", type: "terminal" };
+      const event = { sessionId: "", timestamp: new Date().toISOString(), payload: { surface } };
+      plane.broadcastAll({ ...event, type: "surface.updated" }, surface.id);
+      plane.broadcastTerminalExecution("worker-session", "terminal-owner", { terminalId: surface.id, execution: null });
+      plane.broadcastAll({ ...event, type: "surface.disconnected" }, surface.id);
+
+      __jait_capture(1, ((await owner.collector.next()).type));
+      __jait_capture(2, ((await owner.collector.next()).type));
+      __jait_capture(3, ((await owner.collector.next()).type));
+      __jait_captureType(4, (await other.collector.maybeNext(100)));
+      owner.ws.close();
+      other.ws.close();
+    
+})();
+
+} finally {
+await __jait_hook_8579();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_ws_test_ts_1540_5": {
+
+const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
+const { ScreenShareService } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/screen-share", __jait_original_dir):__jait_require.resolve("@jait/screen-share")));
+const TEST_SECRET = "test-jwt-secret-for-ws-tests";
+function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    port: 0,
+    wsPort: 0,
+    host: "127.0.0.1",
+    logLevel: "silent",
+    corsOrigin: "*",
+    nodeEnv: "test",
+    jwtSecret: TEST_SECRET,
+    ollamaUrl: "http://localhost:11434",
+    ollamaModel: "test",
+    ...overrides,
+  };
+}
+async function createToken(
+  sub: string,
+  secret = TEST_SECRET,
+): Promise<string> {
+  const key = new TextEncoder().encode(secret);
+  return new jose.SignJWT({ sub })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(key);
+}
+function createMessageCollector(ws: WebSocket) {
+  const queue: unknown[] = [];
+  const waiters: Array<(msg: unknown) => void> = [];
+
+  ws.on("message", (raw) => {
+    const parsed = JSON.parse(raw.toString());
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter(parsed);
+    } else {
+      queue.push(parsed);
+    }
+  });
+
+  return {
+    /** Get the next message, waiting up to `ms` milliseconds */
+    next(ms = 3000): Promise<any> {
+      const queued = queue.shift();
+      if (queued) return Promise.resolve(queued);
+      return new Promise((resolve, reject) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          reject(new Error("WS message timeout"));
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Check if a message arrives within `ms` — returns null if not */
+    async maybeNext(ms = 500): Promise<any | null> {
+      const queued = queue.shift();
+      if (queued) return queued;
+      return new Promise((resolve) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          resolve(null);
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Shallow copy of the messages currently queued (no blocking) */
+    peekAll(): unknown[] {
+      return [...queue];
+    },
+    /** Remove and return the message at `index` from the queue */
+    removeAt(index: number): unknown {
+      return queue.splice(index, 1)[0];
+    },
+  };
+}
+function waitForOpen(ws: WebSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (ws.readyState === WebSocket.OPEN) return resolve();
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+}
+function openWs(port: number, opts?: { token?: string; headers?: Record<string, string> }) {
+  const url = opts?.token
+    ? `ws://127.0.0.1:${port}?token=${opts.token}`
+    : `ws://127.0.0.1:${port}`;
+  const ws = new WebSocket(url, { headers: opts?.headers });
+  const collector = createMessageCollector(ws);
+  return { ws, collector };
+}
+async function grantPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+  nodeId: string,
+  grants: Record<string, boolean>,
+): Promise<void> {
+  remote.ws.send(
+    JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }),
+  );
+  // Wait until a `nodes.permissions` broadcast reflecting the applied grants is
+  // queued. The update is processed synchronously, but a stale snapshot (e.g.
+  // from node registration) may already be queued, so we scan the queue for the
+  // target node's updated grant values. Stale snapshots for the target node are
+  // removed so the loop makes progress; all unrelated messages (fs.node-registered,
+  // node.updated, …) are left untouched for the rest of the test to consume.
+  for (;;) {
+    const queue = remote.collector.peekAll();
+    let madeProgress = false;
+    for (let i = 0; i < queue.length; i++) {
+      const msg = queue[i] as any;
+      if (msg.type !== "nodes.permissions") continue;
+      const node = (msg.payload?.nodes ?? []).find(
+        (n: any) => n.id === nodeId || n.nodeId === nodeId,
+      );
+      if (!node) continue;
+      const perms = node.permissions ?? node;
+      const matches = Object.entries(grants).every(
+        ([cap, expected]) => perms[cap] === expected,
+      );
+      remote.collector.removeAt(i);
+      if (matches) return;
+      // Stale snapshot for the target node — drop it and re-scan.
+      madeProgress = true;
+      break;
+    }
+    if (!madeProgress) await new Promise((r) => setTimeout(r, 30));
+  }
+}
+async function nextNodesPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+): Promise<any> {
+  for (;;) {
+    const msg = await remote.collector.next(3000);
+    if (msg.type === "nodes.permissions") return msg;
+  }
+}
+/*__jait_scope_open__*/{
+let plane: WsControlPlane;
+let port: number;
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+const __jait_hook_5835 = async () => {
+    const config = makeConfig({ wsPort: 0 });
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    migrateDatabase(opened.sqlite);
+    plane = new WsControlPlane(config, db);
+    plane.canAccessTerminal = (_id, user) => Boolean(user);
+    plane.canAccessConsent = (_id, user) => Boolean(user);
+    plane.start();
+    const addr = (plane as any).wss?.address();
+    port = typeof addr === "object" ? addr.port : 0;
+    __jait_capture(0, (port));
+  };
+const __jait_hook_8579 = () => {
+    plane.stop();
+  };
+/*__jait_scope_open__*/{
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -8529,626 +9153,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
-}
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_ws_test_ts_1459_5": {
-
-const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
-const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
-const { ScreenShareService } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/screen-share", __jait_original_dir):__jait_require.resolve("@jait/screen-share")));
-const TEST_SECRET = "test-jwt-secret-for-ws-tests";
-function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
-  return {
-    port: 0,
-    wsPort: 0,
-    host: "127.0.0.1",
-    logLevel: "silent",
-    corsOrigin: "*",
-    nodeEnv: "test",
-    jwtSecret: TEST_SECRET,
-    ollamaUrl: "http://localhost:11434",
-    ollamaModel: "test",
-    ...overrides,
-  };
-}
-async function createToken(
-  sub: string,
-  secret = TEST_SECRET,
-): Promise<string> {
-  const key = new TextEncoder().encode(secret);
-  return new jose.SignJWT({ sub })
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt()
-    .setExpirationTime("1h")
-    .sign(key);
-}
-function createMessageCollector(ws: WebSocket) {
-  const queue: unknown[] = [];
-  const waiters: Array<(msg: unknown) => void> = [];
-
-  ws.on("message", (raw) => {
-    const parsed = JSON.parse(raw.toString());
-    const waiter = waiters.shift();
-    if (waiter) {
-      waiter(parsed);
-    } else {
-      queue.push(parsed);
-    }
-  });
-
-  return {
-    /** Get the next message, waiting up to `ms` milliseconds */
-    next(ms = 3000): Promise<any> {
-      const queued = queue.shift();
-      if (queued) return Promise.resolve(queued);
-      return new Promise((resolve, reject) => {
-        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
-        const timer = setTimeout(() => {
-          const index = waiters.indexOf(waiter);
-          if (index >= 0) waiters.splice(index, 1);
-          reject(new Error("WS message timeout"));
-        }, ms);
-        waiters.push(waiter);
-      });
-    },
-    /** Check if a message arrives within `ms` — returns null if not */
-    async maybeNext(ms = 500): Promise<any | null> {
-      const queued = queue.shift();
-      if (queued) return queued;
-      return new Promise((resolve) => {
-        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
-        const timer = setTimeout(() => {
-          const index = waiters.indexOf(waiter);
-          if (index >= 0) waiters.splice(index, 1);
-          resolve(null);
-        }, ms);
-        waiters.push(waiter);
-      });
-    },
-    /** Shallow copy of the messages currently queued (no blocking) */
-    peekAll(): unknown[] {
-      return [...queue];
-    },
-    /** Remove and return the message at `index` from the queue */
-    removeAt(index: number): unknown {
-      return queue.splice(index, 1)[0];
-    },
-  };
-}
-function waitForOpen(ws: WebSocket): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (ws.readyState === WebSocket.OPEN) return resolve();
-    ws.once("open", resolve);
-    ws.once("error", reject);
-  });
-}
-function openWs(port: number, opts?: { token?: string; headers?: Record<string, string> }) {
-  const url = opts?.token
-    ? `ws://127.0.0.1:${port}?token=${opts.token}`
-    : `ws://127.0.0.1:${port}`;
-  const ws = new WebSocket(url, { headers: opts?.headers });
-  const collector = createMessageCollector(ws);
-  return { ws, collector };
-}
-async function grantPermissions(
-  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
-  nodeId: string,
-  grants: Record<string, boolean>,
-): Promise<void> {
-  remote.ws.send(
-    JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }),
-  );
-  // Wait until a `nodes.permissions` broadcast reflecting the applied grants is
-  // queued. The update is processed synchronously, but a stale snapshot (e.g.
-  // from node registration) may already be queued, so we scan the queue for the
-  // target node's updated grant values. Stale snapshots for the target node are
-  // removed so the loop makes progress; all unrelated messages (fs.node-registered,
-  // node.updated, …) are left untouched for the rest of the test to consume.
-  for (;;) {
-    const queue = remote.collector.peekAll();
-    let madeProgress = false;
-    for (let i = 0; i < queue.length; i++) {
-      const msg = queue[i] as any;
-      if (msg.type !== "nodes.permissions") continue;
-      const node = (msg.payload?.nodes ?? []).find(
-        (n: any) => n.id === nodeId || n.nodeId === nodeId,
-      );
-      if (!node) continue;
-      const perms = node.permissions ?? node;
-      const matches = Object.entries(grants).every(
-        ([cap, expected]) => perms[cap] === expected,
-      );
-      remote.collector.removeAt(i);
-      if (matches) return;
-      // Stale snapshot for the target node — drop it and re-scan.
-      madeProgress = true;
-      break;
-    }
-    if (!madeProgress) await new Promise((r) => setTimeout(r, 30));
-  }
-}
-async function nextNodesPermissions(
-  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
-): Promise<any> {
-  for (;;) {
-    const msg = await remote.collector.next(3000);
-    if (msg.type === "nodes.permissions") return msg;
-  }
-}
-/*__jait_scope_open__*/{
-let plane: WsControlPlane;
-let port: number;
-let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
-    const config = makeConfig({ wsPort: 0 });
-    const opened = await openDatabase(":memory:");
-    db = opened.db;
-    migrateDatabase(opened.sqlite);
-    plane = new WsControlPlane(config, db);
-    plane.canAccessTerminal = (_id, user) => Boolean(user);
-    plane.canAccessConsent = (_id, user) => Boolean(user);
-    plane.start();
-    const addr = (plane as any).wss?.address();
-    port = typeof addr === "object" ? addr.port : 0;
-    __jait_capture(0, (port));
-  };
-const __jait_hook_8506 = () => {
-    plane.stop();
-  };
-/*__jait_scope_open__*/{
-await __jait_hook_5762();
-try {
-await (async()=>{
-      const token = await createToken("user-streaming-sessions");
-      plane.getStreamingSessionIds = (userId) => (
-        userId === "user-streaming-sessions" ? [] : ["wrong-user-session"]
-      );
-
-      const client = openWs(port, { token });
-      await waitForOpen(client.ws);
-      await client.collector.next();
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      client.ws.send(JSON.stringify({
-        type: "resource.subscribe",
-        payload: { resource: "root:/streaming-sessions" },
-      }));
-
-      const snapshot = await client.collector.next();
-      __jait_capture(1, (snapshot.type));
-      __jait_capture(2, (snapshot.payload));
-      client.ws.close();
-    
-})();
-
-} finally {
-await __jait_hook_8506();
-}
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_ws_test_ts_1480_5": {
-
-const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
-const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
-const { ScreenShareService } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/screen-share", __jait_original_dir):__jait_require.resolve("@jait/screen-share")));
-const TEST_SECRET = "test-jwt-secret-for-ws-tests";
-function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
-  return {
-    port: 0,
-    wsPort: 0,
-    host: "127.0.0.1",
-    logLevel: "silent",
-    corsOrigin: "*",
-    nodeEnv: "test",
-    jwtSecret: TEST_SECRET,
-    ollamaUrl: "http://localhost:11434",
-    ollamaModel: "test",
-    ...overrides,
-  };
-}
-async function createToken(
-  sub: string,
-  secret = TEST_SECRET,
-): Promise<string> {
-  const key = new TextEncoder().encode(secret);
-  return new jose.SignJWT({ sub })
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt()
-    .setExpirationTime("1h")
-    .sign(key);
-}
-function createMessageCollector(ws: WebSocket) {
-  const queue: unknown[] = [];
-  const waiters: Array<(msg: unknown) => void> = [];
-
-  ws.on("message", (raw) => {
-    const parsed = JSON.parse(raw.toString());
-    const waiter = waiters.shift();
-    if (waiter) {
-      waiter(parsed);
-    } else {
-      queue.push(parsed);
-    }
-  });
-
-  return {
-    /** Get the next message, waiting up to `ms` milliseconds */
-    next(ms = 3000): Promise<any> {
-      const queued = queue.shift();
-      if (queued) return Promise.resolve(queued);
-      return new Promise((resolve, reject) => {
-        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
-        const timer = setTimeout(() => {
-          const index = waiters.indexOf(waiter);
-          if (index >= 0) waiters.splice(index, 1);
-          reject(new Error("WS message timeout"));
-        }, ms);
-        waiters.push(waiter);
-      });
-    },
-    /** Check if a message arrives within `ms` — returns null if not */
-    async maybeNext(ms = 500): Promise<any | null> {
-      const queued = queue.shift();
-      if (queued) return queued;
-      return new Promise((resolve) => {
-        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
-        const timer = setTimeout(() => {
-          const index = waiters.indexOf(waiter);
-          if (index >= 0) waiters.splice(index, 1);
-          resolve(null);
-        }, ms);
-        waiters.push(waiter);
-      });
-    },
-    /** Shallow copy of the messages currently queued (no blocking) */
-    peekAll(): unknown[] {
-      return [...queue];
-    },
-    /** Remove and return the message at `index` from the queue */
-    removeAt(index: number): unknown {
-      return queue.splice(index, 1)[0];
-    },
-  };
-}
-function waitForOpen(ws: WebSocket): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (ws.readyState === WebSocket.OPEN) return resolve();
-    ws.once("open", resolve);
-    ws.once("error", reject);
-  });
-}
-function openWs(port: number, opts?: { token?: string; headers?: Record<string, string> }) {
-  const url = opts?.token
-    ? `ws://127.0.0.1:${port}?token=${opts.token}`
-    : `ws://127.0.0.1:${port}`;
-  const ws = new WebSocket(url, { headers: opts?.headers });
-  const collector = createMessageCollector(ws);
-  return { ws, collector };
-}
-async function grantPermissions(
-  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
-  nodeId: string,
-  grants: Record<string, boolean>,
-): Promise<void> {
-  remote.ws.send(
-    JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }),
-  );
-  // Wait until a `nodes.permissions` broadcast reflecting the applied grants is
-  // queued. The update is processed synchronously, but a stale snapshot (e.g.
-  // from node registration) may already be queued, so we scan the queue for the
-  // target node's updated grant values. Stale snapshots for the target node are
-  // removed so the loop makes progress; all unrelated messages (fs.node-registered,
-  // node.updated, …) are left untouched for the rest of the test to consume.
-  for (;;) {
-    const queue = remote.collector.peekAll();
-    let madeProgress = false;
-    for (let i = 0; i < queue.length; i++) {
-      const msg = queue[i] as any;
-      if (msg.type !== "nodes.permissions") continue;
-      const node = (msg.payload?.nodes ?? []).find(
-        (n: any) => n.id === nodeId || n.nodeId === nodeId,
-      );
-      if (!node) continue;
-      const perms = node.permissions ?? node;
-      const matches = Object.entries(grants).every(
-        ([cap, expected]) => perms[cap] === expected,
-      );
-      remote.collector.removeAt(i);
-      if (matches) return;
-      // Stale snapshot for the target node — drop it and re-scan.
-      madeProgress = true;
-      break;
-    }
-    if (!madeProgress) await new Promise((r) => setTimeout(r, 30));
-  }
-}
-async function nextNodesPermissions(
-  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
-): Promise<any> {
-  for (;;) {
-    const msg = await remote.collector.next(3000);
-    if (msg.type === "nodes.permissions") return msg;
-  }
-}
-/*__jait_scope_open__*/{
-let plane: WsControlPlane;
-let port: number;
-let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
-    const config = makeConfig({ wsPort: 0 });
-    const opened = await openDatabase(":memory:");
-    db = opened.db;
-    migrateDatabase(opened.sqlite);
-    plane = new WsControlPlane(config, db);
-    plane.canAccessTerminal = (_id, user) => Boolean(user);
-    plane.canAccessConsent = (_id, user) => Boolean(user);
-    plane.start();
-    const addr = (plane as any).wss?.address();
-    port = typeof addr === "object" ? addr.port : 0;
-    __jait_capture(0, (port));
-  };
-const __jait_hook_8506 = () => {
-    plane.stop();
-  };
-/*__jait_scope_open__*/{
-await __jait_hook_5762();
-try {
-await (async()=>{
-
-      const token = await createToken("user-auth-race");
-      const client = openWs(port);
-      await waitForOpen(client.ws);
-      await client.collector.next();
-
-      client.ws.send(JSON.stringify({ type: "subscribe", sessionId: "race-session", deviceId: "race-device" }));
-      const unauthorized = await client.collector.next();
-      __jait_capture(1, (unauthorized.type));
-      __jait_capture(2, (unauthorized.payload.code));
-
-      client.ws.send(JSON.stringify({ type: "authenticate", token }));
-      const authenticated = await client.collector.next();
-      __jait_capture(3, (authenticated.type));
-      __jait_capture(4, (authenticated.payload.authenticated));
-
-      client.ws.send(JSON.stringify({ type: "subscribe", sessionId: "race-session", deviceId: "race-device" }));
-      const subscribed = await client.collector.next();
-      __jait_capture(5, (subscribed.type));
-      __jait_capture(6, (subscribed.payload.subscribed));
-
-      client.ws.close();
-    
-})();
-
-} finally {
-await __jait_hook_8506();
-}
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_ws_test_ts_1525_5": {
-
-const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
-const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
-const { ScreenShareService } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/screen-share", __jait_original_dir):__jait_require.resolve("@jait/screen-share")));
-const TEST_SECRET = "test-jwt-secret-for-ws-tests";
-function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
-  return {
-    port: 0,
-    wsPort: 0,
-    host: "127.0.0.1",
-    logLevel: "silent",
-    corsOrigin: "*",
-    nodeEnv: "test",
-    jwtSecret: TEST_SECRET,
-    ollamaUrl: "http://localhost:11434",
-    ollamaModel: "test",
-    ...overrides,
-  };
-}
-async function createToken(
-  sub: string,
-  secret = TEST_SECRET,
-): Promise<string> {
-  const key = new TextEncoder().encode(secret);
-  return new jose.SignJWT({ sub })
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt()
-    .setExpirationTime("1h")
-    .sign(key);
-}
-function createMessageCollector(ws: WebSocket) {
-  const queue: unknown[] = [];
-  const waiters: Array<(msg: unknown) => void> = [];
-
-  ws.on("message", (raw) => {
-    const parsed = JSON.parse(raw.toString());
-    const waiter = waiters.shift();
-    if (waiter) {
-      waiter(parsed);
-    } else {
-      queue.push(parsed);
-    }
-  });
-
-  return {
-    /** Get the next message, waiting up to `ms` milliseconds */
-    next(ms = 3000): Promise<any> {
-      const queued = queue.shift();
-      if (queued) return Promise.resolve(queued);
-      return new Promise((resolve, reject) => {
-        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
-        const timer = setTimeout(() => {
-          const index = waiters.indexOf(waiter);
-          if (index >= 0) waiters.splice(index, 1);
-          reject(new Error("WS message timeout"));
-        }, ms);
-        waiters.push(waiter);
-      });
-    },
-    /** Check if a message arrives within `ms` — returns null if not */
-    async maybeNext(ms = 500): Promise<any | null> {
-      const queued = queue.shift();
-      if (queued) return queued;
-      return new Promise((resolve) => {
-        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
-        const timer = setTimeout(() => {
-          const index = waiters.indexOf(waiter);
-          if (index >= 0) waiters.splice(index, 1);
-          resolve(null);
-        }, ms);
-        waiters.push(waiter);
-      });
-    },
-    /** Shallow copy of the messages currently queued (no blocking) */
-    peekAll(): unknown[] {
-      return [...queue];
-    },
-    /** Remove and return the message at `index` from the queue */
-    removeAt(index: number): unknown {
-      return queue.splice(index, 1)[0];
-    },
-  };
-}
-function waitForOpen(ws: WebSocket): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (ws.readyState === WebSocket.OPEN) return resolve();
-    ws.once("open", resolve);
-    ws.once("error", reject);
-  });
-}
-function openWs(port: number, opts?: { token?: string; headers?: Record<string, string> }) {
-  const url = opts?.token
-    ? `ws://127.0.0.1:${port}?token=${opts.token}`
-    : `ws://127.0.0.1:${port}`;
-  const ws = new WebSocket(url, { headers: opts?.headers });
-  const collector = createMessageCollector(ws);
-  return { ws, collector };
-}
-async function grantPermissions(
-  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
-  nodeId: string,
-  grants: Record<string, boolean>,
-): Promise<void> {
-  remote.ws.send(
-    JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }),
-  );
-  // Wait until a `nodes.permissions` broadcast reflecting the applied grants is
-  // queued. The update is processed synchronously, but a stale snapshot (e.g.
-  // from node registration) may already be queued, so we scan the queue for the
-  // target node's updated grant values. Stale snapshots for the target node are
-  // removed so the loop makes progress; all unrelated messages (fs.node-registered,
-  // node.updated, …) are left untouched for the rest of the test to consume.
-  for (;;) {
-    const queue = remote.collector.peekAll();
-    let madeProgress = false;
-    for (let i = 0; i < queue.length; i++) {
-      const msg = queue[i] as any;
-      if (msg.type !== "nodes.permissions") continue;
-      const node = (msg.payload?.nodes ?? []).find(
-        (n: any) => n.id === nodeId || n.nodeId === nodeId,
-      );
-      if (!node) continue;
-      const perms = node.permissions ?? node;
-      const matches = Object.entries(grants).every(
-        ([cap, expected]) => perms[cap] === expected,
-      );
-      remote.collector.removeAt(i);
-      if (matches) return;
-      // Stale snapshot for the target node — drop it and re-scan.
-      madeProgress = true;
-      break;
-    }
-    if (!madeProgress) await new Promise((r) => setTimeout(r, 30));
-  }
-}
-async function nextNodesPermissions(
-  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
-): Promise<any> {
-  for (;;) {
-    const msg = await remote.collector.next(3000);
-    if (msg.type === "nodes.permissions") return msg;
-  }
-}
-/*__jait_scope_open__*/{
-let plane: WsControlPlane;
-let port: number;
-let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
-    const config = makeConfig({ wsPort: 0 });
-    const opened = await openDatabase(":memory:");
-    db = opened.db;
-    migrateDatabase(opened.sqlite);
-    plane = new WsControlPlane(config, db);
-    plane.canAccessTerminal = (_id, user) => Boolean(user);
-    plane.canAccessConsent = (_id, user) => Boolean(user);
-    plane.start();
-    const addr = (plane as any).wss?.address();
-    port = typeof addr === "object" ? addr.port : 0;
-    __jait_capture(0, (port));
-  };
-const __jait_hook_8506 = () => {
-    plane.stop();
-  };
-/*__jait_scope_open__*/{
-async function connectNode(user: string, nodeId: string) {
-      const token = await createToken(user);
-      const remote = openWs(port, { token });
-      await waitForOpen(remote.ws);
-      await remote.collector.next();
-      await new Promise((r) => setTimeout(r, 100));
-      remote.ws.send(JSON.stringify({
-        type: "fs.register-node",
-        payload: { id: nodeId, name: nodeId, platform: "linux", providers: [] },
-      }));
-      await new Promise((r) => setTimeout(r, 50));
-      await grantPermissions(remote, nodeId, { terminal: true });
-      return remote;
-    }
-await __jait_hook_5762();
-try {
-await (async()=>{
-
-      const remote = await connectNode("user-bg-ok", "bg-node");
-      const completions: BackgroundCommandResult[] = [];
-      const unregister = backgroundCommandMonitor.setCompletionHandler((r) => {
-        completions.push(r);
-      });
-
-      try {
-        const backgroundId = plane.registerRemoteBackgroundCommand({
-          nodeId: "bg-node",
-          sessionId: "chat-session-1",
-          command: "npm test",
-        });
-
-        remote.ws.send(JSON.stringify({
-          type: "tool.background-complete",
-          payload: { backgroundId, exitCode: 1, output: "3 failing" },
-        }));
-        await new Promise((r) => setTimeout(r, 100));
-
-        __jait_capture(1, (completions));
-        // The session comes from the gateway's own registration, never the node.
-        __jait_capture(2, (completions[0]));
-      } finally {
-        unregister();
-        remote.ws.close();
-      }
-    
-})();
-
-} finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
@@ -9303,7 +9308,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -9316,74 +9321,44 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-async function connectNode(user: string, nodeId: string) {
-      const token = await createToken(user);
-      const remote = openWs(port, { token });
-      await waitForOpen(remote.ws);
-      await remote.collector.next();
-      await new Promise((r) => setTimeout(r, 100));
-      remote.ws.send(JSON.stringify({
-        type: "fs.register-node",
-        payload: { id: nodeId, name: nodeId, platform: "linux", providers: [] },
-      }));
-      await new Promise((r) => setTimeout(r, 50));
-      await grantPermissions(remote, nodeId, { terminal: true });
-      return remote;
-    }
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
+      const token = await createToken("user-streaming-sessions");
+      plane.getStreamingSessionIds = (userId) => (
+        userId === "user-streaming-sessions" ? [] : ["wrong-user-session"]
+      );
 
-      const remote = await connectNode("user-bg-unknown", "bg-node-2");
-      const completions: BackgroundCommandResult[] = [];
-      const unregister = backgroundCommandMonitor.setCompletionHandler((r) => {
-        completions.push(r);
-      });
+      const client = openWs(port, { token });
+      await waitForOpen(client.ws);
+      await client.collector.next();
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
-      try {
-        const backgroundId = plane.registerRemoteBackgroundCommand({
-          nodeId: "bg-node-2",
-          sessionId: "chat-session-2",
-          command: "npm test",
-        });
+      client.ws.send(JSON.stringify({
+        type: "resource.subscribe",
+        payload: { resource: "root:/streaming-sessions" },
+      }));
 
-        remote.ws.send(JSON.stringify({
-          type: "tool.background-complete",
-          payload: { backgroundId: "never-registered", exitCode: 0, output: "x" },
-        }));
-        // A replayed completion must not fire the handler twice.
-        remote.ws.send(JSON.stringify({
-          type: "tool.background-complete",
-          payload: { backgroundId, exitCode: 0, output: "done" },
-        }));
-        remote.ws.send(JSON.stringify({
-          type: "tool.background-complete",
-          payload: { backgroundId, exitCode: 0, output: "done again" },
-        }));
-        await new Promise((r) => setTimeout(r, 100));
-
-        __jait_capture(1, (completions));
-        __jait_capture(2, (completions[0]?.output));
-      } finally {
-        unregister();
-        remote.ws.close();
-      }
+      const snapshot = await client.collector.next();
+      __jait_capture(1, (snapshot.type));
+      __jait_capture(2, (snapshot.payload));
+      client.ws.close();
     
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1596_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1580_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -9531,7 +9506,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -9544,59 +9519,40 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-async function connectNode(user: string, nodeId: string) {
-      const token = await createToken(user);
-      const remote = openWs(port, { token });
-      await waitForOpen(remote.ws);
-      await remote.collector.next();
-      await new Promise((r) => setTimeout(r, 100));
-      remote.ws.send(JSON.stringify({
-        type: "fs.register-node",
-        payload: { id: nodeId, name: nodeId, platform: "linux", providers: [] },
-      }));
-      await new Promise((r) => setTimeout(r, 50));
-      await grantPermissions(remote, nodeId, { terminal: true });
-      return remote;
-    }
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
-      const owner = await connectNode("user-bg-owner", "bg-owner");
-      const intruder = await connectNode("user-bg-intruder", "bg-intruder");
-      const completions: BackgroundCommandResult[] = [];
-      const unregister = backgroundCommandMonitor.setCompletionHandler((r) => {
-        completions.push(r);
-      });
+      const token = await createToken("user-auth-race");
+      const client = openWs(port);
+      await waitForOpen(client.ws);
+      await client.collector.next();
 
-      try {
-        const backgroundId = plane.registerRemoteBackgroundCommand({
-          nodeId: "bg-owner",
-          sessionId: "chat-session-3",
-          command: "deploy",
-        });
+      client.ws.send(JSON.stringify({ type: "subscribe", sessionId: "race-session", deviceId: "race-device" }));
+      const unauthorized = await client.collector.next();
+      __jait_capture(1, (unauthorized.type));
+      __jait_capture(2, (unauthorized.payload.code));
 
-        intruder.ws.send(JSON.stringify({
-          type: "tool.background-complete",
-          payload: { backgroundId, exitCode: 0, output: "spoofed" },
-        }));
-        await new Promise((r) => setTimeout(r, 100));
+      client.ws.send(JSON.stringify({ type: "authenticate", token }));
+      const authenticated = await client.collector.next();
+      __jait_capture(3, (authenticated.type));
+      __jait_capture(4, (authenticated.payload.authenticated));
 
-        __jait_capture(1, (completions));
-      } finally {
-        unregister();
-        owner.ws.close();
-        intruder.ws.close();
-      }
+      client.ws.send(JSON.stringify({ type: "subscribe", sessionId: "race-session", deviceId: "race-device" }));
+      const subscribed = await client.collector.next();
+      __jait_capture(5, (subscribed.type));
+      __jait_capture(6, (subscribed.payload.subscribed));
+
+      client.ws.close();
     
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
@@ -9751,7 +9707,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -9764,7 +9720,7 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
@@ -9782,7 +9738,675 @@ async function connectNode(user: string, nodeId: string) {
       await grantPermissions(remote, nodeId, { terminal: true });
       return remote;
     }
-await __jait_hook_5762();
+await __jait_hook_5835();
+try {
+await (async()=>{
+
+      const remote = await connectNode("user-bg-ok", "bg-node");
+      const completions: BackgroundCommandResult[] = [];
+      const unregister = backgroundCommandMonitor.setCompletionHandler((r) => {
+        completions.push(r);
+      });
+
+      try {
+        const backgroundId = plane.registerRemoteBackgroundCommand({
+          nodeId: "bg-node",
+          sessionId: "chat-session-1",
+          command: "npm test",
+        });
+
+        remote.ws.send(JSON.stringify({
+          type: "tool.background-complete",
+          payload: { backgroundId, exitCode: 1, output: "3 failing" },
+        }));
+        await new Promise((r) => setTimeout(r, 100));
+
+        __jait_capture(1, (completions));
+        // The session comes from the gateway's own registration, never the node.
+        __jait_capture(2, (completions[0]));
+      } finally {
+        unregister();
+        remote.ws.close();
+      }
+    
+})();
+
+} finally {
+await __jait_hook_8579();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_ws_test_ts_1659_5": {
+
+const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
+const { ScreenShareService } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/screen-share", __jait_original_dir):__jait_require.resolve("@jait/screen-share")));
+const TEST_SECRET = "test-jwt-secret-for-ws-tests";
+function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    port: 0,
+    wsPort: 0,
+    host: "127.0.0.1",
+    logLevel: "silent",
+    corsOrigin: "*",
+    nodeEnv: "test",
+    jwtSecret: TEST_SECRET,
+    ollamaUrl: "http://localhost:11434",
+    ollamaModel: "test",
+    ...overrides,
+  };
+}
+async function createToken(
+  sub: string,
+  secret = TEST_SECRET,
+): Promise<string> {
+  const key = new TextEncoder().encode(secret);
+  return new jose.SignJWT({ sub })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(key);
+}
+function createMessageCollector(ws: WebSocket) {
+  const queue: unknown[] = [];
+  const waiters: Array<(msg: unknown) => void> = [];
+
+  ws.on("message", (raw) => {
+    const parsed = JSON.parse(raw.toString());
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter(parsed);
+    } else {
+      queue.push(parsed);
+    }
+  });
+
+  return {
+    /** Get the next message, waiting up to `ms` milliseconds */
+    next(ms = 3000): Promise<any> {
+      const queued = queue.shift();
+      if (queued) return Promise.resolve(queued);
+      return new Promise((resolve, reject) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          reject(new Error("WS message timeout"));
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Check if a message arrives within `ms` — returns null if not */
+    async maybeNext(ms = 500): Promise<any | null> {
+      const queued = queue.shift();
+      if (queued) return queued;
+      return new Promise((resolve) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          resolve(null);
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Shallow copy of the messages currently queued (no blocking) */
+    peekAll(): unknown[] {
+      return [...queue];
+    },
+    /** Remove and return the message at `index` from the queue */
+    removeAt(index: number): unknown {
+      return queue.splice(index, 1)[0];
+    },
+  };
+}
+function waitForOpen(ws: WebSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (ws.readyState === WebSocket.OPEN) return resolve();
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+}
+function openWs(port: number, opts?: { token?: string; headers?: Record<string, string> }) {
+  const url = opts?.token
+    ? `ws://127.0.0.1:${port}?token=${opts.token}`
+    : `ws://127.0.0.1:${port}`;
+  const ws = new WebSocket(url, { headers: opts?.headers });
+  const collector = createMessageCollector(ws);
+  return { ws, collector };
+}
+async function grantPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+  nodeId: string,
+  grants: Record<string, boolean>,
+): Promise<void> {
+  remote.ws.send(
+    JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }),
+  );
+  // Wait until a `nodes.permissions` broadcast reflecting the applied grants is
+  // queued. The update is processed synchronously, but a stale snapshot (e.g.
+  // from node registration) may already be queued, so we scan the queue for the
+  // target node's updated grant values. Stale snapshots for the target node are
+  // removed so the loop makes progress; all unrelated messages (fs.node-registered,
+  // node.updated, …) are left untouched for the rest of the test to consume.
+  for (;;) {
+    const queue = remote.collector.peekAll();
+    let madeProgress = false;
+    for (let i = 0; i < queue.length; i++) {
+      const msg = queue[i] as any;
+      if (msg.type !== "nodes.permissions") continue;
+      const node = (msg.payload?.nodes ?? []).find(
+        (n: any) => n.id === nodeId || n.nodeId === nodeId,
+      );
+      if (!node) continue;
+      const perms = node.permissions ?? node;
+      const matches = Object.entries(grants).every(
+        ([cap, expected]) => perms[cap] === expected,
+      );
+      remote.collector.removeAt(i);
+      if (matches) return;
+      // Stale snapshot for the target node — drop it and re-scan.
+      madeProgress = true;
+      break;
+    }
+    if (!madeProgress) await new Promise((r) => setTimeout(r, 30));
+  }
+}
+async function nextNodesPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+): Promise<any> {
+  for (;;) {
+    const msg = await remote.collector.next(3000);
+    if (msg.type === "nodes.permissions") return msg;
+  }
+}
+/*__jait_scope_open__*/{
+let plane: WsControlPlane;
+let port: number;
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+const __jait_hook_5835 = async () => {
+    const config = makeConfig({ wsPort: 0 });
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    migrateDatabase(opened.sqlite);
+    plane = new WsControlPlane(config, db);
+    plane.canAccessTerminal = (_id, user) => Boolean(user);
+    plane.canAccessConsent = (_id, user) => Boolean(user);
+    plane.start();
+    const addr = (plane as any).wss?.address();
+    port = typeof addr === "object" ? addr.port : 0;
+    __jait_capture(0, (port));
+  };
+const __jait_hook_8579 = () => {
+    plane.stop();
+  };
+/*__jait_scope_open__*/{
+async function connectNode(user: string, nodeId: string) {
+      const token = await createToken(user);
+      const remote = openWs(port, { token });
+      await waitForOpen(remote.ws);
+      await remote.collector.next();
+      await new Promise((r) => setTimeout(r, 100));
+      remote.ws.send(JSON.stringify({
+        type: "fs.register-node",
+        payload: { id: nodeId, name: nodeId, platform: "linux", providers: [] },
+      }));
+      await new Promise((r) => setTimeout(r, 50));
+      await grantPermissions(remote, nodeId, { terminal: true });
+      return remote;
+    }
+await __jait_hook_5835();
+try {
+await (async()=>{
+
+      const remote = await connectNode("user-bg-unknown", "bg-node-2");
+      const completions: BackgroundCommandResult[] = [];
+      const unregister = backgroundCommandMonitor.setCompletionHandler((r) => {
+        completions.push(r);
+      });
+
+      try {
+        const backgroundId = plane.registerRemoteBackgroundCommand({
+          nodeId: "bg-node-2",
+          sessionId: "chat-session-2",
+          command: "npm test",
+        });
+
+        remote.ws.send(JSON.stringify({
+          type: "tool.background-complete",
+          payload: { backgroundId: "never-registered", exitCode: 0, output: "x" },
+        }));
+        // A replayed completion must not fire the handler twice.
+        remote.ws.send(JSON.stringify({
+          type: "tool.background-complete",
+          payload: { backgroundId, exitCode: 0, output: "done" },
+        }));
+        remote.ws.send(JSON.stringify({
+          type: "tool.background-complete",
+          payload: { backgroundId, exitCode: 0, output: "done again" },
+        }));
+        await new Promise((r) => setTimeout(r, 100));
+
+        __jait_capture(1, (completions));
+        __jait_capture(2, (completions[0]?.output));
+      } finally {
+        unregister();
+        remote.ws.close();
+      }
+    
+})();
+
+} finally {
+await __jait_hook_8579();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_ws_test_ts_1696_5": {
+
+const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
+const { ScreenShareService } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/screen-share", __jait_original_dir):__jait_require.resolve("@jait/screen-share")));
+const TEST_SECRET = "test-jwt-secret-for-ws-tests";
+function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    port: 0,
+    wsPort: 0,
+    host: "127.0.0.1",
+    logLevel: "silent",
+    corsOrigin: "*",
+    nodeEnv: "test",
+    jwtSecret: TEST_SECRET,
+    ollamaUrl: "http://localhost:11434",
+    ollamaModel: "test",
+    ...overrides,
+  };
+}
+async function createToken(
+  sub: string,
+  secret = TEST_SECRET,
+): Promise<string> {
+  const key = new TextEncoder().encode(secret);
+  return new jose.SignJWT({ sub })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(key);
+}
+function createMessageCollector(ws: WebSocket) {
+  const queue: unknown[] = [];
+  const waiters: Array<(msg: unknown) => void> = [];
+
+  ws.on("message", (raw) => {
+    const parsed = JSON.parse(raw.toString());
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter(parsed);
+    } else {
+      queue.push(parsed);
+    }
+  });
+
+  return {
+    /** Get the next message, waiting up to `ms` milliseconds */
+    next(ms = 3000): Promise<any> {
+      const queued = queue.shift();
+      if (queued) return Promise.resolve(queued);
+      return new Promise((resolve, reject) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          reject(new Error("WS message timeout"));
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Check if a message arrives within `ms` — returns null if not */
+    async maybeNext(ms = 500): Promise<any | null> {
+      const queued = queue.shift();
+      if (queued) return queued;
+      return new Promise((resolve) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          resolve(null);
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Shallow copy of the messages currently queued (no blocking) */
+    peekAll(): unknown[] {
+      return [...queue];
+    },
+    /** Remove and return the message at `index` from the queue */
+    removeAt(index: number): unknown {
+      return queue.splice(index, 1)[0];
+    },
+  };
+}
+function waitForOpen(ws: WebSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (ws.readyState === WebSocket.OPEN) return resolve();
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+}
+function openWs(port: number, opts?: { token?: string; headers?: Record<string, string> }) {
+  const url = opts?.token
+    ? `ws://127.0.0.1:${port}?token=${opts.token}`
+    : `ws://127.0.0.1:${port}`;
+  const ws = new WebSocket(url, { headers: opts?.headers });
+  const collector = createMessageCollector(ws);
+  return { ws, collector };
+}
+async function grantPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+  nodeId: string,
+  grants: Record<string, boolean>,
+): Promise<void> {
+  remote.ws.send(
+    JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }),
+  );
+  // Wait until a `nodes.permissions` broadcast reflecting the applied grants is
+  // queued. The update is processed synchronously, but a stale snapshot (e.g.
+  // from node registration) may already be queued, so we scan the queue for the
+  // target node's updated grant values. Stale snapshots for the target node are
+  // removed so the loop makes progress; all unrelated messages (fs.node-registered,
+  // node.updated, …) are left untouched for the rest of the test to consume.
+  for (;;) {
+    const queue = remote.collector.peekAll();
+    let madeProgress = false;
+    for (let i = 0; i < queue.length; i++) {
+      const msg = queue[i] as any;
+      if (msg.type !== "nodes.permissions") continue;
+      const node = (msg.payload?.nodes ?? []).find(
+        (n: any) => n.id === nodeId || n.nodeId === nodeId,
+      );
+      if (!node) continue;
+      const perms = node.permissions ?? node;
+      const matches = Object.entries(grants).every(
+        ([cap, expected]) => perms[cap] === expected,
+      );
+      remote.collector.removeAt(i);
+      if (matches) return;
+      // Stale snapshot for the target node — drop it and re-scan.
+      madeProgress = true;
+      break;
+    }
+    if (!madeProgress) await new Promise((r) => setTimeout(r, 30));
+  }
+}
+async function nextNodesPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+): Promise<any> {
+  for (;;) {
+    const msg = await remote.collector.next(3000);
+    if (msg.type === "nodes.permissions") return msg;
+  }
+}
+/*__jait_scope_open__*/{
+let plane: WsControlPlane;
+let port: number;
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+const __jait_hook_5835 = async () => {
+    const config = makeConfig({ wsPort: 0 });
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    migrateDatabase(opened.sqlite);
+    plane = new WsControlPlane(config, db);
+    plane.canAccessTerminal = (_id, user) => Boolean(user);
+    plane.canAccessConsent = (_id, user) => Boolean(user);
+    plane.start();
+    const addr = (plane as any).wss?.address();
+    port = typeof addr === "object" ? addr.port : 0;
+    __jait_capture(0, (port));
+  };
+const __jait_hook_8579 = () => {
+    plane.stop();
+  };
+/*__jait_scope_open__*/{
+async function connectNode(user: string, nodeId: string) {
+      const token = await createToken(user);
+      const remote = openWs(port, { token });
+      await waitForOpen(remote.ws);
+      await remote.collector.next();
+      await new Promise((r) => setTimeout(r, 100));
+      remote.ws.send(JSON.stringify({
+        type: "fs.register-node",
+        payload: { id: nodeId, name: nodeId, platform: "linux", providers: [] },
+      }));
+      await new Promise((r) => setTimeout(r, 50));
+      await grantPermissions(remote, nodeId, { terminal: true });
+      return remote;
+    }
+await __jait_hook_5835();
+try {
+await (async()=>{
+
+      const owner = await connectNode("user-bg-owner", "bg-owner");
+      const intruder = await connectNode("user-bg-intruder", "bg-intruder");
+      const completions: BackgroundCommandResult[] = [];
+      const unregister = backgroundCommandMonitor.setCompletionHandler((r) => {
+        completions.push(r);
+      });
+
+      try {
+        const backgroundId = plane.registerRemoteBackgroundCommand({
+          nodeId: "bg-owner",
+          sessionId: "chat-session-3",
+          command: "deploy",
+        });
+
+        intruder.ws.send(JSON.stringify({
+          type: "tool.background-complete",
+          payload: { backgroundId, exitCode: 0, output: "spoofed" },
+        }));
+        await new Promise((r) => setTimeout(r, 100));
+
+        __jait_capture(1, (completions));
+      } finally {
+        unregister();
+        owner.ws.close();
+        intruder.ws.close();
+      }
+    
+})();
+
+} finally {
+await __jait_hook_8579();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_ws_test_ts_1725_5": {
+
+const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
+const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
+const { ScreenShareService } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/screen-share", __jait_original_dir):__jait_require.resolve("@jait/screen-share")));
+const TEST_SECRET = "test-jwt-secret-for-ws-tests";
+function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    port: 0,
+    wsPort: 0,
+    host: "127.0.0.1",
+    logLevel: "silent",
+    corsOrigin: "*",
+    nodeEnv: "test",
+    jwtSecret: TEST_SECRET,
+    ollamaUrl: "http://localhost:11434",
+    ollamaModel: "test",
+    ...overrides,
+  };
+}
+async function createToken(
+  sub: string,
+  secret = TEST_SECRET,
+): Promise<string> {
+  const key = new TextEncoder().encode(secret);
+  return new jose.SignJWT({ sub })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(key);
+}
+function createMessageCollector(ws: WebSocket) {
+  const queue: unknown[] = [];
+  const waiters: Array<(msg: unknown) => void> = [];
+
+  ws.on("message", (raw) => {
+    const parsed = JSON.parse(raw.toString());
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter(parsed);
+    } else {
+      queue.push(parsed);
+    }
+  });
+
+  return {
+    /** Get the next message, waiting up to `ms` milliseconds */
+    next(ms = 3000): Promise<any> {
+      const queued = queue.shift();
+      if (queued) return Promise.resolve(queued);
+      return new Promise((resolve, reject) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          reject(new Error("WS message timeout"));
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Check if a message arrives within `ms` — returns null if not */
+    async maybeNext(ms = 500): Promise<any | null> {
+      const queued = queue.shift();
+      if (queued) return queued;
+      return new Promise((resolve) => {
+        const waiter = (msg: unknown) => { clearTimeout(timer); resolve(msg); };
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          resolve(null);
+        }, ms);
+        waiters.push(waiter);
+      });
+    },
+    /** Shallow copy of the messages currently queued (no blocking) */
+    peekAll(): unknown[] {
+      return [...queue];
+    },
+    /** Remove and return the message at `index` from the queue */
+    removeAt(index: number): unknown {
+      return queue.splice(index, 1)[0];
+    },
+  };
+}
+function waitForOpen(ws: WebSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (ws.readyState === WebSocket.OPEN) return resolve();
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+}
+function openWs(port: number, opts?: { token?: string; headers?: Record<string, string> }) {
+  const url = opts?.token
+    ? `ws://127.0.0.1:${port}?token=${opts.token}`
+    : `ws://127.0.0.1:${port}`;
+  const ws = new WebSocket(url, { headers: opts?.headers });
+  const collector = createMessageCollector(ws);
+  return { ws, collector };
+}
+async function grantPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+  nodeId: string,
+  grants: Record<string, boolean>,
+): Promise<void> {
+  remote.ws.send(
+    JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }),
+  );
+  // Wait until a `nodes.permissions` broadcast reflecting the applied grants is
+  // queued. The update is processed synchronously, but a stale snapshot (e.g.
+  // from node registration) may already be queued, so we scan the queue for the
+  // target node's updated grant values. Stale snapshots for the target node are
+  // removed so the loop makes progress; all unrelated messages (fs.node-registered,
+  // node.updated, …) are left untouched for the rest of the test to consume.
+  for (;;) {
+    const queue = remote.collector.peekAll();
+    let madeProgress = false;
+    for (let i = 0; i < queue.length; i++) {
+      const msg = queue[i] as any;
+      if (msg.type !== "nodes.permissions") continue;
+      const node = (msg.payload?.nodes ?? []).find(
+        (n: any) => n.id === nodeId || n.nodeId === nodeId,
+      );
+      if (!node) continue;
+      const perms = node.permissions ?? node;
+      const matches = Object.entries(grants).every(
+        ([cap, expected]) => perms[cap] === expected,
+      );
+      remote.collector.removeAt(i);
+      if (matches) return;
+      // Stale snapshot for the target node — drop it and re-scan.
+      madeProgress = true;
+      break;
+    }
+    if (!madeProgress) await new Promise((r) => setTimeout(r, 30));
+  }
+}
+async function nextNodesPermissions(
+  remote: { ws: WebSocket; collector: ReturnType<typeof createMessageCollector> },
+): Promise<any> {
+  for (;;) {
+    const msg = await remote.collector.next(3000);
+    if (msg.type === "nodes.permissions") return msg;
+  }
+}
+/*__jait_scope_open__*/{
+let plane: WsControlPlane;
+let port: number;
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+const __jait_hook_5835 = async () => {
+    const config = makeConfig({ wsPort: 0 });
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    migrateDatabase(opened.sqlite);
+    plane = new WsControlPlane(config, db);
+    plane.canAccessTerminal = (_id, user) => Boolean(user);
+    plane.canAccessConsent = (_id, user) => Boolean(user);
+    plane.start();
+    const addr = (plane as any).wss?.address();
+    port = typeof addr === "object" ? addr.port : 0;
+    __jait_capture(0, (port));
+  };
+const __jait_hook_8579 = () => {
+    plane.stop();
+  };
+/*__jait_scope_open__*/{
+async function connectNode(user: string, nodeId: string) {
+      const token = await createToken(user);
+      const remote = openWs(port, { token });
+      await waitForOpen(remote.ws);
+      await remote.collector.next();
+      await new Promise((r) => setTimeout(r, 100));
+      remote.ws.send(JSON.stringify({
+        type: "fs.register-node",
+        payload: { id: nodeId, name: nodeId, platform: "linux", providers: [] },
+      }));
+      await new Promise((r) => setTimeout(r, 50));
+      await grantPermissions(remote, nodeId, { terminal: true });
+      return remote;
+    }
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -9811,14 +10435,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1651_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1751_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -9966,7 +10590,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -9979,11 +10603,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -10002,14 +10626,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_ws_test_ts_1665_5": {
+case "tailstatic_packages_gateway_src_ws_test_ts_1765_5": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const jose = await import((typeof Bun!=="undefined"?Bun.resolveSync("jose", __jait_original_dir):__jait_require.resolve("jose")));
@@ -10157,7 +10781,7 @@ async function nextNodesPermissions(
 let plane: WsControlPlane;
 let port: number;
 let db: Awaited<ReturnType<typeof openDatabase>>["db"];
-const __jait_hook_5762 = async () => {
+const __jait_hook_5835 = async () => {
     const config = makeConfig({ wsPort: 0 });
     const opened = await openDatabase(":memory:");
     db = opened.db;
@@ -10170,11 +10794,11 @@ const __jait_hook_5762 = async () => {
     port = typeof addr === "object" ? addr.port : 0;
     __jait_capture(0, (port));
   };
-const __jait_hook_8506 = () => {
+const __jait_hook_8579 = () => {
     plane.stop();
   };
 /*__jait_scope_open__*/{
-await __jait_hook_5762();
+await __jait_hook_5835();
 try {
 await (async()=>{
 
@@ -10193,7 +10817,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_8506();
+await __jait_hook_8579();
 }
 }
 }

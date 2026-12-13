@@ -415,10 +415,17 @@ function agentScript(supported: boolean, outcome: string, expectImage = false): 
 try {
 await (async()=>{
 
-    const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Test", command: process.execPath, args: ["-e", agentScript(false, "unknown")] });
+    const provider = new AcpProvider({ id: "custom", name: "Custom", description: "Test", command: process.execPath, args: ["-e", agentScript(false, "unknown")] });
     try {
       const session = await provider.startSession({ threadId: "unsupported-steering", workingDirectory: process.cwd() });
+      const ready = new Promise<void>(resolve => {
+        provider.onEvent(event => { if (event.type === "token") resolve(); });
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await ready;
       __jait_capture(0, (await provider.steerTurn(session.id, "steer message")));
+      await provider.interruptTurn(session.id);
+      await turn;
     } finally { await provider.dispose(); }
   
 })();
@@ -430,7 +437,662 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_acp_provider_steering_test_ts_87_3": {
+case "tailstatic_packages_gateway_src_providers_acp_provider_steering_test_ts_92_3_each0": {
+
+
+function agentScript(supported: boolean, outcome: string, expectImage = false): string {
+  return `
+    const readline = require("node:readline");
+    const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+    let pending;
+    readline.createInterface({ input: process.stdin }).on("line", line => {
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        send(request.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [], _meta: { steering: { supported: ${supported} } } });
+      } else if (request.method === "session/new") {
+        send(request.id, { sessionId: "fake-session" });
+      } else if (request.method === "session/prompt") {
+        pending = request.id;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ready" } } } }) + "\\n");
+      } else if (request.method === "_session/steering") {
+        const valid = request.params.sessionId === "fake-session"
+          && request.params.prompt[0].text === "steer message"
+          && request.params._meta.steering.idleBehavior === "promptRequired"
+          && (${expectImage} ? request.params.prompt.length === 2
+            && request.params.prompt[1].type === "image"
+            && request.params.prompt[1].mimeType === "image/png"
+            && request.params.prompt[1].data === "AAAA" : request.params.prompt.length === 1);
+        send(request.id, { outcome: valid ? ${JSON.stringify(outcome)} : "invalid-payload" });
+        send(pending, { stopReason: "end_turn" });
+      } else if (request.method === "session/cancel") {
+        if (pending !== undefined) send(pending, { stopReason: "cancelled" });
+      } else { send(request.id, {}); }
+    });
+  `;
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const { id, agentName, extension, concurrentPromptSteering } = { id: "codex", agentName: "codex-acp", extension: true };
+
+try {
+await (async()=>{
+
+    const steeringMethod = extension ? "_session/steering" : "session/prompt";
+    const steeringResult = extension ? { outcome: "injected" } : { stopReason: "end_turn" };
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      let steer;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, ${JSON.stringify({
+            protocolVersion: 1,
+            agentInfo: { name: agentName, version: "1.0.0" },
+            ...(extension ? { _meta: { steering: { supported: true } } } : {}),
+          })});
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt" && request.params.prompt[0].text === "original message") {
+          original = request.id;
+          token("ready");
+        } else if (request.method === ${JSON.stringify(steeringMethod)} && original !== undefined && steer === undefined
+          && request.params.sessionId === "fake-session" && request.params.prompt[0].text === "steer message"
+          && request.params.prompt[1]?.type === "image" && request.params.prompt[1].data === "AAAA") {
+          steer = request.id;
+          send(original, { stopReason: "end_turn" });
+          write({ id: "permission", method: "session/request_permission", params: {
+            sessionId: "fake-session", toolCall: { toolCallId: "checkpoint", title: "Wait before responding" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          } });
+        } else if (request.id === "permission" && request.result?.outcome?.optionId === "allow") {
+          token("steered output");
+          send(steer, ${JSON.stringify(steeringResult)});
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({
+      id,
+      name: agentName,
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", script],
+      concurrentPromptSteering,
+    });
+    try {
+      const session = await provider.startSession({ threadId: "concurrent-steering", workingDirectory: process.cwd() });
+      __jait_capture(0, (await provider.steerTurn(session.id, "steer message")));
+      let ready!: () => void;
+      let approve!: (requestId: string) => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      const approval = new Promise<string>(resolve => { approve = resolve; });
+      const events: string[] = [];
+      provider.onEvent(event => {
+        if (event.type === "token") {
+          events.push(event.content);
+          if (event.content === "ready") ready();
+        } else if (event.type === "tool.approval-required") {
+          approve(event.requestId);
+        } else if (event.type === "turn.completed") {
+          events.push(event.type);
+        }
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+      const steered = provider.steerTurn(session.id, "steer message", undefined, [
+        { name: "shot.png", mimeType: "image/png", data: "AAAA" },
+      ]);
+      const requestId = await approval;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      __jait_capture(1, (events));
+      __jait_capture(2, (await provider.steerTurn(session.id, "extra message")));
+      await provider.respondToApproval(session.id, requestId, true);
+      __jait_capture(3, (await steered));
+      await turn;
+      __jait_capture(4, (events));
+      __jait_capture(5, (await provider.steerTurn(session.id, "steer message")));
+    } finally { await provider.dispose(); }
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_steering_test_ts_92_3_each1": {
+
+
+function agentScript(supported: boolean, outcome: string, expectImage = false): string {
+  return `
+    const readline = require("node:readline");
+    const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+    let pending;
+    readline.createInterface({ input: process.stdin }).on("line", line => {
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        send(request.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [], _meta: { steering: { supported: ${supported} } } });
+      } else if (request.method === "session/new") {
+        send(request.id, { sessionId: "fake-session" });
+      } else if (request.method === "session/prompt") {
+        pending = request.id;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ready" } } } }) + "\\n");
+      } else if (request.method === "_session/steering") {
+        const valid = request.params.sessionId === "fake-session"
+          && request.params.prompt[0].text === "steer message"
+          && request.params._meta.steering.idleBehavior === "promptRequired"
+          && (${expectImage} ? request.params.prompt.length === 2
+            && request.params.prompt[1].type === "image"
+            && request.params.prompt[1].mimeType === "image/png"
+            && request.params.prompt[1].data === "AAAA" : request.params.prompt.length === 1);
+        send(request.id, { outcome: valid ? ${JSON.stringify(outcome)} : "invalid-payload" });
+        send(pending, { stopReason: "end_turn" });
+      } else if (request.method === "session/cancel") {
+        if (pending !== undefined) send(pending, { stopReason: "cancelled" });
+      } else { send(request.id, {}); }
+    });
+  `;
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const { id, agentName, extension, concurrentPromptSteering } = { id: "claude-code", agentName: "claude-agent-acp", extension: true };
+
+try {
+await (async()=>{
+
+    const steeringMethod = extension ? "_session/steering" : "session/prompt";
+    const steeringResult = extension ? { outcome: "injected" } : { stopReason: "end_turn" };
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      let steer;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, ${JSON.stringify({
+            protocolVersion: 1,
+            agentInfo: { name: agentName, version: "1.0.0" },
+            ...(extension ? { _meta: { steering: { supported: true } } } : {}),
+          })});
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt" && request.params.prompt[0].text === "original message") {
+          original = request.id;
+          token("ready");
+        } else if (request.method === ${JSON.stringify(steeringMethod)} && original !== undefined && steer === undefined
+          && request.params.sessionId === "fake-session" && request.params.prompt[0].text === "steer message"
+          && request.params.prompt[1]?.type === "image" && request.params.prompt[1].data === "AAAA") {
+          steer = request.id;
+          send(original, { stopReason: "end_turn" });
+          write({ id: "permission", method: "session/request_permission", params: {
+            sessionId: "fake-session", toolCall: { toolCallId: "checkpoint", title: "Wait before responding" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          } });
+        } else if (request.id === "permission" && request.result?.outcome?.optionId === "allow") {
+          token("steered output");
+          send(steer, ${JSON.stringify(steeringResult)});
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({
+      id,
+      name: agentName,
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", script],
+      concurrentPromptSteering,
+    });
+    try {
+      const session = await provider.startSession({ threadId: "concurrent-steering", workingDirectory: process.cwd() });
+      __jait_capture(0, (await provider.steerTurn(session.id, "steer message")));
+      let ready!: () => void;
+      let approve!: (requestId: string) => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      const approval = new Promise<string>(resolve => { approve = resolve; });
+      const events: string[] = [];
+      provider.onEvent(event => {
+        if (event.type === "token") {
+          events.push(event.content);
+          if (event.content === "ready") ready();
+        } else if (event.type === "tool.approval-required") {
+          approve(event.requestId);
+        } else if (event.type === "turn.completed") {
+          events.push(event.type);
+        }
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+      const steered = provider.steerTurn(session.id, "steer message", undefined, [
+        { name: "shot.png", mimeType: "image/png", data: "AAAA" },
+      ]);
+      const requestId = await approval;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      __jait_capture(1, (events));
+      __jait_capture(2, (await provider.steerTurn(session.id, "extra message")));
+      await provider.respondToApproval(session.id, requestId, true);
+      __jait_capture(3, (await steered));
+      await turn;
+      __jait_capture(4, (events));
+      __jait_capture(5, (await provider.steerTurn(session.id, "steer message")));
+    } finally { await provider.dispose(); }
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_steering_test_ts_92_3_each2": {
+
+
+function agentScript(supported: boolean, outcome: string, expectImage = false): string {
+  return `
+    const readline = require("node:readline");
+    const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+    let pending;
+    readline.createInterface({ input: process.stdin }).on("line", line => {
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        send(request.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [], _meta: { steering: { supported: ${supported} } } });
+      } else if (request.method === "session/new") {
+        send(request.id, { sessionId: "fake-session" });
+      } else if (request.method === "session/prompt") {
+        pending = request.id;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ready" } } } }) + "\\n");
+      } else if (request.method === "_session/steering") {
+        const valid = request.params.sessionId === "fake-session"
+          && request.params.prompt[0].text === "steer message"
+          && request.params._meta.steering.idleBehavior === "promptRequired"
+          && (${expectImage} ? request.params.prompt.length === 2
+            && request.params.prompt[1].type === "image"
+            && request.params.prompt[1].mimeType === "image/png"
+            && request.params.prompt[1].data === "AAAA" : request.params.prompt.length === 1);
+        send(request.id, { outcome: valid ? ${JSON.stringify(outcome)} : "invalid-payload" });
+        send(pending, { stopReason: "end_turn" });
+      } else if (request.method === "session/cancel") {
+        if (pending !== undefined) send(pending, { stopReason: "cancelled" });
+      } else { send(request.id, {}); }
+    });
+  `;
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const { id, agentName, extension, concurrentPromptSteering } = { id: "custom-extension", agentName: "Custom agent", extension: true, concurrentPromptSteering: true };
+
+try {
+await (async()=>{
+
+    const steeringMethod = extension ? "_session/steering" : "session/prompt";
+    const steeringResult = extension ? { outcome: "injected" } : { stopReason: "end_turn" };
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      let steer;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, ${JSON.stringify({
+            protocolVersion: 1,
+            agentInfo: { name: agentName, version: "1.0.0" },
+            ...(extension ? { _meta: { steering: { supported: true } } } : {}),
+          })});
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt" && request.params.prompt[0].text === "original message") {
+          original = request.id;
+          token("ready");
+        } else if (request.method === ${JSON.stringify(steeringMethod)} && original !== undefined && steer === undefined
+          && request.params.sessionId === "fake-session" && request.params.prompt[0].text === "steer message"
+          && request.params.prompt[1]?.type === "image" && request.params.prompt[1].data === "AAAA") {
+          steer = request.id;
+          send(original, { stopReason: "end_turn" });
+          write({ id: "permission", method: "session/request_permission", params: {
+            sessionId: "fake-session", toolCall: { toolCallId: "checkpoint", title: "Wait before responding" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          } });
+        } else if (request.id === "permission" && request.result?.outcome?.optionId === "allow") {
+          token("steered output");
+          send(steer, ${JSON.stringify(steeringResult)});
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({
+      id,
+      name: agentName,
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", script],
+      concurrentPromptSteering,
+    });
+    try {
+      const session = await provider.startSession({ threadId: "concurrent-steering", workingDirectory: process.cwd() });
+      __jait_capture(0, (await provider.steerTurn(session.id, "steer message")));
+      let ready!: () => void;
+      let approve!: (requestId: string) => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      const approval = new Promise<string>(resolve => { approve = resolve; });
+      const events: string[] = [];
+      provider.onEvent(event => {
+        if (event.type === "token") {
+          events.push(event.content);
+          if (event.content === "ready") ready();
+        } else if (event.type === "tool.approval-required") {
+          approve(event.requestId);
+        } else if (event.type === "turn.completed") {
+          events.push(event.type);
+        }
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+      const steered = provider.steerTurn(session.id, "steer message", undefined, [
+        { name: "shot.png", mimeType: "image/png", data: "AAAA" },
+      ]);
+      const requestId = await approval;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      __jait_capture(1, (events));
+      __jait_capture(2, (await provider.steerTurn(session.id, "extra message")));
+      await provider.respondToApproval(session.id, requestId, true);
+      __jait_capture(3, (await steered));
+      await turn;
+      __jait_capture(4, (events));
+      __jait_capture(5, (await provider.steerTurn(session.id, "steer message")));
+    } finally { await provider.dispose(); }
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_steering_test_ts_92_3_each3": {
+
+
+function agentScript(supported: boolean, outcome: string, expectImage = false): string {
+  return `
+    const readline = require("node:readline");
+    const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+    let pending;
+    readline.createInterface({ input: process.stdin }).on("line", line => {
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        send(request.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [], _meta: { steering: { supported: ${supported} } } });
+      } else if (request.method === "session/new") {
+        send(request.id, { sessionId: "fake-session" });
+      } else if (request.method === "session/prompt") {
+        pending = request.id;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ready" } } } }) + "\\n");
+      } else if (request.method === "_session/steering") {
+        const valid = request.params.sessionId === "fake-session"
+          && request.params.prompt[0].text === "steer message"
+          && request.params._meta.steering.idleBehavior === "promptRequired"
+          && (${expectImage} ? request.params.prompt.length === 2
+            && request.params.prompt[1].type === "image"
+            && request.params.prompt[1].mimeType === "image/png"
+            && request.params.prompt[1].data === "AAAA" : request.params.prompt.length === 1);
+        send(request.id, { outcome: valid ? ${JSON.stringify(outcome)} : "invalid-payload" });
+        send(pending, { stopReason: "end_turn" });
+      } else if (request.method === "session/cancel") {
+        if (pending !== undefined) send(pending, { stopReason: "cancelled" });
+      } else { send(request.id, {}); }
+    });
+  `;
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const { id, agentName, extension, concurrentPromptSteering } = { id: "custom-concurrent", agentName: "Custom agent", extension: false, concurrentPromptSteering: true };
+
+try {
+await (async()=>{
+
+    const steeringMethod = extension ? "_session/steering" : "session/prompt";
+    const steeringResult = extension ? { outcome: "injected" } : { stopReason: "end_turn" };
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      let steer;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, ${JSON.stringify({
+            protocolVersion: 1,
+            agentInfo: { name: agentName, version: "1.0.0" },
+            ...(extension ? { _meta: { steering: { supported: true } } } : {}),
+          })});
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt" && request.params.prompt[0].text === "original message") {
+          original = request.id;
+          token("ready");
+        } else if (request.method === ${JSON.stringify(steeringMethod)} && original !== undefined && steer === undefined
+          && request.params.sessionId === "fake-session" && request.params.prompt[0].text === "steer message"
+          && request.params.prompt[1]?.type === "image" && request.params.prompt[1].data === "AAAA") {
+          steer = request.id;
+          send(original, { stopReason: "end_turn" });
+          write({ id: "permission", method: "session/request_permission", params: {
+            sessionId: "fake-session", toolCall: { toolCallId: "checkpoint", title: "Wait before responding" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          } });
+        } else if (request.id === "permission" && request.result?.outcome?.optionId === "allow") {
+          token("steered output");
+          send(steer, ${JSON.stringify(steeringResult)});
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({
+      id,
+      name: agentName,
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", script],
+      concurrentPromptSteering,
+    });
+    try {
+      const session = await provider.startSession({ threadId: "concurrent-steering", workingDirectory: process.cwd() });
+      __jait_capture(0, (await provider.steerTurn(session.id, "steer message")));
+      let ready!: () => void;
+      let approve!: (requestId: string) => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      const approval = new Promise<string>(resolve => { approve = resolve; });
+      const events: string[] = [];
+      provider.onEvent(event => {
+        if (event.type === "token") {
+          events.push(event.content);
+          if (event.content === "ready") ready();
+        } else if (event.type === "tool.approval-required") {
+          approve(event.requestId);
+        } else if (event.type === "turn.completed") {
+          events.push(event.type);
+        }
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+      const steered = provider.steerTurn(session.id, "steer message", undefined, [
+        { name: "shot.png", mimeType: "image/png", data: "AAAA" },
+      ]);
+      const requestId = await approval;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      __jait_capture(1, (events));
+      __jait_capture(2, (await provider.steerTurn(session.id, "extra message")));
+      await provider.respondToApproval(session.id, requestId, true);
+      __jait_capture(3, (await steered));
+      await turn;
+      __jait_capture(4, (events));
+      __jait_capture(5, (await provider.steerTurn(session.id, "steer message")));
+    } finally { await provider.dispose(); }
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_steering_test_ts_92_3_each4": {
+
+
+function agentScript(supported: boolean, outcome: string, expectImage = false): string {
+  return `
+    const readline = require("node:readline");
+    const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+    let pending;
+    readline.createInterface({ input: process.stdin }).on("line", line => {
+      const request = JSON.parse(line);
+      if (request.method === "initialize") {
+        send(request.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [], _meta: { steering: { supported: ${supported} } } });
+      } else if (request.method === "session/new") {
+        send(request.id, { sessionId: "fake-session" });
+      } else if (request.method === "session/prompt") {
+        pending = request.id;
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ready" } } } }) + "\\n");
+      } else if (request.method === "_session/steering") {
+        const valid = request.params.sessionId === "fake-session"
+          && request.params.prompt[0].text === "steer message"
+          && request.params._meta.steering.idleBehavior === "promptRequired"
+          && (${expectImage} ? request.params.prompt.length === 2
+            && request.params.prompt[1].type === "image"
+            && request.params.prompt[1].mimeType === "image/png"
+            && request.params.prompt[1].data === "AAAA" : request.params.prompt.length === 1);
+        send(request.id, { outcome: valid ? ${JSON.stringify(outcome)} : "invalid-payload" });
+        send(pending, { stopReason: "end_turn" });
+      } else if (request.method === "session/cancel") {
+        if (pending !== undefined) send(pending, { stopReason: "cancelled" });
+      } else { send(request.id, {}); }
+    });
+  `;
+}
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const { id, agentName, extension, concurrentPromptSteering } = { id: "custom-agy-account", agentName: "Antigravity ACP Server", extension: false };
+
+try {
+await (async()=>{
+
+    const steeringMethod = extension ? "_session/steering" : "session/prompt";
+    const steeringResult = extension ? { outcome: "injected" } : { stopReason: "end_turn" };
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      let steer;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, ${JSON.stringify({
+            protocolVersion: 1,
+            agentInfo: { name: agentName, version: "1.0.0" },
+            ...(extension ? { _meta: { steering: { supported: true } } } : {}),
+          })});
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt" && request.params.prompt[0].text === "original message") {
+          original = request.id;
+          token("ready");
+        } else if (request.method === ${JSON.stringify(steeringMethod)} && original !== undefined && steer === undefined
+          && request.params.sessionId === "fake-session" && request.params.prompt[0].text === "steer message"
+          && request.params.prompt[1]?.type === "image" && request.params.prompt[1].data === "AAAA") {
+          steer = request.id;
+          send(original, { stopReason: "end_turn" });
+          write({ id: "permission", method: "session/request_permission", params: {
+            sessionId: "fake-session", toolCall: { toolCallId: "checkpoint", title: "Wait before responding" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          } });
+        } else if (request.id === "permission" && request.result?.outcome?.optionId === "allow") {
+          token("steered output");
+          send(steer, ${JSON.stringify(steeringResult)});
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({
+      id,
+      name: agentName,
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", script],
+      concurrentPromptSteering,
+    });
+    try {
+      const session = await provider.startSession({ threadId: "concurrent-steering", workingDirectory: process.cwd() });
+      __jait_capture(0, (await provider.steerTurn(session.id, "steer message")));
+      let ready!: () => void;
+      let approve!: (requestId: string) => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      const approval = new Promise<string>(resolve => { approve = resolve; });
+      const events: string[] = [];
+      provider.onEvent(event => {
+        if (event.type === "token") {
+          events.push(event.content);
+          if (event.content === "ready") ready();
+        } else if (event.type === "tool.approval-required") {
+          approve(event.requestId);
+        } else if (event.type === "turn.completed") {
+          events.push(event.type);
+        }
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+      const steered = provider.steerTurn(session.id, "steer message", undefined, [
+        { name: "shot.png", mimeType: "image/png", data: "AAAA" },
+      ]);
+      const requestId = await approval;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      __jait_capture(1, (events));
+      __jait_capture(2, (await provider.steerTurn(session.id, "extra message")));
+      await provider.respondToApproval(session.id, requestId, true);
+      __jait_capture(3, (await steered));
+      await turn;
+      __jait_capture(4, (events));
+      __jait_capture(5, (await provider.steerTurn(session.id, "steer message")));
+    } finally { await provider.dispose(); }
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_acp_provider_steering_test_ts_183_3": {
 
 
 function agentScript(supported: boolean, outcome: string, expectImage = false): string {

@@ -7,6 +7,7 @@ import { SessionStateService } from "../../../../packages/gateway/src/services/s
 import { UserService } from "../../../../packages/gateway/src/services/users.js";
 import { AuditWriter } from "../../../../packages/gateway/src/services/audit.js";
 import { signAuthToken } from "../../../../packages/gateway/src/security/http-auth.js";
+import { WsControlPlane } from "../../../../packages/gateway/src/ws.js";
 import {
   createServer as createHttpServer,
   type IncomingMessage,
@@ -55,7 +56,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_111_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_112_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -122,22 +123,147 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const,
+      nodeEnv: "test", llmProvider: "ollama" as const, ollamaUrl, jwtSecret: "test-jwt-secret" };
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const userService = new UserService(db);
+    const user = userService.createUser("chat-recency-user", "password123");
+    const session = sessionService.create({ userId: user.id, name: "Older chat" });
+    const oldActivity = "2026-01-01T00:00:00.000Z";
+    sqlite.prepare("UPDATE sessions SET last_active_at = ? WHERE id = ?").run(oldActivity, session.id);
+    recordSelection(sessionState, session.id);
+    const ws = new WsControlPlane(config, db);
+    const broadcast = vi.spyOn(ws, "broadcastToUser");
+    app = await createServer(config, { db, sqlite, sessionService, sessionState, userService, ws });
+    const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+    const started = new Promise<void>(resolve => { slowOllamaStarted = resolve; });
+    const active = app.inject({ method: "POST", url: "/api/chat", headers: { authorization: `Bearer ${token}` },
+      payload: { sessionId: session.id, content: "slow first" } });
+    await started;
+    try {
+      const current = sessionService.getById(session.id, user.id)!;
+      __jait_capture(0, (Date.parse(current.lastActiveAt)), (Date.parse(oldActivity)));
+      __jait_capture(1, (broadcast.mock.calls), ([user.id,current.lastActiveAt,session.id,current.lastActiveAt,current.lastActiveAt]));
+    } finally {
+      releaseSlowOllama?.();
+      await active;
+    }
+  
+})();
+
+} finally {
+await __jait_hook_3675();
+await __jait_hook_3515();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_148_3": {
+
+
+async function collectBody(req: IncomingMessage): Promise<string> {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  return body;
+}
+let slowOllamaStarted: (() => void) | null = null;
+let releaseSlowOllama: (() => void) | null = null;
+function recordSelection(
+  sessionState: SessionStateService,
+  sessionId: string,
+  providerId = "jait",
+  model = "llama3",
+): void {
+  sessionState.set(sessionId, {
+    "chat.provider": providerId,
+    "chat.cliModels": { [providerId]: model },
+  });
+}
+function startMockOllama(): Promise<Server> {
+  return new Promise((resolve) => {
+    const server = createHttpServer(async (req: IncomingMessage, res: ServerResponse) => {
+      const isNative = req.url?.endsWith("/api/chat");
+      const isOpenAI = req.url?.endsWith("/chat/completions");
+      if (req.method !== "POST" || (!isNative && !isOpenAI)) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+
+      const rawBody = await collectBody(req);
+      const { messages } = JSON.parse(rawBody) as {
+        messages: { role: string; content: string }[];
+      };
+      const lastUserMessage = messages.filter((message) => message.role === "user").pop()?.content ?? "";
+
+      if (lastUserMessage === "slow first") {
+        slowOllamaStarted?.();
+        await new Promise<void>((resolve) => { releaseSlowOllama = resolve; });
+      }
+
+      if (isNative) {
+        res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+        res.write(JSON.stringify({ message: { role: "assistant", content: `Echo: ${lastUserMessage}` }, done: false }) + "\n");
+        res.write(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
+        res.end();
+        return;
+      }
+
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      const chunk = {
+        choices: [{ delta: { content: `Echo: ${lastUserMessage}` }, finish_reason: null }],
+      };
+      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+
+    server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+}
+/*__jait_scope_open__*/{
+let mockOllama: Server;
+let ollamaUrl: string;
+let app: Awaited<ReturnType<typeof createServer>> | null = null;
+const __jait_hook_3331 = async () => {
+    mockOllama = await startMockOllama();
+    const address = mockOllama.address() as AddressInfo;
+    ollamaUrl = `http://127.0.0.1:${address.port}`;
+  };
+const __jait_hook_3515 = async () => {
+    releaseSlowOllama?.();
+    slowOllamaStarted = null;
+    releaseSlowOllama = null;
+    await app?.close();
+    app = null;
+  };
+const __jait_hook_3675 = async () => {
+    await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
+  };
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -176,14 +302,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_145_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_182_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -250,22 +376,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -324,14 +450,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_199_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_236_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -398,22 +524,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -483,14 +609,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_264_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_301_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -557,22 +683,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -601,14 +727,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_288_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_325_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -675,22 +801,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -768,14 +894,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_361_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_398_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -842,22 +968,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -941,14 +1067,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_440_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_477_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -1015,22 +1141,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -1078,14 +1204,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_483_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_520_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -1152,22 +1278,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -1229,14 +1355,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_546_3_each0": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_583_3_each0": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -1303,24 +1429,24 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
 /*__jait_scope_open__*/{
 const source = "attachments";
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -1384,15 +1510,15 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_546_3_each1": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_583_3_each1": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -1459,24 +1585,24 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
 /*__jait_scope_open__*/{
 const source = "segments";
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -1540,15 +1666,15 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_605_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_642_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -1615,22 +1741,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -1707,14 +1833,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_677_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_714_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -1781,22 +1907,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -1856,14 +1982,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_734_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_771_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -1930,22 +2056,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -2026,14 +2152,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_815_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_852_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -2100,22 +2226,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -2210,14 +2336,14 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_908_3": {
+case "tailstatic_packages_gateway_src_routes_chat_queue_test_ts_945_3": {
 
 
 async function collectBody(req: IncomingMessage): Promise<string> {
@@ -2284,22 +2410,22 @@ function startMockOllama(): Promise<Server> {
 let mockOllama: Server;
 let ollamaUrl: string;
 let app: Awaited<ReturnType<typeof createServer>> | null = null;
-const __jait_hook_3288 = async () => {
+const __jait_hook_3331 = async () => {
     mockOllama = await startMockOllama();
     const address = mockOllama.address() as AddressInfo;
     ollamaUrl = `http://127.0.0.1:${address.port}`;
   };
-const __jait_hook_3472 = async () => {
+const __jait_hook_3515 = async () => {
     releaseSlowOllama?.();
     slowOllamaStarted = null;
     releaseSlowOllama = null;
     await app?.close();
     app = null;
   };
-const __jait_hook_3632 = async () => {
+const __jait_hook_3675 = async () => {
     await new Promise<void>((resolve) => mockOllama.close(() => resolve()));
   };
-await __jait_hook_3288();
+await __jait_hook_3331();
 try {
 await (async()=>{
 
@@ -2392,8 +2518,8 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3632();
-await __jait_hook_3472();
+await __jait_hook_3675();
+await __jait_hook_3515();
 }
 }
 

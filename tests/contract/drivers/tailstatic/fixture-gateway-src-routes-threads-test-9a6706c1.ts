@@ -562,7 +562,145 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_207_3_each0": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_207_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_9697 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: new ProviderRegistry() });
+    try {
+      const headers = await authHeader(config.jwtSecret, "owner");
+      const legacy = service.create({ userId: "owner", title: "Legacy", providerId: "codex" });
+      service.savePersonaAgent("owner", { id: "member", chatThreadId: legacy.id });
+      const modern = service.create({ userId: "owner", title: "Current", providerId: "codex", personaAgentId: "member" });
+      const foreign = service.create({ userId: "foreign", title: "Foreign", providerId: "codex", personaAgentId: "member" });
+      const runtimeUrl = `/api/threads/${modern.id}/runtime`;
+      const expectProfile = async (activeTasks: number, liveState: string) => {
+        const response = await app.inject({ method: "GET", url: "/api/persona-agents", headers });
+        __jait_capture(1, (response.statusCode));
+        __jait_capture(2, (response.json().agents), ([activeTasks,liveState]));
+      };
+      await expectProfile(0, "idle");
+      service.update(modern.id, { status: "running" });
+      service.queueRestartRecovery();
+      service.update(foreign.id, { status: "running" });
+      await expectProfile(0, "queued");
+      service.update(legacy.id, { status: "running" });
+      await expectProfile(1, "running");
+      service.update(modern.id, { status: "running" });
+      const userMessage = service.addActivity(modern.id, "message", "Run", { role: "user" });
+      service.addActivity(modern.id, "tool.approval", "Waiting", { requestId: "action", tool: "Tool" });
+      service.addActivity(modern.id, "tool.approval-response", "Other", { requestId: "other" });
+      await expectProfile(2, "waiting");
+      const runtime = await app.inject({ method: "GET", url: runtimeUrl, headers });
+      __jait_capture(3, (runtime.json()), ({ running: true, startedAt: userMessage.createdAt, state: "waiting" }));
+      service.addActivity(modern.id, "tool.approval-response", "Answered", { requestId: "action" });
+      await expectProfile(2, "running");
+      const foreignHeaders = await authHeader(config.jwtSecret, "foreign");
+      __jait_capture(4, ((await app.inject({ method: "GET", url: runtimeUrl, headers: foreignHeaders })).statusCode));
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+  
+})();
+
+} finally {
+await __jait_hook_9697();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_250_3_each0": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -685,7 +823,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_207_3_each1": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_250_3_each1": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -808,7 +946,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_232_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_275_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -942,7 +1080,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_271_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_314_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1054,7 +1192,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_288_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_331_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1184,7 +1322,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_323_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_366_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1304,7 +1442,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_348_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_391_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1435,7 +1573,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_384_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_427_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1562,7 +1700,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_416_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_459_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1691,7 +1829,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_450_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_493_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1808,7 +1946,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_472_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_515_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1939,7 +2077,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_508_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_551_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2064,7 +2202,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_542_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_585_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2212,7 +2350,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_595_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_638_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2349,7 +2487,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_639_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_682_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2478,7 +2616,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_678_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_721_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2617,7 +2755,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_729_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_772_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2759,7 +2897,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_776_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_819_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2891,7 +3029,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_813_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_856_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3016,7 +3154,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_843_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_886_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3155,7 +3293,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_887_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_930_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3308,7 +3446,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_945_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_988_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3467,7 +3605,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1009_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1052_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3624,7 +3762,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1071_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1114_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3773,7 +3911,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1129_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1172_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3930,7 +4068,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1191_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1234_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4095,7 +4233,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1261_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1304_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4226,7 +4364,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1297_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1340_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4364,7 +4502,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1342_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1385_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4521,7 +4659,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1413_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1456_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4661,7 +4799,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1466_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1509_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4807,7 +4945,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1517_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1560_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4959,7 +5097,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1574_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1617_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5097,7 +5235,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1620_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1663_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5256,7 +5394,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1684_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1727_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5398,7 +5536,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1742_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1785_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5599,7 +5737,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1848_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1891_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5751,7 +5889,7 @@ await __jait_hook_9697();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1905_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1948_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {

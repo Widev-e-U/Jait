@@ -89,6 +89,63 @@ try {
 await (async()=>{
 
     const llm = resolveJaitLlmConfig({
+      config: { ...config, contextWindowOverride: 8_192 },
+      requestedModel: "opaque-model-id",
+    });
+
+    __jait_capture(0, (llm.contextWindow));
+  
+})();
+
+} finally {
+await __jait_hook_316();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_58_3": {
+
+const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const originalFetch = globalThis.fetch;
+function ollamaLlm() {
+  return resolveJaitLlmConfig({ config, jaitBackend: "ollama" });
+}
+function completionsResponse(body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+const config = {
+  port: 0,
+  wsPort: 0,
+  host: "127.0.0.1",
+  logLevel: "silent",
+  corsOrigin: "*",
+  nodeEnv: "test",
+  jwtSecret: "test",
+  llmProvider: "ollama" as const,
+  ollamaUrl: "http://localhost:11434",
+  ollamaModel: "dummy",
+  openaiApiKey: "",
+  openaiModel: "gpt-4o",
+  openaiBaseUrl: "https://api.openai.com/v1",
+  contextWindow: 128000,
+  hookSecret: "test",
+  heartbeatCron: "* * * * *",
+  whisperUrl: "http://localhost:8178",
+};
+const __jait_hook_316 = () => {
+  globalThis.fetch = originalFetch;
+  vi.restoreAllMocks();
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const llm = resolveJaitLlmConfig({
       config,
       apiKeys: { OPENROUTER_API_KEY: "or-key" },
       requestedModel: "gpt-4o",
@@ -108,7 +165,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_62_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_71_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -167,7 +224,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_73_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_82_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -222,7 +279,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_80_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_89_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -285,7 +342,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_96_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_105_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -351,7 +408,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_114_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_123_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -409,7 +466,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_124_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_133_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -466,7 +523,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_133_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_142_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -526,7 +583,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_145_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_154_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -581,7 +638,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_153_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_162_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -661,7 +718,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_185_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_194_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -734,7 +791,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_210_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_219_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -791,7 +848,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_219_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_228_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -860,7 +917,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_240_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_249_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -920,7 +977,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_254_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_263_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -979,7 +1036,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_267_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_276_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -1043,7 +1100,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_285_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_294_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -1113,7 +1170,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_309_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_318_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -1177,7 +1234,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_327_3": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_336_3": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;
@@ -1234,7 +1291,7 @@ await __jait_hook_316();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_339_1": {
+case "tailstatic_packages_gateway_src_services_jait_llm_test_ts_348_1": {
 
 const { encodeJaitModelId, serializeJaitBackendInstances } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const originalFetch = globalThis.fetch;

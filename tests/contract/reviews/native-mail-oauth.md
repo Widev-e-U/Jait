@@ -1,5 +1,11 @@
 # Native Gmail and Outlook OAuth helpers
 
+The 2026-12-10 integration recheck exposed Outlook authorize-scope drift.
+Native URLs now include `MailboxSettings.ReadWrite` in the reference order,
+between `Mail.Send` and `User.Read`, for the inbox-rules capability. The exact
+live URL comparison failed before this change; all twelve target checks pass
+afterward. No real grant is made and no native coverage label is promoted.
+
 Reference: services/email/oauth.ts. Target: gateway_rust_calendar (companion
 mail tests plus the already-verified native HTTP transport).
 The actual TypeScript module compares independent provider credentials, missing/

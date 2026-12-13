@@ -131,6 +131,71 @@ try {
 await (async()=>{
 
     const registry = new ToolRegistry();
+    registry.register(stub("team.chat"));
+    registry.register(stub("agent.profiles"));
+    registry.register({ ...stub("desktop.unrelated"), page: "chat", description: "Mit meinem Team tratschen" });
+    const result = await createJaitCatalogTool(registry).execute({ query: "Ich will mit meinem Team tratschen." }, context);
+    __jait_capture(0, (result.data));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_catalog_tools_test_ts_55_3": {
+
+const { JAIT_PAGE_IDS } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
+const stub = (name: string, category: ToolDefinition["category"] = "agent"): ToolDefinition => ({
+  name, description: name === "agent.profiles" ? "Create persistent people and Scrum teams" : "Inspect capabilities",
+  category, parameters: { type: "object", properties: {} },
+  async execute() { return { ok: true, message: "Done" }; },
+});
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
+    registry.register(stub("email_list"));
+    const catalog = createJaitCatalogTool(registry, ({ userId }) => ({
+      disabledTools: new Set(userId === "restricted" ? ["email_list"] : []),
+      integrationAvailability: { email: userId === "owner" ? "needs-setup" : "available", meetingRecording: "needs-setup" },
+    }));
+    const query = { query: "E-Mails lesen" };
+    __jait_capture(0, ((await catalog.execute(query, context)).data));
+    __jait_capture(1, ((await catalog.execute(query, { ...context, userId: "connected" })).data));
+    __jait_capture(2, ((await catalog.execute(query, { ...context, userId: "restricted" })).data));
+    __jait_capture(3, ((await catalog.execute({ query: "Meeting aufnehmen" }, context)).data));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_catalog_tools_test_ts_79_3": {
+
+const { JAIT_PAGE_IDS } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
+const stub = (name: string, category: ToolDefinition["category"] = "agent"): ToolDefinition => ({
+  name, description: name === "agent.profiles" ? "Create persistent people and Scrum teams" : "Inspect capabilities",
+  category, parameters: { type: "object", properties: {} },
+  async execute() { return { ok: true, message: "Done" }; },
+});
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const registry = new ToolRegistry();
     registry.register({ ...stub("edit", "filesystem"), tier: "core" });
     registry.register(stub("agent.profiles"));
     const catalog = createJaitCatalogTool(registry);
@@ -153,7 +218,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_catalog_tools_test_ts_58_3": {
+case "tailstatic_packages_gateway_src_tools_catalog_tools_test_ts_94_3": {
 
 const { JAIT_PAGE_IDS } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -193,7 +258,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_catalog_tools_test_ts_77_3": {
+case "tailstatic_packages_gateway_src_tools_catalog_tools_test_ts_113_3": {
 
 const { JAIT_PAGE_IDS } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };
@@ -228,7 +293,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_catalog_tools_test_ts_91_3": {
+case "tailstatic_packages_gateway_src_tools_catalog_tools_test_ts_127_3": {
 
 const { JAIT_PAGE_IDS } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const context: ToolContext = { userId: "owner", sessionId: "chat", projectRoot: "/tmp", requestedBy: "agent", actionId: "test" };

@@ -92,14 +92,14 @@ try {
 await (async()=>{
 
     const service = new VoiceAssistantService({
-      config: { ...loadConfig(), realtimeVoice: "shimmer" },
+      config: loadConfig(),
       verifyToken: async () => ({ id: "u1", username: "Alice" }),
     });
-
-    const update = (service as any).buildSessionUpdate("Alice");
-
-    __jait_capture(0, (update.session.audio.output.voice));
-    __jait_capture(1, (update.session.audio.input.turn_detection));
+    const instructions = (service as any).buildInstructions("Alice") as string;
+    __jait_capture(0, (instructions));
+    __jait_capture(1, (instructions));
+    __jait_capture(2, (instructions));
+    __jait_capture(3, (instructions));
   
 })();
 
@@ -110,7 +110,45 @@ await __jait_hook_200();
 
 break;
 }
-case "tailstatic_packages_gateway_src_voice_assistant_service_test_ts_44_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_service_test_ts_39_3": {
+
+
+/*__jait_scope_open__*/{
+const __jait_hook_200 = () => {
+    delete process.env["OPENAI_REALTIME_TURN_DETECTION"];
+    delete process.env["OPENAI_REALTIME_VAD_THRESHOLD"];
+    delete process.env["OPENAI_REALTIME_PREFIX_PADDING_MS"];
+    delete process.env["OPENAI_REALTIME_SILENCE_DURATION_MS"];
+    delete process.env["OPENAI_REALTIME_SEMANTIC_EAGERNESS"];
+  };
+
+try {
+await (async()=>{
+
+    const service = new VoiceAssistantService({
+      config: { ...loadConfig(), realtimeVoice: "shimmer" },
+      verifyToken: async () => ({ id: "u1", username: "Alice" }),
+    });
+
+    const update = (service as any).buildSessionUpdate("Alice");
+
+    __jait_capture(0, (update.session.instructions));
+    __jait_capture(1, (update.session.instructions));
+    __jait_capture(2, (update.session.output_modalities));
+    __jait_capture(3, (update.session.audio.output));
+    __jait_capture(4, (update.session.audio.input.format));
+    __jait_capture(5, (update.session.audio.input.turn_detection));
+  
+})();
+
+} finally {
+await __jait_hook_200();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_voice_assistant_service_test_ts_63_3": {
 
 
 /*__jait_scope_open__*/{
@@ -145,7 +183,7 @@ await __jait_hook_200();
 
 break;
 }
-case "tailstatic_packages_gateway_src_voice_assistant_service_test_ts_62_3": {
+case "tailstatic_packages_gateway_src_voice_assistant_service_test_ts_81_3": {
 
 
 /*__jait_scope_open__*/{

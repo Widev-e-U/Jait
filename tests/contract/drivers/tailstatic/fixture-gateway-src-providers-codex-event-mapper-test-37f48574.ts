@@ -280,6 +280,37 @@ case "tailstatic_packages_gateway_src_providers_codex_event_mapper_test_ts_155_3
 try {
 await (async()=>{
 
+    const item = {
+      id: "spawn-1", type: "collabAgentToolCall", tool: "spawnAgent", status: "completed",
+      prompt: "Inspect the repository", receiverThreadIds: ["child-1"],
+      agentsStates: { "child-1": { status: "running", message: null } },
+    };
+    __jait_capture(0, (mapCodexNotification("item/started", { item }, "session-1")[0]));
+    __jait_capture(1, (mapCodexNotification("item/completed", { item }, "session-1")[0]), ({
+      type: "tool.result", tool: "agent.spawn", ok: true, data: item,
+    }));
+    const wait = { ...item, tool: "wait", status: "interrupted" };
+    __jait_capture(2, (mapCodexNotification("item/completed", { item: wait }, "session-1")[0]), ({
+      tool: "agent.wait", ok: false, data: wait,
+    }));
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_codex_event_mapper_test_ts_173_3": {
+
+
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
     const started = mapCodexNotification("codex/event/item_started", {
       msg: {
         id: "read-1",
@@ -311,7 +342,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_codex_event_mapper_test_ts_198_3": {
+case "tailstatic_packages_gateway_src_providers_codex_event_mapper_test_ts_216_3": {
 
 
 /*__jait_scope_open__*/{
@@ -338,7 +369,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_codex_event_mapper_test_ts_215_3": {
+case "tailstatic_packages_gateway_src_providers_codex_event_mapper_test_ts_233_3": {
 
 
 /*__jait_scope_open__*/{

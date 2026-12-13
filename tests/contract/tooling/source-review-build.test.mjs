@@ -45,6 +45,11 @@ process.stdout.write(JSON.stringify({ target: process.env.CARGO_TARGET_DIR, args
     mkdirSync(join(project, '.jait/artifacts'), { recursive: true });
     symlinkSync(cache, join(project, '.jait/artifacts/rust-contract-target'), 'dir');
     copyFileSync(join(root, 'tests/contract/run.mjs'), join(project, 'tests/contract/run.mjs'));
+    const tooling = 'packages/gateway-rust/tooling';
+    mkdirSync(join(project, tooling), { recursive: true });
+    for (const file of ['run-evidence.mjs', 'rust-build-queue.mjs', 'rust-build-resources.mjs']) {
+      copyFileSync(join(root, tooling, file), join(project, tooling, file));
+    }
     for (const args of [['source-review'], ['test', '--test', 'source_review']]) {
       const result = spawnSync(process.execPath, [join(project, 'tests/contract/run.mjs'), ...args], {
         cwd: project, env: { ...process.env, CARGO: cargo }, encoding: 'utf8', timeout: 10000,

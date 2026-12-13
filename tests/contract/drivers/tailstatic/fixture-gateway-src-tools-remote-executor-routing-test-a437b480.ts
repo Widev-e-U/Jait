@@ -40,7 +40,61 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_5_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_5_3_each0": {
+
+
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const nodeId = "node-windows";
+
+try {
+await (async()=>{
+
+    const input = { projectId: "project-1", nodeId, rootPath: "C:\\project" };
+    __jait_capture(0, (resolveCallNodeTarget("project.move", input)), ({
+      nodeId: null,
+      forcesLocal: false,
+      input,
+    }));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_5_3_each1": {
+
+
+/*__jait_scope_open__*/{
+/*__jait_scope_open__*/{
+const nodeId = "gateway";
+
+try {
+await (async()=>{
+
+    const input = { projectId: "project-1", nodeId, rootPath: "C:\\project" };
+    __jait_capture(0, (resolveCallNodeTarget("project.move", input)), ({
+      nodeId: null,
+      forcesLocal: false,
+      input,
+    }));
+  
+})();
+
+} finally {
+
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_14_3": {
 
 
 /*__jait_scope_open__*/{
@@ -64,7 +118,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_14_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_23_3": {
 
 
 /*__jait_scope_open__*/{
@@ -87,7 +141,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_26_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_35_3": {
 
 
 /*__jait_scope_open__*/{
@@ -108,7 +162,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_36_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_45_3": {
 
 
 /*__jait_scope_open__*/{
@@ -129,7 +183,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_42_3": {
+case "tailstatic_packages_gateway_src_tools_remote_executor_routing_test_ts_51_3": {
 
 
 /*__jait_scope_open__*/{

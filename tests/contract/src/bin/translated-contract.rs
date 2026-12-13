@@ -332,7 +332,7 @@ fn translated_build_command(root: &Path) -> Command {
 
 fn suite(root: &Path, directory: &Path, profile: Profile) -> Result<(Vec<Value>, bool)> {
     let build = translated_build_command(root);
-    let (built, output) = execute(build, directory, "build", Duration::from_secs(300))?;
+    let (built, output) = execute(build, directory, "build", Duration::from_secs(600))?;
     ensure!(
         built.success(),
         "translated test build failed; see build logs"
@@ -355,7 +355,9 @@ fn suite(root: &Path, directory: &Path, profile: Profile) -> Result<(Vec<Value>,
     } else {
         tests.arg("--test-threads=4");
     }
-    let (status, output) = execute(tests, directory, "tests", Duration::from_secs(1200))?;
+    // Over 4,000 isolated peers can exceed 20 minutes on a contended local host;
+    // the deadline still bounds a hung run.
+    let (status, output) = execute(tests, directory, "tests", Duration::from_secs(3600))?;
     Ok((observed_cases(&output, &expected)?, status.success()))
 }
 

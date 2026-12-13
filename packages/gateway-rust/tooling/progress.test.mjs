@@ -84,6 +84,18 @@ test('a corrected denominator cannot hide missing native component records', () 
   assert.equal(report.replacement_ready, false);
 });
 
+test('unreviewed source records satisfy inventory completeness without adding native credit', () => {
+  const input = fixture();
+  input.ledger.components[2].status = 'unreviewed';
+  input.ledger.components[2].review = '';
+  const report = summarizeProgress(input);
+  assert.deepEqual(report.issues, []);
+  assert.equal(report.native_ledger.recorded_verified, 2);
+  assert.equal(report.native_ledger.remaining, 1);
+  assert.equal(report.latest_frozen_checkpoint.verified_components, 1);
+  assert.equal(report.replacement_ready, false);
+});
+
 test('uncredited duplicate, unknown and invalid-status mappings are not silently accepted', () => {
   const input = fixture();
   input.ledger.components.push({ ...input.ledger.components[2] });

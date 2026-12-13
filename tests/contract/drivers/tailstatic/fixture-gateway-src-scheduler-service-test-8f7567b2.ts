@@ -1,6 +1,13 @@
 // Translated fixture from packages/gateway/src/scheduler/service.test.ts; expected literals are in tail_static.rs.
 import { migrateDatabase, openDatabase } from "../../../../packages/gateway/src/db/index.js";
 import { isOneShotJob, SchedulerService } from "../../../../packages/gateway/src/scheduler/service.js";
+import { ConsentAwareExecutor } from "../../../../packages/gateway/src/security/consent-executor.js";
+import { ConsentManager } from "../../../../packages/gateway/src/security/consent-manager.js";
+import { TrustEngine } from "../../../../packages/gateway/src/security/trust-engine.js";
+import { getProfile } from "../../../../packages/gateway/src/security/tool-profiles.js";
+import type { ToolResult } from "../../../../packages/gateway/src/tools/contracts.js";
+import { ToolRegistry } from "../../../../packages/gateway/src/tools/registry.js";
+import type { SchedulerToolExecution } from "../../../../packages/gateway/src/scheduler/service.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
@@ -42,10 +49,10 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_22_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_71_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -77,10 +84,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_29_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_78_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -117,10 +124,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_41_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_90_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -155,10 +162,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_51_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_100_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -192,10 +199,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_60_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_109_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -234,10 +241,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_74_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_123_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -274,10 +281,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_88_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_137_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -323,10 +330,10 @@ __jait_record({slot:1,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_109_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_158_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -374,10 +381,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_132_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_181_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -421,10 +428,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_162_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_211_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -463,10 +470,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_169_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_218_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -506,10 +513,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_177_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_226_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -551,10 +558,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_187_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_236_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
@@ -601,10 +608,10 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_scheduler_service_test_ts_202_3": {
+case "tailstatic_packages_gateway_src_scheduler_service_test_ts_251_3": {
 
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };

@@ -1,5 +1,6 @@
 // Translated fixture from packages/gateway/src/tools/cron-tools.test.ts; expected literals are in tail_static.rs.
-import type { SchedulerService } from "../../../../packages/gateway/src/scheduler/service.js";
+import { migrateDatabase, openDatabase } from "../../../../packages/gateway/src/db/index.js";
+import { SchedulerService } from "../../../../packages/gateway/src/scheduler/service.js";
 import { createCronAddTool, createCronListTool, createCronRemoveTool, createCronUpdateTool } from "../../../../packages/gateway/src/tools/cron-tools.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
@@ -42,7 +43,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_16_3": {
+case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_17_3": {
 
 
 const context = { sessionId: "cron-tests", actionId: "cron-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -73,7 +74,48 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_25_3": {
+case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_26_3": {
+
+
+const context = { sessionId: "cron-tests", actionId: "cron-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
+function fixture() {
+  const scheduler = {
+    create: vi.fn().mockReturnValue({ id: "job-1" }),
+    list: vi.fn().mockReturnValue([{ id: "job-1", name: "Inventory", cron: "0 8 * * *", toolName: "file.list", enabled: false }]),
+    remove: vi.fn().mockReturnValue(true),
+    update: vi.fn().mockReturnValue({ id: "job-1", enabled: false }),
+  };
+  return { scheduler, service: scheduler as unknown as SchedulerService };
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const scheduler = new SchedulerService({ db, executeTool: vi.fn() });
+    const created = await createCronAddTool(scheduler).execute({ name: "Briefing", cron: "30 8 * * *", toolName: "thread.control", input: { action: "create" } }, context);
+    __jait_capture(0, (created.message));
+    __jait_capture(1, (JSON.stringify(created.data)));
+    const id = (created.data as { id: string }).id;
+    __jait_capture(2, ((await createCronUpdateTool(scheduler).execute({ id, cron: "0 9 * * *" }, context)).message));
+    scheduler.approve(id, "owner-1", scheduler.getReview(scheduler.get(id)!)!.revision);
+    __jait_capture(3, ((await createCronUpdateTool(scheduler).execute({ id, enabled: true }, context)).message));
+    const readOnly = await createCronAddTool(scheduler).execute({ name: "Status", cron: "0 8 * * *", toolName: "gateway.status" }, context);
+    __jait_capture(4, (readOnly.message));
+    sqlite.close();
+  
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_41_3": {
 
 
 const context = { sessionId: "cron-tests", actionId: "cron-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -104,7 +146,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_32_3": {
+case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_48_3": {
 
 
 const context = { sessionId: "cron-tests", actionId: "cron-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -137,7 +179,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_41_3_each0": {
+case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_57_3_each0": {
 
 
 const context = { sessionId: "cron-tests", actionId: "cron-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -172,7 +214,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_41_3_each1": {
+case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_57_3_each1": {
 
 
 const context = { sessionId: "cron-tests", actionId: "cron-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -207,7 +249,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_49_3": {
+case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_65_3": {
 
 
 const context = { sessionId: "cron-tests", actionId: "cron-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -238,7 +280,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_54_3": {
+case "tailstatic_packages_gateway_src_tools_cron_tools_test_ts_70_3": {
 
 
 const context = { sessionId: "cron-tests", actionId: "cron-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };

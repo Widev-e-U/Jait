@@ -232,6 +232,14 @@ await (async()=>{
     const runsPayload = runsResponse.json() as { total: number; items: Array<{ status: string }> };
     __jait_capture(5, (runsPayload.total));
     __jait_capture(6, (runsPayload.items[0]?.status));
+    const run = triggerResponse.json() as { id: string };
+    const exactRunUrl = `/api/jobs/${created.id}/runs/${run.id}`;
+    const exactRun = await app.inject({ method: "GET", url: exactRunUrl, headers });
+    __jait_capture(7, (exactRun.statusCode));
+    __jait_capture(8, (exactRun.json()), ({ id: run.id, status: "completed" }));
+    const foreignHeaders = await authHeader(config.jwtSecret, "user-2");
+    __jait_capture(9, ((await app.inject({ method: "GET", url: exactRunUrl, headers: foreignHeaders })).statusCode));
+
 
     await app.close();
     sqlite.close();
@@ -245,7 +253,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_jobs_test_ts_170_3": {
+case "tailstatic_packages_gateway_src_routes_jobs_test_ts_178_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -310,7 +318,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_jobs_test_ts_216_3": {
+case "tailstatic_packages_gateway_src_routes_jobs_test_ts_224_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -378,7 +386,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_jobs_test_ts_265_3": {
+case "tailstatic_packages_gateway_src_routes_jobs_test_ts_273_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -438,7 +446,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_jobs_test_ts_306_3": {
+case "tailstatic_packages_gateway_src_routes_jobs_test_ts_314_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -503,7 +511,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_jobs_test_ts_362_3": {
+case "tailstatic_packages_gateway_src_routes_jobs_test_ts_370_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -568,7 +576,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_jobs_test_ts_416_3": {
+case "tailstatic_packages_gateway_src_routes_jobs_test_ts_424_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -594,7 +602,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_jobs_test_ts_426_3": {
+case "tailstatic_packages_gateway_src_routes_jobs_test_ts_434_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {

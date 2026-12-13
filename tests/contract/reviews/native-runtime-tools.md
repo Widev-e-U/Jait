@@ -1,5 +1,10 @@
 # Native runtime tools, canonical names and communication intents
 
+The 2026-12-10 integration recheck adds the missing `UserNotify` / `user.notify`
+canonical-name mapping. The exhaustive live-name comparison failed before it;
+all eleven current target checks now pass. This does not register or implement
+the notification tool and adds no implementation credit.
+
 References: tools/agent-communication.ts, agent-message-tool.ts, gateway-tools.ts,
 project-editor-tools.ts, voice-tools.ts and tool-names.ts.
 Target: gateway_rust_runtime_tools. Ten tests (six domain and four transport)

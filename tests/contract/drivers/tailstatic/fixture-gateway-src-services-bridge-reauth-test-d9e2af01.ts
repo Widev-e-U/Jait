@@ -1,4 +1,5 @@
 // Translated fixture from packages/gateway/src/services/bridge-reauth.test.ts; expected literals are in tail_static.rs.
+import { runInNewContext } from 'node:vm';
 import { applyCommand, pickRefreshToken, removeCommand, tenantApplyCommand, TeamsReauthService } from "../../../../packages/gateway/src/services/bridge-reauth.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
@@ -41,7 +42,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_15_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_16_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
@@ -69,7 +70,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_18_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_19_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
@@ -108,7 +109,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_32_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_33_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
@@ -139,7 +140,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_41_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_42_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
@@ -169,7 +170,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_49_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_50_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
@@ -199,7 +200,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_69_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_75_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
@@ -216,11 +217,16 @@ function setup(urls: string[]) {
     vi.stubEnv('JAIT_TEAMS_APPLY_CMD', 'unused');
     const navigate = vi.fn();
     for (const url of urls) navigate.mockResolvedValueOnce({ url });
-    const surface = { getLiveViewInfo: () => ({ websockifyPort: 1234 }), navigate };
-    const registry = { stopSurface: vi.fn().mockResolvedValue(undefined), startSurface: vi.fn().mockResolvedValue(surface) };
-    return { service: new TeamsReauthService(registry as never), registry, navigate };
+    const evaluate = vi.fn();
+    const surface = { state: 'running', getLiveViewInfo: () => ({ websockifyPort: 1234 }), navigate, evaluate,
+      networkLog: vi.fn().mockResolvedValue({ nextSeq: 0, entries: [] }) };
+    const registry = { getSurface: () => surface, stopSurface: vi.fn().mockResolvedValue(undefined), startSurface: vi.fn().mockResolvedValue(surface) };
+    return { service: new TeamsReauthService(registry as never), registry, navigate, evaluate };
   }
-const __jait_hook_3373 = () => vi.unstubAllEnvs();
+const __jait_hook_3416 = () => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  };
 
 try {
 await (async()=>{
@@ -236,13 +242,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3373();
+await __jait_hook_3416();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_79_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_85_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
@@ -259,11 +265,16 @@ function setup(urls: string[]) {
     vi.stubEnv('JAIT_TEAMS_APPLY_CMD', 'unused');
     const navigate = vi.fn();
     for (const url of urls) navigate.mockResolvedValueOnce({ url });
-    const surface = { getLiveViewInfo: () => ({ websockifyPort: 1234 }), navigate };
-    const registry = { stopSurface: vi.fn().mockResolvedValue(undefined), startSurface: vi.fn().mockResolvedValue(surface) };
-    return { service: new TeamsReauthService(registry as never), registry, navigate };
+    const evaluate = vi.fn();
+    const surface = { state: 'running', getLiveViewInfo: () => ({ websockifyPort: 1234 }), navigate, evaluate,
+      networkLog: vi.fn().mockResolvedValue({ nextSeq: 0, entries: [] }) };
+    const registry = { getSurface: () => surface, stopSurface: vi.fn().mockResolvedValue(undefined), startSurface: vi.fn().mockResolvedValue(surface) };
+    return { service: new TeamsReauthService(registry as never), registry, navigate, evaluate };
   }
-const __jait_hook_3373 = () => vi.unstubAllEnvs();
+const __jait_hook_3416 = () => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  };
 
 try {
 await (async()=>{
@@ -278,13 +289,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3373();
+await __jait_hook_3416();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_88_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_94_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
@@ -301,11 +312,127 @@ function setup(urls: string[]) {
     vi.stubEnv('JAIT_TEAMS_APPLY_CMD', 'unused');
     const navigate = vi.fn();
     for (const url of urls) navigate.mockResolvedValueOnce({ url });
-    const surface = { getLiveViewInfo: () => ({ websockifyPort: 1234 }), navigate };
-    const registry = { stopSurface: vi.fn().mockResolvedValue(undefined), startSurface: vi.fn().mockResolvedValue(surface) };
-    return { service: new TeamsReauthService(registry as never), registry, navigate };
+    const evaluate = vi.fn();
+    const surface = { state: 'running', getLiveViewInfo: () => ({ websockifyPort: 1234 }), navigate, evaluate,
+      networkLog: vi.fn().mockResolvedValue({ nextSeq: 0, entries: [] }) };
+    const registry = { getSurface: () => surface, stopSurface: vi.fn().mockResolvedValue(undefined), startSurface: vi.fn().mockResolvedValue(surface) };
+    return { service: new TeamsReauthService(registry as never), registry, navigate, evaluate };
   }
-const __jait_hook_3373 = () => vi.unstubAllEnvs();
+const __jait_hook_3416 = () => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  };
+
+try {
+await (async()=>{
+
+    vi.useFakeTimers();
+    const { service, evaluate } = setup(['https://teams.microsoft.com/']);
+    const field = { value: '', getClientRects: () => [{}], dispatchEvent: vi.fn() };
+    const location = { origin: 'https://identity.example.com' };
+    const document = { querySelector: vi.fn(() => field) };
+    evaluate.mockImplementation(async expression => ({ value: runInNewContext(expression, { location, document, Event }) }));
+    const email = 'sam@example.com';
+    try {
+      __jait_capture(0, ((await service.start('user', undefined, email)).phase));
+      __jait_capture(1, (document.querySelector.mock.calls));
+      location.origin = 'https://login.microsoftonline.com';
+      await vi.advanceTimersByTimeAsync(2_500);
+      __jait_capture(2, (field.value), (email));
+      __jait_capture(3, (field.dispatchEvent.mock.calls.map(([event]) => event.type)));
+      field.value = '';
+      await vi.advanceTimersByTimeAsync(2_500);
+      __jait_capture(4, (field.value));
+    } finally {
+      await service.cancel('user');
+    }
+  
+})();
+
+} finally {
+await __jait_hook_3416();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_117_3": {
+
+
+const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
+const url = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
+const token = 'r'.repeat(120);
+const entry = (over: Record<string, unknown> = {}) => ({
+  url, status: 200,
+  requestBody: { text: `client_id=${CID}&grant_type=authorization_code` },
+  responseBody: { text: JSON.stringify({ refresh_token: token }) },
+  ...over,
+});
+/*__jait_scope_open__*/{
+function setup(urls: string[]) {
+    vi.stubEnv('JAIT_TEAMS_APPLY_CMD', 'unused');
+    const navigate = vi.fn();
+    for (const url of urls) navigate.mockResolvedValueOnce({ url });
+    const evaluate = vi.fn();
+    const surface = { state: 'running', getLiveViewInfo: () => ({ websockifyPort: 1234 }), navigate, evaluate,
+      networkLog: vi.fn().mockResolvedValue({ nextSeq: 0, entries: [] }) };
+    const registry = { getSurface: () => surface, stopSurface: vi.fn().mockResolvedValue(undefined), startSurface: vi.fn().mockResolvedValue(surface) };
+    return { service: new TeamsReauthService(registry as never), registry, navigate, evaluate };
+  }
+const __jait_hook_3416 = () => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  };
+
+try {
+await (async()=>{
+
+    const { service, evaluate } = setup(['https://login.microsoftonline.com/common/login']);
+    const field = { value: 'different@example.com', getClientRects: () => [{}], dispatchEvent: vi.fn() };
+    evaluate.mockImplementation(async expression => ({ value: runInNewContext(expression, {
+      location: { origin: 'https://login.microsoftonline.com' }, document: { querySelector: () => field }, Event,
+    }) }));
+    await service.start('user', undefined, 'sam@example.com');
+    await service.cancel('user');
+    __jait_capture(0, (field.value));
+    __jait_capture(1, (field.dispatchEvent.mock.calls));
+  
+})();
+
+} finally {
+await __jait_hook_3416();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_129_3": {
+
+
+const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
+const url = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
+const token = 'r'.repeat(120);
+const entry = (over: Record<string, unknown> = {}) => ({
+  url, status: 200,
+  requestBody: { text: `client_id=${CID}&grant_type=authorization_code` },
+  responseBody: { text: JSON.stringify({ refresh_token: token }) },
+  ...over,
+});
+/*__jait_scope_open__*/{
+function setup(urls: string[]) {
+    vi.stubEnv('JAIT_TEAMS_APPLY_CMD', 'unused');
+    const navigate = vi.fn();
+    for (const url of urls) navigate.mockResolvedValueOnce({ url });
+    const evaluate = vi.fn();
+    const surface = { state: 'running', getLiveViewInfo: () => ({ websockifyPort: 1234 }), navigate, evaluate,
+      networkLog: vi.fn().mockResolvedValue({ nextSeq: 0, entries: [] }) };
+    const registry = { getSurface: () => surface, stopSurface: vi.fn().mockResolvedValue(undefined), startSurface: vi.fn().mockResolvedValue(surface) };
+    return { service: new TeamsReauthService(registry as never), registry, navigate, evaluate };
+  }
+const __jait_hook_3416 = () => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  };
 
 try {
 await (async()=>{
@@ -318,13 +445,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_3373();
+await __jait_hook_3416();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_97_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_138_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
@@ -354,7 +481,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_102_3": {
+case "tailstatic_packages_gateway_src_services_bridge_reauth_test_ts_143_3": {
 
 
 const CID = '5e3ce6c0-2b1f-4285-8d4b-75ee78787346';
