@@ -4,6 +4,12 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.3](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.3) — 2026-12-13
+
+- Allow explicit sub-package versions for releases — b795b5fcf
+
+Publishes the shared package required by the gateway so the signed Android update can reach phones.
+
 ## [v0.2.2](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.2) — 2026-12-13
 
 - feat: refine chat notifications and update gateway integrations — d9684d9ec
