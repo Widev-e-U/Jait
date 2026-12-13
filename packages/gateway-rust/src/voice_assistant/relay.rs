@@ -18,7 +18,8 @@ pub trait RelayIo: Send {
     fn next(&mut self) -> VoiceFuture<'_, Input>;
     fn client(&mut self, message: Value) -> VoiceFuture<'_, ()>;
     fn provider(&mut self, message: Value) -> VoiceFuture<'_, ()>;
-    fn save_transcript(&mut self, message: TranscriptMessage) -> VoiceFuture<'_, ()>;
+    fn open_chat(&mut self) -> VoiceFuture<'_, String>;
+    fn save_transcript(&mut self, message: TranscriptMessage) -> VoiceFuture<'_, Option<String>>;
     fn close(&mut self, code: u16, reason: &str);
 }
 pub struct ToolCall {
@@ -69,6 +70,7 @@ pub async fn run(
     let mut active_id = String::new();
     let mut active_name = String::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(4 * 60 * 60);
+    let mut chat_announced = false;
     loop {
         while let Some(effect) = effects.pop_front() {
             match effect {
@@ -82,12 +84,39 @@ pub async fn run(
                         .await
                         .map_err(|_| "Slow voice consumer")??;
                 }
-                Effect::SaveTranscript(message) => {
-                    if owner.0.save_transcript(message).await.is_err() {
-                        let error = serde_json::json!({"type":"error","message":"Could not save a GPT Live chat message."});
-                        tokio::time::timeout(Duration::from_secs(5), owner.0.client(error))
-                            .await
-                            .map_err(|_| "Slow voice consumer")??;
+                Effect::OpenChat => {
+                    let event = match owner.0.open_chat().await {
+                        Ok(id) => {
+                            chat_announced = true;
+                            serde_json::json!({"type":"chat.session","sessionId":id})
+                        }
+                        Err(message) => serde_json::json!({"type":"error","message":message}),
+                    };
+                    effects.push_front(Effect::Client(event));
+                }
+                Effect::SaveTranscript { message, publish } => {
+                    let mut event = publish
+                        .then(|| message.identity.event(message.role, &message.content, true));
+                    let saved = owner.0.save_transcript(message).await;
+                    if let Some(event) = event.as_mut()
+                        && !matches!(saved, Ok(Some(_)))
+                    {
+                        event["text"] = serde_json::json!("");
+                    }
+                    if let Some(event) = event {
+                        effects.push_front(Effect::Client(event));
+                    }
+                    match saved {
+                        Ok(Some(id)) if !chat_announced => {
+                            chat_announced = true;
+                            effects.push_front(Effect::Client(
+                                serde_json::json!({"type":"chat.session","sessionId":id}),
+                            ));
+                        }
+                        Err(_) => {
+                            effects.push_front(Effect::Client(serde_json::json!({"type":"error","message":"Could not save a GPT Live chat message."})));
+                        }
+                        _ => {}
                     }
                 }
                 Effect::WorkspaceContext(context) => {
@@ -198,8 +227,14 @@ mod tests {
         closes: usize,
     }
     impl RelayIo for Io {
-        fn save_transcript(&mut self, _message: TranscriptMessage) -> VoiceFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
+        fn open_chat(&mut self) -> VoiceFuture<'_, String> {
+            Box::pin(async { Ok("call-chat".into()) })
+        }
+        fn save_transcript(
+            &mut self,
+            _message: TranscriptMessage,
+        ) -> VoiceFuture<'_, Option<String>> {
+            Box::pin(async { Ok(Some("call-chat".into())) })
         }
         fn next(&mut self) -> VoiceFuture<'_, Input> {
             Box::pin(async move { Ok(self.inputs.pop_front().unwrap_or(Input::ClientClosed)) })

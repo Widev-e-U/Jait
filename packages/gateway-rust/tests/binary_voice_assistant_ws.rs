@@ -366,18 +366,22 @@ async fn voice_assistant_relays_realtime_frames_with_the_owners_settings() {
         json!({"type": "response.output_audio_transcript.delta", "delta": "Hal"}),
     )
     .await;
-    assert_eq!(
-        next_json(&mut client).await,
-        json!({"type": "transcript", "role": "assistant", "text": "Hal", "final": false})
-    );
+    let partial = next_json(&mut client).await;
+    assert_eq!(partial["type"], "transcript");
+    assert_eq!(partial["role"], "assistant");
+    assert_eq!(partial["text"], "Hal");
+    assert_eq!(partial["final"], false);
     send(
         &mut upstream,
         json!({"type": "response.output_audio_transcript.done", "transcript": "Hallo"}),
     )
     .await;
+    let chat = next_json(&mut client).await;
+    assert_eq!(chat["type"], "chat.session");
+    assert!(chat["sessionId"].as_str().is_some());
     assert_eq!(
         next_json(&mut client).await,
-        json!({"type": "transcript", "role": "assistant", "text": "Hallo", "final": true})
+        json!({"type": "transcript", "role": "assistant", "text": "Hallo", "final": true, "message": partial["message"]})
     );
 
     // Truncation is bounded by the audio actually relayed for that item.
@@ -447,10 +451,11 @@ async fn voice_assistant_relays_realtime_frames_with_the_owners_settings() {
         json!({"type": "conversation.item.input_audio_transcription.completed", "transcript": "hey jade"}),
     )
     .await;
-    assert_eq!(
-        next_json(&mut client).await,
-        json!({"type": "transcript", "role": "user", "text": "hey Jait", "final": true})
-    );
+    let speech = next_json(&mut client).await;
+    assert_eq!(speech["type"], "transcript");
+    assert_eq!(speech["role"], "user");
+    assert_eq!(speech["text"], "hey Jait");
+    assert_eq!(speech["final"], true);
     send(&mut upstream, json!({"type": "response.done"})).await;
     assert_eq!(
         next_json(&mut client).await,
@@ -683,6 +688,26 @@ async fn voice_assistant_persists_ordered_transcripts_for_the_owner() {
     }
 
     let (mut client, mut upstream, _) = open_session(&gateway.base, &owner, &mut upstreams).await;
+    send(&mut client, json!({"type":"chat.open"})).await;
+    let opened = next_json(&mut client).await;
+    assert_eq!(opened["type"], "chat.session");
+    let id = opened["sessionId"].as_str().unwrap();
+    send(&mut client, json!({"type":"chat.open"})).await;
+    assert_eq!(next_json(&mut client).await, opened);
+    let created = next_json(&mut owner_events).await;
+    assert_eq!(created["type"], "chat.created");
+    assert_eq!(created["payload"]["transcriptUpdated"], false);
+    let session = &created["payload"]["session"];
+    assert_eq!(session["id"], id);
+    assert_eq!(session["name"], "GPT Live");
+    assert_eq!(session["projectId"], Value::Null);
+    assert_eq!(session["sharedWithProject"], false);
+    assert_eq!(
+        serde_json::from_str::<Value>(session["metadata"].as_str().unwrap()).unwrap(),
+        json!({"source":"gpt-live"})
+    );
+    assert_eq!(created["sessionId"], id);
+
     send(
         &mut client,
         json!({"type":"initial_text", "text":"  Hallo  "}),
@@ -694,25 +719,30 @@ async fn voice_assistant_persists_ordered_transcripts_for_the_owner() {
     );
     assert_eq!(next_json(&mut upstream).await["type"], "response.create");
     assert_eq!(next_json(&mut client).await["status"], "thinking");
-    let created = next_json(&mut owner_events).await;
-    assert_eq!(created["type"], "chat.created");
-    assert_eq!(created["payload"]["transcriptUpdated"], true);
-    let session = &created["payload"]["session"];
-    assert_eq!(session["name"], "GPT Live");
-    assert_eq!(session["projectId"], Value::Null);
-    assert_eq!(session["sharedWithProject"], false);
-    assert_eq!(
-        serde_json::from_str::<Value>(session["metadata"].as_str().unwrap()).unwrap(),
-        json!({"source":"gpt-live"})
-    );
-    let id = session["id"].as_str().unwrap();
-    assert_eq!(created["sessionId"], id);
+    let opening_message = next_json(&mut owner_events).await;
+    assert_eq!(opening_message["type"], "chat.updated");
+    assert_eq!(opening_message["sessionId"], id);
+    assert_eq!(opening_message["payload"]["transcriptUpdated"], true);
 
     send(
         &mut upstream,
         json!({"type":"input_audio_buffer.committed", "item_id":"speech"}),
     )
     .await;
+    send(&mut upstream, json!({"type":"conversation.item.input_audio_transcription.delta", "item_id":"speech", "delta":"hey"})).await;
+    let question_draft = next_json(&mut client).await;
+    assert_eq!(question_draft["role"], "user");
+    assert_eq!(question_draft["text"], "hey");
+    assert_eq!(question_draft["final"], false);
+    send(
+        &mut upstream,
+        json!({"type":"response.output_audio_transcript.delta", "item_id":"answer", "delta":"Hi"}),
+    )
+    .await;
+    let answer_draft = next_json(&mut client).await;
+    assert_eq!(answer_draft["role"], "assistant");
+    assert_eq!(answer_draft["text"], "Hi");
+    assert_eq!(answer_draft["final"], false);
     for kind in [
         "response.output_audio_transcript.done",
         "response.audio_transcript.done",
@@ -722,11 +752,11 @@ async fn voice_assistant_persists_ordered_transcripts_for_the_owner() {
             json!({"type":kind, "item_id":"answer", "transcript":"Hi!"}),
         )
         .await;
-        assert_eq!(
-            next_json(&mut client).await,
-            json!({"type":"transcript", "role":"assistant", "text":"Hi!", "final":true})
-        );
     }
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type":"transcript", "role":"assistant", "text":"Hi!", "final":true, "message":answer_draft["message"]})
+    );
     let answer = next_json(&mut owner_events).await;
     assert_eq!(answer["type"], "chat.updated");
     assert_eq!(answer["sessionId"], id);
@@ -734,13 +764,15 @@ async fn voice_assistant_persists_ordered_transcripts_for_the_owner() {
     send(&mut upstream, json!({"type":"conversation.item.input_audio_transcription.completed", "item_id":"speech", "transcript":"hey jade"})).await;
     assert_eq!(
         next_json(&mut client).await,
-        json!({"type":"transcript", "role":"user", "text":"hey Jait", "final":true})
+        json!({"type":"transcript", "role":"user", "text":"hey Jait", "final":true, "message":question_draft["message"]})
     );
     let speech = next_json(&mut owner_events).await;
     assert_eq!(speech["type"], "chat.updated");
     assert_eq!(speech["sessionId"], id);
     assert!(speech["timestamp"].as_str().unwrap() > answer["timestamp"].as_str().unwrap());
 
+    send(&mut upstream, json!({"type":"response.output_audio_transcript.delta", "item_id":"interrupted", "delta":"Inter"})).await;
+    let interrupted = next_json(&mut client).await;
     send(
         &mut upstream,
         json!({"type":"input_audio_buffer.speech_started"}),
@@ -749,7 +781,12 @@ async fn voice_assistant_persists_ordered_transcripts_for_the_owner() {
     assert_eq!(next_json(&mut client).await["type"], "audio.interrupt");
     assert_eq!(next_json(&mut client).await["status"], "listening");
     send(&mut upstream, json!({"type":"response.output_audio_transcript.done", "item_id":"interrupted", "transcript":"Interrupted"})).await;
-    assert_eq!(next_json(&mut client).await["text"], "Interrupted");
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({
+            "type":"transcript", "role":"assistant", "text":"", "final":true, "message":interrupted["message"],
+        })
+    );
 
     let messages_url = format!("{}/api/sessions/{id}/messages", gateway.base);
     let persisted: Value = http
@@ -781,6 +818,16 @@ async fn voice_assistant_persists_ordered_transcripts_for_the_owner() {
     assert_eq!(messages[0]["authorUserId"], session["userId"]);
     assert_eq!(messages[1]["authorUserId"], session["userId"]);
     assert_eq!(messages[2]["authorUserId"], Value::Null);
+    assert_eq!(messages[1]["historyRowId"], question_draft["message"]["id"]);
+    assert_eq!(
+        messages[1]["createdAt"],
+        question_draft["message"]["createdAt"]
+    );
+    assert_eq!(messages[2]["historyRowId"], answer_draft["message"]["id"]);
+    assert_eq!(
+        messages[2]["createdAt"],
+        answer_draft["message"]["createdAt"]
+    );
     assert_eq!(
         http.get(&messages_url)
             .bearer_auth(&other)
@@ -816,7 +863,7 @@ async fn voice_assistant_persists_ordered_transcripts_for_the_owner() {
         .unwrap();
     assert_eq!(moved["moved"], true);
     send(&mut upstream, json!({"type":"conversation.item.input_audio_transcription.completed", "item_id":"after-move", "transcript":"Still live"})).await;
-    assert_eq!(next_json(&mut client).await["text"], "Still live");
+    assert_eq!(next_json(&mut client).await["text"], "");
     let moved_messages: Value = http
         .get(&messages_url)
         .bearer_auth(&owner)

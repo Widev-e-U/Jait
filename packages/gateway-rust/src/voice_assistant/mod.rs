@@ -18,17 +18,47 @@ pub enum TranscriptRole {
     Assistant,
 }
 
+impl TranscriptRole {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+pub(crate) const VOICE_TRANSCRIPT_MESSAGE_PREFIX: &str = "voice-transcript-";
+
+#[derive(Debug, PartialEq)]
+pub struct TranscriptIdentity {
+    pub id: String,
+    pub created_at: String,
+}
+
+impl TranscriptIdentity {
+    fn event(&self, role: TranscriptRole, text: &str, final_text: bool) -> Value {
+        json!({
+            "type": "transcript", "role": role.as_str(), "text": text, "final": final_text,
+            "message": { "id": self.id, "createdAt": self.created_at },
+        })
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct TranscriptMessage {
     pub role: TranscriptRole,
     pub content: String,
-    pub created_at_ms: i64,
+    pub identity: TranscriptIdentity,
 }
 #[derive(Debug, PartialEq)]
 pub enum Effect {
     Provider(Value),
     Client(Value),
-    SaveTranscript(TranscriptMessage),
+    OpenChat,
+    SaveTranscript {
+        message: TranscriptMessage,
+        publish: bool,
+    },
     WorkspaceContext(Value),
     Tool {
         call_id: String,
@@ -62,7 +92,8 @@ pub struct RealtimeSession {
     calls: BTreeSet<String>,
     last_transcript_ms: i64,
     speech_timestamps: BTreeMap<String, i64>,
-    saved_transcripts: BTreeSet<(TranscriptRole, String, i64)>,
+    transcript_drafts: BTreeMap<(TranscriptRole, String, i64), TranscriptIdentity>,
+    finalized_transcripts: BTreeSet<(TranscriptRole, String, i64)>,
 }
 impl RealtimeSession {
     fn next_transcript_timestamp(&mut self) -> i64 {
@@ -72,41 +103,76 @@ impl RealtimeSession {
         self.last_transcript_ms
     }
 
-    fn save_transcript(
+    fn transcript_identity(&mut self, timestamp: Option<i64>) -> TranscriptIdentity {
+        let millis = timestamp.unwrap_or_else(|| self.next_transcript_timestamp());
+        TranscriptIdentity {
+            id: format!(
+                "{VOICE_TRANSCRIPT_MESSAGE_PREFIX}{}",
+                crate::db::identifiers::uuidv7()
+            ),
+            created_at: crate::time::iso(millis).expect("valid transcript timestamp"),
+        }
+    }
+
+    fn forward_transcript(
         &mut self,
         effects: &mut Vec<Effect>,
         role: TranscriptRole,
+        event: &Value,
         text: &str,
-        event: Option<&Value>,
+        final_text: bool,
     ) {
-        let content = text.trim();
-        if content.is_empty() {
+        let id = event.get("item_id").and_then(Value::as_str).unwrap_or("");
+        let index = event
+            .get("content_index")
+            .and_then(safe_integer)
+            .unwrap_or_default();
+        let key = (role, id.to_owned(), index);
+        if self.finalized_transcripts.contains(&key) {
             return;
         }
-        let mut timestamp = None;
-        if let Some(event) = event
-            && let Some(id) = event
-                .get("item_id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-        {
-            let index = event
-                .get("content_index")
-                .and_then(safe_integer)
-                .unwrap_or_default();
-            if !self.saved_transcripts.insert((role, id.to_owned(), index)) {
-                return;
-            }
-            if role == TranscriptRole::User {
-                timestamp = self.speech_timestamps.remove(id);
-            }
+        if text.is_empty() && (!final_text || !self.transcript_drafts.contains_key(&key)) {
+            return;
         }
-        effects.push(Effect::SaveTranscript(TranscriptMessage {
-            role,
-            content: content.to_owned(),
-            created_at_ms: timestamp.unwrap_or_else(|| self.next_transcript_timestamp()),
-        }));
+        let timestamp = self
+            .speech_timestamps
+            .get(id)
+            .copied()
+            .filter(|_| role == TranscriptRole::User);
+        if final_text {
+            let identity = self
+                .transcript_drafts
+                .remove(&key)
+                .unwrap_or_else(|| self.transcript_identity(timestamp));
+            if !id.is_empty() {
+                self.finalized_transcripts.insert(key);
+                if role == TranscriptRole::User {
+                    self.speech_timestamps.remove(id);
+                }
+            }
+            if text.trim().is_empty() {
+                effects.push(Effect::Client(identity.event(role, "", true)));
+            } else {
+                effects.push(Effect::SaveTranscript {
+                    message: TranscriptMessage {
+                        role,
+                        content: text.trim().to_owned(),
+                        identity,
+                    },
+                    publish: true,
+                });
+            }
+        } else {
+            if !self.transcript_drafts.contains_key(&key) {
+                let identity = self.transcript_identity(timestamp);
+                self.transcript_drafts.insert(key.clone(), identity);
+            }
+            effects.push(Effect::Client(
+                self.transcript_drafts[&key].event(role, text, false),
+            ));
+        }
     }
+
     /// The provider socket opened: configure the session. The browser hears
     /// `session.started` only once the provider confirms with `session.updated`.
     pub fn opened(&mut self, session_update: Value) -> Vec<Effect> {
@@ -121,6 +187,7 @@ impl RealtimeSession {
         }
         let mut effects = vec![];
         match kind(event) {
+            "chat.open" => effects.push(Effect::OpenChat),
             "workspace.context" => {
                 if let Some(context) = event.get("context") {
                     effects.push(Effect::WorkspaceContext(context.clone()));
@@ -149,7 +216,14 @@ impl RealtimeSession {
                     && text.encode_utf16().count() <= 4000
                 {
                     self.accepted_initial_text = true;
-                    self.save_transcript(&mut effects, TranscriptRole::User, text, None);
+                    effects.push(Effect::SaveTranscript {
+                        message: TranscriptMessage {
+                            role: TranscriptRole::User,
+                            content: text.to_owned(),
+                            identity: self.transcript_identity(None),
+                        },
+                        publish: false,
+                    });
                     effects.push(Effect::Provider(json!({"type":"conversation.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}})));
                     self.request_response(&mut effects);
                     effects.push(status("thinking"));
@@ -281,33 +355,43 @@ impl RealtimeSession {
                 }
             }
             "conversation.item.input_audio_transcription.failed" => {
+                self.forward_transcript(&mut effects, TranscriptRole::User, event, "", true);
                 if let Some(id) = event.get("item_id").and_then(Value::as_str) {
                     self.speech_timestamps.remove(id);
                 }
             }
+            "conversation.item.input_audio_transcription.delta" => {
+                self.forward_transcript(
+                    &mut effects,
+                    TranscriptRole::User,
+                    event,
+                    transcript_delta(event),
+                    false,
+                );
+            }
             "conversation.item.input_audio_transcription.completed" => {
                 self.heard_user_speech = true;
                 let text = crate::voice::normalize_transcript(transcript_text(event));
-                self.save_transcript(&mut effects, TranscriptRole::User, &text, Some(event));
-                effects.push(transcript("user", &text, true));
+                self.forward_transcript(&mut effects, TranscriptRole::User, event, &text, true);
             }
-            "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => effects
-                .push(transcript(
-                    "assistant",
-                    event.get("delta").and_then(Value::as_str).unwrap_or(""),
-                    false,
-                )),
-            "response.audio_transcript.done" | "response.output_audio_transcript.done" => {
-                let text = transcript_text(event);
+            "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => {
                 if !self.suppress_audio {
-                    self.save_transcript(
+                    self.forward_transcript(
                         &mut effects,
                         TranscriptRole::Assistant,
-                        text,
-                        Some(event),
+                        event,
+                        transcript_delta(event),
+                        false,
                     );
                 }
-                effects.push(transcript("assistant", text, true));
+            }
+            "response.audio_transcript.done" | "response.output_audio_transcript.done" => {
+                let text = if self.suppress_audio {
+                    ""
+                } else {
+                    transcript_text(event)
+                };
+                self.forward_transcript(&mut effects, TranscriptRole::Assistant, event, text, true);
             }
             "response.function_call_arguments.done" => {
                 let call_id = event
@@ -501,8 +585,8 @@ fn transcript_text(event: &Value) -> &str {
         .unwrap_or("")
 }
 
-fn transcript(role: &str, text: &str, final_text: bool) -> Effect {
-    Effect::Client(json!({"type":"transcript","role":role,"text":text,"final":final_text}))
+fn transcript_delta(event: &Value) -> &str {
+    event.get("delta").and_then(Value::as_str).unwrap_or("")
 }
 
 #[cfg(test)]
@@ -617,8 +701,10 @@ mod tests {
             .client(&json!({"type":"initial_text","text":"  hello  "}))
             .unwrap();
         assert_eq!(effects.len(), 4);
-        assert!(matches!(&effects[0], Effect::SaveTranscript(message)
-            if message.role == TranscriptRole::User && message.content == "hello"));
+        assert!(
+            matches!(&effects[0], Effect::SaveTranscript { message, publish: false }
+            if message.role == TranscriptRole::User && message.content == "hello")
+        );
         assert_eq!(
             effects[2],
             Effect::Provider(json!({"type":"response.create"}))
