@@ -11,10 +11,10 @@ async function load(){
  return modulePromise??=(async()=>{
   const source=fileURLToPath(new URL('../../../packages/gateway/src/services/chat-loops.ts',import.meta.url));
   const built=await Bun.build({entrypoints:[source],target:'bun',plugins:[{name:'loop-identities',setup(build){
-   build.onLoad({filter:/services\/chat-loops\.ts$/},async args=>({loader:'ts',contents:(await Bun.file(args.path).text()).replace('import { evaluateDecision, systemOneEnabled, type DecisionQuestion } from "./system-one.js";', 'import { systemOneEnabled, type DecisionQuestion } from "./system-one.js"; const evaluateDecision=(...args:any[])=>globalThis[Symbol.for("jait.native-chat-loops")].evaluate(...args);').replace('import { randomUUID } from "node:crypto";','const randomUUID=()=>globalThis[Symbol.for("jait.native-chat-loops")].id();')}));
+   build.onLoad({filter:/services\/chat-loops\.ts$/},async args=>({loader:'ts',contents:(await Bun.file(args.path).text()).replace('import { evaluateDecision, systemOneEnabled, type DecisionQuestion } from "./system-one.js";', 'import { systemOneEnabled, type DecisionQuestion } from "./system-one.js"; const evaluateDecision=(...args:any[])=>globalThis[Symbol.for("jait.native-chat-loops")].evaluate(...args);').replace('import { createHash, randomUUID } from "node:crypto";','import { createHash } from "node:crypto"; const randomUUID=()=>globalThis[Symbol.for("jait.native-chat-loops")].id();')}));
   }}]});
   if(!built.success)throw Error(built.logs.join('\n'));
-  const code=await built.outputs[0].text();const path=new URL('../../../.jait/artifacts/gateway-rust/chat-loops/fixtures/'+createHash('sha256').update(code).digest('hex')+'.mjs',import.meta.url);await Bun.write(path,code);return import(path.href);
+  const code=await built.outputs[0].text();const path=new URL('../../../.jait/artifacts/gateway-rust/chat-loops/fixtures/'+createHash('sha256').update(code).digest('hex')+'.mjs',import.meta.url);const tmp=new URL(path.href+'.tmp-'+process.pid+'-'+Math.random().toString(36).slice(2));await Bun.write(tmp,code);const {renameSync}=await import('node:fs');renameSync(tmp.pathname,path.pathname);return import(path.href);
  })();
 }
 const text=(s:string)=>Array.from({length:s.length},(_,i)=>s.charCodeAt(i));
