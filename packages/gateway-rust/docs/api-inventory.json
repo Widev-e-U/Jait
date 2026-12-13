@@ -1,26 +1,26 @@
 {
   "summary": {
-    "httpTotal": 528,
-    "native-tested": 528,
+    "httpTotal": 529,
+    "native-tested": 529,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 725,
-    "nativeTestedDenominator": 725,
+    "nativeTested": 726,
+    "nativeTestedDenominator": 726,
     "nativeTestedPct": 100,
     "wsTotal": 161,
     "wsUpgrades": 6,
     "wsInbound": 48,
     "wsOutboundCandidates": 107,
     "wsWithoutDirectionalRustReference": 0,
-    "clientPathCandidates": 288,
+    "clientPathCandidates": 289,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 27,
-    "clientRequestCalls": 453,
+    "clientRequestCalls": 455,
     "clientNonLiteralRequestCalls": 117,
     "clientReviewedRequestSites": 86,
     "backgroundServices": 36,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 528,
+      "native-tested": 529,
       "native-untested": 0,
       "missing": 0
     },
@@ -3981,6 +3981,23 @@
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
         },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/:id/activities/:activityId/context-flow",
+      "nodeFiles": [
+        "routes/threads.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/threads.rs",
+      "binaryTests": [
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
@@ -12353,42 +12370,42 @@
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia",
       "sites": [
-        "providers/acp-provider.ts:2505 for (;;)"
+        "providers/acp-provider.ts:2524 for (;;)"
       ],
       "reason": "skips whitespace and comments in one literal input, advancing the index"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString",
       "sites": [
-        "providers/acp-provider.ts:2579 for (;;)"
+        "providers/acp-provider.ts:2598 for (;;)"
       ],
       "reason": "parses one string literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate",
       "sites": [
-        "providers/acp-provider.ts:2596 for (;;)"
+        "providers/acp-provider.ts:2615 for (;;)"
       ],
       "reason": "parses one template literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject",
       "sites": [
-        "providers/acp-provider.ts:2627 for (;;)"
+        "providers/acp-provider.ts:2646 for (;;)"
       ],
       "reason": "parses one object literal in one input, failing on unexpected input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray",
       "sites": [
-        "providers/acp-provider.ts:2668 for (;;)"
+        "providers/acp-provider.ts:2687 for (;;)"
       ],
       "reason": "parses one array literal in one input, failing on unexpected input"
     },
     {
       "key": "providers/acp-provider.ts|AcpProvider.sendTurn",
       "sites": [
-        "providers/acp-provider.ts:1531 while (true)"
+        "providers/acp-provider.ts:1550 while (true)"
       ],
       "reason": "bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes"
     },
@@ -13506,6 +13523,7 @@
     {
       "path": "/api/mobile-update/check",
       "files": [
+        "apps/web/src/components/android-app-download.tsx",
         "apps/web/src/hooks/useUpdateChecker.ts"
       ],
       "serverPathReference": true,
@@ -15405,6 +15423,16 @@
       "serverPathReference": true,
       "serverRoutes": [
         "GET /api/threads/:id/activities"
+      ]
+    },
+    {
+      "path": "/api/threads/{}/activities/{}/context-flow",
+      "files": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/threads/:id/activities/:activityId/context-flow"
       ]
     },
     {

@@ -196,6 +196,10 @@ impl ThreadRoutes {
                 "/api/threads/{id}/activities/{activity_id}/tool-details",
                 get(thread_activity_tool_details),
             )
+            .route(
+                "/api/threads/{id}/activities/{activity_id}/context-flow",
+                get(thread_activity_context_flow),
+            )
             .with_state(self)
     }
 }
@@ -2419,7 +2423,11 @@ async fn thread_activities(
                 .map(Some)
                 .ok_or(()),
         };
-        return thread_activity_transcript(state, id, user.id, before).await;
+        let mut contexts = url::form_urlencoded::parse(query.as_bytes())
+            .filter_map(|(key, value)| (key == "context").then_some(value));
+        let defer_context =
+            contexts.next().as_deref() == Some("deferred") && contexts.next().is_none();
+        return thread_activity_transcript(state, id, user.id, before, defer_context).await;
     }
 
     // Fastify represents repeated values as arrays. parseInt coerces that array
@@ -2511,6 +2519,7 @@ fn activity_page(
     conn: &Connection,
     id: &str,
     before: Option<ThreadActivityCursor>,
+    defer_context: bool,
 ) -> rusqlite::Result<Value> {
     let first_page = before.is_none();
     let latest_todo = if first_page {
@@ -2529,8 +2538,13 @@ fn activity_page(
     };
     let mut bytes = serialized_activity_bytes(&latest_todo)? + 128;
     let mut params = vec![SqlValue::from(id.to_owned())];
+    let columns = if defer_context {
+        "id, thread_id, kind, summary, CASE WHEN kind <> 'context_flow' THEN payload END, created_at"
+    } else {
+        ACTIVITY_COLUMNS
+    };
     let mut sql = format!(
-        "SELECT {ACTIVITY_COLUMNS}, rowid FROM agent_thread_activities
+        "SELECT {columns}, rowid FROM agent_thread_activities
                            WHERE thread_id = ?1 AND kind NOT IN ('execution.checkpoint', 'todo')"
     );
     if let Some(cursor) = before {
@@ -2563,6 +2577,9 @@ fn activity_page(
                 1_024,
                 None
             ));
+            activity["detailsDeferred"] = json!(true);
+        }
+        if defer_context && activity["kind"] == "context_flow" {
             activity["detailsDeferred"] = json!(true);
         }
         bytes += serialized_activity_bytes(&activity)? + 1;
@@ -2618,6 +2635,7 @@ async fn thread_activity_transcript(
     id: String,
     user_id: String,
     before: Result<Option<ThreadActivityCursor>, ()>,
+    defer_context: bool,
 ) -> Response {
     let result = run(&state, move |conn| {
         let tx = conn.unchecked_transaction()?;
@@ -2625,7 +2643,7 @@ async fn thread_activity_transcript(
             return Ok(None);
         }
         let page = match before {
-            Ok(before) => Ok(activity_page(&tx, &id, before)?),
+            Ok(before) => Ok(activity_page(&tx, &id, before, defer_context)?),
             Err(()) => Err(()),
         };
         tx.commit()?;
@@ -2640,11 +2658,41 @@ async fn thread_activity_transcript(
     }
 }
 
+enum ActivityDetail {
+    Tool,
+    ContextFlow,
+}
+
 async fn thread_activity_tool_details(
     Path((id, activity_id)): Path<(String, String)>,
     State(state): State<ThreadRoutes>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    thread_activity_detail(state, id, activity_id, headers, ActivityDetail::Tool).await
+}
+
+async fn thread_activity_context_flow(
+    Path((id, activity_id)): Path<(String, String)>,
+    State(state): State<ThreadRoutes>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    thread_activity_detail(state, id, activity_id, headers, ActivityDetail::ContextFlow).await
+}
+
+async fn thread_activity_detail(
+    state: ThreadRoutes,
+    id: String,
+    activity_id: String,
+    headers: axum::http::HeaderMap,
+    detail: ActivityDetail,
+) -> Response {
+    let (kind_filter, missing) = match detail {
+        ActivityDetail::Tool => (
+            "kind IN ('tool.result', 'tool.error')",
+            "Tool details not found",
+        ),
+        ActivityDetail::ContextFlow => ("kind = 'context_flow'", "Context flow not found"),
+    };
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(response) => return *response,
@@ -2658,7 +2706,7 @@ async fn thread_activity_tool_details(
             .query_row(
                 &format!(
                     "SELECT {ACTIVITY_COLUMNS} FROM agent_thread_activities
-                      WHERE thread_id = ?1 AND id = ?2 AND kind IN ('tool.result', 'tool.error')"
+                      WHERE thread_id = ?1 AND id = ?2 AND {kind_filter}"
                 ),
                 params![id, activity_id],
                 transcript_activity_json,
@@ -2670,7 +2718,7 @@ async fn thread_activity_tool_details(
     .await;
     match result {
         Ok(Some(Some(activity))) => private_activity_response(json!({ "activity": activity })),
-        Ok(Some(None)) => error_response(404, "Tool details not found"),
+        Ok(Some(None)) => error_response(404, missing),
         Ok(None) => error_response(404, "Thread not found"),
         Err(response) => *response,
     }

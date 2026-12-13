@@ -6,27 +6,27 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 528,
-  "native-tested": 528,
+  "httpTotal": 529,
+  "native-tested": 529,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 725,
-  "nativeTestedDenominator": 725,
+  "nativeTested": 726,
+  "nativeTestedDenominator": 726,
   "nativeTestedPct": 100,
   "wsTotal": 161,
   "wsUpgrades": 6,
   "wsInbound": 48,
   "wsOutboundCandidates": 107,
   "wsWithoutDirectionalRustReference": 0,
-  "clientPathCandidates": 288,
+  "clientPathCandidates": 289,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 27,
-  "clientRequestCalls": 453,
+  "clientRequestCalls": 455,
   "clientNonLiteralRequestCalls": 117,
   "clientReviewedRequestSites": 86,
   "backgroundServices": 36,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 528,
+    "native-tested": 529,
     "native-untested": 0,
     "missing": 0
   },
@@ -271,6 +271,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/threads` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id/activities` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_thread_routes.rs::thread_transcript_pages_and_owner_tool_details_through_the_binary` | routes/threads.ts |
+| GET | `/api/threads/:id/activities/:activityId/context-flow` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_transcript_pages_and_owner_tool_details_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id/activities/:activityId/tool-details` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_transcript_pages_and_owner_tool_details_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id/runtime` | native-tested | native-tested | `tests/binary_boot_services.rs::persona_profile_runtime_aggregates_owned_threads_through_the_binary`, `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`, `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/tools` | native-tested | native-tested | `tests/binary_tool_policy.rs::tool_catalogue_lists_the_runnable_tools_through_the_binary` | routes/terminals.ts |
@@ -643,12 +644,12 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `services/messenger-service.ts|SafeMatrixClient.doRequest` — services/messenger-service.ts:198 while (true) — reads one HTTP response body
 - `services/preview-runner.ts|detectPackageManager` — services/preview-runner.ts:38 while (true) — walks up to the filesystem root
 - `services/subscription-usage-fetchers.ts|fetchOllamaSettingsUsage` — services/subscription-usage-fetchers.ts:87 while (true) — reads one HTTP response body
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia` — providers/acp-provider.ts:2505 for (;;) — skips whitespace and comments in one literal input, advancing the index
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString` — providers/acp-provider.ts:2579 for (;;) — parses one string literal in one input, failing at end of input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate` — providers/acp-provider.ts:2596 for (;;) — parses one template literal in one input, failing at end of input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject` — providers/acp-provider.ts:2627 for (;;) — parses one object literal in one input, failing on unexpected input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray` — providers/acp-provider.ts:2668 for (;;) — parses one array literal in one input, failing on unexpected input
-- `providers/acp-provider.ts|AcpProvider.sendTurn` — providers/acp-provider.ts:1531 while (true) — bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia` — providers/acp-provider.ts:2524 for (;;) — skips whitespace and comments in one literal input, advancing the index
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString` — providers/acp-provider.ts:2598 for (;;) — parses one string literal in one input, failing at end of input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate` — providers/acp-provider.ts:2615 for (;;) — parses one template literal in one input, failing at end of input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject` — providers/acp-provider.ts:2646 for (;;) — parses one object literal in one input, failing on unexpected input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray` — providers/acp-provider.ts:2687 for (;;) — parses one array literal in one input, failing on unexpected input
+- `providers/acp-provider.ts|AcpProvider.sendTurn` — providers/acp-provider.ts:1550 while (true) — bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes
 - `providers/provider-retry.ts|waitForProviderRetry` — providers/provider-retry.ts:185 while (true) — abort-aware backoff sleep inside one agent turn, returns early when the turn stops
 - `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1479 while (true) — parses one provider stream
 - `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1917 while (true) — parses one provider stream
@@ -752,7 +753,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/messenger/notification-avatar` — POST /api/messenger/notification-avatar — apps/web/src/lib/messenger/notification-avatar.ts
 - `/api/messenger/notification-image` — POST /api/messenger/notification-image — apps/web/src/lib/messenger/gateway-store.ts
 - `/api/messenger/presence` — GET /api/messenger/presence, PUT /api/messenger/presence — apps/web/src/components/messenger/messenger-services-bar.tsx
-- `/api/mobile-update/check` — GET /api/mobile-update/check — apps/web/src/hooks/useUpdateChecker.ts
+- `/api/mobile-update/check` — GET /api/mobile-update/check — apps/web/src/components/android-app-download.tsx, apps/web/src/hooks/useUpdateChecker.ts
 - `/api/mobile/devices/register` — POST /api/mobile/devices/register — apps/web/src/components/prompts/input-prompts.tsx
 - `/api/network/deploy` — POST /api/network/deploy — apps/web/src/components/network/network-panel.tsx, apps/web/src/hooks/useNetwork.ts
 - `/api/network/interfaces` — GET /api/network/interfaces — apps/web/src/hooks/useNetwork.ts
@@ -926,6 +927,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/threads/:id/runtime` — GET /api/threads/:id/runtime — apps/web/src/lib/agent-activity-chip.ts, apps/web/src/lib/agent-activity-source.ts
 - `/api/threads/{}` — DELETE /api/threads/:id, GET /api/threads/:id, PATCH /api/threads/:id — apps/web/src/lib/agents-api.ts
 - `/api/threads/{}/activities` — GET /api/threads/:id/activities — apps/web/src/lib/agents-api.ts
+- `/api/threads/{}/activities/{}/context-flow` — GET /api/threads/:id/activities/:activityId/context-flow — apps/web/src/lib/agents-api.ts
 - `/api/threads/{}/activities/{}/tool-details` — GET /api/threads/:id/activities/:activityId/tool-details — apps/web/src/lib/agents-api.ts
 - `/api/threads/{}/approve` — POST /api/threads/:id/approve — apps/web/src/lib/agents-api.ts
 - `/api/threads/{}/create-pr` — POST /api/threads/:id/create-pr — apps/web/src/lib/agents-api.ts

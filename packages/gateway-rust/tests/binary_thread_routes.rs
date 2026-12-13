@@ -1314,4 +1314,66 @@ async fn thread_transcript_pages_and_owner_tool_details_through_the_binary() {
         let response = client.get(url).bearer_auth(token).send().await.unwrap();
         assert_eq!(response.status(), status);
     }
+
+    let context_payload = json!({"provider":"fixture", "rounds":[{"response":"private trace"}]});
+    rusqlite::Connection::open(gateway.directory.join("gateway.sqlite"))
+        .unwrap()
+        .execute(
+            "INSERT INTO agent_thread_activities (id, thread_id, kind, summary, payload, created_at)
+             VALUES ('trace', ?1, 'context_flow', 'Model context', ?2, '2026-01-03T03:04:05.000Z')",
+            rusqlite::params![thread_id, context_payload.to_string()],
+        )
+        .unwrap();
+    for (url, deferred) in [
+        (transcript.clone(), false),
+        (format!("{transcript}&context=deferred"), true),
+    ] {
+        let page: Value = client
+            .get(url)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let trace = page["activities"].as_array().unwrap().last().unwrap();
+        assert_eq!(trace["id"], "trace");
+        if deferred {
+            assert_eq!(trace["detailsDeferred"], true);
+            assert!(trace.get("payload").is_none());
+        } else {
+            assert!(trace.get("detailsDeferred").is_none());
+            assert_eq!(trace["payload"], context_payload);
+        }
+    }
+
+    let context_url = format!("{activities}/trace/context-flow");
+    let detail = client
+        .get(&context_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(detail.headers()["cache-control"], "private, no-store");
+    let detail: Value = detail.json().await.unwrap();
+    assert_eq!(detail["activity"]["payload"], context_payload);
+    assert!(detail["activity"].get("detailsDeferred").is_none());
+    assert_eq!(client.get(&context_url).send().await.unwrap().status(), 401);
+    for (url, token, message) in [
+        (context_url, &other, "Thread not found"),
+        (
+            format!("{activities}/row-10/context-flow"),
+            &owner,
+            "Context flow not found",
+        ),
+    ] {
+        let response = client.get(url).bearer_auth(token).send().await.unwrap();
+        assert_eq!(response.status(), 404);
+        assert_eq!(response.json::<Value>().await.unwrap()["error"], message);
+    }
 }

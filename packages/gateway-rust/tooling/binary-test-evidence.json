@@ -5103,6 +5103,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/threads/:id/activities/:activityId/context-flow",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/threads/:id/activities/:activityId/tool-details",
       "tests": [
         {
