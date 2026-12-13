@@ -125,6 +125,7 @@ pub mod contracts;
 pub mod connection;
 pub mod gmail;
 pub mod imap;
+mod mime;
 pub mod outlook;
 pub mod service;
 pub mod transport;

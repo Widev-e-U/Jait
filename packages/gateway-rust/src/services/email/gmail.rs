@@ -278,38 +278,8 @@ impl GmailClient {
         token: &str,
         input: DraftMessageInput,
     ) -> Result<SavedDraft, String> {
-        // TS serializes drafts through Nodemailer without From/reply threading.
-        // The existing Gmail send composer is the Rust equivalent for To/Cc/Bcc,
-        // Subject, MIME-Version, Content-Type, blank line, and body.
-        let converted = super::connection::provider_draft_email(input)?;
-        let mut lines = vec![format!("To: {}", converted.to)];
-        for (name, value) in [
-            ("Cc", converted.cc.as_deref()),
-            ("Bcc", converted.bcc.as_deref()),
-        ] {
-            if let Some(value) = value.filter(|s| !s.is_empty()) {
-                lines.push(format!("{name}: {value}"));
-            }
-        }
-        lines.extend([
-            format!("Subject: {}", converted.subject),
-            "MIME-Version: 1.0".into(),
-            format!(
-                "Content-Type: {}; charset=UTF-8",
-                if converted.html == Some(true) {
-                    "text/html"
-                } else {
-                    "text/plain"
-                }
-            ),
-            String::new(),
-            converted.body,
-        ]);
-        let body = json!({
-            "message": {
-                "raw": URL_SAFE_NO_PAD.encode(lines.join("\r\n"))
-            }
-        });
+        let raw = super::mime::serialize_draft(input, None)?;
+        let body = json!({"message": {"raw": URL_SAFE_NO_PAD.encode(raw)}});
         let draft = self.request(token, "/drafts", "POST", Some(body)).await?;
         let message_id = draft["message"]["id"]
             .as_str()

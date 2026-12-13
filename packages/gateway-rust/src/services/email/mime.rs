@@ -1,7 +1,12 @@
 //! Bounded MIME subset. No external resource loading, executable markup or file writes.
 //! Unsupported charsets/encodings fail explicitly instead of returning corrupt text.
-use crate::services::email::imap::{ParsedMime, SmtpMessage};
+use super::{
+    connection::{provider_draft_email, validate_email},
+    contracts::DraftMessageInput,
+    imap::{ParsedMime, SmtpMessage},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) const MAX_MAIL: usize = 10 * 1024 * 1024;
@@ -446,15 +451,7 @@ pub(super) fn compose(message: &SmtpMessage) -> Result<(Vec<u8>, Vec<String>, St
     if !message.references.is_empty() {
         data.push_str(&format!("References: {}\r\n", message.references.join(" ")));
     }
-    data.push_str(&format!(
-        "Content-Type: text/{}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n",
-        if message.html { "html" } else { "plain" }
-    ));
-    let encoded = STANDARD.encode(message.body.as_bytes());
-    for chunk in encoded.as_bytes().chunks(76) {
-        data.push_str(std::str::from_utf8(chunk).map_err(|_| error())?);
-        data.push_str("\r\n");
-    }
+    append_text_part(&mut data, &message.body, message.html);
     if data.split("\r\n").any(|line| line.len() > 998) {
         return Err("Email header line is too long".into());
     }
@@ -462,4 +459,127 @@ pub(super) fn compose(message: &SmtpMessage) -> Result<(Vec<u8>, Vec<String>, St
         return Err("Email message is too large".into());
     }
     Ok((data.into_bytes(), addresses, id))
+}
+
+/// Drafts preserve Bcc in the stored message so the mailbox can edit or send it.
+/// Unlike SMTP submission, a draft may have no From header or recipients.
+pub(super) fn serialize_draft(
+    input: DraftMessageInput,
+    from: Option<(&str, &str)>,
+) -> Result<Vec<u8>, String> {
+    let input = provider_draft_email(input)?;
+    let mut data = String::new();
+    if let Some((name, address)) = from {
+        let address = validate_email(address)?;
+        clean_header(name)?;
+        if crate::text::js_trim(name).is_empty() {
+            write!(data, "From: {address}\r\n").expect("writing to String");
+        } else {
+            write!(data, "From: {} <{address}>\r\n", encoded_words(name))
+                .expect("writing to String");
+        }
+    }
+    for (field, value) in [
+        ("To", Some(input.to.as_str())),
+        ("Cc", input.cc.as_deref()),
+        ("Bcc", input.bcc.as_deref()),
+    ] {
+        if let Some(value) = value.filter(|value| !crate::text::js_trim(value).is_empty()) {
+            write!(data, "{field}: {value}\r\n").expect("writing to String");
+        }
+    }
+    if !input.subject.is_empty() {
+        write!(data, "Subject: {}\r\n", encoded_words(&input.subject)).expect("writing to String");
+    }
+    write!(
+        data,
+        "Message-ID: <{}@jait.local>\r\nDate: {}\r\nMIME-Version: 1.0\r\n",
+        uuid::Uuid::new_v4(),
+        chrono::Utc::now().to_rfc2822(),
+    )
+    .expect("writing to String");
+    append_text_part(&mut data, &input.body, input.html == Some(true));
+    Ok(data.into_bytes())
+}
+
+fn encoded_words(value: &str) -> String {
+    let mut encoded = String::new();
+    let mut remaining = value;
+    while !remaining.is_empty() {
+        if !encoded.is_empty() {
+            encoded.push_str("\r\n ");
+        }
+        // Cut at UTF-8 boundaries and leave room for the first header's field name.
+        let end = remaining.floor_char_boundary(42);
+        write!(
+            encoded,
+            "=?UTF-8?B?{}?=",
+            STANDARD.encode(&remaining[..end])
+        )
+        .expect("writing to String");
+        remaining = &remaining[end..];
+    }
+    encoded
+}
+
+fn append_text_part(data: &mut String, body: &str, html: bool) {
+    write!(
+        data,
+        "Content-Type: text/{}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+        if html { "html" } else { "plain" },
+    )
+    .expect("writing to String");
+    let encoded = STANDARD.encode(body.as_bytes());
+    for chunk in encoded.as_bytes().chunks(76) {
+        data.push_str(std::str::from_utf8(chunk).expect("base64 is ASCII"));
+        data.push_str("\r\n");
+    }
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+
+    #[test]
+    fn draft_mime_preserves_unicode_and_hidden_recipients() {
+        let subject = "Café ✓".repeat(30);
+        let body = "<p>Bonjour</p>\n<p>Clôture</p>";
+        let input = DraftMessageInput {
+            subject: subject.clone(),
+            body: body.into(),
+            bcc: Some("hidden@example.com".into()),
+            html: Some(true),
+            ..Default::default()
+        };
+        let raw = serialize_draft(input.clone(), None).unwrap();
+        let (fields, raw_body) = headers(&raw).unwrap();
+        assert_eq!(decode_header(&header(&fields, "subject")).unwrap(), subject);
+        assert_eq!(header(&fields, "bcc"), "hidden@example.com");
+        assert!(
+            !fields
+                .iter()
+                .any(|(name, _)| matches!(name.as_str(), "from" | "to"))
+        );
+        assert_eq!(header(&fields, "content-type"), "text/html; charset=utf-8");
+        assert_eq!(header(&fields, "content-transfer-encoding"), "base64");
+        let base64: Vec<_> = raw_body
+            .iter()
+            .copied()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect();
+        assert_eq!(STANDARD.decode(base64).unwrap(), body.as_bytes());
+        let raw = serialize_draft(input.clone(), Some(("Élodie", "elodie@example.com"))).unwrap();
+        let (fields, _) = headers(&raw).unwrap();
+        assert_eq!(
+            decode_header(&header(&fields, "from")).unwrap(),
+            "Élodie <elodie@example.com>"
+        );
+        assert!(
+            serialize_draft(
+                input,
+                Some(("Name\r\nBcc: other@example.com", "elodie@example.com"))
+            )
+            .is_err()
+        );
+    }
 }

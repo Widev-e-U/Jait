@@ -475,52 +475,21 @@ impl ImapMailboxClient {
         input: DraftMessageInput,
     ) -> Result<SavedDraft, String> {
         bounded(async {
-            let converted = super::connection::provider_draft_email(input)?;
+            let from = (
+                self.config.display_name.as_deref().unwrap_or_default(),
+                self.config.email.as_str(),
+            );
+            let message = super::mime::serialize_draft(input, Some(from))?;
             let mut session = self.connect().await?;
             let folders = session.folders(200).await?;
             let folder = folders
                 .iter()
-                .find(|item| {
-                    item.special_use.as_deref() == Some("\\Drafts")
-                        || item.name.trim().eq_ignore_ascii_case("Drafts")
-                })
+                .find(|item| item.special_use.as_deref() == Some("\\Drafts"))
                 .ok_or_else(|| {
                     "No IMAP Drafts folder was advertised by this server.".to_string()
                 })?;
             let folder_path = folder.path.clone();
-            let display_name = self.config.display_name.as_deref().unwrap_or_default();
-            let from = if display_name.trim().is_empty() {
-                self.config.email.clone()
-            } else {
-                format!("{display_name} <{}>", self.config.email)
-            };
-            let mut lines = vec![format!("From: {from}")];
-            if !converted.to.trim().is_empty() {
-                lines.push(format!("To: {}", converted.to));
-            }
-            if let Some(cc) = converted.cc.as_deref().filter(|s| !s.is_empty()) {
-                lines.push(format!("Cc: {cc}"));
-            }
-            if let Some(bcc) = converted.bcc.as_deref().filter(|s| !s.is_empty()) {
-                lines.push(format!("Bcc: {bcc}"));
-            }
-            lines.extend([
-                format!("Subject: {}", converted.subject),
-                "MIME-Version: 1.0".into(),
-                format!(
-                    "Content-Type: {}; charset=UTF-8",
-                    if converted.html == Some(true) {
-                        "text/html"
-                    } else {
-                        "text/plain"
-                    }
-                ),
-                String::new(),
-                converted.body,
-            ]);
-            let appended = session
-                .append(&folder_path, lines.join("\r\n").as_bytes())
-                .await?;
+            let appended = session.append(&folder_path, &message).await?;
             let message_id = appended.map(|id| {
                 URL_SAFE_NO_PAD.encode(json!([folder_path, id.validity, id.uid]).to_string())
             });

@@ -475,8 +475,7 @@ pub(crate) fn limit(n: Option<f64>, default: usize, max: usize) -> usize {
 
 // Native socket transports share the existing HTTP adapter file to keep the
 // canonical provider transport intact. Runtime must supply owner policy and cancel.
-#[path = "mime.rs"]
-mod mime;
+use super::mime;
 use super::{connection::PinnedMailServer, imap::*};
 use crate::runtime::blocking::BlockingLane;
 use base64::{Engine, engine::general_purpose::STANDARD};
