@@ -10,11 +10,19 @@
 //! * telemetry imports are capped (64 KiB, 100 events) and target filtered.
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(unix)]
+use std::fs::OpenOptions;
+use std::fs::{self, File};
+use std::io;
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_os = "linux")]
+use std::{io::Read, os::unix::fs::MetadataExt};
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -211,12 +219,18 @@ pub fn validate_snapshot_descriptor(
     _file: &File,
     _expected: &Path,
 ) -> Result<(), HostError> {
-    Err(HostError::unavailable(
-        "snapshot",
-        "software snapshots require Linux descriptor inspection",
-    ))
+    Err(snapshot_unavailable())
 }
 
+#[cfg(not(target_os = "linux"))]
+fn snapshot_unavailable() -> HostError {
+    HostError::unavailable(
+        "snapshot",
+        "software snapshots require Linux descriptor inspection",
+    )
+}
+
+#[cfg(target_os = "linux")]
 fn open_no_follow(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
@@ -224,6 +238,7 @@ fn open_no_follow(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+#[cfg(unix)]
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), HostError> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -235,9 +250,16 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), HostError> {
     Ok(())
 }
 
+#[cfg(unix)]
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(not(unix))]
+fn write_private(_path: &Path, _bytes: &[u8]) -> Result<(), HostError> {
+    Err(snapshot_unavailable())
+}
+
 /// Create a private (mode 0700) temporary directory below `std::env::temp_dir()`.
+#[cfg(unix)]
 pub fn make_temp_dir(prefix: &str) -> Result<PathBuf, HostError> {
     let base = std::env::temp_dir();
     for _ in 0..64 {
@@ -259,6 +281,11 @@ pub fn make_temp_dir(prefix: &str) -> Result<PathBuf, HostError> {
     Err(HostError::Limit(
         "unable to allocate a private temporary directory".to_owned(),
     ))
+}
+
+#[cfg(not(unix))]
+pub fn make_temp_dir(_prefix: &str) -> Result<PathBuf, HostError> {
+    Err(snapshot_unavailable())
 }
 
 /// An immutable, private copy of the files that will be scanned.
@@ -303,6 +330,7 @@ impl fmt::Debug for Snapshot {
     }
 }
 
+#[cfg(target_os = "linux")]
 struct Walk<'a> {
     root: &'a Path,
     selected: &'a Path,
@@ -313,6 +341,7 @@ struct Walk<'a> {
     cancel: &'a Cancellation,
 }
 
+#[cfg(target_os = "linux")]
 impl Walk<'_> {
     fn visit(&mut self, source: &Path, depth: usize) -> Result<(), HostError> {
         if self.cancel.is_cancelled() {
@@ -421,17 +450,12 @@ impl Walk<'_> {
 }
 
 /// Capture a bounded, symlink-free copy of `path` below a private temp root.
+#[cfg(target_os = "linux")]
 pub fn create_snapshot(
     root: &Path,
     path: &Path,
     cancel: &Cancellation,
 ) -> Result<Snapshot, HostError> {
-    if !cfg!(target_os = "linux") {
-        return Err(HostError::unavailable(
-            "snapshot",
-            "software snapshots require Linux descriptor inspection",
-        ));
-    }
     if cancel.is_cancelled() {
         return Err(HostError::Cancelled);
     }
@@ -469,6 +493,15 @@ pub fn create_snapshot(
         files,
         bytes,
     })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn create_snapshot(
+    _root: &Path,
+    _path: &Path,
+    _cancel: &Cancellation,
+) -> Result<Snapshot, HostError> {
+    Err(snapshot_unavailable())
 }
 
 /// First directive line in `config` (case-insensitive, comments ignored) whose
@@ -1028,12 +1061,15 @@ pub async fn audit_host(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
     use std::os::unix::fs::symlink;
 
+    #[cfg(unix)]
     struct Sandbox {
         path: PathBuf,
     }
 
+    #[cfg(unix)]
     impl Sandbox {
         fn new(label: &str) -> Self {
             let path = make_temp_dir(&format!("jait-test-{label}")).expect("temp dir");
@@ -1054,6 +1090,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Drop for Sandbox {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.path);
@@ -1065,6 +1102,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn snapshot_skips_env_files_and_noisy_directories() {
         let sandbox = Sandbox::new("skip");
         sandbox.file("src/main.rs", b"fn main() {}\n");
@@ -1080,6 +1118,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn snapshot_rejects_symbolic_links() {
         let sandbox = Sandbox::new("symlink");
         let real = sandbox.file("real.txt", b"secret\n");
@@ -1090,6 +1129,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn snapshot_rejects_excessive_file_counts() {
         let sandbox = Sandbox::new("count");
         for index in 0..(MAX_SNAPSHOT_FILES + 1) {
@@ -1100,6 +1140,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn snapshot_rejects_oversized_payloads() {
         let sandbox = Sandbox::new("bytes");
         sandbox.file("big.bin", &vec![b'a'; MAX_SNAPSHOT_BYTES as usize + 1]);
@@ -1108,6 +1149,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn snapshot_rejects_overly_deep_trees() {
         let sandbox = Sandbox::new("depth");
         let mut current = sandbox.path.clone();
@@ -1121,12 +1163,20 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn snapshot_blocks_path_traversal() {
         let sandbox = Sandbox::new("traversal");
         sandbox.file("inside.txt", b"x");
         let error = create_snapshot(&sandbox.path, Path::new("../outside.txt"), &signal())
             .expect_err("reject");
         assert!(matches!(error, HostError::Path(_)));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "linux"))]
+    fn snapshot_requires_linux_descriptor_inspection() {
+        let error = create_snapshot(Path::new("."), Path::new("."), &signal()).unwrap_err();
+        assert!(error.is_unavailable());
     }
 
     #[test]
@@ -1262,6 +1312,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn cache_metadata_must_be_a_prepared_database() {
         let sandbox = Sandbox::new("cache");
         fs::create_dir_all(sandbox.join("db")).expect("db dir");
