@@ -317,6 +317,8 @@ const setRustFile = (key, file) => {
   if (!rustFile.has(key) || (!MOUNTED.has(rustFile.get(key)) && MOUNTED.has(file))) rustFile.set(key, file);
 };
 for (const f of walk(rustSrc, ['.rs'])) {
+  // Sibling unit-test modules can mount mock provider endpoints without exposing them in the gateway.
+  if (/(?:^|[\\/])(?:tests|[^\\/]+_tests)\.rs$/.test(f)) continue;
   const text = readFileSync(f, 'utf8');
   const re = /\.route\(\s*(?:"([^"]+)"|([A-Za-z_][\w:]*))\s*,/g;
   let m;

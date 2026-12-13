@@ -14,7 +14,7 @@
     "wsWithoutDirectionalRustReference": 0,
     "clientPathCandidates": 289,
     "clientOnlyRoutes": 4,
-    "rustOnlyRoutes": 27,
+    "rustOnlyRoutes": 26,
     "clientRequestCalls": 455,
     "clientNonLiteralRequestCalls": 117,
     "clientReviewedRequestSites": 86,
@@ -16110,7 +16110,6 @@
     "POST /api/jait-todos/{}/start",
     "POST /api/jait-todos/{}/work",
     "POST /chat/completions",
-    "POST /v1/chat/completions",
     "PUT /api/architecture"
   ]
 }

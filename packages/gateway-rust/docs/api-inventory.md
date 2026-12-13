@@ -20,7 +20,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsWithoutDirectionalRustReference": 0,
   "clientPathCandidates": 289,
   "clientOnlyRoutes": 4,
-  "rustOnlyRoutes": 27,
+  "rustOnlyRoutes": 26,
   "clientRequestCalls": 455,
   "clientNonLiteralRequestCalls": 117,
   "clientReviewedRequestSites": 86,
