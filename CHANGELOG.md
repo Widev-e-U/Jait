@@ -4,6 +4,125 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.1](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.1) — 2026-12-13
+
+- Include indexed provider usage in the message schema test — 48b9aa5e6
+- Verify the shared provider loading indicator in the composer — 8bffda9c2
+- Update Rust question contract fixtures for private resume state — c45c8eb4c
+- Fix Android header insets and update provider controls and Rust gateway contracts — dbbd0cc55
+- Serve deferred thread context flow in the Rust gateway — 30c135f82
+- Use model-specific ACP reasoning options, scroll long chat rails independently and ignore local coverage snapshots — 5327937a9
+- Update voice sessions, provider selection, Android startup and mobile loading states — 9dcd9173a
+- Index provider usage, retry failed provider loads and defer bulky transcript details — 3c30a8b48
+- test(deploy): expect all native contract failures to be reported — b22200b05
+- fix(android): prevent crashes during WebView startup — 0c2afd0b5
+- docs(gateway-rust): reconcile native coverage ledger to 505-path inventory — ea73811c4
+- fix(gateway-rust): await supervised handoff runtime-mode stamp — 987f9f027
+- feat(gateway-rust): voice chat.open/session handling with inventory evidence — b568bc14e
+- feat(gateway-rust): enforce supervised team-handoff authority — e44ce7373
+- refactor(gateway-rust): remove dead code flagged by strict clippy — 500b5530e
+- fix(gateway-rust): match Fastify bodyless GET/HEAD/TRACE body parsing — 306bdecdb
+- test(chat): allow additional sub-agent context in render check — 5d4dca0df
+- fix(providers): bound auth probes and show provider rechecks — 9d001aed7
+- fix(chat): reopen agent chats that were moved into projects — 8e41af362
+- fix(gateway): keep completed follow-up turns settled — 8e6456914
+- Enforce exact tool scope in Rust consent executor — 73e1fb913
+- Finish agent-chat opening spinner follow-ups — 5e41ac0d3
+- Restore checkpointed work onto merged main — 2ca300cd1
+- Fix merged chat loop-runtime wiring in chat.rs — 6b81698a6
+- fix(user-questions): room owner decides room-linked answers, fail-closed (#271) — e6a82a114
+- Allow approved team messages from agent direct chats — 40668363d
+- fix(user-questions): let room owner answer member-asked questions (#271) — 4d69c1128
+- fix(gateway-rust): gate Unix skill filesystem imports — f3a73379e
+- feat(gateway-rust): provision the Windows skill store securely — 4110b40a2
+- Preserve stored tool and consent scope on native team handoffs — 8c94f9879
+- Recover transient native provider stream failures — 627393a20
+- Enforce ownership in native team delivery and milestone checks — 77f85dc28
+- fix(gateway-rust): resolve the Windows user profile during startup — bd2e7d327
+- fix(gateway-rust): repair the Unix path guard test fixture — 6acab8f62
+- fix(gateway-rust): enforce database ownership on Windows — 2e9851e9b
+- test(gateway-rust): follow SQLite schema size in adapter checks — 69acaef5b
+- Retry transient native HTTP provider failures — e8153eee7
+- Anchor Windows project file tools to directory handles — 9e099d61f
+- Keep reviewed scanner staging private on Windows — 1f66741ed
+- Fix Rust gateway steering Clippy findings — 8d92d4011
+- Apply native HTTP chat steering at model boundaries — e961f92c8
+- Keep ACP steering open through follow-up prompts — 8ac212fc2
+- Route active ACP steering through owned Rust chat turns — 177d66935
+- Carry the thread resume and milestone authority regressions — 51a8bbc93
+- Add the Windows ConPTY backend for OpenCode login — 935389b2b
+- Keep security scanner process deadlines portable — c614e9064
+- Use the owning checkout for preview test sockets — cb9078995
+- Compile host software snapshots only where descriptor checks are supported — 1fe92eb6d
+- Add the Windows ConPTY backend for OpenCode login — 656a234d2
+- Keep security scanner process deadlines portable — cb21cc13a
+- Use the owning checkout for preview test sockets — e2af56054
+- Compile host software snapshots only where descriptor checks are supported — 5b57271bc
+- Restore the frozen Rust gateway suite fixes on the portability branch — 58d03a4d1
+- Allow simultaneous requests on the Rust ACP connection — 7aa6a44e4
+- Cover detached ACP question cancellation and project moves — e0c9179fd
+- Resume detached Rust ACP questions on the owning chat — 10ca0db35
+- Use portable gateway hostname lookup and align Linux loop guard gating — e42127acc
+- Restore Rust formatting and clear loop finish lint — da7bc0f5e
+- Use portable gateway hostname lookup and align Linux loop guard gating — f6f5ce945
+- Show safe OpenAI-compatible credential errors in Rust chat — 48dab2008
+- Scope ACP question access to the active chat turn — 028a6a417
+- Compose the native gateway for Linux desktop hosting — 059e94309
+- Use the room owner in the approval route test — 100fde7c8
+- Resume team work when assigned milestones remain open — fa48de9d2
+- Show the linked work thread status on chat messages — ad969f658
+- Release the gateway database lock when the last owner drops — f88aaab2f
+- Mount scoped MCP question tools in Rust gateway — 6e6fb35a9
+- Serve compact chat and thread transcripts in the Rust gateway — ced217a92
+- Keep accepted terminal continuations under queue backpressure — 611582bf7
+- test(rust): cover terminal continuation after a busy chat — 7897127e3
+- Resume idle Rust chats after owned background commands exit — c732fa02a
+- Drain Rust background command receipts before gateway shutdown — 105dc78d3
+- Apply Rust formatting to parity baseline — 5407f6870
+- Keep hidden Rust chat turn streams in their own history rows — a73ef3f1c
+- Restore saved terminal receipts to Rust loop context — b8186afdc
+- Persist Rust chat terminal settlement receipts — a3beb2d4e
+- Include tracked terminal references in Rust loop turns — cc68bcab4
+- Wake saved Rust chat loops when terminal watchers close — 374be8707
+- Dispatch saved Rust chat loop continuations — 808198d25
+- Preserve explicit native provider on system notifications — 9638b5289
+- Account for completed Rust loop turns by session — dee779f3d
+- Review Rust loop continuations with the configured decision provider — 0b51c2f9e
+- Refresh the source API inventory from the live reference — e14a100c8
+- Track yielded commands in the Rust terminal host — 3611bdc6a
+- refactor(web): team-room question card uses shared submit/cancel helpers (#271) — 195826353
+- test(team): cover team-room Q&A outcomes, snapshot and passive post (#271) — 759889a59
+- feat(gateway-rust): persist loop continuation decisions and execution waits — 32f479885
+- feat(team): surface user.ask approvals in the team room — ec2a41b82
+- fix(gateway-rust): carry hidden chat continuation notifications — 31b55befb
+- Keep route and WebSocket inventory checks aligned with the reference — bbd2b7187
+- Keep channel database work off the async runtime and exercise floorplan updates — 5351c635e
+- fix(gateway): preserve scalar types when pruning tool schemas past the depth cap — 41ec89c39
+- fix: resolve strict clippy lints and refresh coverage docs — 596952fb7
+- Port project.assign_repository to the reference detect-or-create contract — de66dc2b1
+- docs: record native terminal.exit test evidence — 813d057ca
+- docs: correct gateway-rust coverage audit numbers — da46d1c19
+- gateway-rust: wait on blocking questions and notify goal-loop turns — 8d1f03f2c
+- gateway-rust: record turn end on the chat loop (reference chat-loops.ts:455-500) — 1f2d16e31
+- parity: port loop turn budget and steering instructions — 9d48e99cf
+- Add native floorplan routes to Rust gateway — 7f37a0e91
+- fix(contracts): declare fake-timers for Vitest contract fixtures — ffc1b01c4
+- fix(gateway-rust): restore architecture route module deleted by rustfmt — 7c1ff697f
+- fix(contracts): keep total coverage binding across a measurement toolchain change — 9c7bcd8b8
+- fix(contracts): keep total coverage binding across a measurement toolchain change — 77306a21b
+- parity: retire the architecture route, service and diagram tool — 90766623e
+- fix(contracts): read the coverage gate's expected toolchain from the installed packages — 8c2a3e59f
+- fix(contracts): read the coverage gate's expected toolchain from the installed packages — ac4bc1347
+- docs: record project tool policy mismatch against reference — af424b11a
+- docs: add tool surface parity gap register — e09a8b3be
+- tools: sync loop and messenger declarations with reference metadata — 856eabeb9
+- chore(gateway-rust): record requested local checkpoint cleanup — 1c08f5f9a
+- chore(gateway-rust): record remaining gated claim checkpoint — 303beb110
+- wip(gateway-rust): preserve migration reconciliation and harness work — 06ae140f2
+- chore(gateway-rust): checkpoint pending migration acceptance work — 687f21ee6
+- fix(gateway-rust): repair current prompt and OAuth parity drift — 31076dec3
+- fix(gateway-rust): align notification and title reference contracts — c469d60b7
+
 ## [v0.2.0](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.0) — 2026-12-13
 
 - test(deploy): expect all native contract failures to be reported — b22200b05
