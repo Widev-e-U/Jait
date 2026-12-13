@@ -1437,7 +1437,7 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
-  it("queues an intervention resume note onto the same running thread session", async () => {
+  it.each(["after", "before"] as const)("settles a queued intervention turn that completes %s sendTurn returns", async (timing) => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
 
@@ -1447,10 +1447,12 @@ describe("thread routes", () => {
     const providerRegistry = new ProviderRegistry();
     const provider = new MockThreadProvider("claude-code");
     providerRegistry.register(provider);
+    const onThreadTurnSettled = vi.fn();
 
     registerThreadRoutes(app, config, {
       threadService,
       providerRegistry,
+      onThreadTurnSettled,
     });
 
     const headers = await authHeader(config.jwtSecret, "user-1");
@@ -1472,13 +1474,18 @@ describe("thread routes", () => {
     expect(startResponse.statusCode).toBe(200);
     await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
 
+    const completeTurn = () => provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+    if (timing === "before") {
+      provider.sendTurn.mockImplementationOnce(async () => { completeTurn(); });
+    }
+
     const resume = await interventionRunResumeRegistry.resumeThread(
       thread.id,
       "User completed intervention on browser session bs_123. Note: Continue from the current page.",
     );
     expect(resume).toEqual({ status: "queued" });
 
-    provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+    completeTurn();
 
     await waitFor(() => provider.sendTurn.mock.calls.length >= 2);
     expect(provider.sendTurn).toHaveBeenNthCalledWith(
@@ -1486,10 +1493,16 @@ describe("thread routes", () => {
       "mock-session-1",
       "User completed intervention on browser session bs_123. Note: Continue from the current page.",
     );
-    expect(threadService.getById(thread.id)?.status).toBe("running");
+    if (timing === "after") {
+      expect(threadService.getById(thread.id)?.status).toBe("running");
+      completeTurn();
+    }
 
-    provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
-    await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    await waitFor(() => onThreadTurnSettled.mock.calls.length > 0);
+    expect(onThreadTurnSettled).toHaveBeenCalledExactlyOnceWith(thread.id);
+    expect(threadService.getById(thread.id)).toMatchObject({
+      status: "completed", providerSessionId: "mock-session-1", completedAt: expect.any(String),
+    });
 
     await app.close();
     sqlite.close();
@@ -1876,6 +1889,60 @@ describe("thread routes", () => {
       error: "Thread must be completed before creating a pull request.",
     });
     expect(runStackedAction).not.toHaveBeenCalled();
+
+    await app.close();
+    sqlite.close();
+  });
+
+  it.each(["existing", "stale", "new"] as const)("settles a push-failure follow-up on a %s provider session", async (session) => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    const runStackedAction = vi.fn(async (): Promise<GitStepResult> => ({
+      commit: { status: "skipped_no_changes" },
+      push: { status: "failed", error: "Push rejected" },
+      branch: { status: "skipped_not_requested" },
+      pr: { status: "skipped_not_requested" },
+    }));
+    registerThreadRoutes(app, config, { threadService, providerRegistry, gitService: { runStackedAction } });
+
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.create({
+      userId: "user-1", title: "Implement feature", providerId: "jait", workingDirectory: process.cwd(),
+    });
+    const completeTurn = () => provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+    if (session === "new") {
+      threadService.markCompleted(thread.id);
+    } else {
+      const started = await app.inject({
+        method: "POST", url: `/api/threads/${thread.id}/start`, headers,
+        payload: { message: "Implement the feature", titleTask: "" },
+      });
+      expect(started.statusCode).toBe(200);
+      await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+      completeTurn();
+      await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    }
+    if (session === "stale") provider.sendTurn.mockRejectedValueOnce(new Error("Session closed"));
+    provider.sendTurn.mockImplementationOnce(async () => { completeTurn(); });
+
+    const response = await app.inject({
+      method: "POST", url: `/api/threads/${thread.id}/create-pr`, headers, payload: {},
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ pushFailed: true, resumed: true });
+    await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    expect(threadService.getById(thread.id)).toMatchObject({
+      status: "completed", providerSessionId: "mock-session-1", completedAt: expect.any(String), prState: null,
+    });
+    expect(provider.sendTurn.mock.lastCall?.at(1)).toContain("Push rejected");
+    expect(provider.startSessionCalls).toHaveLength(session === "stale" ? 2 : 1);
 
     await app.close();
     sqlite.close();

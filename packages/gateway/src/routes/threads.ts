@@ -732,9 +732,9 @@ export function registerThreadRoutes(
       content: nextMessage,
     });
     broadcastThreadEvent(threadId, "activity", { activity: userActivity });
+    // The thread stays running across the handoff. Some providers finish
+    // the whole turn before sendTurn resolves, so its events own settlement.
     await provider.sendTurn(providerSessionId, nextMessage);
-    threadService.update(threadId, { status: "running", error: null });
-    broadcastThreadStatus(threadId, "running");
     return true;
   }
 
@@ -905,7 +905,9 @@ export function registerThreadRoutes(
       } else if (event.type === "turn.completed") {
         void flushPendingInterventionMessage(threadId, providerSessionId, providerId)
           .then((resumed) => {
-            if (resumed || threadService.getById(threadId)?.status !== "running") return;
+            if (resumed) return;
+            const current = threadService.getById(threadId);
+            if (current?.providerSessionId !== providerSessionId || current.status !== "running") return;
             threadService.markCompleted(threadId);
             broadcastThreadStatus(threadId, "completed");
             void drainQueuedThreadMessages()
@@ -914,8 +916,11 @@ export function registerThreadRoutes(
             void persistThreadDiffStats(threadId);
           })
           .catch((error) => {
-            threadService.markError(threadId, error instanceof Error ? error.message : String(error));
-            broadcastThreadStatus(threadId, "error", error instanceof Error ? error.message : String(error));
+            const current = threadService.getById(threadId);
+            if (current?.providerSessionId !== providerSessionId || current.status !== "running") return;
+            const reason = error instanceof Error ? error.message : String(error);
+            const failed = threadService.markError(threadId, reason);
+            broadcastThreadStatus(threadId, failed?.status === "blocked" ? "blocked" : "error", reason);
             unregisterThreadResume(threadId);
           });
       }
@@ -2460,92 +2465,39 @@ export function registerThreadRoutes(
         );
         broadcastThreadEvent(thread.id, "activity", { activity });
 
-        // Try to resume the thread with the error message
+        // Use the ordinary dispatch paths so status and history are ready
+        // before any provider events, including completion during sendTurn.
         let resumed = false;
-        const provider = remoteProviders.get(id) ?? providerRegistry.get(thread.providerId as ProviderId);
-        if (provider) {
-          // 1) Try sending a turn on the existing session
-          if (thread.providerSessionId) {
-            try {
-              await provider.sendTurn(thread.providerSessionId, resumeMessage);
-              // sendTurn succeeded — now mark running and log the user message
-              const userActivity = threadService.addActivity(id, "message", resumeMessage.slice(0, 500), { role: "user", content: resumeMessage });
-              broadcastThreadEvent(id, "activity", { activity: userActivity });
-              threadService.update(id, { status: "running", error: null });
-              broadcastThreadStatus(id, "running");
-              resumed = true;
-            } catch { /* session may be dead — start a new one below */ }
+        const current = threadService.getById(id);
+        if (current?.status === "completed" && current.prState === "creating") {
+          const { authorization, cookie } = request.headers;
+          const headers = {
+            host: request.host,
+            "x-jait-thread-automatic": recoveryToken,
+            ...(authorization ? { authorization } : {}),
+            ...(cookie ? { cookie } : {}),
+          };
+          const payload = { message: resumeMessage, titleTask: "" };
+          let response = await app.inject({ method: "POST", url: `/api/threads/${id}/send`, headers, payload });
+          const failed = threadService.getById(id);
+          if (response.statusCode === 502 && current.providerSessionId && failed?.status === "error" &&
+            failed.prState === "creating" && failed.providerSessionId === null) {
+            // Some providers only report a stale session when sending a turn.
+            response = await app.inject({ method: "POST", url: `/api/threads/${id}/start`, headers, payload });
           }
-
-          // 2) If existing session was dead or absent, start a fresh session
-          if (!resumed) {
-            try {
-              const wdir = thread.workingDirectory ?? process.cwd();
-              const mcpServers = providerRegistry.buildJaitMcpServerRefs(config, getRequestBaseUrl(request), {
-                userId: thread.userId ?? undefined,
-                sessionId: id,
-                projectRoot: wdir,
-                runtimeMode: (thread.runtimeMode as "full-access" | "supervised") ?? "full-access",
-              });
-              const newSession = await provider.startSession({
-                threadId: id,
-                workingDirectory: wdir,
-                mode: (thread.runtimeMode as "full-access" | "supervised") ?? "full-access",
-                model: thread.model ?? undefined,
-                reasoningEffort: thread.reasoningEffort ?? undefined,
-                mcpServers,
-              });
-
-              // Set up event listener for the new session
-              const prevUnsub = threadUnsubs.get(id);
-              if (prevUnsub) { prevUnsub(); threadUnsubs.delete(id); }
-
-              const unsub = provider.onEvent(buildThreadEventHandler(id, newSession.id, thread.providerId as ProviderId));
-              threadUnsubs.set(id, unsub);
-              registerThreadResume(id, async (message) => {
-                const activeThread = threadService.getById(id);
-                if (!activeThread?.providerSessionId || activeThread.status !== "running") {
-                  return { status: "not-running" };
-                }
-                const queued = pendingInterventionMessages.get(id) ?? [];
-                queued.push(message);
-                pendingInterventionMessages.set(id, queued);
-                return { status: "queued" };
-              });
-
-              // Send the turn first — only mark running if it succeeds
-              try {
-                await provider.sendTurn(newSession.id, resumeMessage);
-                threadService.markRunning(id, newSession.id);
-                broadcastThreadStatus(id, "running");
-                const userActivity = threadService.addActivity(id, "message", resumeMessage.slice(0, 500), { role: "user", content: resumeMessage });
-                broadcastThreadEvent(id, "activity", { activity: userActivity });
-                resumed = true;
-              } catch {
-                // sendTurn failed on new session — clean up
-                unsub(); threadUnsubs.delete(id);
-              }
-            } catch { /* session start failed */ }
-          }
+          resumed = response.statusCode < 300;
         }
 
-        // If resume failed, revert thread to completed (not stuck as "running")
-        if (!resumed) {
-          const completedThread = threadService.update(id, {
-            status: "completed",
-            error: "Push failed and automatic resume was not possible. Use the Start button to retry manually.",
-            completedAt: new Date().toISOString(),
+        const afterResume = threadService.getById(id);
+        if (afterResume?.prState === "creating") {
+          const updated = threadService.update(id, {
             prState: null,
+            ...(!resumed && afterResume.status === "completed" ? {
+              error: "Push failed and automatic resume was not possible. Use the Start button to retry manually.",
+            } : {}),
           });
-          if (completedThread) {
-            broadcastThreadEvent(id, "updated", { thread: completedThread });
-          }
-          broadcastThreadStatus(id, "completed");
-        } else {
-          const resumedThread = threadService.update(id, { prState: null });
-          if (resumedThread) {
-            broadcastThreadEvent(id, "updated", { thread: resumedThread });
-          }
+          if (updated) broadcastThreadEvent(id, "updated", { thread: updated });
+          if (!resumed && updated?.status === "completed") broadcastThreadStatus(id, "completed");
         }
 
         return reply.status(200).send({
