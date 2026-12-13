@@ -492,6 +492,7 @@ export interface ChatMessage {
   toolCalls?: ToolCallInfo[]
   /** Outbound model request snapshots that produced this response. */
   contextFlow?: LlmContextFlow
+  contextActivityId?: string
   /** Lightweight badge: message has a contextFlow payload (lazy-loaded on demand). */
   hasContextFlow?: boolean
   /** Lightweight badge: message has injected memory provenance (lazy-loaded). */

@@ -290,10 +290,10 @@ export class SessionService {
 
   recentProviderUsage(userId: string, now = Date.now()) {
     const since = new Date(now - 90 * 86_400_000).toISOString();
-    const provider = sql<string | null>`case when json_valid(${messages.contextFlow}) then json_extract(${messages.contextFlow}, '$.provider') end`;
+    const provider = sql<string | null>`messages.usage_provider`;
     return this.db.select({ provider, replies: sql<number>`count(*)`, lastReply: sql<string>`max(${messages.createdAt})` })
       .from(messages).innerJoin(sessions, eq(sessions.id, messages.sessionId))
-      .where(and(eq(sessions.userId, userId), eq(messages.role, "assistant"), sql`${messages.createdAt} >= ${since}`))
+      .where(and(eq(sessions.userId, userId), sql`${messages.role} = 'assistant'`, sql`${messages.createdAt} >= ${since}`))
       .groupBy(provider).having(sql`typeof(${provider}) = 'text'`)
       .orderBy(sql`count(*) desc`, sql`max(${messages.createdAt}) desc`, provider).all()
       .flatMap(row => row.provider ? [{ providerId: row.provider, replies: row.replies, lastReply: row.lastReply }] : []);

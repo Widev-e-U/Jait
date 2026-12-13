@@ -8,7 +8,7 @@
 
 import { AgentControlService } from "./agent-control.js";
 import { sessionTeamHandoffAuthority } from "./team-handoff-authority.js";
-import { and, eq, desc, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, desc, getTableColumns, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import type { ExecutionCheckpoint } from "./execution-guard.js";
 import type { JaitDB } from "../db/connection.js";
 import { agentThreads, agentThreadActivities, personaAgents, threadRecovery, teamDeliveries } from "../db/schema.js";
@@ -587,7 +587,7 @@ export class ThreadService {
     return query.all().map(decodeThreadActivity);
   }
 
-  getActivityPage(threadId: string, before?: ThreadActivityCursor): ThreadActivityPage {
+  getActivityPage(threadId: string, before?: ThreadActivityCursor, deferContext = false): ThreadActivityPage {
     const rowId = sql<number>`rowid`;
     const filters = [
       eq(agentThreadActivities.threadId, threadId),
@@ -597,7 +597,14 @@ export class ThreadService {
     if (before) {
       filters.push(sql`(${agentThreadActivities.createdAt}, rowid) < (${before.createdAt}, ${before.rowId})`);
     }
-    const rows = this.db.select({ activity: agentThreadActivities, rowId })
+    // Keep the activity ID and position, but avoid decoding model traces until opened.
+    const activityColumns = getTableColumns(agentThreadActivities);
+    const rows = this.db.select({ activity: {
+      ...activityColumns,
+      payload: deferContext
+        ? sql<string | null>`CASE WHEN ${activityColumns.kind} <> 'context_flow' THEN ${activityColumns.payload} END`
+        : activityColumns.payload,
+    }, rowId })
       .from(agentThreadActivities)
       .where(and(...filters))
       .orderBy(desc(agentThreadActivities.createdAt), desc(rowId))
@@ -611,6 +618,7 @@ export class ThreadService {
     let pageBytes = Buffer.byteLength(JSON.stringify(latestTodo)) + 128;
     for (const { activity: row } of rows.slice(0, TRANSCRIPT_PAGE_SIZE)) {
       const activity = summarizeThreadActivity(row);
+      if (deferContext && row.kind === "context_flow") activity.detailsDeferred = true;
       pageBytes += Buffer.byteLength(JSON.stringify(activity)) + 1;
       if (activities.length > 0 && pageBytes > TRANSCRIPT_PAGE_BYTES) break;
       activities.push(activity);
@@ -638,6 +646,13 @@ export class ThreadService {
       olderCursor,
       ...(before ? {} : { latestTodo }),
     };
+  }
+
+  getContextActivity(threadId: string, activityId: string): ThreadActivity | undefined {
+    const row = this.db.select().from(agentThreadActivities)
+      .where(and(eq(agentThreadActivities.threadId, threadId), eq(agentThreadActivities.id, activityId),
+        eq(agentThreadActivities.kind, "context_flow"))).get();
+    return row && decodeThreadActivity(row);
   }
 
   getToolResultActivity(threadId: string, activityId: string): ThreadActivity | undefined {

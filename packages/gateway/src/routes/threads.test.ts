@@ -315,8 +315,19 @@ describe("thread routes", () => {
       expect(full.json()).toMatchObject({ activity: { id: result.id, payload: { data: { output } } } });
       const legacy = await app.inject({ url: transcript, headers });
       expect(legacy.json()).toEqual({ activities: [full.json().activity] });
+      const trace = service.addActivity(thread.id, "context_flow", "Context", { rounds: [{ output }] });
+      const contextUrl = `${transcript}/${trace.id}/context-flow`;
+      const deferred = await app.inject({ url: `${transcript}?view=transcript&context=deferred`, headers });
+      expect(deferred.json().activities.at(-1)).toMatchObject({ id: trace.id, detailsDeferred: true });
+      expect(deferred.body).not.toContain(output);
+      const context = await app.inject({ url: contextUrl, headers });
+      expect(context.headers["cache-control"]).toBe("private, no-store");
+      expect(context.json().activity.payload).toEqual({ rounds: [{ output }] });
       for (const [url, access] of [
         [detail, otherHeaders],
+        [contextUrl, otherHeaders],
+        [`${transcript}/${result.id}/context-flow`, headers],
+        [`/api/threads/${other.id}/activities/${trace.id}/context-flow`, headers],
         [`/api/threads/${other.id}/activities/${result.id}/tool-details`, headers],
         [`${transcript}?view=transcript`, otherHeaders],
       ] as const) {

@@ -857,7 +857,7 @@ export class AgentsApi {
   }
 
   async getActivityPage(threadId: string, before?: string, signal?: AbortSignal): Promise<ThreadActivityPage> {
-    const params = new URLSearchParams({ view: 'transcript' })
+    const params = new URLSearchParams({ view: 'transcript', context: 'deferred' })
     if (before) params.set('before', before)
     const res = await fetch(`${API_URL}/api/threads/${encodeURIComponent(threadId)}/activities?${params}`, {
       headers: this.getHeaders(),
@@ -870,6 +870,15 @@ export class AgentsApi {
       return { activities: page.activities.reverse(), olderCursor: null }
     }
     return { ...page, olderCursor: page.olderCursor }
+  }
+
+  async getThreadContext(threadId: string, activityId: string): Promise<Record<string, unknown>> {
+    const res = await fetch(`${API_URL}/api/threads/${encodeURIComponent(threadId)}/activities/${encodeURIComponent(activityId)}/context-flow`, {
+      headers: this.getHeaders(),
+    })
+    if (!res.ok) throw new Error(`Failed to load thread context: ${res.statusText}`)
+    const { activity } = await res.json() as { activity: ThreadActivity }
+    return (activity.payload ?? {}) as Record<string, unknown>
   }
 
   async getThreadToolDetails(threadId: string, activityId: string, signal?: AbortSignal): Promise<ThreadActivity> {

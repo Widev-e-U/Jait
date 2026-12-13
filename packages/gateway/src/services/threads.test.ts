@@ -25,6 +25,20 @@ describe("ThreadService activity persistence", () => {
     sqlite.close();
   });
 
+  it("defers context only for opted-in readers and scopes details to the owning thread", () => {
+    const payload = { rounds: [{ content: "x".repeat(100_000) }] };
+    const trace = service.addActivity(threadId, "context_flow", "Trace", payload);
+    const message = service.addActivity(threadId, "message", "Hi", { role: "assistant", content: "Hi" });
+    const page = service.getActivityPage(threadId, undefined, true);
+    expect(page.activities[0]).toMatchObject({ id: trace.id, detailsDeferred: true });
+    expect(page.activities[0]?.payload).toBeUndefined();
+    expect(page.activities[1]?.payload).toEqual(message.payload);
+    expect(service.getActivityPage(threadId).activities[0]?.payload).toEqual(payload);
+    expect(service.getContextActivity(threadId, trace.id)?.payload).toEqual(payload);
+    expect(service.getContextActivity("other", trace.id)).toBeUndefined();
+    expect(service.getContextActivity(threadId, message.id)).toBeUndefined();
+  });
+
   it("pages same-timestamp transcript activities in order and keeps full tool details available", () => {
     const todo = service.addActivity(threadId, "todo", "Saved checklist", { items: [{ content: "Check paging" }] });
     const expected: string[] = [];

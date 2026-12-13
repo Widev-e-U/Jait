@@ -24,6 +24,7 @@ import { inferThreadRepositoryName } from '@/lib/automation-repositories'
 import { agentsApi, type ProviderId, type RuntimeMode } from '@/lib/agents-api'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import type { ChatAttachment } from '@/hooks/useChat'
+import { parseContextFlowEvent } from '@/lib/context-flow'
 import { resolveThreadToolDetails } from '@/lib/activity-to-messages'
 import type { UserMessageSegment } from '@/lib/user-message-segments'
 import type { ResponseStyle } from '@jait/shared'
@@ -249,6 +250,7 @@ export function ThreadsPage({
         msg.content,
         msg.thinking,
         contextFlowFingerprint,
+        msg.contextActivityId,
         toolCallsFp,
         segmentsFp,
         isStreaming,
@@ -259,7 +261,7 @@ export function ThreadsPage({
       }
       const element = (
         <Message
-          key={msg.id}
+          key={msg.contextActivityId ?? msg.id}
           messageId={msg.id}
           messageIndex={idx}
           messageFromEnd={automationMessages.length - 1 - idx}
@@ -267,6 +269,9 @@ export function ThreadsPage({
           kind={msg.kind}
           content={msg.content}
           contextFlow={msg.contextFlow}
+          fetchThreadContext={activeThreadId && msg.contextActivityId
+            ? () => agentsApi.getThreadContext(activeThreadId, msg.contextActivityId!).then(parseContextFlowEvent)
+            : undefined}
           toolCalls={msg.toolCalls}
           loadToolDetails={loadToolDetails}
           segments={msg.segments}

@@ -13,7 +13,7 @@
  */
 
 import type { ThreadActivity } from '@/lib/agents-api'
-import type { ChatMessage, LlmContextFlow, MessageSegment } from '@/hooks/useChat'
+import type { ChatMessage, MessageSegment } from '@/hooks/useChat'
 import { parseContextFlowEvent } from '@/lib/context-flow'
 import { parseUserMessageSegments, userMessageTextFromSegments } from '@/lib/user-message-segments'
 import type { ToolCallInfo } from '@/components/chat/tool-call-card'
@@ -354,19 +354,14 @@ export function activitiesToMessages(activities: ThreadActivity[]): ChatMessage[
       // ── Context flow (trace data) ─────────────────────────────
       case 'context_flow': {
         // Attach the context flow to the current or most recent assistant message
-        const flow: LlmContextFlow = parseContextFlowEvent(payload)
         const cur = current as ChatMessage | null
-        if (cur && cur.role === 'assistant') {
-          cur.contextFlow = flow
-        } else {
-          // Walk backwards to find the last assistant message
-          for (let i = messages.length - 1; i >= 0; i--) {
-            const msg = messages[i] as ChatMessage | undefined
-            if (msg && msg.role === 'assistant') {
-              msg.contextFlow = flow
-              break
-            }
-          }
+        let target = cur?.role === 'assistant' ? cur : undefined
+        for (let i = messages.length - 1; !target && i >= 0; i--) {
+          if (messages[i]?.role === 'assistant') target = messages[i]
+        }
+        if (target) {
+          target.contextActivityId = act.detailsDeferred ? act.id : undefined
+          target.contextFlow = act.detailsDeferred ? undefined : parseContextFlowEvent(payload)
         }
         break
       }

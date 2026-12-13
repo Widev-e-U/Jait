@@ -1951,4 +1951,16 @@ export const migrations: Migration[] = [
       db.exec("ALTER TABLE user_settings ADD COLUMN model_recents TEXT");
     },
   },
+  {
+    id: 95, name: "indexed_provider_usage",
+    run(db) {
+      // SQLite can read a virtual column directly from its index. Repeating the
+      // CASE in GROUP BY instead still decodes every context trace on each read.
+      db.exec(`ALTER TABLE messages ADD COLUMN usage_provider GENERATED ALWAYS AS (
+        CASE WHEN json_valid(context_flow) THEN json_extract(context_flow, '$.provider') END
+      ) VIRTUAL`);
+      db.exec(`CREATE INDEX idx_messages_provider_usage
+        ON messages(session_id, created_at, usage_provider) WHERE role = 'assistant'`);
+    },
+  },
 ];

@@ -9,8 +9,8 @@ interface HistoryToolResult {
   output?: unknown;
 }
 
-const MAX_PREVIEW_BYTES = 2_048;
-const MAX_RESULT_BYTES = 4_096;
+const MAX_PREVIEW_BYTES = 384;
+const MAX_RESULT_BYTES = 1_024;
 const RESULT_METADATA_KEYS = [
   "terminalId", "surfaceId", "id", "executionId", "actionId", "exitCode", "timedOut", "status", "isBackground", "needsInteraction",
   "outputOffset", "outputEndOffset", "nextOutputOffset", "durationMs", "pid", "command", "cwd",

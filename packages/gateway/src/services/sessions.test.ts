@@ -23,6 +23,24 @@ describe("SessionService", () => {
     sqlite.close();
   });
 
+  it("ranks only recent owned assistant replies and tracks corrected traces", () => {
+    const sessionId = sessions.create({ userId }).id;
+    const foreign = sessions.create({ userId: "someone-else" }).id;
+    const createdAt = new Date().toISOString();
+    const base = { sessionId, content: "", role: "assistant", createdAt, contextFlow: '{"provider":"alpha"}' };
+    db.insert(messages).values([
+      { ...base, id: "first" }, { ...base, id: "second" },
+      { ...base, id: "old", createdAt: "2000-01-01T00:00:00.000Z" },
+      { ...base, id: "foreign", sessionId: foreign },
+      { ...base, id: "user", role: "user" },
+      { ...base, id: "broken", contextFlow: "{" },
+      { ...base, id: "number", contextFlow: '{"provider":7}' },
+    ]).run();
+    expect(sessions.recentProviderUsage(userId)).toEqual([{ providerId: "alpha", replies: 2, lastReply: createdAt }]);
+    sqlite.exec(`UPDATE messages SET context_flow = '{"provider":"beta"}' WHERE id = 'second'`);
+    expect(sessions.recentProviderUsage(userId).map(row => row.providerId)).toEqual(["alpha", "beta"]);
+  });
+
   it("lists only owned direct agent chats with the latest visible message preview", () => {
     const direct = sessions.create({ userId, projectId: "outside-sidebar-page" });
     const personal = sessions.create({ userId });
