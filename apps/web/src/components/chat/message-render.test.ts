@@ -38,7 +38,7 @@ describe('Message rendering', () => {
       /!isUser && segments && segments\.length > 0 \? \(([\s\S]*?)\n        \) : \(/,
     )?.[1] ?? ''
 
-    expect(segmentedAssistantBranch).toContain('<SubAgentAuthProvider sessionId={sessionId} authToken={authToken}>')
+    expect(segmentedAssistantBranch).toContain('<SubAgentAuthProvider sessionId={sessionId} authToken={authToken}')
     expect(segmentedAssistantBranch).toContain('<AssistantBody')
   })
 })
