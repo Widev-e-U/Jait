@@ -78,6 +78,20 @@ interface ProviderDef {
   description: string
 }
 
+/**
+ * Whether the open picker should visibly show "Checking providers…" while a
+ * background re-probe runs. The blocking `isProviderLoading` state only covers
+ * the first load (`!providersLoaded`); re-probes after that must still be
+ * visible instead of silently flipping rows to "unavailable" when they land.
+ */
+export function isProvidersReprobingVisible(input: {
+  providersLoaded: boolean
+  providersLoading: boolean
+  providersError: unknown
+}): boolean {
+  return Boolean(input.providersLoaded && input.providersLoading && !input.providersError)
+}
+
 export function resolveProviderModelReconciliation(input: {
   provider: string
   activeScopeKey: string
@@ -366,7 +380,11 @@ export function ProviderModelSelector({
     error: providersError,
     refresh: refreshProviders,
   } = useProviders()
+  // Blocking load (trigger spin only) happens before the first response; after
+  // that, a background re-probe must still be visible inside the open picker
+  // instead of silently flipping providers to "unavailable" when it lands.
   const isProviderLoading = Boolean(loading || (!providersLoaded && providersLoading && !providersError))
+  const isProvidersReprobing = isProvidersReprobingVisible({ providersLoaded, providersLoading, providersError })
   const [modelReloadVersion, setModelReloadVersion] = useState(0)
   const [providerActionBusy, setProviderActionBusy] = useState<{ provider: ProviderId; action: 'refresh' | 'logout' | 'update' } | null>(null)
   const providerActionRef = useRef(false)
@@ -1272,6 +1290,12 @@ export function ProviderModelSelector({
           </TooltipHint>
         )}
       </div>
+      {isProvidersReprobing && (
+        <div className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground" role="status" aria-live="polite">
+          <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />
+          Checking providers…
+        </div>
+      )}
       {repoRuntime?.loading && (
         <div className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
           <Loader2 className="h-3 w-3 animate-spin" />

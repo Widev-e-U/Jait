@@ -29,6 +29,36 @@ export interface ProviderSnapshot {
 /** How long a computed snapshot stays fresh before a background refresh. */
 const SNAPSHOT_TTL_MS = 60_000;
 
+/** Snapshot TTL is short so a failed probe round is retried soon. */
+export const SNAPSHOT_FAILURE_TTL_MS = SNAPSHOT_TTL_MS;
+
+/**
+ * Max providers probed at once. Each ACP auth probe spawns a CLI process and
+ * waits for its initialize handshake; probing every provider simultaneously
+ * (7+ CLIs cold-starting together, e.g. right after a gateway restart) made
+ * every handshake blow the 20s probe timeout under load, so the whole list
+ * flipped to "unavailable". Two at a time keeps handshakes fast and honest.
+ */
+export const PROBE_CONCURRENCY = 2;
+
+export async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      const item = items[index] as T;
+      results[index] = await fn(item);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 export class ProviderSnapshotCache {
   private snapshot: ProviderSnapshot[] | null = null;
   private computedAt = 0;
@@ -82,26 +112,24 @@ export class ProviderSnapshotCache {
 
   private async compute(): Promise<ProviderSnapshot[]> {
     const providers = this.registry.list();
-    return Promise.all(
-      providers.map(async (p) => {
-        const installed = await p.checkAvailability().catch(() => false);
-        const auth = await p.getAuthStatus?.().catch(() =>
-          p.info.auth
-            ? { ...p.info.auth, authenticated: null, detail: "Failed to check provider auth status." }
-            : undefined,
-        );
-        return {
-          id: p.id,
-          providerType: p.providerType ?? p.info.providerType,
-          name: p.info.name,
-          description: p.info.description,
-          available: p.info.available,
-          installed,
-          unavailableReason: p.info.unavailableReason,
-          modes: p.info.modes,
-          auth: auth ?? p.info.auth,
-        };
-      }),
-    );
+    return mapWithConcurrency(providers, PROBE_CONCURRENCY, async (p) => {
+      const installed = await p.checkAvailability().catch(() => false);
+      const auth = await p.getAuthStatus?.().catch(() =>
+        p.info.auth
+          ? { ...p.info.auth, authenticated: null, detail: "Failed to check provider auth status." }
+          : undefined,
+      );
+      return {
+        id: p.id,
+        providerType: p.providerType ?? p.info.providerType,
+        name: p.info.name,
+        description: p.info.description,
+        available: p.info.available,
+        installed,
+        unavailableReason: p.info.unavailableReason,
+        modes: p.info.modes,
+        auth: auth ?? p.info.auth,
+      };
+    });
   }
 }

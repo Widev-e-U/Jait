@@ -99,6 +99,10 @@ const ACP_PROBE_CLOSE_TIMEOUT_MS = 1_000;
 const AVAILABILITY_PROBE_TIMEOUT_MS = 5_000;
 /** How long a computed auth status stays fresh before re-probing. */
 const AUTH_STATUS_TTL_MS = 5 * 60_000;
+/** Failed ACP probes (timeouts, spawn hiccups under load) are cached only
+ * briefly — a transient 20s timeout must not brand a healthy provider
+ * "unavailable" for the full auth-status TTL. */
+export const AUTH_STATUS_FAILURE_TTL_MS = 15_000;
 const REPLAYABLE_EVENT_TTL_MS = 30_000;
 const REPLAYABLE_EVENT_LIMIT = 20;
 
@@ -851,7 +855,10 @@ export class AcpProvider implements CliProviderAdapter {
         ? formatAcpAuthDetail(this.info.name, authenticated)
         : formatCliAuthDetail(this.info.name, authenticated, logout)),
     };
-    this.cachedAuthStatus = { status: result, expiresAt: Date.now() + AUTH_STATUS_TTL_MS };
+    this.cachedAuthStatus = {
+      status: result,
+      expiresAt: Date.now() + (this.acpStartupError ? AUTH_STATUS_FAILURE_TTL_MS : AUTH_STATUS_TTL_MS),
+    };
     return result;
   }
 

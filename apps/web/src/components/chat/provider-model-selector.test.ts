@@ -10,6 +10,7 @@ import {
   providerBrandIconOrNull,
   providerIconFor,
   providerRemoteIconUrl,
+  isProvidersReprobingVisible,
   resolveInitialModelScroll,
   resolveProviderModelReconciliation,
 } from './provider-model-selector'
@@ -157,5 +158,12 @@ describe('provider selector loading state', () => {
     expect(html).toContain('animate-spin')
     expect(html).not.toContain('aria-label="Provider ')
     expect(html).not.toContain('>Jait<')
+  })
+
+  it('shows the checking indicator while providers re-probe after the first load', () => {
+    expect(isProvidersReprobingVisible({ providersLoaded: true, providersLoading: true, providersError: null })).toBe(true)
+    expect(isProvidersReprobingVisible({ providersLoaded: true, providersLoading: false, providersError: null })).toBe(false)
+    expect(isProvidersReprobingVisible({ providersLoaded: false, providersLoading: true, providersError: null })).toBe(false)
+    expect(isProvidersReprobingVisible({ providersLoaded: true, providersLoading: true, providersError: new Error('boom') })).toBe(false)
   })
 })

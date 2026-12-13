@@ -82,9 +82,12 @@ const favoriteIds = ['gemma4:26b', 'agy/claude-opus-4-6-thinking']
 
 test('mobile model list keeps rows separated, favorites visible and groups collapsible', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {
-    providers, remoteProviders: [],
-  } }))
+  let finishRefresh!: () => void
+  const firstRefresh = new Promise<void>(resolve => { finishRefresh = resolve })
+  await page.route(/\/api\/providers(?:\?|$)/, async route => {
+    if (new URL(route.request().url()).searchParams.has('fresh')) await firstRefresh
+    await route.fulfill({ json: { providers, remoteProviders: [] } })
+  })
   await page.route('**/api/providers/*/models*', route => route.fulfill({ json: { models, currentBackend: 'ollama' } }))
   await page.route(url => url.pathname === '/', async route => {
     const response = await route.fetch()
@@ -130,6 +133,11 @@ test('mobile model list keeps rows separated, favorites visible and groups colla
   }
 
   await openPicker()
+  const checkingProviders = page.getByText('Checking providers…', { exact: true })
+  await expect(checkingProviders).toBeVisible()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/provider-selector-checking.png') })
+  finishRefresh()
+  await expect(checkingProviders).toBeHidden()
   await assertRowsSeparated('open at selected model')
   await page.screenshot({
     path: path.resolve(__dirname, `../../.jait/shots/provider-selector-model-list-390.png`),
