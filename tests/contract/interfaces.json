@@ -53507,7 +53507,7 @@
     },
     {
       "path": "packages/shared/package.json",
-      "fingerprint": "524cd99bdcca9ac2",
+      "fingerprint": "6bfc3d0dfa95ea5e",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -53515,7 +53515,7 @@
       "interface_ids": [
         "packages/shared/package.json#dependency:zod"
       ],
-      "claims_fingerprint": "68fdf07953e95f06",
+      "claims_fingerprint": "3ca97f7a4b477d77",
       "claims": [
         {
           "id": "packages/shared/package.json#dependency:zod",
@@ -53523,7 +53523,7 @@
           "name": "zod",
           "start": 0,
           "end": 1185,
-          "fingerprint": "524cd99bdcca9ac2",
+          "fingerprint": "6bfc3d0dfa95ea5e",
           "details": {
             "version": "^4.6.7"
           },
