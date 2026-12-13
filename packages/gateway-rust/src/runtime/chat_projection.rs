@@ -970,7 +970,13 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     );
                 }
                 // Discarded attempt deltas were filtered before projection.
-                Some("content_rollback" | "context_usage" | "request" | "done" | "tool.approval-required") => {}
+                Some(
+                    "content_rollback"
+                    | "context_usage"
+                    | "request"
+                    | "done"
+                    | "tool.approval-required",
+                ) => {}
                 Some("activity" | "session.started") if frame["sessionId"] == session => {}
                 _ => return Err("Unprojected stream frame".into()),
             }

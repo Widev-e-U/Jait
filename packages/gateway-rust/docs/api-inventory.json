@@ -3,13 +3,13 @@
     "httpTotal": 528,
     "native-tested": 528,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 725,
-    "nativeTestedDenominator": 725,
+    "nativeTested": 723,
+    "nativeTestedDenominator": 723,
     "nativeTestedPct": 100,
-    "wsTotal": 161,
+    "wsTotal": 159,
     "wsUpgrades": 6,
-    "wsInbound": 48,
-    "wsOutboundCandidates": 107,
+    "wsInbound": 47,
+    "wsOutboundCandidates": 106,
     "wsWithoutDirectionalRustReference": 0,
     "clientPathCandidates": 288,
     "clientOnlyRoutes": 4,
@@ -25,7 +25,7 @@
       "missing": 0
     },
     "wsRustStatus": {
-      "native-tested": 161,
+      "native-tested": 159,
       "native-untested": 0,
       "missing": 0
     },
@@ -9404,19 +9404,6 @@
       "rustStatus": "native-tested"
     },
     {
-      "type": "chat.open",
-      "direction": "client-to-server-candidate",
-      "rustReference": true,
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_voice_assistant_ws.rs",
-          "name": "voice_assistant_persists_ordered_transcripts_for_the_owner"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
       "type": "commit",
       "direction": "client-to-server-candidate",
       "rustReference": true,
@@ -10181,23 +10168,6 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "chat_move_broadcasts_only_after_valid_changes_through_the_binary"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
-      "type": "chat.session",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_voice_assistant_ws.rs",
-          "name": "voice_assistant_persists_ordered_transcripts_for_the_owner"
-        },
-        {
-          "file": "tests/binary_voice_assistant_ws.rs",
-          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
         }
       ],
       "rustStatus": "native-tested"
@@ -11671,7 +11641,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3190 wakeLoop"
+        "routes/chat.ts:3184 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12218,14 +12188,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4907 setInterval",
-        "routes/chat.ts:7158 setInterval",
-        "routes/chat.ts:7272 setInterval",
-        "routes/chat.ts:7280 setInterval",
-        "routes/chat.ts:7368 setInterval",
-        "routes/chat.ts:7402 setInterval",
-        "routes/chat.ts:7480 setInterval",
-        "routes/chat.ts:7496 setInterval"
+        "routes/chat.ts:4901 setInterval",
+        "routes/chat.ts:7152 setInterval",
+        "routes/chat.ts:7266 setInterval",
+        "routes/chat.ts:7274 setInterval",
+        "routes/chat.ts:7362 setInterval",
+        "routes/chat.ts:7396 setInterval",
+        "routes/chat.ts:7474 setInterval",
+        "routes/chat.ts:7490 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12268,7 +12238,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5791 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5785 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12402,14 +12372,14 @@
     {
       "key": "tools/agent-loop.ts|parseOllamaStream",
       "sites": [
-        "tools/agent-loop.ts:1479 while (true)"
+        "tools/agent-loop.ts:1477 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "tools/agent-loop.ts|parseOpenAIStream",
       "sites": [
-        "tools/agent-loop.ts:1917 while (true)"
+        "tools/agent-loop.ts:1915 while (true)"
       ],
       "reason": "parses one provider stream"
     },
