@@ -3192,13 +3192,17 @@ async fn admit_thread_turn(
             crate::services::team_handoff_authority::StoredRuntimeMode::FullAccess => "full-access",
         };
         let thread_id = id.clone();
-        let _ = state.auth.worker().run(move |db| {
-            db.execute(
-                "UPDATE agent_threads SET runtime_mode = ?2 WHERE id = ?1",
-                rusqlite::params![thread_id.as_str(), mode],
-            )?;
-            Ok::<_, DbError>(())
-        });
+        let _ = state
+            .auth
+            .worker()
+            .run(move |db| {
+                db.execute(
+                    "UPDATE agent_threads SET runtime_mode = ?2 WHERE id = ?1",
+                    rusqlite::params![thread_id.as_str(), mode],
+                )?;
+                Ok::<_, DbError>(())
+            })
+            .await;
     }
     let status = status.unwrap_or_default();
     if action == ThreadAction::Resume {
