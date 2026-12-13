@@ -826,3 +826,50 @@ async fn outlook_message_transfers_stop_at_the_first_unconfirmed_message() {
         assert_eq!(body, json!({"destinationId":"archive"}));
     }
 }
+
+#[tokio::test]
+async fn outlook_attachment_pages_keep_the_message_and_graph_origin_scoped() {
+    let cursor = "https://graph.microsoft.com/v1.0/me/messages/a%2Fb/attachments?$skiptoken=next";
+    let (http, requests) = fixture(vec![
+        json!({"value":[{"id":"file","name":"sample.txt","size":3,"contentType":"text/plain","isInline":false,"@odata.type":"#microsoft.graph.fileAttachment"}],"@odata.nextLink":cursor}),
+        json!({"value":[{"id":"cloud-ref","name":"Reference","@odata.type":"#microsoft.graph.referenceAttachment"}]}),
+    ]);
+    let client = outlook::OutlookClient::new(http);
+    let (attachments, next) = client
+        .list_attachment_page("token", "a/b", None)
+        .await
+        .unwrap();
+    assert_eq!(next.as_deref(), Some(cursor));
+    assert_eq!(
+        serde_json::to_value(&attachments[0]).unwrap(),
+        json!({"id":"file","name":"sample.txt","size":3,"contentType":"text/plain","isInline":false,"kind":"fileAttachment"})
+    );
+    for (message, invalid) in [
+        ("other", cursor),
+        (
+            "a/b",
+            "https://not-graph.example/v1.0/me/messages/a%2Fb/attachments?$skiptoken=next",
+        ),
+        ("..", cursor),
+    ] {
+        assert!(
+            client
+                .list_attachment_page("token", message, Some(invalid))
+                .await
+                .is_err()
+        );
+    }
+    let (attachments, next) = client
+        .list_attachment_page("token", "a/b", Some(cursor))
+        .await
+        .unwrap();
+    assert_eq!(attachments[0].kind.as_deref(), Some("referenceAttachment"));
+    assert_eq!(next, None);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[0].url,
+        "https://graph.microsoft.com/v1.0/me/messages/a%2Fb/attachments?$top=25&$select=id,name,size,contentType,isInline"
+    );
+    assert_eq!(requests[1].url, cursor);
+}

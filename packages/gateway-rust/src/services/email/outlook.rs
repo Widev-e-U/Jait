@@ -67,6 +67,21 @@ fn graph_page_path(collection: &str, cursor: &str) -> Result<String, String> {
     Ok(path)
 }
 
+fn describe_attachment(attachment: &Value) -> MailAttachmentSummary {
+    MailAttachmentSummary {
+        id: text(attachment, "id"),
+        name: text(attachment, "name"),
+        size: attachment["size"].as_u64(),
+        content_type: attachment["contentType"].as_str().map(str::to_owned),
+        is_inline: attachment["isInline"].as_bool(),
+        kind: attachment["@odata.type"].as_str().map(|kind| {
+            kind.strip_prefix("#microsoft.graph.")
+                .unwrap_or(kind)
+                .to_owned()
+        }),
+    }
+}
+
 fn describe_folder(folder: &Value) -> Result<EmailFolder, String> {
     Ok(EmailFolder {
         id: required(folder, "id")?,
@@ -439,19 +454,67 @@ impl OutlookClient {
                 })),
             )
             .await?;
-        Ok(MailAttachmentSummary {
-            id: text(&attachment, "id"),
-            name: text(&attachment, "name"),
-            size: attachment["size"].as_u64(),
-            content_type: attachment["contentType"].as_str().map(str::to_owned),
-            is_inline: attachment["isInline"].as_bool(),
-            kind: attachment["@odata.type"].as_str().map(|kind| {
-                kind.strip_prefix("#microsoft.graph.")
-                    .unwrap_or(kind)
-                    .to_owned()
-            }),
-        })
+        Ok(describe_attachment(&attachment))
     }
+
+    pub(super) async fn list_attachment_page(
+        &self,
+        token: &str,
+        id: &str,
+        cursor: Option<&str>,
+    ) -> Result<(Vec<MailAttachmentSummary>, Option<String>), String> {
+        if matches!(id, "" | "." | "..") {
+            return Err("Invalid Outlook identifier.".into());
+        }
+        let collection = format!("/me/messages/{}/attachments", enc(id));
+        let path = match cursor {
+            Some(cursor) => graph_page_path(&collection, cursor)?,
+            None => format!("{collection}?$top=25&$select=id,name,size,contentType,isInline"),
+        };
+        let data = self.request(token, &path, "GET", None).await?;
+        let attachments = array(&data, "value")?
+            .iter()
+            .map(describe_attachment)
+            .collect();
+        let next = data["@odata.nextLink"].as_str().map(String::from);
+        Ok((attachments, next))
+    }
+
+    pub(super) async fn download_attachment(
+        &self,
+        download: &transport::OutlookAttachmentDownload,
+        token: &str,
+        message: &str,
+        attachment: &str,
+    ) -> Result<(MailAttachmentSummary, Vec<u8>), String> {
+        if [message, attachment]
+            .iter()
+            .any(|id| matches!(*id, "" | "." | ".."))
+        {
+            return Err("Invalid Outlook identifier.".into());
+        }
+        let path = format!(
+            "/me/messages/{}/attachments/{}?$select=id,name,size,contentType,isInline",
+            enc(message),
+            enc(attachment)
+        );
+        let metadata = describe_attachment(&self.request(token, &path, "GET", None).await?);
+        if metadata.kind.as_deref() == Some("referenceAttachment") {
+            return Err(
+                "This Outlook attachment is a cloud reference. Open the linked file in Outlook."
+                    .into(),
+            );
+        }
+        if metadata
+            .size
+            .is_some_and(|size| size > transport::OUTLOOK_ATTACHMENT_LIMIT as u64)
+        {
+            return Err("Outlook attachment exceeds the 25 MiB download limit.".into());
+        }
+        let bytes = download.get(token, message, attachment).await?;
+        Ok((metadata, bytes))
+    }
+
     pub async fn remove_draft_attachment(
         &self,
         token: &str,

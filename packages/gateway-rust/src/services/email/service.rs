@@ -6,7 +6,7 @@ use super::{
     oauth::{self, EmailOAuthClient, OAuthClientCredentials},
     outlook::{OutlookClient, OutlookFolderMutation},
     remote_images::ImageResolver,
-    transport::Transport,
+    transport::{OutlookAttachmentDownload, Transport},
 };
 use crate::{
     db::{
@@ -206,6 +206,7 @@ pub struct EmailService {
     pending: Mutex<HashMap<String, Pending>>,
     gmail: Client,
     outlook: Arc<OutlookClient>,
+    outlook_download: Option<OutlookAttachmentDownload>,
     host: Arc<dyn MailProtocolHost>,
     resolver: ImageResolver,
     loopback_test_host: Option<String>,
@@ -246,6 +247,7 @@ impl EmailService {
             secrets,
             gmail: Arc::new(GmailClient::new(http.clone())),
             outlook: Arc::new(OutlookClient::new(http.clone())),
+            outlook_download: None,
             http,
             clock,
             env,
@@ -263,6 +265,14 @@ impl EmailService {
         self.loopback_test_host = host;
         self
     }
+    pub(crate) fn with_outlook_download(
+        mut self,
+        loopback_base: Option<&str>,
+    ) -> Result<Self, String> {
+        self.outlook_download = Some(OutlookAttachmentDownload::new(loopback_base)?);
+        Ok(self)
+    }
+
     pub fn operation_permit(&self) -> Result<tokio::sync::OwnedSemaphorePermit, Error> {
         self.effects
             .clone()
@@ -996,6 +1006,54 @@ impl EmailService {
             data["nextCursor"] = json!(next);
         }
         Ok(data)
+    }
+
+    pub(crate) async fn list_outlook_attachment_page(
+        &self,
+        user: Option<&str>,
+        id: Option<&str>,
+        message: &str,
+        cursor: Option<&str>,
+    ) -> Result<Value, Error> {
+        let _permit = self.operation_permit()?;
+        let account = self.resolve_account(user, id).await?;
+        if account.provider != EmailProvider::Outlook {
+            return Err("This operation requires a connected Outlook account.".into());
+        }
+        let (_, token) = self.prepare_mailbox(user, &account).await?;
+        let (attachments, next) = self
+            .outlook
+            .list_attachment_page(&token, message, cursor)
+            .await?;
+        let mut data = json!({"accountId":account.id,"attachments":attachments});
+        if let Some(next) = next {
+            data["nextCursor"] = json!(next);
+        }
+        Ok(data)
+    }
+
+    pub(crate) async fn download_outlook_attachment(
+        &self,
+        user: Option<&str>,
+        id: Option<&str>,
+        message: &str,
+        attachment: &str,
+    ) -> Result<(String, MailAttachmentSummary, Vec<u8>), Error> {
+        let _permit = self.operation_permit()?;
+        let account = self.resolve_account(user, id).await?;
+        if account.provider != EmailProvider::Outlook {
+            return Err("This operation requires a connected Outlook account.".into());
+        }
+        let download = self
+            .outlook_download
+            .as_ref()
+            .ok_or("Outlook attachment download is unavailable.")?;
+        let (_, token) = self.prepare_mailbox(user, &account).await?;
+        let (metadata, bytes) = self
+            .outlook
+            .download_attachment(download, &token, message, attachment)
+            .await?;
+        Ok((account.id, metadata, bytes))
     }
 
     pub(crate) async fn mutate_outlook_folder(

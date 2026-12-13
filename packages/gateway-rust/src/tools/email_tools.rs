@@ -11,7 +11,7 @@ use crate::{
     },
     surfaces::{
         filesystem::{FileOperation, FileReply, FileSystemSurface},
-        registry::SurfaceRegistry,
+        registry::{SurfaceRef, SurfaceRegistry},
         remote_filesystem::RemoteFileSystemSurface,
     },
     tools::email_body_format::{assert_email_body_formatting, email_body_guidance},
@@ -20,7 +20,7 @@ use crate::{
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 pub struct EmailToolContext {
     pub user_id: Option<String>,
     pub session_id: String,
@@ -58,8 +58,7 @@ fn attachment_path(input: &Value) -> Result<&str, Error> {
         })
         .ok_or_else(|| "Use a relative file path within the active project.".into())
 }
-async fn read_project_attachment(context: &EmailToolContext, path: &str) -> Result<Vec<u8>, Error> {
-    use crate::services::email::transport::OUTLOOK_ATTACHMENT_LIMIT;
+async fn project_attachment_surface(context: &EmailToolContext) -> Result<SurfaceRef, Error> {
     let project = context
         .attachment_project
         .as_ref()
@@ -99,13 +98,12 @@ async fn read_project_attachment(context: &EmailToolContext, path: &str) -> Resu
     {
         return Err("The filesystem surface must belong to the active project before transferring Outlook attachments.".into());
     }
-    let surface = surface.as_ref() as &dyn std::any::Any;
-    let remote = surface.downcast_ref::<RemoteFileSystemSurface>();
+    let remote = (surface.as_ref() as &dyn std::any::Any).is::<RemoteFileSystemSurface>();
     if project.execution_node_id.as_deref().is_some_and(|node| {
         if node == "gateway" {
-            remote.is_some()
+            remote
         } else {
-            remote.is_none()
+            !remote
                 || owner.is_none()
                 || metadata.get("nodeId").and_then(Value::as_str) != Some(node)
         }
@@ -114,8 +112,14 @@ async fn read_project_attachment(context: &EmailToolContext, path: &str) -> Resu
             "Open the remote project on its device before transferring Outlook attachments.".into(),
         );
     }
+    Ok(surface)
+}
+async fn read_project_attachment(context: &EmailToolContext, path: &str) -> Result<Vec<u8>, Error> {
+    use crate::services::email::transport::OUTLOOK_ATTACHMENT_LIMIT;
+    let surface = project_attachment_surface(context).await?;
+    let surface = surface.as_ref() as &dyn std::any::Any;
     let invalid = || "Choose a project file up to 25 MiB.";
-    if let Some(remote) = remote {
+    if let Some(remote) = surface.downcast_ref::<RemoteFileSystemSurface>() {
         let info = remote
             .stat_file(path)
             .await
@@ -350,6 +354,20 @@ pub fn metadata(has_ui: bool) -> Value {
             vec!["id", "path"],
         ),
         (
+            "email_attachment_save",
+            "medium",
+            "Save an Outlook attachment up to 25 MiB to a new file in the gateway-local active project.",
+            json!({"accountId":identifier,"id":identifier,"attachmentId":identifier,"path":identifier}),
+            vec!["id", "attachmentId", "path"],
+        ),
+        (
+            "email_attachments",
+            "low",
+            "List Outlook message attachments with IDs and sizes. Pass nextCursor to page.",
+            json!({"accountId":identifier,"id":identifier,"cursor":{"type":"string","minLength":1,"maxLength":8192}}),
+            vec!["id"],
+        ),
+        (
             "email_draft_attachment_remove",
             "medium",
             "Remove an attachment from an unsent Outlook draft.",
@@ -385,8 +403,10 @@ pub fn metadata(has_ui: bool) -> Value {
         if !required.is_empty() {
             params["required"] = json!(required);
         }
-        if name == "email_folders"
-            || name.starts_with("email_folder_")
+        if matches!(
+            name,
+            "email_folders" | "email_attachments" | "email_attachment_save"
+        ) || name.starts_with("email_folder_")
             || name.starts_with("email_message_")
         {
             params["additionalProperties"] = json!(false);
@@ -437,6 +457,8 @@ impl EmailTools {
             "email_conversation_draft",
             "email_draft_update",
             "email_draft_send",
+            "email_attachments",
+            "email_attachment_save",
             "email_draft_attachment_remove",
             "email_draft_attachment_add",
             "email_tag",
@@ -928,6 +950,59 @@ impl EmailTools {
                 Ok(
                     json!({"ok":true,"message":"File attached to the Outlook draft.","data":attachment}),
                 )
+            }
+            "email_attachment_save" => {
+                require_only_fields(input, &["accountId", "id", "attachmentId", "path"])?;
+                let account = optional_string_field(input, "accountId", outlook_identifier)?;
+                let id = optional_string_field(input, "id", outlook_identifier)?
+                    .ok_or("id: Required")?;
+                let attachment = optional_string_field(input, "attachmentId", outlook_identifier)?
+                    .ok_or("attachmentId: Required")?;
+                let path = attachment_path(input)?;
+                let surface = project_attachment_surface(context).await?;
+                let local = (surface.as_ref() as &dyn std::any::Any)
+                    .downcast_ref::<FileSystemSurface>()
+                    .ok_or("Saving Outlook attachments requires a gateway-local project.")?;
+                let project = context
+                    .attachment_project
+                    .as_ref()
+                    .ok_or("Open a project before transferring Outlook attachments.")?;
+                let (account, metadata, bytes) = self
+                    .email
+                    .download_outlook_attachment(user, account, id, attachment)
+                    .await?;
+                let size = bytes.len();
+                local
+                    .write_new_binary(
+                        Path::new(&project.root),
+                        path,
+                        bytes,
+                        context.cancellation.clone(),
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let mut data =
+                    json!({"accountId":account,"path":path,"name":metadata.name,"size":size});
+                if let Some(content_type) = metadata.content_type {
+                    data["contentType"] = json!(content_type);
+                }
+                Ok(
+                    json!({"ok":true,"message":"Outlook attachment saved to the project.","data":data}),
+                )
+            }
+            "email_attachments" => {
+                require_only_fields(input, &["accountId", "id", "cursor"])?;
+                let account = optional_string_field(input, "accountId", outlook_identifier)?;
+                let id = optional_string_field(input, "id", outlook_identifier)?
+                    .ok_or("id: Required")?;
+                let cursor = optional_string_field(input, "cursor", |value| {
+                    !value.is_empty() && value.encode_utf16().count() <= 8192
+                })?;
+                let data = self
+                    .email
+                    .list_outlook_attachment_page(user, account, id, cursor)
+                    .await?;
+                Ok(json!({"ok":true,"message":"Outlook attachments listed.","data":data}))
             }
             "email_draft_attachment_remove" => {
                 let id = string(input, "id").ok_or_else(|| "Missing id".to_string())?;

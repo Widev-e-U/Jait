@@ -323,7 +323,7 @@ async fn email_inbox_refresh_warms_owner_cache_through_the_binary() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_through_the_binary() {
-    use axum::body::Bytes;
+    use axum::{body::Bytes, response::IntoResponse};
 
     let uploads = Arc::new(AtomicUsize::new(0));
     let deletions = Arc::new(AtomicUsize::new(0));
@@ -336,6 +336,10 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
                 let deletions = deletions.clone();
                 let uploads = uploads.clone();
                 async move {
+                if method == Method::GET && uri.path() == "/graph.microsoft.com/v1.0/me/messages/received/attachments/pdf/$value" {
+                    assert_eq!(headers["authorization"], "Bearer test-access-token");
+                    return Bytes::from_static(&[0x25, 0x80, 0xff]).into_response();
+                }
                 let (status, result) = match (method, uri.path()) {
                     (Method::POST, "/login.microsoftonline.com/common/oauth2/v2.0/token") => (
                         StatusCode::OK,
@@ -356,6 +360,10 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
                         assert_eq!(body["contentBytes"], "AID/");
                         uploads.fetch_add(1, Ordering::SeqCst);
                         (StatusCode::CREATED, json!({"id":"attachment-123","name":"attachment.bin","size":3}))
+                    }
+                    (Method::GET, "/graph.microsoft.com/v1.0/me/messages/received/attachments/pdf") => {
+                        assert_eq!(headers["authorization"], "Bearer test-access-token");
+                        (StatusCode::OK, json!({"id":"pdf","name":"sample.pdf","size":3,"contentType":"application/pdf","@odata.type":"#microsoft.graph.fileAttachment"}))
                     }
                     (Method::DELETE, "/graph.microsoft.com/v1.0/me/mailFolders/obsolete") => {
                         assert_eq!(headers["authorization"], "Bearer test-access-token");
@@ -378,7 +386,7 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
                     ),
                     _ => (StatusCode::NOT_FOUND, json!({})),
                 };
-                (status, Json(result))
+                (status, Json(result)).into_response()
                 }
             }
         }),
@@ -534,6 +542,43 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
     assert_eq!(attached["ok"], true, "{attached}");
     assert_eq!(attached["data"]["id"], "attachment-123", "{attached}");
     assert_eq!(uploads.load(Ordering::SeqCst), 1);
+
+    let save = |path: &str, action: &str| {
+        run_tool(
+            &owner,
+            &session["id"],
+            "email_attachment_save",
+            json!({"id":"received","attachmentId":"pdf","accountId":account_id,"path":path}),
+            action,
+        )
+    };
+    let path = ".jait/artifacts/saved.pdf";
+    let destination = gw.directory.join(path);
+    let denied = save(path, "reject").await;
+    assert_eq!(denied["data"]["consentRejected"], true, "{denied}");
+    assert!(!destination.exists());
+    let invalid = save("../outside.pdf", "approve").await;
+    assert_eq!(invalid["ok"], false, "{invalid}");
+    let saved = save(path, "approve").await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(
+        saved["data"],
+        json!({
+            "accountId": account_id,
+            "path": path,
+            "name": "sample.pdf",
+            "contentType": "application/pdf",
+            "size": 3,
+            "pageLinks": [{"pageId":"email","title":"Email","href":"/emails"}],
+        })
+    );
+    assert_eq!(std::fs::read(&destination).unwrap(), [0x25, 0x80, 0xff]);
+    let existing = save("attachment.bin", "approve").await;
+    assert_eq!(existing["ok"], false, "{existing}");
+    assert_eq!(
+        std::fs::read(gw.directory.join("attachment.bin")).unwrap(),
+        [0, 0x80, 0xff]
+    );
 
     let delete = |bearer: &str, session_id: &Value, action: &str| {
         run_tool(

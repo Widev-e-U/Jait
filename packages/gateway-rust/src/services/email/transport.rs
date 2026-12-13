@@ -89,7 +89,7 @@ pub fn native_transport() -> Result<Transport, String> {
 /// Local-testing transport selected by `JAIT_EMAIL_API_BASE`. Requests are still limited
 /// to the canonical provider URLs; each one is forwarded to `{base}/{host}{path}` on a
 /// loopback `http://` origin, so bearer tokens never leave the machine.
-pub fn loopback_transport(raw_base: &str) -> Result<Transport, String> {
+fn email_loopback_base(raw_base: &str) -> Result<String, String> {
     let base = raw_base.trim().trim_end_matches('/').to_owned();
     let parsed = url::Url::parse(&base).map_err(|_| "Invalid email API base")?;
     if parsed.scheme() != "http"
@@ -97,9 +97,15 @@ pub fn loopback_transport(raw_base: &str) -> Result<Transport, String> {
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.query().is_some()
+        || parsed.fragment().is_some()
     {
         return Err("JAIT_EMAIL_API_BASE must be a loopback http:// URL for local testing".into());
     }
+    Ok(base)
+}
+
+pub fn loopback_transport(raw_base: &str) -> Result<Transport, String> {
+    let base = email_loopback_base(raw_base)?;
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -160,6 +166,68 @@ pub fn loopback_transport(raw_base: &str) -> Result<Transport, String> {
 
 pub(crate) const OUTLOOK_ATTACHMENT_LIMIT: usize = 25 * 1024 * 1024;
 const OUTLOOK_CHUNK_SIZE: usize = 2 * 1024 * 1024;
+
+pub(crate) struct OutlookAttachmentDownload {
+    client: reqwest::Client,
+    origin: String,
+}
+
+impl OutlookAttachmentDownload {
+    pub(crate) fn new(loopback_base: Option<&str>) -> Result<Self, String> {
+        let origin = match loopback_base {
+            Some(base) => format!("{}/graph.microsoft.com", email_loopback_base(base)?),
+            None => "https://graph.microsoft.com".to_owned(),
+        };
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|_| "Cannot initialize Outlook attachment download")?;
+        Ok(Self { client, origin })
+    }
+
+    pub(super) async fn get(
+        &self,
+        token: &str,
+        message: &str,
+        attachment: &str,
+    ) -> Result<Vec<u8>, String> {
+        let download_error = "Could not download the Outlook attachment.";
+        let too_large = "Outlook attachment exceeds the 25 MiB download limit.";
+        let target = format!(
+            "{}/v1.0/me/messages/{}/attachments/{}/$value",
+            self.origin,
+            enc(message),
+            enc(attachment)
+        );
+        let mut response = self
+            .client
+            .get(&target)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|_| download_error)?;
+        if !response.status().is_success() {
+            return Err(download_error.into());
+        }
+        if response
+            .content_length()
+            .is_some_and(|size| size > OUTLOOK_ATTACHMENT_LIMIT as u64)
+        {
+            return Err(too_large.into());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| download_error)? {
+            if bytes.len().saturating_add(chunk.len()) > OUTLOOK_ATTACHMENT_LIMIT {
+                return Err(too_large.into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+}
 
 fn outlook_upload_url(raw_url: &str) -> Result<url::Url, String> {
     let invalid = || "Outlook returned an unexpected upload endpoint.".to_owned();

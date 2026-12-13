@@ -503,7 +503,11 @@ impl EmailToolMount {
             user_id: Some(execution.user_id.clone()),
             session_id: execution.session_id.clone(),
             cancellation: execution.cancellation.clone(),
-            attachment_project: (name == "email_draft_attachment_add").then(|| {
+            attachment_project: matches!(
+                name,
+                "email_draft_attachment_add" | "email_attachment_save"
+            )
+            .then(|| {
                 EmailAttachmentProject {
                     root: execution.project_root.to_string_lossy().into_owned(),
                     // The native project executor admits gateway-local projects only.

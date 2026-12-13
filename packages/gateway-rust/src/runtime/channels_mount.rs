@@ -999,8 +999,11 @@ pub async fn email_routes(
             MailAuthorization, MailEffect, NativeProtocolHost, loopback_transport, native_transport,
         },
     };
-    let http = match std::env::var("JAIT_EMAIL_API_BASE") {
-        Ok(raw) if !raw.trim().is_empty() => loopback_transport(&raw)?,
+    let email_api_base = std::env::var("JAIT_EMAIL_API_BASE")
+        .ok()
+        .filter(|raw| !raw.trim().is_empty());
+    let http = match email_api_base.as_deref() {
+        Some(raw) => loopback_transport(raw)?,
         _ => native_transport()?,
     };
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
@@ -1085,7 +1088,8 @@ pub async fn email_routes(
                 }),
                 resolver,
             )
-            .with_loopback_test_host(loopback_test_host),
+            .with_loopback_test_host(loopback_test_host)
+            .with_outlook_download(email_api_base.as_deref())?,
         ),
         public_base: None,
         image_resolver: base_resolver,

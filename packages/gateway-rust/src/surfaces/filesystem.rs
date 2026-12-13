@@ -327,6 +327,48 @@ impl FileSystemSurface {
             .await
             .map_err(|e| FileSystemError::message(e.to_string()))?
     }
+    pub(crate) async fn write_new_binary(
+        &self,
+        project_root: &Path,
+        input: &str,
+        bytes: Vec<u8>,
+        cancellation: crate::execution::process_runner::ProcessCancellation,
+    ) -> FileSystemResult<()> {
+        let guard = self.guard()?;
+        if guard.project_root() != project_root {
+            return Err(FileSystemError::message(
+                "The filesystem surface must belong to the active project before transferring Outlook attachments.",
+            ));
+        }
+        let input = input.to_owned();
+        let surface = self.clone();
+        self.lane
+            .run(move || {
+                let path = guard
+                    .validate_with_symlink_check(&input)
+                    .map_err(|error| FileSystemError::path(error, &input, &guard))?;
+                let local = path
+                    .strip_prefix(guard.project_root())
+                    .map_err(|_| FileSystemError::message("Path is outside the project"))?;
+                if cancellation.is_cancelled() {
+                    return Err(FileSystemError::message("Email operation cancelled"));
+                }
+                crate::security::scoped_file::ScopedFileRoot::open(guard.project_root())
+                    .and_then(|scope| scope.write_new_private(local, &bytes))
+                    .map_err(|error| FileSystemError::io(error, "write", Some(&path), None))?;
+                surface.state.lock().unwrap().operations += 1;
+                surface.output(|root| {
+                    format!(
+                        "wrote binary {} ({} bytes)",
+                        relative(root, &path),
+                        bytes.len()
+                    )
+                })
+            })
+            .await
+            .map_err(|error| FileSystemError::message(error.to_string()))?
+    }
+
     fn output(&self, make: impl FnOnce(&Path) -> String) -> FileSystemResult<()> {
         let callback = self.callbacks.lock().unwrap().output.clone();
         if let Some(callback) = callback {

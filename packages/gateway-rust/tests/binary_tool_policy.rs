@@ -673,6 +673,8 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "calendar_list",
             "decision.evaluate",
             "email_accounts",
+            "email_attachment_save",
+            "email_attachments",
             "email_conversation_draft",
             "email_delete",
             "email_draft",
