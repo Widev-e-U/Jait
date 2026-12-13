@@ -27,8 +27,9 @@ async fn handle(State(state): State<TrustRoutes>, request: Request) -> Response 
     if let Err(error) = auth::require_user(&state.auth, &headers).await {
         return *error;
     }
+    let method = request.method().clone();
     let path = request.uri().path().to_string();
-    if let Err(error) = auth::parse_body(request.into_body(), &headers).await {
+    if let Err(error) = auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         return *error;
     }
     if path == "/api/trust/levels" {

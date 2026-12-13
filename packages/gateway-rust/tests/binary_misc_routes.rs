@@ -305,6 +305,35 @@ async fn misc_routes_are_owned_through_the_binary() {
     assert_eq!(st, 404);
     let r = client.get(url("/api/skills")).send().await.unwrap();
     assert_eq!(r.status(), 401);
+    // The web UI API client sets Content-Type: application/json on every
+    // request, including bodyless GETs. Node/Fastify ignores the body parser
+    // for GET/HEAD/TRACE, so this must succeed, not 400 empty-JSON.
+    let r = client
+        .get(url("/api/skills"))
+        .bearer_auth(&owner)
+        .header("content-type", "application/json")
+        .body("")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "bodyless GET with JSON content-type");
+    let b: Value = r.json().await.unwrap();
+    assert!(b.is_array(), "{b}");
+    // Body methods stay strict: empty JSON body on POST is still a 400.
+    let r = client
+        .post(url("/api/skills/nope/install-tool"))
+        .bearer_auth(&owner)
+        .header("content-type", "application/json")
+        .body("")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400, "empty JSON body on POST must stay strict");
+    let b: Value = r.json().await.unwrap();
+    assert!(
+        b["code"].as_str().is_some_and(|c| c.contains("EMPTY_JSON")),
+        "{b}"
+    );
 
     // Repository todos: PATCH and DELETE through /api/jait-todos, owner only.
     std::fs::create_dir_all(gateway.directory.join("todo-repo")).unwrap();

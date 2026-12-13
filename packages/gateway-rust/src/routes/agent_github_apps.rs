@@ -444,7 +444,8 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
         let raw = if json_type {
             raw.to_vec()
         } else {
-            match auth::parse_body(axum::body::Body::from(raw), &headers).await {
+            match auth::parse_body_for_method(&method, axum::body::Body::from(raw), &headers).await
+            {
                 Ok(Value::Null) => b"{}".to_vec(),
                 Ok(Value::String(s)) => s.into_bytes(),
                 Ok(v) => v.to_string().into_bytes(),
@@ -455,7 +456,7 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
             .await
             .unwrap_or_else(failure);
     }
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,
         Err(e) => return *e,
     };

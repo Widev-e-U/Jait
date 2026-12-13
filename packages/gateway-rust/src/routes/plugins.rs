@@ -101,7 +101,7 @@ async fn handle(State(state): State<PluginRoutes>, request: Request) -> Response
     };
     let headers = request.headers().clone();
     // Fastify parses the body before invoking the route's authentication hook.
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(body) => body,
         Err(error) => return *error,
     };

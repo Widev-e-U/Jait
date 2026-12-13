@@ -84,8 +84,9 @@ async fn authorize_and_parse(
     request: Request,
 ) -> Result<Value, Box<Response>> {
     let headers = request.headers().clone();
+    let method = request.method().clone();
     auth::require_user(&state.auth, &headers).await?;
-    auth::parse_body(request.into_body(), &headers).await.map_err(|error| {
+    auth::parse_body_for_method(&method, request.into_body(), &headers).await.map_err(|error| {
         if error.status() == 415 { Box::new(response(415, json!({"statusCode":415,"code":"FST_ERR_CTP_INVALID_MEDIA_TYPE","error":"Unsupported Media Type","message":"Unsupported Media Type"}))) } else {error}
     })
 }

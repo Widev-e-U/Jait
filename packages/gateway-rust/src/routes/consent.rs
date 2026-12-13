@@ -531,7 +531,7 @@ async fn handle(State(state): State<ConsentRoutes>, request: Request) -> Respons
         }
     }
     let headers = request.headers().clone();
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,
         Err(e) => return *e,
     };

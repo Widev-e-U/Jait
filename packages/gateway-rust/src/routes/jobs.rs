@@ -543,7 +543,7 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
     let query = query(request.uri().query().unwrap_or(""));
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(body) => body,
         Err(error) if error.status() == axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE => {
             return response(

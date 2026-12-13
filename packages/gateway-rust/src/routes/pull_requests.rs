@@ -156,7 +156,7 @@ async fn dispatch(s: PullRequestRoutes, req: Request) -> ApiResult<Response> {
     let Some(port) = port else {
         return Err(error(503, "GitHub pull request service is unavailable"));
     };
-    let body = auth::parse_body(req.into_body(), &h).await?;
+    let body = auth::parse_body_for_method(&method, req.into_body(), &h).await?;
     let invoke = |operation| {
         let request = PullRequestRequest {
             owner: owner.clone(),

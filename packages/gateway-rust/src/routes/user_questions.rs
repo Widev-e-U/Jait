@@ -64,9 +64,10 @@ async fn handle(State(state): State<UserQuestionRoutes>, request: Request) -> Re
         Ok(user) => user,
         Err(error) => return *error,
     };
+    let method = request.method().clone();
     let path = request.uri().path().to_string();
     let query = request.uri().query().unwrap_or("").to_string();
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,
         Err(r) => return *r,
     };

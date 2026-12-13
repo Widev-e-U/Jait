@@ -188,12 +188,13 @@ async fn handle(State(state): State<EnvironmentRoutes>, request: Request) -> Res
     result
 }
 async fn dispatch(state: EnvironmentRoutes, request: Request) -> Response {
+    let method = request.method().clone();
     let headers = request.headers().clone();
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(r) => return *r,
     };
-    if let Err(r) = auth::parse_body(request.into_body(), &headers).await {
+    if let Err(r) = auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         return *r;
     }
     let result:Result<SnapshotEnvelope,Box<Response>>=async{

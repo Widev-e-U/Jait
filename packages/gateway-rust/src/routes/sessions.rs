@@ -212,7 +212,8 @@ async fn not_found(State(state): State<SessionRoutes>, request: Request) -> Resp
         return *error;
     }
     let headers = request.headers().clone();
-    if let Err(error) = auth::parse_body(request.into_body(), &headers).await {
+    let method = request.method().clone();
+    if let Err(error) = auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         return parser_error(*error);
     }
     response(404, json!({"error":"Not Found"}))
@@ -299,7 +300,7 @@ async fn handle(State(state): State<SessionRoutes>, request: Request) -> Respons
     };
     let path = request.uri().path().to_string();
     let query = Query::parse(request.uri().query().unwrap_or(""));
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,
         Err(r) => return parser_error(*r),
     };

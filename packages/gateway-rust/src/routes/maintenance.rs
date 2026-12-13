@@ -156,6 +156,7 @@ async fn handle(State(state): State<MaintenanceRoutes>, request: Request) -> Res
     response
 }
 async fn dispatch(state: MaintenanceRoutes, request: Request) -> Response {
+    let method = request.method().clone();
     let headers = request.headers().clone();
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
@@ -163,7 +164,7 @@ async fn dispatch(state: MaintenanceRoutes, request: Request) -> Response {
     };
     let path = request.uri().path().to_owned();
     let query = request.uri().query().unwrap_or("").to_owned();
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,
         Err(r) if r.status() == axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE => {
             return response(

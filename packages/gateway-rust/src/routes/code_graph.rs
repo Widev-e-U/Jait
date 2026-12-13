@@ -261,12 +261,13 @@ async fn handle(State(state): State<CodeGraphRoutes>, mut request: Request) -> R
 }
 
 async fn dispatch(state: CodeGraphRoutes, request: Request) -> Response {
+    let method = request.method().clone();
     let headers = request.headers().clone();
     let path = request.uri().path().to_owned();
     let query = query_params(request.uri().query().unwrap_or(""));
     let signal = request.extensions().get::<ProcessCancellation>().cloned();
     // Fastify rejects malformed/oversized bodies before invoking route auth.
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(body) => body,
         Err(out) => return *out,
     };

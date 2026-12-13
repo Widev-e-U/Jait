@@ -179,10 +179,11 @@ async fn settings(State(state): State<MeetingRecordingRoutes>, request: Request)
     };
     let method = request.method().clone();
     let (parts, body) = request.into_parts();
-    let body = match auth::parse_body_with_limit(body, &parts.headers, 8192).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
+    let body =
+        match auth::parse_body_with_limit_for_method(&method, body, &parts.headers, 8192).await {
+            Ok(body) => body,
+            Err(error) => return *error,
+        };
     if method == Method::GET || method == Method::HEAD {
         return match state.load(owner).await {
             Ok(configuration) => response(200, json!(configuration.setup())),

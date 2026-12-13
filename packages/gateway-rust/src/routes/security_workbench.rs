@@ -157,7 +157,7 @@ async fn handle(State(state): State<SecurityWorkbenchRoutes>, request: Request) 
     };
     let path = request.uri().path().to_string();
     let method = request.method().clone();
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(body) => body,
         Err(response) => return *response,
     };

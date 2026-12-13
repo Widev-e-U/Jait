@@ -173,6 +173,7 @@ async fn handle(state: State<CalendarRoutes>, request: Request) -> Response {
     result
 }
 async fn dispatch(State(state): State<CalendarRoutes>, request: Request) -> Response {
+    let method = request.method().clone();
     let headers = request.headers().clone();
     let path = request.uri().path().to_owned();
     let query = request.uri().query().unwrap_or("").to_owned();
@@ -204,7 +205,7 @@ async fn dispatch(State(state): State<CalendarRoutes>, request: Request) -> Resp
         Ok(u) => u,
         Err(r) => return *r,
     };
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,
         Err(r) => return *r,
     };

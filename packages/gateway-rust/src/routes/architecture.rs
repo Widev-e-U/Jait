@@ -99,7 +99,7 @@ async fn handle(State(state): State<ArchitectureRoutes>, request: Request) -> Re
             query.insert(key, json!(value));
         }
     }
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(body) => body,
         Err(error) => {
             return if error.status() == 415 {

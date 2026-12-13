@@ -136,7 +136,7 @@ async fn dispatch(s: RepoProposalRoutes, req: Request) -> ApiResult<Response> {
     let method = req.method().clone();
     let parts = segments(req.uri().path());
     let owner = auth::require_user(&s.auth, &h).await?.id;
-    let body = auth::parse_body(req.into_body(), &h).await?;
+    let body = auth::parse_body_for_method(&method, req.into_body(), &h).await?;
     if parts[1] == "repos" {
         let repo = owned(&s.auth, parts[2].clone(), owner.clone()).await?;
         if parts.len() == 5 {

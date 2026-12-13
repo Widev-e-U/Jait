@@ -46,6 +46,26 @@ and parent pipe. It shares the regular gateway's application, settings and
 WebSocket setup. See [desktop gateway hosting](../../docs/desktop-gateway-hosting.md#native-linux-development-build)
 for packaging and lifecycle checks. The native desktop build currently requires Linux.
 
+## Bodyless GET/HEAD/TRACE parity — 2026-12-13
+
+The web UI API client (`packages/api-client/src/client.ts`) sets
+`Content-Type: application/json` on every request, including bodyless GETs.
+Node/Fastify never runs its body parser for GET, HEAD or TRACE, so a bodyless
+GET reaches the handler normally. The Rust parser now matches that: handlers
+reachable with GET/HEAD/TRACE (including the shared `dispatch` handlers that
+branch on method only after parsing) call `parse_body_for_method` /
+`parse_body_with_limit_for_method`, which return `Null` for an empty body on
+those methods. POST, PUT, PATCH, DELETE and OPTIONS keep the strict
+empty-JSON rejection, and POST/PATCH-guarded sites (for example in
+`routes/projects.rs` and `routes/skill_proposals.rs`) were deliberately left
+strict. The regression is covered in `tests/binary_misc_routes.rs`
+(`misc_routes_are_owned_through_the_binary`): a bodyless GET to `/api/skills`
+with a JSON content type returns 200 instead of the empty-JSON 400. This fix
+does not by itself promote any `native-coverage.json` rows; the ledger still
+reports 259 verified of 462 components as of 2026-12-11, and the live source
+inventory has since grown past the recorded 505 rows, so the ledger remains
+stale and must be regenerated from current source before cutover claims.
+
 ## Native coverage ledger reconciliation — 2026-12-12
 
 The working ledger accounts for all 502 paths in the working reference inventory.

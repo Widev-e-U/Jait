@@ -52,7 +52,7 @@ async fn handle(State(state): State<SecretRoutes>, request: Request) -> Response
     let path = request.uri().path().to_string();
     let method = request.method().clone();
     let query = request.uri().query().unwrap_or("").to_string();
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(value) => value,
         Err(result) => return *result,
     };

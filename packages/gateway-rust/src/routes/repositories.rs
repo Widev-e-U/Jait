@@ -228,7 +228,7 @@ async fn dispatch(s: RepositoryRoutes, req: Request) -> ApiResult<Response> {
     let method = req.method().clone();
     let parts = segments(req.uri().path());
     let owner = auth::require_user(&s.auth, &h).await?.id;
-    let body = auth::parse_body(req.into_body(), &h).await?;
+    let body = auth::parse_body_for_method(&method, req.into_body(), &h).await?;
     if parts.len() == 2 {
         if method == Method::GET {
             if let Some(assign) = &s.auto_assign {

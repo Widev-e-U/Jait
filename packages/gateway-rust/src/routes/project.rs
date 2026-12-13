@@ -272,7 +272,7 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
     let body = match route {
         "write" | "undo" | "apply-diff" | "undo-all" | "delete" | "rename" | "move"
         | "create-file" | "create-directory" | "reveal" | "open" => {
-            match auth::parse_body(request.into_body(), &headers).await {
+            match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
                 Ok(body) => body,
                 Err(response) => return *response,
             }

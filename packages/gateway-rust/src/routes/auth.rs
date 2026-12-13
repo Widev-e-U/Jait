@@ -18,7 +18,7 @@ use axum::{
     Extension, Json, Router,
     body::to_bytes,
     extract::{Path, Request, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, header},
     middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -718,7 +718,7 @@ async fn handle(State(state): State<AuthState>, request: Request) -> Response {
             Err(error) => return database_failure(&error),
         }
     }
-    let body = match parse_body(request.into_body(), &headers).await {
+    let body = match parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(body) => body,
         Err(result) => return *result,
     };
@@ -950,7 +950,38 @@ pub(crate) async fn parse_body(
     parse_body_with_limit(body, headers, BODY_LIMIT).await
 }
 
+/// Method-aware variant mirroring Fastify: GET, HEAD and TRACE are bodyless
+/// methods, so their handlers run without content-type body parsing. An
+/// empty body therefore yields `Null` instead of the empty-JSON error.
+/// Methods that carry bodies (POST, PATCH, PUT, DELETE, OPTIONS, QUERY)
+/// retain the strict empty-body behavior.
+pub(crate) async fn parse_body_for_method(
+    method: &Method,
+    body: axum::body::Body,
+    headers: &HeaderMap,
+) -> Result<Value, Box<Response>> {
+    parse_body_with_limit_for_method(method, body, headers, BODY_LIMIT).await
+}
+
 pub(crate) async fn parse_body_with_limit(
+    body: axum::body::Body,
+    headers: &HeaderMap,
+    limit: usize,
+) -> Result<Value, Box<Response>> {
+    parse_body_with_limit_inner(None, body, headers, limit).await
+}
+
+pub(crate) async fn parse_body_with_limit_for_method(
+    method: &Method,
+    body: axum::body::Body,
+    headers: &HeaderMap,
+    limit: usize,
+) -> Result<Value, Box<Response>> {
+    parse_body_with_limit_inner(Some(method), body, headers, limit).await
+}
+
+async fn parse_body_with_limit_inner(
+    method: Option<&Method>,
     body: axum::body::Body,
     headers: &HeaderMap,
     limit: usize,
@@ -968,7 +999,9 @@ pub(crate) async fn parse_body_with_limit(
         .trim()
         .eq_ignore_ascii_case("application/json");
     if bytes.is_empty() {
-        return if json_type {
+        let bodyless_method =
+            method.is_some_and(|m| *m == Method::GET || *m == Method::HEAD || *m == Method::TRACE);
+        return if json_type && !bodyless_method {
             Err(error(
                 400,
                 json!({"statusCode":400,"code":"FST_ERR_CTP_EMPTY_JSON_BODY","error":"Bad Request","message":"Body cannot be empty when content-type is set to 'application/json'"}),

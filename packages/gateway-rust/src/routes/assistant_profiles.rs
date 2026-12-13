@@ -69,7 +69,7 @@ async fn handle(State(state): State<AssistantProfileRoutes>, request: Request) -
                 .decode_utf8_lossy()
                 .into_owned()
         });
-    let body = match auth::parse_body(request.into_body(), &headers).await {
+    let body = match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
         Ok(v) => v,
         Err(e) => return *e,
     };

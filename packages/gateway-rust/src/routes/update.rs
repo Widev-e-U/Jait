@@ -341,10 +341,12 @@ async fn handle(State(state): State<UpdateRoutes>, request: Request) -> Response
         }
         return response(200, json!({"from":from,"to":to,"releases":notes}));
     }
-    let body: Value = match auth::parse_body(request.into_body(), &headers).await {
-        Ok(body) => body,
-        Err(r) => return *r,
-    };
+    let method = request.method().clone();
+    let body: Value =
+        match auth::parse_body_for_method(&method, request.into_body(), &headers).await {
+            Ok(body) => body,
+            Err(r) => return *r,
+        };
     let version = web_version(body.get("version").and_then(Value::as_str));
     if !state.systemd_managed {
         return response(

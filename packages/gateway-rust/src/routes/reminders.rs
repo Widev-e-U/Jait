@@ -247,7 +247,7 @@ async fn dispatch(
     let path = req.uri().path().to_owned();
     let q = req.uri().query().unwrap_or("").to_owned();
     let owner = auth::require_user(&s.auth, &h).await?.id;
-    let body = auth::parse_body(req.into_body(), &h).await?;
+    let body = auth::parse_body_for_method(&method, req.into_body(), &h).await?;
     if method == Method::GET && path == "/api/reminders" {
         let status = query(&q, "status")
             .filter(|v| matches!(v.as_str(), "active" | "archived" | "all"))
