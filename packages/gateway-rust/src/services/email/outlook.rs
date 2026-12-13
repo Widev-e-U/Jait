@@ -389,7 +389,7 @@ impl OutlookClient {
             _ => return Err("Invalid Outlook conversation draft action".into()),
         };
         let mut body = serde_json::Map::new();
-        if let Some(comment) = comment.filter(|value| !value.trim().is_empty()) {
+        if let Some(comment) = comment {
             body.insert("comment".into(), json!(comment));
         }
         if endpoint == "createForward" {
@@ -397,8 +397,7 @@ impl OutlookClient {
                 .filter(|value| !value.trim().is_empty())
                 .ok_or("Provide to for a forward. Outlook supplies recipients for replies.")?;
             body.insert("toRecipients".into(), json!(to_recipients(to)));
-        } else if let Some(to) = to.filter(|value| !value.trim().is_empty()) {
-            let _ = to;
+        } else if to.is_some() {
             return Err(
                 "Provide to for a forward. Outlook supplies recipients for replies.".into(),
             );
@@ -408,7 +407,7 @@ impl OutlookClient {
                 token,
                 &format!("/me/messages/{}/{endpoint}", enc(id)),
                 "POST",
-                Some(Value::Object(body)),
+                (!body.is_empty()).then_some(Value::Object(body)),
             )
             .await?;
         Ok(SavedDraft {

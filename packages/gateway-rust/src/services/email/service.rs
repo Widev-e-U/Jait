@@ -888,6 +888,20 @@ impl EmailService {
         }
         Ok(c.create_draft(&t, input).await?)
     }
+    async fn outlook_draft_effect(
+        &self,
+        user: Option<&str>,
+        account: Option<&str>,
+    ) -> Result<(EmailAccount, String, tokio::sync::OwnedSemaphorePermit), Error> {
+        let permit = self.operation_permit()?;
+        let account = self.resolve_account(user, account).await?;
+        if account.provider != EmailProvider::Outlook {
+            return Err("This operation requires a connected Outlook account.".into());
+        }
+        let (_, token) = self.prepare_mailbox(user, &account).await?;
+        Ok((account, token, permit))
+    }
+
     pub async fn create_conversation_draft(
         &self,
         user: Option<&str>,
@@ -896,13 +910,14 @@ impl EmailService {
         action: &str,
         comment: Option<&str>,
         to: Option<&str>,
-    ) -> Result<SavedDraft, Error> {
-        let (a, c, t, _permit) = self.effect(user, account).await?;
-        if a.provider != EmailProvider::Outlook {
-            return Err("Conversation drafts are only available for Outlook".into());
-        }
-        Ok(c.create_conversation_draft(&t, id, action, comment, to)
-            .await?)
+    ) -> Result<(String, SavedDraft), Error> {
+        let (account, token, _permit) = self.outlook_draft_effect(user, account).await?;
+        let result = self
+            .outlook
+            .create_conversation_draft(&token, id, action, comment, to)
+            .await;
+        self.invalidate_inbox(&account.id);
+        Ok((account.id, result?))
     }
     pub async fn update_draft(
         &self,
@@ -910,24 +925,22 @@ impl EmailService {
         account: Option<&str>,
         id: &str,
         patch: &Value,
-    ) -> Result<SavedDraft, Error> {
-        let (a, c, t, _permit) = self.effect(user, account).await?;
-        if a.provider != EmailProvider::Outlook {
-            return Err("Draft updates are only available for Outlook".into());
-        }
-        Ok(c.update_draft(&t, id, patch).await?)
+    ) -> Result<(String, SavedDraft), Error> {
+        let (account, token, _permit) = self.outlook_draft_effect(user, account).await?;
+        let result = self.outlook.update_draft(&token, id, patch).await;
+        self.invalidate_inbox(&account.id);
+        Ok((account.id, result?))
     }
     pub async fn send_draft(
         &self,
         user: Option<&str>,
         account: Option<&str>,
         id: &str,
-    ) -> Result<Value, Error> {
-        let (a, c, t, _permit) = self.effect(user, account).await?;
-        if a.provider != EmailProvider::Outlook {
-            return Err("Sending drafts is only available for Outlook".into());
-        }
-        Ok(c.send_draft(&t, id).await?)
+    ) -> Result<(String, Value), Error> {
+        let (account, token, _permit) = self.outlook_draft_effect(user, account).await?;
+        let result = self.outlook.send_draft(&token, id).await;
+        self.invalidate_inbox(&account.id);
+        Ok((account.id, result?))
     }
     pub async fn add_draft_attachment(
         &self,
@@ -936,13 +949,23 @@ impl EmailService {
         id: &str,
         name: &str,
         read: impl Future<Output = Result<Vec<u8>, Error>>,
-    ) -> Result<MailAttachmentSummary, Error> {
-        let (a, c, t, _permit) = self.effect(user, account).await?;
-        if a.provider != EmailProvider::Outlook {
-            return Err("Adding draft attachments is only available for Outlook".into());
+    ) -> Result<(String, MailAttachmentSummary), Error> {
+        let (account, token, _permit) = self.outlook_draft_effect(user, account).await?;
+        let result = async {
+            let content = read.await?;
+            // File reads can outlast an account disconnection.
+            if self.get_account(user, &account.id).await?.is_none() {
+                return Err(fail("Account not found"));
+            }
+            Ok::<_, Error>(
+                self.outlook
+                    .add_draft_attachment(&token, id, name, &content)
+                    .await?,
+            )
         }
-        let content = read.await?;
-        Ok(c.add_draft_attachment(&t, id, name, &content).await?)
+        .await;
+        self.invalidate_inbox(&account.id);
+        Ok((account.id, result?))
     }
     pub async fn remove_draft_attachment(
         &self,
@@ -950,12 +973,15 @@ impl EmailService {
         account: Option<&str>,
         id: &str,
         attachment_id: &str,
-    ) -> Result<(), Error> {
-        let (a, c, t, _permit) = self.effect(user, account).await?;
-        if a.provider != EmailProvider::Outlook {
-            return Err("Removing draft attachments is only available for Outlook".into());
-        }
-        Ok(c.remove_draft_attachment(&t, id, attachment_id).await?)
+    ) -> Result<String, Error> {
+        let (account, token, _permit) = self.outlook_draft_effect(user, account).await?;
+        let result = self
+            .outlook
+            .remove_draft_attachment(&token, id, attachment_id)
+            .await;
+        self.invalidate_inbox(&account.id);
+        result?;
+        Ok(account.id)
     }
     pub async fn tag_message(
         &self,

@@ -5,7 +5,7 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     services::email::{
         EmailService,
-        contracts::ListMessagesOptions,
+        contracts::{ListMessagesOptions, SavedDraft},
         outlook::{OutlookFolderMutation, OutlookRuleOperation},
         service::{Error, OutlookMessageMutation},
     },
@@ -159,6 +159,17 @@ async fn read_project_attachment(context: &EmailToolContext, path: &str) -> Resu
 fn failure(message: impl ToString) -> Value {
     json!({"ok":false,"message":message.to_string()})
 }
+fn outlook_saved_draft(draft: SavedDraft) -> Value {
+    let mut data = json!({"folder": draft.folder});
+    if let Some(id) = draft.message_id {
+        data["messageId"] = json!(id);
+    }
+    if let Some(id) = draft.thread_id {
+        data["threadId"] = json!(id);
+    }
+    data
+}
+
 fn success(message: impl ToString) -> Value {
     json!({"ok":true,"message":message.to_string()})
 }
@@ -220,6 +231,22 @@ fn require_only_fields(input: &Value, allowed: &[&str]) -> Result<(), String> {
         return Err(format!("input: Unrecognized key: {extra}"));
     }
     Ok(())
+}
+
+fn outlook_draft_ids(input: &Value) -> Result<(Option<&str>, &str), String> {
+    let account = optional_string_field(input, "accountId", outlook_identifier)?;
+    let id = optional_string_field(input, "id", outlook_identifier)?.ok_or("id: Required")?;
+    Ok((account, id))
+}
+
+fn outlook_draft_recipients<'a>(input: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
+    optional_string_field(input, key, |value| {
+        value.encode_utf16().count() <= 8192
+            && (value.is_empty()
+                || value.split([',', ';']).all(|address| {
+                    crate::services::email::connection::validate_email(address).is_ok()
+                }))
+    })
 }
 
 pub fn metadata(has_ui: bool) -> Value {
@@ -438,6 +465,8 @@ pub fn metadata(has_ui: bool) -> Value {
             "email_folders" | "email_attachments" | "email_attachment_save"
         ) || name.starts_with("email_folder_")
             || name.starts_with("email_message_")
+            || name.starts_with("email_draft_")
+            || name == "email_conversation_draft"
             || name == "email_rules"
             || name.starts_with("email_rule_")
         {
@@ -468,6 +497,20 @@ impl EmailTools {
         .await
         .map_err(|_| "Email page control timed out".to_string())?
     }
+    async fn outlook_draft_write_result(
+        &self,
+        context: &EmailToolContext,
+        message: &str,
+        account_id: String,
+        mut data: Value,
+    ) -> Value {
+        let _ = self
+            .control(context, json!({"action":"refresh","accountId":account_id}))
+            .await;
+        data["accountId"] = json!(account_id);
+        json!({"ok":true,"message":message,"data":data})
+    }
+
     pub async fn execute(&self, name: &str, input: &Value, context: &EmailToolContext) -> Value {
         if context.cancellation.is_cancelled() {
             return failure("Email operation cancelled");
@@ -989,56 +1032,93 @@ impl EmailTools {
                 Ok(json!({"ok":true,"message":"Email saved to Drafts.","data":saved}))
             }
             "email_conversation_draft" => {
-                let id = string(input, "id").ok_or_else(|| "Missing id".to_string())?;
-                let action = string(input, "action").ok_or_else(|| "Missing action".to_string())?;
-                if !["reply", "replyAll", "forward"].contains(&action) {
-                    Err::<Value, String>("Invalid conversation draft action".into())?;
+                require_only_fields(input, &["id", "action", "comment", "to", "accountId"])?;
+                let (account, id) = outlook_draft_ids(input)?;
+                let action = optional_string_field(input, "action", |value| {
+                    matches!(value, "reply" | "replyAll" | "forward")
+                })?
+                .ok_or("action: Required")?;
+                let comment = optional_string_field(input, "comment", |value| {
+                    value.encode_utf16().count() <= 500_000
+                })?;
+                let to = outlook_draft_recipients(input, "to")?;
+                if (action == "forward" && to.is_none_or(str::is_empty))
+                    || (action != "forward" && to.is_some())
+                {
+                    return Err(
+                        "Provide to for a forward. Outlook supplies recipients for replies.".into(),
+                    );
                 }
-                let saved = self
+                assert_email_body_formatting(comment, false)?;
+                let (account, saved) = self
                     .email
-                    .create_conversation_draft(
-                        user,
-                        account,
-                        id,
-                        action,
-                        string(input, "comment"),
-                        string(input, "to"),
-                    )
+                    .create_conversation_draft(user, account, id, action, comment, to)
                     .await?;
-                Ok(json!({"ok":true,"message":"Outlook conversation draft saved.","data":saved}))
+                Ok(self
+                    .outlook_draft_write_result(
+                        context,
+                        "Outlook conversation draft saved.",
+                        account,
+                        outlook_saved_draft(saved),
+                    )
+                    .await)
             }
             "email_draft_update" => {
-                let id = string(input, "id").ok_or_else(|| "Missing id".to_string())?;
-                let patch = input
-                    .get("patch")
-                    .ok_or_else(|| "Missing patch".to_string())?;
-                assert_email_body_formatting(
-                    string(patch, "body"),
-                    patch.get("html").and_then(Value::as_bool).unwrap_or(false),
-                )?;
-                let saved = self.email.update_draft(user, account, id, patch).await?;
-                Ok(json!({"ok":true,"message":"Outlook draft updated.","data":saved}))
+                require_only_fields(input, &["id", "patch", "accountId"])?;
+                let (account, id) = outlook_draft_ids(input)?;
+                let patch = input.get("patch").ok_or("patch: Required")?;
+                require_only_fields(patch, &["to", "cc", "bcc", "subject", "body", "html"])?;
+                if patch.as_object().is_some_and(serde_json::Map::is_empty) {
+                    return Err("patch: Provide at least one draft field to update.".into());
+                }
+                for key in ["to", "cc", "bcc"] {
+                    outlook_draft_recipients(patch, key)?;
+                }
+                optional_string_field(patch, "subject", |value| {
+                    value.encode_utf16().count() <= 998
+                })?;
+                let body = optional_string_field(patch, "body", |value| {
+                    value.encode_utf16().count() <= 500_000
+                })?;
+                let html = match patch.get("html") {
+                    Some(value) => {
+                        if body.is_none() {
+                            return Err("patch: Provide a body when setting html.".into());
+                        }
+                        value.as_bool().ok_or("patch.html: Invalid value")?
+                    }
+                    None => false,
+                };
+                assert_email_body_formatting(body, html)?;
+                let (account, saved) = self.email.update_draft(user, account, id, patch).await?;
+                Ok(self
+                    .outlook_draft_write_result(
+                        context,
+                        "Outlook draft updated.",
+                        account,
+                        outlook_saved_draft(saved),
+                    )
+                    .await)
             }
             "email_draft_send" => {
-                let id = string(input, "id").ok_or_else(|| "Missing id".to_string())?;
-                let _ = self.email.send_draft(user, account, id).await?;
-                let _ = self
-                    .control(context, json!({"action":"refresh","accountId":account}))
-                    .await;
-                Ok(success("Outlook accepted the draft for sending."))
+                require_only_fields(input, &["id", "accountId"])?;
+                let (account, id) = outlook_draft_ids(input)?;
+                let (account, data) = self.email.send_draft(user, account, id).await?;
+                Ok(self
+                    .outlook_draft_write_result(
+                        context,
+                        "Outlook accepted the draft for sending.",
+                        account,
+                        data,
+                    )
+                    .await)
             }
             "email_draft_attachment_add" => {
-                if input.as_object().is_some_and(|object| {
-                    object
-                        .keys()
-                        .any(|key| !matches!(key.as_str(), "id" | "path" | "accountId"))
-                }) {
-                    return Err("Unknown Outlook draft attachment field".into());
-                }
-                let id = required(input, "id")?;
+                require_only_fields(input, &["id", "path", "accountId"])?;
+                let (account, id) = outlook_draft_ids(input)?;
                 let path = attachment_path(input)?;
                 let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-                let attachment = self
+                let (account, attachment) = self
                     .email
                     .add_draft_attachment(
                         user,
@@ -1048,9 +1128,14 @@ impl EmailTools {
                         read_project_attachment(context, path),
                     )
                     .await?;
-                Ok(
-                    json!({"ok":true,"message":"File attached to the Outlook draft.","data":attachment}),
-                )
+                Ok(self
+                    .outlook_draft_write_result(
+                        context,
+                        "File attached to the Outlook draft.",
+                        account,
+                        json!(attachment),
+                    )
+                    .await)
             }
             "email_attachment_save" => {
                 require_only_fields(input, &["accountId", "id", "attachmentId", "path"])?;
@@ -1106,13 +1191,23 @@ impl EmailTools {
                 Ok(json!({"ok":true,"message":"Outlook attachments listed.","data":data}))
             }
             "email_draft_attachment_remove" => {
-                let id = string(input, "id").ok_or_else(|| "Missing id".to_string())?;
-                let attachment_id = string(input, "attachmentId")
-                    .ok_or_else(|| "Missing attachmentId".to_string())?;
-                self.email
+                require_only_fields(input, &["id", "attachmentId", "accountId"])?;
+                let (account, id) = outlook_draft_ids(input)?;
+                let attachment_id =
+                    optional_string_field(input, "attachmentId", outlook_identifier)?
+                        .ok_or("attachmentId: Required")?;
+                let account = self
+                    .email
                     .remove_draft_attachment(user, account, id, attachment_id)
                     .await?;
-                Ok(success("Outlook draft attachment removed."))
+                Ok(self
+                    .outlook_draft_write_result(
+                        context,
+                        "Outlook draft attachment removed.",
+                        account,
+                        json!({}),
+                    )
+                    .await)
             }
             "email_tag" => {
                 self.email

@@ -365,6 +365,11 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
                         assert_eq!(headers["authorization"], "Bearer test-access-token");
                         (StatusCode::OK, json!({"id":"pdf","name":"sample.pdf","size":3,"contentType":"application/pdf","@odata.type":"#microsoft.graph.fileAttachment"}))
                     }
+                    (Method::POST, "/graph.microsoft.com/v1.0/me/messages/draft-123/send") => {
+                        assert_eq!(headers["authorization"], "Bearer test-access-token");
+                        assert!(body.is_empty());
+                        return StatusCode::ACCEPTED.into_response();
+                    }
                     (Method::GET, "/graph.microsoft.com/v1.0/me/mailFolders/inbox/messageRules") => {
                         assert_eq!(headers["authorization"], "Bearer test-access-token");
                         (StatusCode::OK, json!({"value":[{"id":"created","displayName":"Categorize"}]}))
@@ -558,7 +563,19 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
     let attached = upload("attachment.bin", "approve").await;
     assert_eq!(attached["ok"], true, "{attached}");
     assert_eq!(attached["data"]["id"], "attachment-123", "{attached}");
+    assert_eq!(attached["data"]["accountId"], account_id, "{attached}");
     assert_eq!(uploads.load(Ordering::SeqCst), 1);
+    let sent = run_tool(
+        &owner,
+        &session["id"],
+        "email_draft_send",
+        json!({"id":"draft-123"}),
+        "approve",
+    )
+    .await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    assert_eq!(sent["data"]["accountId"], account_id, "{sent}");
+    assert_eq!(sent["data"]["draftMessageId"], "draft-123", "{sent}");
 
     let save = |path: &str, action: &str| {
         run_tool(
