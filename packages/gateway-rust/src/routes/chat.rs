@@ -1571,8 +1571,8 @@ async fn start_turn(
             let question_wait = session_waits.iter().any(is_question);
             let loop_session = session_id.clone();
             let loop_owner = owner.clone();
-            let before_turn = loop_at_start.clone();
             let loop_runtime = drain.loop_runtime();
+            let before_turn = loop_at_start.clone();
             // The loop is attached to the session. A goal set or replaced inside
             // this turn must advance too, and an unchanged paused goal stays paused.
             // The read is owner-scoped, so a goal cannot advance under a
@@ -1639,8 +1639,6 @@ async fn start_turn(
                         body: summary,
                     });
                 }
-            }
-        }
             }
         }
         // Only a turn that finished normally notifies; a cancelled turn also ends in `done`.
