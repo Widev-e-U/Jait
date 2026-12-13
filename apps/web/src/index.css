@@ -760,8 +760,8 @@ html.is-dragging-row-resize {
     flex-direction: column;
     width: var(--chat-message-rail-width);
     --chat-rail-center-offset: 0px;
-    padding-block-start: calc(16px + max(0px, 2 * var(--chat-rail-center-offset)));
-    padding-block-end: calc(16px + max(0px, -2 * var(--chat-rail-center-offset)));
+    padding-block-start: calc(8px + max(0px, 2 * var(--chat-rail-center-offset)));
+    padding-block-end: calc(8px + max(0px, -2 * var(--chat-rail-center-offset)));
     pointer-events: none;
   }
   .chat-scroll-latest-with-rail { right: calc(var(--scroll-control-gap) + var(--chat-message-rail-width)); }
@@ -773,6 +773,7 @@ html.is-dragging-row-resize {
   min-height: 0;
   margin-block: auto;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   pointer-events: auto;
 }
 .chat-message-rail-tick {

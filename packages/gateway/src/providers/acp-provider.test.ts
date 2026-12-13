@@ -187,6 +187,10 @@ process.stdin.on("data", (chunk) => {
                 modelId: "gpt-5.6-sol[high]",
                 name: "GPT-5.6-Sol (high)",
                 description: "Deep reasoning"
+              },
+              {
+                modelId: "gpt-6.2-sol[ultra]",
+                name: "GPT-6.2-Sol (ultra)"
               }
             ]
           },
@@ -202,7 +206,8 @@ process.stdin.on("data", (chunk) => {
                   value: "gpt-5.6-sol",
                   name: "GPT-5.6-Sol",
                   description: "Frontier coding model"
-                }
+                },
+                { value: "gpt-6.2-sol", name: "GPT-6.2-Sol" }
               ]
             },
             {
@@ -1736,6 +1741,13 @@ esac
           { reasoningEffort: "low", description: "Fast responses" },
           { reasoningEffort: "high", description: "Deep reasoning" },
         ],
+      },
+      {
+        id: "gpt-6.2-sol",
+        name: "GPT-6.2-Sol",
+        isDefault: false,
+        reasoningEffortSupported: true,
+        supportedReasoningEfforts: [{ reasoningEffort: "ultra" }],
       },
     ]);
   });

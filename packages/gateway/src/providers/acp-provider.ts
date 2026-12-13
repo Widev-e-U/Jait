@@ -702,13 +702,29 @@ export class AcpProvider implements CliProviderAdapter {
       const effortConfig = findReasoningEffortConfig(newSession.configOptions);
       const modelConfig = findModelConfig(newSession.configOptions);
       if (modelConfig) {
+        // Codex exposes the current model's effort control in configOptions,
+        // and each model's supported efforts as modelId[effort] variants.
+        const codexEfforts = new Map<string, NonNullable<ProviderModelInfo["supportedReasoningEfforts"]>>();
+        if (this.providerType === "codex") {
+          for (const variant of modelState?.availableModels ?? []) {
+            const match = /^([^\[]+)\[([^\]]+)\]$/.exec(variant.modelId);
+            if (!match) continue;
+            const [, modelId, reasoningEffort] = match;
+            const efforts = codexEfforts.get(modelId) ?? [];
+            const description = variant.description?.trim();
+            efforts.push({ reasoningEffort, ...(description ? { description } : {}) });
+            codexEfforts.set(modelId, efforts);
+          }
+        }
         for (const model of modelConfig.models) {
+          const isDefault = model.id === modelConfig.currentModelId;
+          const efforts = (!isDefault && codexEfforts.get(model.id)) || effortConfig?.efforts || codexEfforts.get(model.id);
           models.push({
             ...model,
-            isDefault: model.id === modelConfig.currentModelId,
-            ...(effortConfig ? {
+            isDefault,
+            ...(efforts?.length ? {
               reasoningEffortSupported: true,
-              supportedReasoningEfforts: effortConfig.efforts,
+              supportedReasoningEfforts: efforts,
             } : {}),
           });
         }
@@ -1374,6 +1390,7 @@ export class AcpProvider implements CliProviderAdapter {
           });
         });
       }
+      let configOptions = newSession.configOptions;
       if (options.model) {
         // Model selection is a stable session config option in current ACP.
         // The model id comes from the same agent's advertised config options.
@@ -1381,6 +1398,8 @@ export class AcpProvider implements CliProviderAdapter {
           sessionId: newSession.sessionId,
           configId: "model",
           value: options.model,
+        }).then((result) => {
+          configOptions = result?.configOptions ?? configOptions;
         }).catch((err) => {
           this.emitEvent({
             type: "activity",
@@ -1391,7 +1410,7 @@ export class AcpProvider implements CliProviderAdapter {
         });
       }
       if (options.reasoningEffort) {
-        const effortConfig = findReasoningEffortConfig(newSession.configOptions);
+        const effortConfig = findReasoningEffortConfig(configOptions);
         if (effortConfig) {
           await connection.setSessionConfigOption({
             sessionId: newSession.sessionId,
