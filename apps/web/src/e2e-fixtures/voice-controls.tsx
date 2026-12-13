@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react'
-import type { VoiceAudioSource } from '@/hooks/useVoiceAssistant'
 import { createRoot } from 'react-dom/client'
 import { VoiceCallPanel, VoiceWakeWordPill } from '@/components/voice/voice-header-controls'
 import { AppHeader } from '@/components/app-shell/app-header'
@@ -18,14 +17,11 @@ function Harness() {
   const [wakeEnabled, setWakeEnabled] = useState(false)
   const [micActive, setMicActive] = useState(true)
   const [phase, setPhase] = useState<'connecting' | 'listening' | 'thinking' | 'speaking' | 'error'>('listening')
-  const [micSignal, setMicSignal] = useState(false)
-  const getAudioLevel = useCallback((source: VoiceAudioSource) => {
-    return source === 'playback' ? Number(phase === 'speaking') : Number(phase === 'listening' && micSignal)
-  }, [micSignal, phase])
+  const getPlaybackLevel = useCallback(() => Number(phase === 'speaking'), [phase])
   const voice = {
-    getAudioLevel,
+    getPlaybackLevel, chatSessionId: null, transcript: [], openChat: noop,
     status: phase, micActive, micReady: true, assistantSpeaking: phase === 'speaking',
-    userTranscript: '', assistantTranscript: '', error: phase === 'error' ? 'Test connection failed' : undefined,
+    error: phase === 'error' ? 'Test connection failed' : undefined,
     connect: async () => {}, disconnect: () => setOpen(false),
     toggleMic: () => setMicActive(value => !value), announce: () => {},
   }
@@ -56,7 +52,6 @@ function Harness() {
       <h1 className="text-xl font-semibold">Chat</h1>
       {!isMobile && !desktopRuntime && <VoiceWakeWordPill {...controls} />}
       <div className="mt-4 flex flex-wrap gap-2 text-sm">
-        <button onClick={() => setMicSignal(true)}>Simulate microphone audio</button>
         <button onClick={() => setPhase('connecting')}>Simulate connecting</button>
         <button onClick={() => setPhase('listening')}>Simulate listening</button>
         <button onClick={() => setPhase('thinking')}>Simulate thinking</button>

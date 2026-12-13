@@ -29,6 +29,9 @@ function Harness() {
   const reloadedFixture = new URLSearchParams(window.location.search).has('reloaded')
   const overflowFixture = new URLSearchParams(window.location.search).has('overflow')
   const longHistory = new URLSearchParams(window.location.search).has('long')
+  const history = new URLSearchParams(window.location.search).has('many-prompts')
+    ? Array.from({ length: 60 }, (_, index) => ({ role: 'user', content: `Sample prompt ${index + 1}` }) as const)
+    : LONG_HISTORY
   const compactActions = new URLSearchParams(window.location.search).has('compactActions')
   const firstPrompt = new URLSearchParams(window.location.search).has('firstPrompt')
   const longMessages = new URLSearchParams(window.location.search).has('longMessages')
@@ -44,7 +47,7 @@ function Harness() {
     ? [prompt, assistantMessage]
     : compactActions
       ? [compactPrompt, assistantMessage, prompt]
-      : [...(longHistory ? LONG_HISTORY : [assistantMessage]), prompt]
+      : [...(longHistory ? history : [assistantMessage]), prompt]
   return <TooltipProvider><ConfirmDialogProvider>
     <div data-testid="fixture-shell" className="flex h-screen w-full flex-col">
       {overflowFixture && <button onClick={() => setWideContent(true)}>Stream wide content</button>}
@@ -59,7 +62,7 @@ function Harness() {
           {firstPrompt && <Message {...prompt} />}
           {compactActions && <Message key="compact-prompt" {...compactPrompt} compact messageId="compact-prompt" onEditMessage={() => true} />}
           {longHistory
-            ? LONG_HISTORY.map((message, index) => <Message key={index} {...message} />)
+            ? history.map((message, index) => <Message key={index} {...message} />)
             : <Message
                 role="assistant"
                 compact={compactActions}

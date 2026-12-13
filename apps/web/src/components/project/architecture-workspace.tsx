@@ -1,7 +1,8 @@
-import { lazy, Suspense, useState } from 'react'
+import { LazyContent, lazyContent } from '@/components/app-shell/lazy-content'
+import { useState } from 'react'
 import { Braces, GitBranch, Map as MapIcon } from 'lucide-react'
 import { FloorplanMap } from './floorplan-map'
-const CodeGraphPanel = lazy(() => import('./code-graph-panel').then((module) => ({ default: module.CodeGraphPanel })))
+const CodeGraphPanel = lazyContent(() => import('./code-graph-panel').then((module) => ({ default: module.CodeGraphPanel })))
 
 export interface ArchitectureWorkspaceProps {
   projectRoot?: string | null
@@ -38,13 +39,13 @@ export function ArchitectureWorkspace({ projectRoot, theme }: ArchitectureWorksp
         {activeTab === 'overview' ? (
           <FloorplanMap projectRoot={projectRoot} theme={theme} />
         ) : (
-          <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-muted-foreground">Loading code graph…</div>}>
+          <LazyContent name="Code graph" variant="section" className="h-full">
             <CodeGraphPanel
               projectRoot={projectRoot}
               mode={activeTab === 'graph' ? 'graph' : 'query'}
               theme={theme}
             />
-          </Suspense>
+          </LazyContent>
         )}
       </div>
     </div>

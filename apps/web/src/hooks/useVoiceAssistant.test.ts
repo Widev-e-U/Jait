@@ -143,7 +143,7 @@ describe('voice session handoff', () => {
     }))
     voice.disconnect()
   })
-  it('meters the existing microphone and playback independently, respecting mute and interruption', async () => {
+  it('meters only assistant playback, including with a muted microphone', async () => {
     const track = { enabled: true }
     const voice = setup(async () => ({ getTracks: () => [], getAudioTracks: () => [track] }))
     const connecting = voice.connect()
@@ -154,28 +154,44 @@ describe('voice session handoff', () => {
     await connecting
 
     const capture = Context.capture
-    expect(capture.mediaSource.connect).toHaveBeenCalledWith(capture.analyser)
-    expect(capture.analyser.connect).not.toHaveBeenCalled()
-    expect(voice.getAudioLevel('microphone')).toBeLessThan(0.1)
+    expect(capture.mediaSource.connect).not.toHaveBeenCalledWith(capture.analyser)
     capture.sampleValue = 155
-    expect(voice.getAudioLevel('microphone')).toBe(1)
-    expect(voice.getAudioLevel('playback')).toBe(0)
+    expect(voice.getPlaybackLevel()).toBe(0)
 
     socket.message({ type: 'audio', data: Buffer.alloc(512).toString('base64') })
     const playback = Context.playback
     expect(playback.bufferSource.connect).toHaveBeenCalledWith(playback.analyser)
     expect(playback.analyser.connect).toHaveBeenCalledWith(playback.destination)
     playback.sampleValue = 144
-    expect(voice.getAudioLevel('playback')).toBeGreaterThan(0.5)
+    expect(voice.getPlaybackLevel()).toBeGreaterThan(0.5)
     voice.toggleMic()
-    expect(voice.getAudioLevel('microphone')).toBe(0)
-    expect(voice.getAudioLevel('playback')).toBeGreaterThan(0.5)
+    expect(track.enabled).toBe(false)
+    expect(voice.getPlaybackLevel()).toBeGreaterThan(0.5)
 
     socket.message({ type: 'audio.interrupt' })
-    expect(voice.getAudioLevel('playback')).toBe(0)
-    voice.toggleMic()
+    expect(voice.getPlaybackLevel()).toBe(0)
     voice.disconnect()
-    expect(voice.getAudioLevel('microphone')).toBe(0)
+  })
+
+  it('opens the same call chat even when clicked before the connection is ready', async () => {
+    const onOpenChat = vi.fn()
+    const voice = setup(async () => ({ getTracks: () => [], getAudioTracks: () => [] }), { onOpenChat })
+    const connecting = voice.connect()
+    await vi.waitFor(() => expect(Socket.latest).toBeDefined())
+    const socket = Socket.latest
+    socket.open()
+    voice.openChat()
+    voice.openChat()
+    expect(socket.send).not.toHaveBeenCalled()
+    socket.message({ type: 'session.started' })
+    await connecting
+    expect(socket.send.mock.calls).toEqual([[JSON.stringify({ type: 'chat.open' })]])
+    socket.message({ type: 'chat.session', sessionId: 'live-chat' })
+    expect(onOpenChat.mock.calls).toEqual([['live-chat']])
+    voice.openChat()
+    expect(onOpenChat.mock.calls).toEqual([['live-chat'], ['live-chat']])
+    expect(socket.send).toHaveBeenCalledOnce()
+    voice.disconnect()
   })
 
   it('stops a microphone that becomes available after the user ends the connection', async () => {

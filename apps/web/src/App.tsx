@@ -7,7 +7,7 @@ import { applyPendingQuestionEvent, pendingQuestionSessionIds } from '@/lib/pend
 import { applySessionWaitEvent, type SessionWaitMap } from '@/lib/session-waits'
 import { safeNotificationLink } from '@jait/shared'
 import { openNotification, subscribeNotificationNavigation, retryNotificationNavigation, androidNotificationBridge, setAndroidNotificationContext, watchAndroidNotifications } from '@/lib/notification-navigation'
-import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type FocusEvent } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type FocusEvent } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { AuthOverlays } from '@/components/auth/auth-overlays'
 import { useHotkeyActions } from '@/components/hotkeys'
@@ -25,6 +25,7 @@ import { VoiceCallPanel } from '@/components/voice/voice-header-controls'
 import { LinuxWindowControls } from '@/components/desktop/linux-window-controls'
 import { WinCaptionButtons } from '@/components/desktop/win-caption-buttons'
 import { NotificationBell } from '@/components/ui/notification-center'
+import { AndroidInstallNotice } from '@/components/app-shell/android-install-notice'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import { FolderGit2, ListChecks, MessagesSquare, ScrollText } from 'lucide-react'
 import { useMessengerListHidden } from '@/lib/messenger/list-visibility'
@@ -35,6 +36,7 @@ import { useTeamActivity } from '@/hooks/useTeamActivity'
 import { shouldShowTeamActivityChatHeader } from '@/lib/team-activity'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
 import { AppPageOutlet } from '@/components/app-shell/app-page-outlet'
+import { LazyContent, lazyContent } from '@/components/app-shell/lazy-content'
 import { ChatToolbar } from '@/components/app-shell/chat-toolbar'
 import { AutomationModals } from '@/components/automation/automation-modals'
 import { DeveloperComposerControlRow } from '@/components/app-shell/developer-composer-control-row'
@@ -210,10 +212,10 @@ import {
   useUserQuestionPrompt
 } from '@/components/prompts/input-prompts'
 
-const ThreadsPage = lazy(() => import('@/components/manager/threads-page').then(({ ThreadsPage }) => ({ default: ThreadsPage })))
-const ParallelChatPanel = lazy(() => import('@/components/app-shell/parallel-chat-panel').then(({ ParallelChatPanel }) => ({ default: ParallelChatPanel })))
-const AgentsPage = lazy(() => import('@/components/manager/agents-page').then(({ AgentsPage }) => ({ default: AgentsPage })))
-const DetachedTabView = lazy(() => import('@/components/project/detached-tab-view').then(({ DetachedTabView }) => ({ default: DetachedTabView })))
+const ThreadsPage = lazyContent(() => import('@/components/manager/threads-page').then(({ ThreadsPage }) => ({ default: ThreadsPage })))
+const ParallelChatPanel = lazyContent(() => import('@/components/app-shell/parallel-chat-panel').then(({ ParallelChatPanel }) => ({ default: ParallelChatPanel })))
+const AgentsPage = lazyContent(() => import('@/components/manager/agents-page').then(({ AgentsPage }) => ({ default: AgentsPage })))
+const DetachedTabView = lazyContent(() => import('@/components/project/detached-tab-view').then(({ DetachedTabView }) => ({ default: DetachedTabView })))
 
 const API_URL = getApiUrl()
 const EMPTY_AGENT_CHAT_INDEX: ReadonlyMap<string, AgentChatSummary> = new Map()
@@ -1375,6 +1377,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [activeSessionId, chatCompletionSignal, isLoading, isLoadingHistory, messageQueue.length])
 
   // ── Voice-assistant session (OpenAI Realtime via gateway) ───
+  const openVoiceChatRef = useRef<(sessionId: string) => void>(() => {})
   const {
     voiceOverlayOpen,
     setVoiceOverlayOpen,
@@ -1389,6 +1392,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       sessionId: currentView === 'chat' && !showTeamChats ? activeSessionId ?? null : null,
     },
     onNavigate: setCurrentView,
+    onOpenChat: (sessionId) => openVoiceChatRef.current(sessionId),
   })
 
   useEffect(() => {
@@ -3098,11 +3102,21 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setPrimaryChatPanelHidden(false)
     const knownSession = personalSessions.find((session) => session.id === sessionId)
     const session = knownSession ?? ( await loadSession(sessionId))
-    if (!session || session.projectId || isCurrent?.() === false) return
+    if (!session || session.projectId || isCurrent?.() === false) return false
     if (isMobile) handleMobileChatClick()
     setParallelChats((current) => closeSecondaryChatPanel(current, sessionId))
     switchSession(null, sessionId)
+    return true
   }, [handleMobileChatClick, isMobile, loadSession, personalSessions, switchSession],)
+
+  openVoiceChatRef.current = async (sessionId) => {
+    const request = ++agentChatRequest.current
+    if (!await handleSelectPersonalSession(sessionId, () => request === agentChatRequest.current)) return
+    closeTeamChats()
+    setChatCollapsed(false)
+    setShowMobileToolbar(false)
+    setCurrentView('chat')
+  }
 
   const handleOpenSessionInPanel = useCallback(async (sessionId: string, projectId: string | null) => {
     if (sessionId === activeSessionId) {
@@ -5313,7 +5327,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }
 
   // ── Push-to-talk voice recording ───────────────────────────────
-  const { voiceRecording, voiceTranscribing, voiceLevels, handleVoiceInput, stopRecordingAndTranscribe } = useVoiceRecording({
+  const {
+    voiceRecording, voiceTranscribing, voiceLevels, handleVoiceInput, stopRecordingAndTranscribe, cancelTranscription,
+  } = useVoiceRecording({
     token,
     activeSessionId,
     sttProvider: settings.stt_provider,
@@ -5447,7 +5463,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   })
   developerChatProviderLoadingRef.current = developerChatProviderLoading
   const developerChatHydrating = developerChatSubmitLoading && messages.length === 0
-  const hasMessages = messages.length > 0 || showDeveloperChatHistoryLoading
+  const activeVoiceTranscript = activeSessionId === voiceAssistant.chatSessionId ? voiceAssistant.transcript : undefined
+  const hasMessages = messages.length > 0 || showDeveloperChatHistoryLoading || Boolean(activeVoiceTranscript?.some(entry => entry.content.trim()))
 
   const handleNewChatContextChange = async (projectId: string | null) => {
     if (hasMessages || isLoading || !projectsInitialLoadComplete || developerChatSubmitLoading || changingNewChatContextRef.current || projectId === activeProjectId) return false
@@ -5655,6 +5672,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       voiceLevels,
       voiceTranscribing,
       onVoiceStop: handleVoiceStop,
+      onVoiceCancel: cancelTranscription,
       mode: chatMode,
       onModeChange: setChatMode,
       sendTarget,
@@ -5677,7 +5695,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       projectNodeId: activeProject?.nodeId ?? activeProjectRecord?.nodeId ?? undefined,
       projectId: activeProjectId,
     }),
-    [handleVoiceInput, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, effectiveChatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, composerRuntimeMode, handleChatProviderRuntimeModeChange, cliModel, effectiveCliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
+    [handleVoiceInput, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, cancelTranscription, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, effectiveChatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, composerRuntimeMode, handleChatProviderRuntimeModeChange, cliModel, effectiveCliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
   )
 
   const activityEvents: ActivityEvent[] = [
@@ -5702,9 +5720,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // ── Early returns for special/detached views (must come after all hooks) ──
   if (detachedProjectTabId) {
     return (
-      <Suspense fallback={<div role="status" className="p-3 text-sm text-muted-foreground">Loading project tab…</div>}>
+      <LazyContent name="Project tab" className="h-dvh">
         <DetachedTabView detachedTabId={detachedProjectTabId} />
-      </Suspense>
+      </LazyContent>
     )
   }
 
@@ -5933,6 +5951,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               userInitial={userInitial}
               voiceControlProps={voiceControlProps}
             />}
+            {appPlatform === 'web' && isAuthenticated && !authLoading && !showFirstProjectSetup
+              && (currentView !== 'chat' || viewMode !== 'developer' || (gatewayReachable === true && projectsInitialLoadComplete))
+              && <AndroidInstallNotice isMobile={isMobile} />}
             <VoiceCallPanel {...voiceControlProps} isMobile={isMobile} hasDesktopHeader={showDesktopHeader} />
 
             {!showDesktopHeader && chatToolbar}
@@ -5950,7 +5971,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               >
                 {showDesktopHeader && chatToolbar}
                 {currentView === 'threads' ? (
-                  <Suspense fallback={<div role="status" className="p-6 text-sm text-muted-foreground">Loading threads…</div>}>
+                  <LazyContent key="threads" name="Threads">
                     <ThreadsPage
                       automation={automation}
                       automationMessages={automationMessages}
@@ -6003,9 +6024,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onSetProjectVisible={setShowProject}
                       onSteerManagerQueueItem={steerManagerQueueItem}
                       onSteerManagerMessage={handleManagerSteer}
-                      onStopRecording={() => {
-                        void stopRecordingAndTranscribe()
-                      }}
+                      onStopRecording={handleVoiceStop}
+                      onVoiceCancel={cancelTranscription}
                       onStopThread={(threadId) => {
                         void automation.handleStop(threadId)
                       }}
@@ -6014,9 +6034,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onVoiceInput={handleVoiceInput}
                       inlinePrompts={inlinePrompts}
                     />
-                  </Suspense>
+                  </LazyContent>
                 ) : (
-                  <Suspense fallback={<div role="status" className="p-6 text-sm text-muted-foreground">Loading agents…</div>}>
+                  <LazyContent key="agents" name="Agents">
                     <AgentsPage
                       token={token}
                       repositories={automation.repositories}
@@ -6027,7 +6047,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onRefreshThreads={() => { void automation.refresh() }}
                       onOpenSettings={(tab) => { window.localStorage.setItem('jait.settings.activeTab', tab); setCurrentView('settings') }}
                     />
-                  </Suspense>
+                  </LazyContent>
                 )}
               </ManagerMode>
             ) : currentView !== 'chat' ? (
@@ -6404,6 +6424,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         messageContents={messageContents}
                         messageQueue={messageQueue}
                         messages={messages}
+                        voiceTranscript={activeVoiceTranscript}
                         promptBeforeProcessingQueuedMessage={promptBeforeProcessingQueuedMessage}
                         pendingPlan={pendingPlan}
                         previewOpen={previewOpen}
@@ -6478,9 +6499,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         }}
                         onSteerQueuedMessage={isLoading && activeSessionId ? steerQueuedChatMessage : undefined}
                         onStopAndSteerQueuedMessage={isLoading && activeSessionId ? stopAndSteerQueuedChatMessage : undefined}
-                        onStopRecording={() => {
-                          void stopRecordingAndTranscribe()
-                        }}
+                        onStopRecording={handleVoiceStop}
+                        onVoiceCancel={cancelTranscription}
                         onSubmit={handleSubmit}
                         onVoiceSend={stopRecordingAndTranscribe}
                         onToggleHoldQueueItem={toggleHoldQueueItem}
@@ -6491,7 +6511,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       {parallelChats.map((parallelChat, panelIndex) => {
                         const panelProject = projects.find((project) => project.id === parallelChat.session.projectId)
                         return (
-                          <Suspense key={parallelChat.session.id} fallback={<div role="status" className="min-w-0 flex-1 p-4 text-sm text-muted-foreground">Loading parallel chat…</div>}>
+                          <LazyContent key={parallelChat.session.id} name="Parallel chat" variant="section" className="min-w-0 flex-1">
                             <ParallelChatPanel
                               showDivider={panelIndex > 0 || !primaryChatPanelCollapsed}
                               onSessionViewed={markSessionViewed}
@@ -6514,7 +6534,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                               showHideButton={showChatPanelHideButtons}
                               onClose={getParallelPanelCloseHandler(parallelChat.session.id)}
                             />
-                          </Suspense>
+                          </LazyContent>
                         )
                       })}
                     </>

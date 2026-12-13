@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import type { MessengerMentionMember } from '@jait/shared'
 import { mentionChoices } from '@/lib/messenger/mentions'
 import { toast } from 'sonner'
@@ -264,7 +265,9 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
   const statusRoom = !!room && (room.status || room.kind === 'status' || isStatusRoom(room))
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const { voiceRecording, voiceTranscribing, voiceLevels, handleVoiceInput, stopRecordingAndTranscribe } = useVoiceRecording({
+  const {
+    voiceRecording, voiceTranscribing, voiceLevels, handleVoiceInput, stopRecordingAndTranscribe, cancelTranscription,
+  } = useVoiceRecording({
     token,
     activeSessionId: 'messenger-dictation',
     sttProvider,
@@ -522,7 +525,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
     {/* No page title chrome: the conversation list toolbar is the only header the page needs.
         Status stays in the tree so screen readers still get the connection state. */}
     <span role="status" className="sr-only">{snapshot.status === 'ready' ? 'Connected' : snapshot.status === 'disconnected' ? 'Matrix' : snapshot.status}</span>
-    {!connected && snapshot.loaded === false ? <div className="flex min-h-0 flex-1 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label="Loading Matrix" /></div>
+    {!connected && snapshot.loaded === false ? <LoadingState label="Loading Messenger…" variant="page" />
       : !connected ? <div className="flex min-h-0 flex-1 overflow-y-auto"><ConnectionForm /></div>
       : optionsOpen ? <MessengerOptions onBack={() => setPane('')} onOpenConversation={id => { selectRoom(id); setPane('') }} />
       : <>
@@ -645,7 +648,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
               </Conversation>
               {albumView && albumView.roomId === room.id && <AlbumViewer attachments={albumView.attachments} index={albumView.index}
                 onIndexChange={index => setAlbumView({ ...albumView, index })} onClose={() => setAlbumView(null)} />}
-              {loadingHistory && <p role="status" className="pointer-events-none absolute inset-x-0 top-2 z-10 mx-auto w-fit rounded-full border bg-background/95 px-3 py-1 text-xs text-muted-foreground shadow-sm">Loading earlier messages…</p>}
+              {loadingHistory && <LoadingState label="Loading earlier messages…" variant="inline" className="pointer-events-none absolute inset-x-0 top-2 z-10 mx-auto w-fit rounded-full border bg-background/95 px-3 py-1 shadow-sm" />}
               </div>
               {snapshot.historyLimited && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">10,000 events loaded. Open WhatsApp for older history.</p>}
               <ConversationComposer>
@@ -694,6 +697,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                   placeholder="Write a message…"
                   onVoiceInput={dictate}
                   onVoiceStop={() => void stopRecordingAndTranscribe()}
+                  onVoiceCancel={cancelTranscription}
                   voiceRecording={voiceRecording}
                   voiceTranscribing={voiceTranscribing}
                   voiceLevels={voiceLevels}

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "033265cbafb0d0d951e0f2fc4c7764e991a61e30f07bf593de3f15cb413f4ede",
+  "source_sha256": "8f0af276eb9e0583dab240c9274043e87509ba2cc900647b15913c2b58063113",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -1933,6 +1933,22 @@
         {
           "kind": "sql",
           "sql": "ALTER TABLE user_settings ADD COLUMN model_recents TEXT",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 95,
+      "name": "indexed_provider_usage",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "ALTER TABLE messages ADD COLUMN usage_provider GENERATED ALWAYS AS (\n        CASE WHEN json_valid(context_flow) THEN json_extract(context_flow, '$.provider') END\n      ) VIRTUAL",
+          "ignore_errors": false
+        },
+        {
+          "kind": "sql",
+          "sql": "CREATE INDEX idx_messages_provider_usage\n        ON messages(session_id, created_at, usage_provider) WHERE role = 'assistant'",
           "ignore_errors": false
         }
       ]

@@ -279,27 +279,30 @@ export class SessionService {
       .get();
   }
 
-  recentChatMessages(id: string, userId: string) {
+  recentChatMessages(id: string, userId: string, role?: "user" | "assistant") {
     if (!this.getById(id, userId)) return [];
     return this.db.select({
       role: messages.role,
       content: sql<string>`substr(${messages.content}, 1, 1200)`,
-    }).from(messages).where(and(eq(messages.sessionId, id), sql`${messages.role} in ('user', 'assistant')`))
-      .orderBy(desc(messages.createdAt), desc(messages.id)).limit(8).all().reverse();
+    }).from(messages).where(and(
+      eq(messages.sessionId, id),
+      role ? eq(messages.role, role) : sql`${messages.role} in ('user', 'assistant')`,
+    )).orderBy(desc(messages.createdAt), desc(messages.id)).limit(8).all().reverse();
   }
 
   recentProviderUsage(userId: string, now = Date.now()) {
     const since = new Date(now - 90 * 86_400_000).toISOString();
-    const provider = sql<string | null>`case when json_valid(${messages.contextFlow}) then json_extract(${messages.contextFlow}, '$.provider') end`;
+    const provider = sql<string | null>`messages.usage_provider`;
     return this.db.select({ provider, replies: sql<number>`count(*)`, lastReply: sql<string>`max(${messages.createdAt})` })
       .from(messages).innerJoin(sessions, eq(sessions.id, messages.sessionId))
-      .where(and(eq(sessions.userId, userId), eq(messages.role, "assistant"), sql`${messages.createdAt} >= ${since}`))
+      .where(and(eq(sessions.userId, userId), sql`${messages.role} = 'assistant'`, sql`${messages.createdAt} >= ${since}`))
       .groupBy(provider).having(sql`typeof(${provider}) = 'text'`)
       .orderBy(sql`count(*) desc`, sql`max(${messages.createdAt}) desc`, provider).all()
       .flatMap(row => row.provider ? [{ providerId: row.provider, replies: row.replies, lastReply: row.lastReply }] : []);
   }
 
   appendTranscriptMessage(params: {
+    id?: string;
     sessionId: string;
     userId: string;
     role: "user" | "assistant";
@@ -310,10 +313,10 @@ export class SessionService {
     const { userId, handoffProvider, ...message } = params;
     return this.db.transaction((tx) => {
       const session = this.getById(message.sessionId, userId);
-      if (!session || session.status !== "active") return;
+      if (!session || session.status !== "active" || session.projectId || session.sharedWithProject) return;
       tx.insert(messages).values({
         ...message,
-        id: uuidv7(),
+        id: message.id ?? uuidv7(),
         authorUserId: message.role === "user" ? userId : null,
         contextFlow: handoffProvider ? JSON.stringify({ provider: handoffProvider, rounds: [] }) : undefined,
       }).run();
@@ -431,6 +434,13 @@ export class SessionService {
         .where(userId ? and(eq(sessions.id, id), eq(sessions.userId, userId)) : eq(sessions.id, id))
         .run();
     }
+  }
+
+  /** Rename an active chat only if its name still matches the automatic title placeholder. */
+  renameActiveIfNamed(id: string, userId: string, currentName: string, name: string) {
+    return this.db.update(sessions).set({ name }).where(and(
+      eq(sessions.id, id), eq(sessions.userId, userId), eq(sessions.status, "active"), eq(sessions.name, currentName),
+    )).returning().get();
   }
 
   /**

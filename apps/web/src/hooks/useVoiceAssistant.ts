@@ -3,6 +3,8 @@ import { JAIT_PAGE_IDS, VOICE_ASSISTANT_INITIAL_STATE, type VoiceAssistantState,
 import { getApiUrl } from '@/lib/gateway-url'
 import { measureVoiceLevel } from '@/lib/voice-levels'
 import { hasAndroidPermissions, requestAndroidMicrophone } from '@/lib/android-permissions'
+import { INITIAL_CHAT_HISTORY_MESSAGE_LIMIT } from '@/lib/chat-history-cache'
+import type { VoiceTranscriptEntry } from '@/lib/voice-transcript'
 
 /** PCM16 sample rate for OpenAI Realtime API (both input and output). */
 const SAMPLE_RATE = 24000
@@ -102,17 +104,19 @@ export interface UseVoiceAssistantOptions {
   authToken: string | null
   workspace?: VoiceWorkspaceContext
   onNavigate?: (page: JaitPageId) => void
+  onOpenChat?: (sessionId: string) => void
   onStatusChange?: (status: VoiceAssistantState['status']) => void
   onError?: (error: string) => void
   onConnected?: () => void
   onDisconnected?: () => void
 }
 
-export type VoiceAudioSource = 'microphone' | 'playback'
-
 export interface UseVoiceAssistantReturn extends VoiceAssistantState {
   micReady: boolean
-  getAudioLevel: (source: VoiceAudioSource) => number
+  chatSessionId: string | null
+  transcript: readonly VoiceTranscriptEntry[]
+  openChat: () => void
+  getPlaybackLevel: () => number
   /** An empty string requests the idle wake acknowledgement. Omit for a silent start. */
   connect: (initialText?: string) => Promise<void>
   disconnect: () => void
@@ -125,9 +129,16 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
 
   const [state, setState] = useState<VoiceAssistantState>(VOICE_ASSISTANT_INITIAL_STATE)
   const [micReady, setMicReady] = useState(false)
+  const [chatSessionId, setChatSessionId] = useState<string | null>(null)
+  const [transcript, setTranscript] = useState<VoiceTranscriptEntry[]>([])
 
   const wsRef = useRef<WebSocket | null>(null)
   const connectingRef = useRef(false)
+  const realtimeReadyRef = useRef(false)
+  const chatSessionIdRef = useRef<string | null>(null)
+  const openChatPendingRef = useRef(false)
+  const onOpenChatRef = useRef(options.onOpenChat)
+  onOpenChatRef.current = options.onOpenChat
   const connectionGenerationRef = useRef(0)
 
   // Audio capture
@@ -135,7 +146,6 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   const mediaStreamRef = useRef<MediaStream | null>(null)
   const processorRef = useRef<ScriptProcessorNode | null>(null)
   const workletNodeRef = useRef<AudioWorkletNode | null>(null)
-  const micAnalyserRef = useRef<AnalyserNode | null>(null)
 
   // Audio playback
   const playbackContextRef = useRef<AudioContext | null>(null)
@@ -146,7 +156,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   const playbackItemsRef = useRef(new Map<string, { contentIndex: number; duration: number; endTime: number }>())
 
   // Transcript batching — accumulate tokens and flush once per frame
-  const transcriptBufferRef = useRef('')
+  const transcriptBufferRef = useRef(new Map<string, VoiceTranscriptEntry>())
   const transcriptRafRef = useRef(0)
 
   // Stable callback refs
@@ -175,6 +185,42 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     }
   }, [workspacePage, workspaceProjectId, workspaceSessionId])
 
+  const openChat = useCallback(() => {
+    if (chatSessionIdRef.current) {
+      onOpenChatRef.current?.(chatSessionIdRef.current)
+      return
+    }
+    if (openChatPendingRef.current) return
+    openChatPendingRef.current = true
+    const ws = wsRef.current
+    if (realtimeReadyRef.current && ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'chat.open' } satisfies VoiceClientMessage))
+    }
+  }, [])
+
+  const publishTranscript = useCallback(() => {
+    if (transcriptRafRef.current) return
+    transcriptRafRef.current = requestAnimationFrame(() => {
+      transcriptRafRef.current = 0
+      const buffer = transcriptBufferRef.current
+      const messages = [...buffer.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      // Finished turns are already saved on the gateway. Keep only the recent
+      // ones while chat history catches up, plus any turns still transcribing.
+      const older = messages.filter(message => message.final).reverse().slice(INITIAL_CHAT_HISTORY_MESSAGE_LIMIT)
+      for (const message of older) buffer.delete(message.id)
+      setTranscript(messages.filter(message => buffer.has(message.id)))
+    })
+  }, [])
+
+  const clearTranscriptDrafts = useCallback((role?: VoiceTranscriptEntry['role']) => {
+    const buffer = transcriptBufferRef.current
+    const before = buffer.size
+    for (const [id, message] of buffer) {
+      if (!message.final && (!role || message.role === role)) buffer.delete(id)
+    }
+    if (before !== buffer.size) publishTranscript()
+  }, [publishTranscript])
+
   const updateStatus = useCallback((status: VoiceAssistantState['status']) => {
     setState(prev => ({ ...prev, status }))
     onStatusChangeRef.current?.(status)
@@ -189,10 +235,9 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     } catch {}
   }, [])
 
-  const getAudioLevel = useCallback((source: VoiceAudioSource) => {
-    const analyser = source === 'playback' ? playbackAnalyserRef.current : micAnalyserRef.current
+  const getPlaybackLevel = useCallback(() => {
+    const analyser = playbackAnalyserRef.current
     if (!analyser || analyser.context.state !== 'running') return 0
-    if (source === 'microphone' && !mediaStreamRef.current?.getAudioTracks()[0]?.enabled) return 0
     const samples = levelSamplesRef.current ??= new Uint8Array(LEVEL_SAMPLE_COUNT)
     analyser.getByteTimeDomainData(samples)
     return measureVoiceLevel(samples)
@@ -201,7 +246,6 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   // ── Stop audio capture ──────────────────────────────────────
   const stopCapture = useCallback(() => {
     setMicReady(false)
-    micAnalyserRef.current = null
     processorRef.current?.disconnect()
     processorRef.current = null
     workletNodeRef.current?.disconnect()
@@ -232,6 +276,9 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   const disconnect = useCallback(() => {
     connectionGenerationRef.current++
     connectingRef.current = false
+    realtimeReadyRef.current = false
+    openChatPendingRef.current = false
+    clearTranscriptDrafts()
     const ws = wsRef.current
     if (ws) {
       try { ws.send(JSON.stringify({ type: 'stop' })) } catch {}
@@ -242,7 +289,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     stopPlayback()
     setState(VOICE_ASSISTANT_INITIAL_STATE)
     onDisconnectedRef.current?.()
-  }, [stopCapture, stopPlayback])
+  }, [clearTranscriptDrafts, stopCapture, stopPlayback])
 
   // ── Play received PCM16 audio ───────────────────────────────
   const playAudioChunk = useCallback(({ data, itemId, contentIndex }: Extract<VoiceServerMessage, { type: 'audio' }>) => {
@@ -302,6 +349,14 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     let openingSent = false
 
     connectingRef.current = true
+    realtimeReadyRef.current = false
+    openChatPendingRef.current = false
+    chatSessionIdRef.current = null
+    setChatSessionId(null)
+    transcriptBufferRef.current.clear()
+    if (transcriptRafRef.current) cancelAnimationFrame(transcriptRafRef.current)
+    transcriptRafRef.current = 0
+    setTranscript([])
     updateStatus('connecting')
 
     try {
@@ -335,16 +390,28 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
             if (JAIT_PAGE_IDS.includes(msg.page)) onNavigateRef.current?.(msg.page)
             break
 
+          case 'chat.session':
+            chatSessionIdRef.current = msg.sessionId
+            setChatSessionId(msg.sessionId)
+            if (openChatPendingRef.current) {
+              openChatPendingRef.current = false
+              onOpenChatRef.current?.(msg.sessionId)
+            }
+            break
+
           case 'session.started':
             if (workspaceRef.current) {
               ws.send(JSON.stringify({ type: 'workspace.context', context: workspaceRef.current } satisfies VoiceClientMessage))
             }
+            if (!realtimeReadyRef.current && openChatPendingRef.current) {
+              ws.send(JSON.stringify({ type: 'chat.open' } satisfies VoiceClientMessage))
+            }
+            realtimeReadyRef.current = true
             updateStatus('connected')
             if (!openingSent) {
               openingSent = true
               if (initialCommand) {
                 ws.send(JSON.stringify({ type: 'initial_text', text: initialCommand }))
-                setState(prev => ({ ...prev, userTranscript: initialCommand }))
               } else if (wakeIdle) {
                 ws.send(JSON.stringify({ type: 'wake_idle' }))
               }
@@ -357,6 +424,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
             break
 
           case 'audio.interrupt': {
+            clearTranscriptDrafts('assistant')
             const now = playbackContextRef.current?.currentTime ?? 0
             const interruptedItems = [...playbackItemsRef.current].filter(([, item]) => item.endTime > now)
             stopPlayback()
@@ -372,26 +440,23 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
             break
           }
 
-          case 'transcript':
-            if (msg.role === 'user') {
-              setState(prev => prev.userTranscript === msg.text ? prev : { ...prev, userTranscript: msg.text })
+          case 'transcript': {
+            if (!msg.message) break
+            const buffer = transcriptBufferRef.current
+            const previous = buffer.get(msg.message.id)
+            if (msg.final && !msg.text.trim()) {
+              buffer.delete(msg.message.id)
             } else {
-              // Batch rapid transcript tokens — accumulate in ref + flush via rAF
-              transcriptBufferRef.current += (msg.final ? msg.text : msg.text)
-              if (msg.final) transcriptBufferRef.current = msg.text
-              if (!transcriptRafRef.current) {
-                transcriptRafRef.current = requestAnimationFrame(() => {
-                  const buffered = transcriptBufferRef.current
-                  transcriptRafRef.current = 0
-                  setState(prev => {
-                    const next = msg.final ? buffered : prev.assistantTranscript + buffered
-                    transcriptBufferRef.current = ''
-                    return next === prev.assistantTranscript ? prev : { ...prev, assistantTranscript: next }
-                  })
-                })
-              }
+              buffer.set(msg.message.id, {
+                ...msg.message,
+                role: msg.role,
+                content: msg.final ? msg.text.trim() : (previous?.content ?? '') + msg.text,
+                final: msg.final,
+              })
             }
+            publishTranscript()
             break
+          }
 
           case 'status':
             updateStatus(msg.status)
@@ -419,6 +484,9 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
         if (connectionGenerationRef.current !== generation) return
         connectionGenerationRef.current++
         connectingRef.current = false
+        realtimeReadyRef.current = false
+        openChatPendingRef.current = false
+        clearTranscriptDrafts()
         stopCapture()
         stopPlayback()
         setState(prev => connectionFailed ? prev : VOICE_ASSISTANT_INITIAL_STATE)
@@ -455,10 +523,6 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
       audioContextRef.current = audioCtx
 
       const source = audioCtx.createMediaStreamSource(stream)
-      const analyser = audioCtx.createAnalyser()
-      analyser.fftSize = LEVEL_SAMPLE_COUNT
-      source.connect(analyser)
-      micAnalyserRef.current = analyser
 
       // Prefer AudioWorklet (processes audio off the main thread)
       // Fall back to ScriptProcessor if AudioWorklet isn't available
@@ -496,6 +560,9 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
       if (connectionGenerationRef.current !== generation) return
       const message = err instanceof Error ? err.message : String(err)
       // Clean up any partial resources without triggering onDisconnected
+      realtimeReadyRef.current = false
+      openChatPendingRef.current = false
+      clearTranscriptDrafts()
       stopCapture()
       stopPlayback()
       const ws = wsRef.current
@@ -505,7 +572,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     } finally {
       if (connectionGenerationRef.current === generation) connectingRef.current = false
     }
-  }, [authToken, disconnect, playAudioChunk, stopCapture, stopPlayback, updateStatus])
+  }, [authToken, clearTranscriptDrafts, disconnect, playAudioChunk, publishTranscript, stopCapture, stopPlayback, updateStatus])
 
   // ── Toggle mic ──────────────────────────────────────────────
   const toggleMic = useCallback(() => {
@@ -521,6 +588,8 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   useEffect(() => {
     return () => {
       connectionGenerationRef.current++
+      if (transcriptRafRef.current) cancelAnimationFrame(transcriptRafRef.current)
+      transcriptRafRef.current = 0
       wsRef.current?.close()
       wsRef.current = null
       stopCapture()
@@ -531,7 +600,10 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   return {
     ...state,
     micReady,
-    getAudioLevel,
+    chatSessionId,
+    transcript,
+    openChat,
+    getPlaybackLevel,
     connect,
     disconnect,
     toggleMic,

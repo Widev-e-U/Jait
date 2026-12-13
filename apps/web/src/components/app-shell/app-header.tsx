@@ -132,7 +132,7 @@ export function AppHeader(props: AppHeaderProps) {
             <header data-app-header
               className={
                 isMobile
-                  ? 'fixed top-2 left-2 right-2 z-40 flex items-center gap-1 px-1 h-10 rounded-2xl bg-background/70 backdrop-blur-lg shadow-lg border'
+                  ? 'fixed mobile-header-safe-area z-40 flex items-center gap-1 px-1 h-10 rounded-2xl bg-background/70 backdrop-blur-lg shadow-lg border'
                   : `relative flex items-center gap-1 shrink-0 border-b bg-background px-2 sm:gap-2 sm:px-5 ${isDesktop ? 'h-10 !pl-[0.8rem]' : 'h-10'}`
               }
               data-tauri-drag-region={hasCustomTitleBar || undefined}

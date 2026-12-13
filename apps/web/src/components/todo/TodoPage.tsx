@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { jaitDestinationHref } from '@jait/shared'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
@@ -918,6 +919,10 @@ export function TodoPage({
   const [bulkPriority, setBulkPriority] = useState<TodoPriority>('normal')
   const [bulkDueDate, setBulkDueDate] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [reposLoading, setReposLoading] = useState(true)
+  const [repoLoadError, setRepoLoadError] = useState<string | null>(null)
+  const [todoLoadFailure, setTodoLoadFailure] = useState<{ repoId: string; message: string } | null>(null)
+  const todoLoadError = todoLoadFailure?.repoId === repoId ? todoLoadFailure.message : null
   const [isSaving, setIsSaving] = useState(false)
   const [isBulkSaving, setIsBulkSaving] = useState(false)
   const [runningTodoIds, setRunningTodoIds] = useState<Set<string>>(() => new Set())
@@ -947,9 +952,17 @@ export function TodoPage({
   }, [showWorkAgents, workAgentRefresh])
 
   const loadRepos = useCallback(async () => {
-    const nextRepos = await agentsApi.listRepos()
-    setRepos(nextRepos)
-    setRepoId((current) => resolveTodoRepoSelection(nextRepos, current) ?? '')
+    setReposLoading(true)
+    try {
+      const nextRepos = await agentsApi.listRepos()
+      setRepos(nextRepos)
+      setRepoId((current) => resolveTodoRepoSelection(nextRepos, current) ?? '')
+      setRepoLoadError(null)
+    } catch (error) {
+      setRepoLoadError(error instanceof Error ? error.message : 'Couldn’t load repositories.')
+    } finally {
+      setReposLoading(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -974,31 +987,21 @@ export function TodoPage({
       return
     }
     setIsLoading(true)
-    setError(null)
+    setTodos((current) => current.some((todo) => todo.repoId !== targetRepoId) ? [] : current)
     try {
       const board = await agentsApi.listJaitTodoBoard(targetRepoId)
       if (sequence !== todoLoadSequence.current) return
+      setTodoLoadFailure(null)
       setWorkRepoId(board.workActionsAvailable ? targetRepoId : null)
       setTodos(applyStoredTodoOrder(targetRepoId, board.todos))
     } catch (err) {
-      if (sequence === todoLoadSequence.current) setError(err instanceof Error ? err.message : 'Failed to load todo list')
+      if (sequence === todoLoadSequence.current) setTodoLoadFailure({ repoId: targetRepoId, message: err instanceof Error ? err.message : 'Couldn’t load todo list.' })
     } finally {
       if (sequence === todoLoadSequence.current) setIsLoading(false)
     }
   }, [])
 
-  useEffect(() => {
-    void (async () => {
-      setIsLoading(true)
-      setError(null)
-      try {
-        await loadRepos()
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load repositories')
-        setIsLoading(false)
-      }
-    })()
-  }, [loadRepos])
+  useEffect(() => { void loadRepos() }, [loadRepos])
 
   useEffect(() => {
     activeTodoRepoId.current = repoId
@@ -1514,6 +1517,16 @@ export function TodoPage({
         <span className="inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{counts.done} done</span>
       </div>
 
+      {todoLoadError && todos.length > 0 && (
+        <LoadingState
+          label="Loading todo items…"
+          variant="inline"
+          className="rounded-md border p-3"
+          error={todoLoadError}
+          retrying={isLoading}
+          onRetry={() => { void loadTodos(repoId) }}
+        />
+      )}
       {error && (
         <div className="flex items-center gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
           <AlertCircle className="h-4 w-4" />
@@ -1762,10 +1775,22 @@ export function TodoPage({
         </DialogContent>
       </Dialog>
 
-      {isLoading && todos.length === 0 ? (
-        <div className="flex items-center justify-center py-24">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+      {reposLoading || repoLoadError ? (
+        <LoadingState
+          label="Loading repositories…"
+          variant="page"
+          error={repoLoadError}
+          retrying={reposLoading && Boolean(repoLoadError)}
+          onRetry={() => { void loadRepos() }}
+        />
+      ) : todos.length === 0 && (todoLoadError || isLoading) ? (
+        <LoadingState
+          label="Loading todo items…"
+          variant="page"
+          error={todoLoadError}
+          retrying={isLoading && Boolean(todoLoadError)}
+          onRetry={() => { void loadTodos(repoId) }}
+        />
       ) : !selectedRepo ? (
         <div className="rounded-lg border-2 border-dashed px-4 py-16 text-center text-sm text-muted-foreground">
           Add a repository in manager mode before creating todo items.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PromptInput } from '@/components/chat/prompt-input'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -22,6 +22,7 @@ function Harness() {
 }
 function DictationHarness() {
   const [value, setValue] = useState('')
+  const [running, setRunning] = useState(() => new URLSearchParams(location.search).has('running'))
   const [sent, setSent] = useState<string[]>([])
   const [error, setError] = useState('')
   const voice = useVoiceRecording({
@@ -33,6 +34,10 @@ function DictationHarness() {
     onAuthRequired: () => setError('Sign in required'),
     onTranscriptionError: setError,
   })
+  const send: ComponentProps<typeof PromptInput>['onSubmit'] = (_files, _attachments, segments) => {
+    setSent((messages) => [...messages, userMessageTextFromSegments(segments ?? [])])
+    setValue('')
+  }
   return (
     <TooltipProvider>
       <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-end gap-3 bg-background p-4 text-foreground">
@@ -43,13 +48,14 @@ function DictationHarness() {
         <PromptInput
           value={value}
           onChange={setValue}
-          onSubmit={(_files, _attachments, segments) => {
-            setSent((messages) => [...messages, userMessageTextFromSegments(segments ?? [])])
-            setValue('')
-          }}
+          onSubmit={send}
+          onQueue={send}
           onVoiceInput={() => { setError(''); void voice.handleVoiceInput() }}
           onVoiceStop={() => { void voice.stopRecordingAndTranscribe() }}
           onVoiceSend={voice.stopRecordingAndTranscribe}
+          onVoiceCancel={voice.cancelTranscription}
+          isLoading={running}
+          onStop={() => setRunning(false)}
           voiceRecording={voice.voiceRecording}
           voiceTranscribing={voice.voiceTranscribing}
           voiceLevels={voice.voiceLevels}

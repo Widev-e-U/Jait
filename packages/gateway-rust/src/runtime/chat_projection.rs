@@ -9,6 +9,7 @@ use crate::{
     routes::auth::{AuthState, Error},
     security::consent_manager::ConsentManager,
     services::{history_tool_summary::summarize_tool_call, sessions::LiveSnapshot},
+    voice_assistant::VOICE_TRANSCRIPT_MESSAGE_PREFIX,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -1444,7 +1445,8 @@ pub(crate) async fn project_message_window(
                   length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)
                     +COALESCE(length(CAST(segments AS BLOB)),0)
                     +COALESCE(length(CAST(thinking AS BLOB)),0)
-                    +COALESCE(length(CAST(author_user_id AS BLOB)),0)
+                    +COALESCE(length(CAST(author_user_id AS BLOB)),0),
+                  created_at
               FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')
               ORDER BY {order} LIMIT ? OFFSET ?"
         ))?;
@@ -1584,6 +1586,10 @@ fn display_history_row(
         .filter(|text| !text.is_empty())
     {
         value["thinking"] = json!(thinking);
+    }
+    if persisted_id.starts_with(VOICE_TRANSCRIPT_MESSAGE_PREFIX) {
+        value["historyRowId"] = json!(persisted_id);
+        value["createdAt"] = json!(row.get::<_, String>(8)?);
     }
     if summarize
         && role == "assistant"

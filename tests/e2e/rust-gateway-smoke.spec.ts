@@ -119,3 +119,73 @@ test('Rust gateway browser smoke: login, projects, chat, threads, settings, term
     await request.delete(`${API_URL}/api/repos/${repo.id}`, { headers }).catch(() => {})
   }
 })
+
+test('Rust gateway browser smoke: project files and interactive terminal', async ({ page, request }) => {
+  if (!SMOKE_PROJECT_ROOT) {
+    test.skip(true, 'Requires the isolated Rust smoke project root')
+    return
+  }
+  test.setTimeout(90_000)
+  const username = `rust-workspace-smoke-${Date.now()}`
+  const token = await registerAgentTestUser(request, API_URL, username, PASSWORD)
+  const headers = { Authorization: `Bearer ${token}` }
+  const fixtureDirectory = resolve(SMOKE_PROJECT_ROOT, 'workspace-smoke-folder')
+  await mkdir(fixtureDirectory, { recursive: true })
+  await writeFile(resolve(fixtureDirectory, 'workspace-smoke.txt'), 'rust browser smoke file\n')
+
+  const projectResponse = await request.post(`${API_URL}/api/projects`, {
+    headers,
+    data: { rootPath: SMOKE_PROJECT_ROOT, nodeId: 'gateway', title: 'Rust Workspace Smoke' },
+  })
+  expect(projectResponse.ok(), await projectResponse.text()).toBeTruthy()
+  const { id: projectId } = await projectResponse.json() as { id: string }
+  let terminalId: string | undefined
+  try {
+    const sessionResponse = await request.post(`${API_URL}/api/projects/${projectId}/sessions`, {
+      headers,
+      data: { name: 'Workspace smoke chat' },
+    })
+    expect(sessionResponse.ok(), await sessionResponse.text()).toBeTruthy()
+    const { id: sessionId } = await sessionResponse.json() as { id: string }
+    const selection = await request.post(`${API_URL}/api/projects/select`, {
+      headers,
+      data: { projectId, sessionId },
+    })
+    expect(selection.ok(), await selection.text()).toBeTruthy()
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript(() => window.localStorage.setItem('jait.viewMode', 'developer'))
+    await page.goto('/')
+    await page.locator('#login-username').fill(username)
+    await page.locator('#login-password').fill(PASSWORD)
+    await page.getByRole('button', { name: 'Login', exact: true }).click()
+    await dismissFirstProjectSetup(page)
+
+    const files = page.getByRole('button', { name: 'Files', exact: true })
+    await expect(files).toBeVisible()
+    if (await files.getAttribute('aria-pressed') !== 'true') await files.click()
+    await page.getByText('workspace-smoke-folder', { exact: true }).click()
+    await expect(page.getByText('workspace-smoke.txt', { exact: true })).toBeVisible()
+
+    const terminal = page.getByRole('button', { name: 'Terminal', exact: true })
+    if (await terminal.getAttribute('aria-pressed') !== 'true') await terminal.click()
+    const created = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/terminals' && response.request().method() === 'POST',
+    )
+    await page.getByLabel('New terminal', { exact: true }).click()
+    const response = await created
+    expect(response.ok(), await response.text()).toBeTruthy()
+    terminalId = (await response.json()).id
+
+    const input = page.getByRole('textbox', { name: 'Terminal input' })
+    await expect(input).toBeVisible()
+    await input.focus()
+    // The marker is absent from the command echo and appears only after execution.
+    await page.keyboard.type("printf '%s%s\\n' browser-terminal- executed")
+    await page.keyboard.press('Enter')
+    await expect(page.getByText('browser-terminal-executed', { exact: true })).toBeVisible({ timeout: 15_000 })
+  } finally {
+    if (terminalId) await request.delete(`${API_URL}/api/terminals/${terminalId}`, { headers }).catch(() => {})
+    await request.delete(`${API_URL}/api/projects/${projectId}`, { headers }).catch(() => {})
+  }
+})

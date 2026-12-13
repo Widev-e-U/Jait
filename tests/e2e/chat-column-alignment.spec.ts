@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import path from 'node:path'
 
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+
 const MESSAGE_SELECTOR = '[data-message-from="assistant"]'
 const USER_BUBBLE_SELECTOR = '[data-message-from="user"] [data-message-from="user"]'
 const COMPOSER_EDITOR_SELECTOR = '[data-testid="chat-composer"] [contenteditable="true"]'
@@ -143,6 +145,27 @@ test('message rail hover does not animate layout dimensions', async ({ page, bro
   }
   expect([...animatedProperties]).not.toEqual([])
   expect([...animatedProperties].filter(property => property === 'width' || property === 'height')).toEqual([])
+})
+
+test('message rail scrolls independently when it has too many markers to show', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 820 })
+  await page.goto('/src/e2e-fixtures/index.html?long&many-prompts', { waitUntil: 'domcontentloaded' })
+  await page.evaluate(() => import('/src/e2e-fixtures/chat-column-alignment.tsx'))
+
+  const rail = page.getByRole('navigation', { name: 'Chat message navigation' })
+  const markers = rail.getByRole('button')
+  const scroll = rail.locator('.chat-message-rail-scroll')
+  const transcript = page.locator('[data-conversation-scroll]')
+  await expect(markers).toHaveCount(61)
+  await expect.poll(() => scroll.evaluate(element => element.offsetWidth - element.clientWidth)).toBeGreaterThan(0)
+  await expect(markers.last()).not.toBeInViewport()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-message-rail-scrollbar.png') })
+
+  const transcriptTop = await transcript.evaluate(element => element.scrollTop)
+  await scroll.hover()
+  await page.mouse.wheel(0, 1200)
+  await expect(markers.last()).toBeInViewport({ ratio: 1 })
+  expect(await transcript.evaluate(element => element.scrollTop)).toBe(transcriptTop)
 })
 
 test('message rail waits for the pointer to settle before opening each preview', async ({ page }) => {

@@ -2597,11 +2597,22 @@ export function registerThreadRoutes(
         return reply.status(400).send({ error: "Invalid activity cursor" });
       }
       reply.header("Cache-Control", "private, no-store");
-      return threadService.getActivityPage(id, before);
+      return threadService.getActivityPage(id, before, query["context"] === "deferred");
     }
 
     const activities = threadService.getActivities(id, limit);
     return { activities };
+  });
+
+  app.get("/api/threads/:id/activities/:activityId/context-flow", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, config.jwtSecret);
+    if (!authUser) return;
+    const { id, activityId } = request.params as { id: string; activityId: string };
+    if (!assertOwnership(reply, getOwnedThread(id, authUser.id), authUser.id, "Thread not found")) return;
+    const activity = threadService.getContextActivity(id, activityId);
+    if (!activity) return reply.status(404).send({ error: "Context flow not found" });
+    reply.header("Cache-Control", "private, no-store");
+    return { activity };
   });
 
   app.get("/api/threads/:id/activities/:activityId/tool-details", async (request, reply) => {

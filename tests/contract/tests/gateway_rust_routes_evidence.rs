@@ -876,13 +876,7 @@ mod project {
 
         let (status, body) = server.ok("GET", "/api/project/list?path=.").await;
         assert_eq!(status, 200);
-        let names: Vec<String> = body["entries"]
-            .as_array()
-            .expect("entries")
-            .iter()
-            .map(|e| e["name"].as_str().unwrap_or_default().to_string())
-            .collect();
-        assert_eq!(names, vec!["a.txt".to_string()]);
+        assert_eq!(body, json!({"path":".", "entries":["a.txt"]}));
 
         // Missing files map to per-operation errors.
         let (status, body) = server.ok("GET", "/api/project/stat?path=missing.txt").await;
@@ -1573,16 +1567,13 @@ mod mcp_server {
     #[tokio::test]
     async fn tool_calls_receive_the_users_saved_api_keys() {
         let keys = HashMap::from([("JEV_API_KEY".to_string(), "secret-key".to_string())]);
-        let mut authenticated = McpToolContext::default();
-        authenticated.session_id = Some("sess-1".into());
-        authenticated.user_id = Some("user-1".into());
-        authenticated.api_keys = Some(keys.clone());
-        let seen = call_with(authenticated).await;
-        assert_eq!(seen, Some(keys));
-        let mut unauthenticated_ctx = McpToolContext::default();
-        unauthenticated_ctx.session_id = Some("sess-1".into());
-        let unauthenticated = call_with(unauthenticated_ctx).await;
-        assert_eq!(unauthenticated, None);
+        let mut ctx = McpToolContext::default();
+        ctx.session_id = Some("sess-1".into());
+        assert_eq!(call_with(ctx.clone()).await, None);
+
+        ctx.user_id = Some("user-1".into());
+        ctx.api_keys = Some(keys.clone());
+        assert_eq!(call_with(ctx).await, Some(keys));
     }
 
     #[test]

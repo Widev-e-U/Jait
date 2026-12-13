@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { jaitDestinationHref } from '@jait/shared'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
@@ -83,6 +84,8 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   agentsRef.current = agents
   const [organizationView, setOrganizationView] = useState<'list' | 'graph'>('graph')
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadVersion, setLoadVersion] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null
     try { return JSON.parse(window.sessionStorage.getItem(AGENT_VIEW_KEY) ?? 'null')?.id ?? null } catch { return null }
@@ -174,16 +177,21 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   useEffect(() => {
     if (!token) return
     let cancelled = false
+    setLoading(true)
     agentsApi.listPersonaAgents().then(async (saved) => {
+      if (cancelled) return
       const legacy = readPersonaAgentDrafts()
       const known = new Set(saved.map((agent) => agent.id))
       const migrated = await Promise.all(legacy.filter((agent) => !known.has(agent.id)).map((agent) => agentsApi.savePersonaAgent(agent)))
+      if (cancelled) return
       if (legacy.length) window.localStorage.removeItem(PERSONA_AGENTS_STORAGE_KEY)
-      if (!cancelled) setAgents([...saved, ...migrated].map((agent) => ({ ...agent, avatar: normalizePersonaAvatar(agent.avatar), tasks: agent.tasks ?? [] })))
-    }).catch((error) => { if (!cancelled) toast.error(error instanceof Error ? error.message : 'Could not load agents') })
-      .finally(() => { if (!cancelled) setLoading(false) })
+      setAgents([...saved, ...migrated].map((agent) => ({ ...agent, avatar: normalizePersonaAvatar(agent.avatar), tasks: agent.tasks ?? [] })))
+      setLoadError(null)
+    }).catch((error: unknown) => {
+      if (!cancelled) setLoadError(error instanceof Error ? error.message : 'Couldn’t load agents.')
+    }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [token])
+  }, [token, loadVersion])
 
   useEffect(() => {
     if (!chatFullscreen) return
@@ -473,9 +481,18 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     <div className="relative flex min-h-0 flex-1">
     <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${current && !chatFullscreen ? "sm:mr-[min(560px,50%)]" : ""}`}>
       <div className="flex min-h-0 flex-1 flex-col">
-        {!loading && selectedId && linkedAgentId === selectedId && !selected && <p role="status" className="p-4 text-sm text-muted-foreground">This agent profile is unavailable.</p>}
-        {loading && <p className="mt-8 text-center text-sm text-muted-foreground">Loading agents…</p>}
-        {!loading && agents.length === 0 && <p className="mt-12 text-center text-sm text-muted-foreground">Create an agent to start a conversation or schedule work.</p>}
+        {!loading && !loadError && selectedId && linkedAgentId === selectedId && !selected && <p role="status" className="p-4 text-sm text-muted-foreground">This agent profile is unavailable.</p>}
+        {(loading || loadError) && (
+          <LoadingState
+            label="Loading agents…"
+            variant="page"
+            className="flex-none"
+            error={loadError}
+            retrying={loading && Boolean(loadError)}
+            onRetry={() => setLoadVersion((version) => version + 1)}
+          />
+        )}
+        {!loading && !loadError && agents.length === 0 && <p className="mt-12 text-center text-sm text-muted-foreground">Create an agent to start a conversation or schedule work.</p>}
         <div className="flex min-h-0 min-w-0 flex-1">
         {agents.length > 0 && <div className={'flex min-h-0 min-w-0 flex-1 flex-col'}>{organizationView === 'graph' ? <AgentsGraph onResume={resumeWork} agents={agents} threads={threads} selectedId={selectedId} onRefresh={onRefreshThreads} onSave={saveProvider} onOpen={id => { setSelectedId(id); setCreating(null); setConversationThreadId(null); setChatFullscreen(false); setTab('runs') }} onChooseTask={id => { setSelectedId(id); setCreating(null); setConversationThreadId(null); setTab('runs') }} /> : <SidePanel label="Agent list">{listEntries.map(({ agent, depth }) => {
           return <AgentRow onResume={resumeWork} key={agent.id} agent={agent} depth={depth} selected={current?.id === agent.id} threads={threads} onSaveProvider={(provider, model) => saveProvider(agent.id, provider, model)} onOpen={() => { setSelectedId(agent.id); setConversationThreadId(null); setChatFullscreen(false); setTab('runs') }} onChooseTask={() => { setSelectedId(agent.id); setConversationThreadId(null); setTab('runs') }} onRefresh={onRefreshThreads} />

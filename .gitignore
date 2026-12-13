@@ -139,3 +139,7 @@ apps/web/vite.config.d.ts.map
 
 # Rust contract build cache
 /tests/contract/target/
+
+# Local coverage snapshots. The reviewed manifests remain tracked.
+/packages/gateway-rust/native-coverage.local.json
+/tests/contract/coverage.local.json

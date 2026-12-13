@@ -328,6 +328,15 @@ impl<'a> SessionService<'a> {
             .into_iter()
             .next())
     }
+    pub(crate) fn create_voice_chat(&self, owner: &str) -> rusqlite::Result<SessionRecord> {
+        self.create(CreateSession {
+            user_id: Some(owner.to_owned()),
+            name: Some("GPT Live".into()),
+            metadata: Some(Map::from_iter([("source".into(), json!("gpt-live"))])),
+            ..Default::default()
+        })
+    }
+
     /// Save a voice turn with its speech timestamp while keeping ownership and
     /// status checks in the same transaction as the write.
     pub(crate) fn append_voice_transcript(
@@ -350,62 +359,18 @@ impl<'a> SessionService<'a> {
                 };
                 session
             }
-            None => self.create(CreateSession {
-                user_id: Some(owner.to_owned()),
-                name: Some("GPT Live".into()),
-                metadata: Some(Map::from_iter([("source".into(), json!("gpt-live"))])),
-                ..Default::default()
-            })?,
+            None => self.create_voice_chat(owner)?,
         };
-        let (role, author) = match message.role {
-            TranscriptRole::User => ("user", Some(owner)),
-            TranscriptRole::Assistant => ("assistant", None),
-        };
+        let author = (message.role == TranscriptRole::User).then_some(owner);
         tx.execute(
             "INSERT INTO messages(id,session_id,role,content,created_at,author_user_id) VALUES(?,?,?,?,?,?)",
-            params![
-                message.identity.id,
-                session.id,
-                role,
-                message.content,
-                message.identity.created_at,
-                author
-            ],
+            params![message.identity.id, session.id, message.role.as_str(),
+                message.content, message.identity.created_at, author],
         )?;
         self.touch(&session.id)?;
         let updated = self.get(&session.id, Some(owner))?;
         tx.commit()?;
         Ok(updated)
-    }
-
-    /// Return the active, unfiled GPT Live session for this connection,
-    /// creating it once when the voice relay first opens chat.
-    pub(crate) fn anchored_voice_chat(
-        &self,
-        chat_id: Option<&str>,
-        owner: &str,
-    ) -> rusqlite::Result<Option<SessionRecord>> {
-        let tx = self.db.unchecked_transaction()?;
-        let session = match chat_id {
-            Some(id) => {
-                let Some(session) = self.get(id, Some(owner))?.filter(|session| {
-                    session.status.as_deref() == Some("active")
-                        && session.project_id.is_none()
-                        && !session.shared_with_project
-                }) else {
-                    return Ok(None);
-                };
-                session
-            }
-            None => self.create(CreateSession {
-                user_id: Some(owner.to_owned()),
-                name: Some("GPT Live".into()),
-                metadata: Some(Map::from_iter([("source".into(), json!("gpt-live"))])),
-                ..Default::default()
-            })?,
-        };
-        tx.commit()?;
-        Ok(Some(session))
     }
 
     pub fn touch(&self, id: &str) -> rusqlite::Result<()> {

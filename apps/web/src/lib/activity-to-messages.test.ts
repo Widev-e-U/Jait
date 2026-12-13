@@ -3,6 +3,16 @@ import { activitiesToMessages } from './activity-to-messages'
 import type { ThreadActivity } from '@/lib/agents-api'
 
 describe('activitiesToMessages', () => {
+  it('links deferred context to the assistant without inventing an empty trace', () => {
+    const base = { threadId: 'thread', summary: '', createdAt: new Date().toISOString() }
+    const [message] = activitiesToMessages([
+      { ...base, id: 'm', kind: 'message', payload: { role: 'assistant', content: 'Hello' } },
+      { ...base, id: 'trace', kind: 'context_flow', detailsDeferred: true },
+    ])
+    expect(message?.contextActivityId).toBe('trace')
+    expect(message?.contextFlow).toBeUndefined()
+  })
+
   it('restores the exact approval request ID and reconciles decisions after reload', () => {
     const activity = (id: string, kind: string, payload: unknown, threadId = 'thread-1'): ThreadActivity => ({
       id, threadId, kind, payload, summary: kind, createdAt: `2026-03-16T00:00:0${id}.000Z`,

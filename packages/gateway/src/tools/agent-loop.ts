@@ -381,7 +381,9 @@ export function formatConnectionError(
     || err?.cause?.name === "HeadersTimeoutError"
     || err?.cause?.name === "BodyTimeoutError"
     || code === "UND_ERR_HEADERS_TIMEOUT"
-    || code === "UND_ERR_BODY_TIMEOUT";
+    || code === "UND_ERR_BODY_TIMEOUT"
+    || code === "UND_ERR_CONNECT_TIMEOUT"
+    || code === "ETIMEDOUT";
   const isConnectionRefused = code === "ECONNREFUSED" || code === "ECONNRESET" || code === "EHOSTUNREACH";
   const isDnsFailure = code === "ENOTFOUND" || code === "EAI_AGAIN";
   if (!isTimeout && !isConnectionRefused && !isDnsFailure) return null;
@@ -2306,15 +2308,10 @@ export { serializeToolResultForModel } from "./model-result.js";
 const MAX_PLAIN_TEXT_RETRIES = 2;
 /** Max times we re-prompt when a provider ends a round without text or tool calls. */
 const MAX_EMPTY_RESPONSE_RETRIES = 2;
-/**
- * Max times a transient LLM transport failure (undici dispatcher timeout,
- * reset socket) is retried within a round without consuming the round budget.
- * A hung request already costs ~5 minutes (undici's default headers timeout),
- * so keep this small: worst case ≈ 3 × 5 min + short backoffs.
- */
-const MAX_TRANSPORT_RETRIES = 2;
-/** Base backoff between transport retries; scales linearly with the attempt. */
-const TRANSPORT_RETRY_BASE_DELAY_MS = 2_000;
+/** Max retries for transient LLM transport failures in a turn (93s of backoff). */
+const MAX_TRANSPORT_RETRIES = 5;
+/** First transport retry delay; doubles on each subsequent retry. */
+const TRANSPORT_RETRY_BASE_DELAY_MS = 3_000;
 /**
  * Max times a `429 Too Many Requests` response is retried within a turn without
  * consuming the round budget.
@@ -3526,7 +3523,7 @@ export async function runAgentLoop(
   let retryInputBudget = Infinity;
   let unreportedInputBudget = Infinity;
   /**
-   * Consecutive transient transport failures (undici timeouts, reset sockets)
+   * Transient transport failures in this turn (undici timeouts, reset sockets)
    * retried without consuming a round — see the catch around the LLM fetch.
    */
   let transportRetries = 0;
@@ -4060,7 +4057,7 @@ export async function runAgentLoop(
       // not retried — a dead backend stays dead.
       if (isTransientTransportError(fetchErr) && transportRetries < MAX_TRANSPORT_RETRIES) {
         transportRetries++;
-        const waitMs = TRANSPORT_RETRY_BASE_DELAY_MS * transportRetries;
+        const waitMs = TRANSPORT_RETRY_BASE_DELAY_MS * 2 ** (transportRetries - 1);
         log.warn(
           `LLM transport failure on round ${round} (${describeTransportError(fetchErr)}) — `
             + `retrying in ${waitMs}ms (attempt ${transportRetries}/${MAX_TRANSPORT_RETRIES})`,

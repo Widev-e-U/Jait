@@ -4054,7 +4054,10 @@ async fn project_files_are_served_for_the_owner_and_stay_inside_the_root() {
     };
 
     let list: serde_json::Value = q("list", "src").send().await.unwrap().json().await.unwrap();
-    assert_eq!(list["entries"][0]["name"], "a.txt");
+    assert_eq!(
+        list,
+        serde_json::json!({"path": "src", "entries": ["a.txt"]})
+    );
     let read: serde_json::Value = q("read", "src/a.txt")
         .send()
         .await

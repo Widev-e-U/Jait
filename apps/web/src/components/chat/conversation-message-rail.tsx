@@ -127,7 +127,7 @@ export const ConversationMessageRail = memo(function ConversationMessageRail({ e
     <nav ref={railRef} className="chat-message-rail" aria-label="Chat message navigation">
       <div
         ref={scrollRef}
-        className="chat-message-rail-scroll scrollbar-none"
+        className="chat-message-rail-scroll"
         onPointerOver={event => {
           if (event.pointerType === 'touch') return
           const tick = event.target instanceof Element ? event.target.closest('.chat-message-rail-tick') : null

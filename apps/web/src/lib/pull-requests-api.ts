@@ -39,18 +39,19 @@ export const pullRequestsApi = {
     repoId: string,
     state: PullRequestListState = 'open',
     limit = 30,
+    signal?: AbortSignal,
   ): Promise<PullRequestSummary[]> {
     const response = await request<{ pullRequests: PullRequestSummary[] }>(
       `${repoPath(repoId)}?state=${encodeURIComponent(state)}&limit=${limit}`,
-      { headers: headers() },
+      { headers: headers(), signal },
     )
     return response.pullRequests
   },
 
-  async get(repoId: string, number: number): Promise<PullRequestDetail> {
+  async get(repoId: string, number: number, signal?: AbortSignal): Promise<PullRequestDetail> {
     const response = await request<{ pullRequest: PullRequestDetail }>(
       repoPath(repoId, `/${number}`),
-      { headers: headers() },
+      { headers: headers(), signal },
     )
     return response.pullRequest
   },

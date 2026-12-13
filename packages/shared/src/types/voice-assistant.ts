@@ -18,10 +18,6 @@ export interface VoiceAssistantState {
   micActive: boolean;
   /** Whether the assistant is currently outputting audio. */
   assistantSpeaking: boolean;
-  /** Latest user transcript (partial or final). */
-  userTranscript: string;
-  /** Latest assistant transcript (partial or final). */
-  assistantTranscript: string;
   error?: string;
 }
 
@@ -29,8 +25,6 @@ export const VOICE_ASSISTANT_INITIAL_STATE: VoiceAssistantState = {
   status: "disconnected",
   micActive: false,
   assistantSpeaking: false,
-  userTranscript: "",
-  assistantTranscript: "",
 };
 
 export const DEFAULT_REALTIME_MODEL = "gpt-realtime-2.1-mini";
@@ -54,16 +48,26 @@ export type VoiceClientMessage =
   | { type: "audio.truncate"; itemId: string; contentIndex: number; audioEndMs: number }
   | { type: "interrupt" }                     // user barged in — cancel assistant speech
   | { type: "announce"; text: string }        // ask current voice session to report an update
+  | { type: "chat.open" }
   | { type: "stop" };                         // end session
+
+// A stable history row ID lets the live text stay in place when history catches up.
+export const VOICE_TRANSCRIPT_MESSAGE_PREFIX = "voice-transcript-";
+
+export interface VoiceTranscriptIdentity {
+  id: string;
+  createdAt: string;
+}
 
 /** Messages the gateway sends to the browser. */
 export type VoiceServerMessage =
   | { type: "session.started" }
+  | { type: "chat.session"; sessionId: string }
   | { type: "workspace.navigate"; page: JaitPageId }
   | { type: "audio"; data: string; itemId?: string; contentIndex?: number } // base64 PCM16 24kHz mono
   | { type: "audio.done" }                    // assistant finished speaking
   | { type: "audio.interrupt" }               // user interrupted — clear playback
-  | { type: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
+  | { type: "transcript"; role: "user" | "assistant"; text: string; final: boolean; message?: VoiceTranscriptIdentity }
   | { type: "status"; status: VoiceAssistantStatus }
   | { type: "tool_call"; name: string; status: "running" | "completed"; result?: string }
   | { type: "error"; message: string };

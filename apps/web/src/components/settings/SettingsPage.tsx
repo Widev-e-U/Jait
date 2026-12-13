@@ -1,4 +1,5 @@
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
+import { LoadingState } from '@/components/ui/loading-state'
 import { VoiceSettings } from './VoiceSettings'
 import type { WakeWordPreset } from '@/lib/wake-word'
 import { MeetingRecordingSettings } from '@/components/meetings/MeetingRecordingSettings'
@@ -9,8 +10,9 @@ import { DesktopGatewaySetup } from '@/components/onboarding/DesktopGatewaySetup
 import { OpenCodeGoConnection } from './opencode-go-connection'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Eye, EyeOff, Key, CheckCircle2, AlertCircle, Loader2, Download, ArrowUpCircle, Home, Search, ArchiveRestore, Folder, ChevronRight, ExternalLink, LogIn, LogOut, Plus, RefreshCw, Trash2, Copy, Watch, Network } from 'lucide-react'
+import { Eye, EyeOff, Key, CheckCircle2, AlertCircle, Loader2, Download, ArrowUpCircle, Home, Search, ArchiveRestore, Folder, ChevronRight, ExternalLink, LogIn, LogOut, Plus, RefreshCw, Trash2, Copy, Watch, Network, Smartphone } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { AndroidAppDownload } from '@/components/android-app-download'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -559,7 +561,7 @@ export function SettingsPage({
   const [visible, setVisible] = useState<Record<string, boolean>>({})
   // Provider data comes from the shared store so this page, the chat pickers
   // and the automation hook never disagree about what exists.
-  const { providers: allProviders, remoteProviders: remoteProviderNodes, refresh: refreshProviderSnapshot } = useProviders()
+  const { providers: allProviders, remoteProviders: remoteProviderNodes, error: providerSnapshotError, refresh: refreshProviderSnapshot } = useProviders()
   // Device accounts are rendered from `remoteProviderNodes` further down, so the
   // gateway list must exclude them to avoid listing the same account twice.
   const [configuredProviderAccounts, setConfiguredProviderAccounts] = useState<ProviderAccount[]>([])
@@ -573,6 +575,7 @@ export function SettingsPage({
   const [newProviderAccountLabel, setNewProviderAccountLabel] = useState('')
   const [providerAccountMutationBusy, setProviderAccountMutationBusy] = useState(false)
   const [providerAccountsLoading, setProviderAccountsLoading] = useState(false)
+  const [providerAccountsError, setProviderAccountsError] = useState<string | null>(null)
   const [omniRouteTesting, setOmniRouteTesting] = useState(false)
   const [omniRouteResult, setOmniRouteResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [providerLogoutBusy, setProviderLogoutBusy] = useState<ProviderId | null>(null)
@@ -872,6 +875,7 @@ export function SettingsPage({
         refreshProviderSnapshot({ fresh: true, force: true }),
         agentsApi.listProviderAccounts(),
       ])
+      setProviderAccountsError(null)
       setConfiguredProviderAccounts(accountData.accounts)
       setProviderAccountTypes(accountData.providerTypes)
       setNewProviderAccountType((current) => (
@@ -879,10 +883,8 @@ export function SettingsPage({
           ? current
           : (accountData.providerTypes[0]?.providerType ?? '')
       ))
-    } catch {
-      setConfiguredProviderAccounts([])
-      setProviderAccountTypes([])
-      setNewProviderAccountType('')
+    } catch (error) {
+      setProviderAccountsError(error instanceof Error ? error.message : 'Couldn’t load provider accounts.')
     } finally {
       setProviderAccountsLoading(false)
     }
@@ -1310,6 +1312,7 @@ export function SettingsPage({
     updateInfo?.latestVersion,
     appVersion,
   )
+  const showAndroidDownloadSection = platform === 'web' && matchesSearch('android app phone mobile download install apk')
   const androidPackageUnavailable = platform === 'capacitor'
     && !!updateInfo?.latestVersion
     && updateInfo.latestVersion !== updateInfo.currentVersion
@@ -1385,7 +1388,7 @@ export function SettingsPage({
   const tabHasMatch = (tab: SettingsTab): boolean => {
     switch (tab) {
       case 'general':
-        return showAndroidPermissionsSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showChatBehaviorSection || showChatUsageSection
+        return showAndroidPermissionsSection || showAndroidDownloadSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showChatBehaviorSection || showChatUsageSection
       case 'voice':
         return showVoiceSection || showMeetingSection
       case 'api':
@@ -1483,7 +1486,15 @@ const providerAccountsCard = (
       )}
     </div>
     <div className="space-y-2">
-      {providerAccounts.length === 0 && remoteProviderNodes.every((node) => (node.providerStatuses?.length ?? node.providers.length) === 0) && !providerAccountsLoading ? (
+      {(providerAccountsError || providerSnapshotError || (providerAccountsLoading && providerAccounts.length === 0)) && (
+        <LoadingState
+          label="Loading provider accounts…"
+          error={providerAccountsError || (providerSnapshotError ? 'Couldn’t check providers.' : null)}
+          retrying={providerAccountsLoading && Boolean(providerAccountsError || providerSnapshotError)}
+          onRetry={() => { void loadProviderAccounts() }}
+        />
+      )}
+      {providerAccounts.length === 0 && remoteProviderNodes.every((node) => (node.providerStatuses?.length ?? node.providers.length) === 0) && !providerAccountsLoading && !providerAccountsError && !providerSnapshotError ? (
         <p className="text-sm text-muted-foreground">No provider account actions are available on this gateway.</p>
       ) : providerAccounts.map((provider) => {
         const auth = provider.auth
@@ -1785,6 +1796,21 @@ const providerAccountsCard = (
                   Version {updateInfo?.latestVersion} has no signed Android APK yet.
                 </p>
               )}
+            </Card>
+          )}
+
+          {showAndroidDownloadSection && (
+            <Card className="space-y-4 p-5">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-medium">
+                  <Smartphone className="size-4" aria-hidden="true" />
+                  {highlight('Android app')}
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  Download the APK, then open it on your Android device to install Jait.
+                </p>
+              </div>
+              <AndroidAppDownload variant="outline" />
             </Card>
           )}
 
@@ -2117,7 +2143,7 @@ const providerAccountsCard = (
             </Card>
           )}
 
-          {!showThemeSection && !showUpdateSection && !showDesktopSection && !showGatewaySection && !showArchiveSection && !showProjectArchiveSection && !showChatAccessSection && !showChatBehaviorSection && emptyState}
+          {!showThemeSection && !showUpdateSection && !showAndroidDownloadSection && !showDesktopSection && !showGatewaySection && !showArchiveSection && !showProjectArchiveSection && !showChatAccessSection && !showChatBehaviorSection && emptyState}
         </TabsContent>
 
         <TabsContent value="voice" className="space-y-5">
@@ -2535,9 +2561,8 @@ const providerAccountsCard = (
           </div>
 
           {releasesLoading && !releases ? (
-            <Card className="flex items-center gap-2 p-5 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Fetching release notes…
+            <Card>
+              <LoadingState label="Loading release notes…" />
             </Card>
           ) : releases && releases.length > 0 ? (
             <div className="space-y-4">

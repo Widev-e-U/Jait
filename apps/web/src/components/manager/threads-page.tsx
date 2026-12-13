@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { ThreadApprovalNotice } from './thread-approval-notice'
 import { AlertTriangle, RefreshCw, Loader2 as SpinnerIcon } from 'lucide-react'
 import { useCallback, useMemo, useRef, type ReactNode, type RefObject } from 'react'
@@ -24,6 +25,7 @@ import { inferThreadRepositoryName } from '@/lib/automation-repositories'
 import { agentsApi, type ProviderId, type RuntimeMode } from '@/lib/agents-api'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import type { ChatAttachment } from '@/hooks/useChat'
+import { parseContextFlowEvent } from '@/lib/context-flow'
 import { resolveThreadToolDetails } from '@/lib/activity-to-messages'
 import type { UserMessageSegment } from '@/lib/user-message-segments'
 import type { ResponseStyle } from '@jait/shared'
@@ -90,6 +92,7 @@ interface ThreadsPageProps {
   onSteerManagerQueueItem: (itemId: string) => void
   onSteerManagerMessage: (chipFiles?: ReferencedFile[], attachments?: ChatAttachment[], segments?: UserMessageSegment[]) => void
   onStopRecording: () => void
+  onVoiceCancel: () => void
   onStopThread: (threadId: string) => void
   onSubmit: () => void
   onUpdateManagerQueueItem: (threadId: string, itemId: string, content: string, attachments?: ChatAttachment[], displaySegments?: UserMessageSegment[]) => void | Promise<void>
@@ -149,6 +152,7 @@ export function ThreadsPage({
   onSteerManagerQueueItem,
   onSteerManagerMessage,
   onStopRecording,
+  onVoiceCancel,
   onStopThread,
   onSubmit,
   onUpdateManagerQueueItem,
@@ -249,6 +253,7 @@ export function ThreadsPage({
         msg.content,
         msg.thinking,
         contextFlowFingerprint,
+        msg.contextActivityId,
         toolCallsFp,
         segmentsFp,
         isStreaming,
@@ -259,7 +264,7 @@ export function ThreadsPage({
       }
       const element = (
         <Message
-          key={msg.id}
+          key={msg.contextActivityId ?? msg.id}
           messageId={msg.id}
           messageIndex={idx}
           messageFromEnd={automationMessages.length - 1 - idx}
@@ -267,6 +272,9 @@ export function ThreadsPage({
           kind={msg.kind}
           content={msg.content}
           contextFlow={msg.contextFlow}
+          fetchThreadContext={activeThreadId && msg.contextActivityId
+            ? () => agentsApi.getThreadContext(activeThreadId, msg.contextActivityId!).then(parseContextFlowEvent)
+            : undefined}
           toolCalls={msg.toolCalls}
           loadToolDetails={loadToolDetails}
           segments={msg.segments}
@@ -382,6 +390,7 @@ export function ThreadsPage({
                     voiceLevels={voiceLevels}
                     voiceTranscribing={voiceTranscribing}
                     onVoiceStop={onStopRecording}
+                    onVoiceCancel={onVoiceCancel}
                     ref={promptInputRef}
                     draftStateKey={`manager:${automation.selectedThread?.id ?? 'new-thread'}`}
                     value={inputValueRef.current}
@@ -456,6 +465,7 @@ export function ThreadsPage({
                   voiceLevels={voiceLevels}
                   voiceTranscribing={voiceTranscribing}
                   onVoiceStop={onStopRecording}
+                  onVoiceCancel={onVoiceCancel}
                   responseStyle={chatResponseStyle}
                   onResponseStyleChange={onResponseStyleChange}
                   provider={chatProvider}
@@ -509,9 +519,9 @@ export function ThreadsPage({
             </div>
             <div className="px-3 py-1"><ThreadApprovalNotice /></div>
             {managerThreads.length === 0 ? (
-              <div role="status" className="px-4 py-8 text-center text-sm text-muted-foreground sm:py-12">
-                {automation.loading ? 'Loading threads…' : 'No threads yet'}
-              </div>
+              automation.loading ? <LoadingState label="Loading threads…" /> : (
+                <div className="px-4 py-8 text-center text-sm text-muted-foreground sm:py-12">No threads yet</div>
+              )
             ) : (
               <div className="flex flex-col gap-0.5 px-1.5">
                 {managerThreads.map((thread) => {

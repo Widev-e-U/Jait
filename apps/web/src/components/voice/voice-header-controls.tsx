@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { useId, useRef, useState } from 'react'
 import { Mic, MicOff, Minus, Phone, PhoneOff, RotateCcw, Ear } from 'lucide-react'
+import { playVoiceControlSound } from './voice-control-sounds'
 import { VoiceWireframe, type VoiceOrbState } from './voice-wireframe'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipHint } from '@/components/ui/tooltip'
@@ -157,16 +158,33 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSe
     error: 'Connection error', connecting: 'Connecting…', speaking: 'Jait speaking',
     thinking: 'Thinking…', listening: 'Listening', idle: 'Mic muted',
   }[orbState]
-  const close = () => { voiceAssistant.disconnect(); setVoiceOverlayOpen(false) }
+  const close = () => {
+    voiceAssistant.disconnect()
+    setVoiceOverlayOpen(false)
+    playVoiceControlSound('hangup')
+  }
+  const toggleMic = () => {
+    voiceAssistant.toggleMic()
+    playVoiceControlSound(voiceAssistant.micActive ? 'mute' : 'unmute')
+  }
 
+  const canOpenChat = !hasError || Boolean(voiceAssistant.chatSessionId)
+  const openChat = () => {
+    voiceAssistant.openChat()
+    if (isMobile) {
+      focusOnChange.current = true
+      setMinimized(true)
+    }
+  }
   const restore = () => {
+    if (canOpenChat) voiceAssistant.openChat()
     focusOnChange.current = true
     setMinimized(false)
   }
 
   if (isMobile && minimized) {
     return (
-      <button id={voiceCallPanelId} type="button" aria-label="Restore voice conversation controls" aria-describedby={statusId}
+      <button id={voiceCallPanelId} type="button" aria-label={canOpenChat ? 'Open call chat and restore voice controls' : 'Restore voice conversation controls'} aria-describedby={statusId}
         ref={(element) => { if (element && focusOnChange.current) { element.focus(); focusOnChange.current = false } }}
         disabled={!isPresent}
         className="pointer-events-auto fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] flex size-16 touch-none select-none items-center justify-center rounded-full border border-border bg-background shadow-lg"
@@ -196,7 +214,7 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSe
         }}
         onLostPointerCapture={() => { drag.current = null }}
         onClick={(event) => { if (event.detail === 0) restore() }}>
-        <VoiceWireframe state={orbState} getAudioLevel={voiceAssistant.getAudioLevel} animate={isPresent && !reducedMotion} compact />
+        <VoiceWireframe state={orbState} getPlaybackLevel={voiceAssistant.getPlaybackLevel} animate={isPresent && !reducedMotion} compact />
         <span id={statusId} role="status" className="sr-only">{status}</span>
       </button>
     )
@@ -226,16 +244,21 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSe
         ) : status}
       </div>
       <TooltipHint content={voiceAssistant.micActive ? 'Mute microphone' : 'Unmute microphone'}>
-        <button onClick={voiceAssistant.toggleMic} disabled={!voiceAssistant.micReady}
+        <button type="button" onClick={toggleMic} disabled={!voiceAssistant.micReady}
           className={`flex size-10 items-center justify-center justify-self-center rounded-full transition-colors disabled:opacity-40 ${voiceAssistant.micActive ? 'bg-muted text-foreground hover:bg-accent' : 'bg-destructive/15 text-destructive hover:bg-destructive/25'}`}
           aria-label={voiceAssistant.micActive ? 'Mute microphone' : 'Unmute microphone'} aria-pressed={!voiceAssistant.micActive}>
           {voiceAssistant.micActive ? <Mic className="size-4" /> : <MicOff className="size-4" />}
         </button>
       </TooltipHint>
-      <VoiceWireframe state={orbState} getAudioLevel={voiceAssistant.getAudioLevel}
-        animate={isPresent && !reducedMotion} />
+      <TooltipHint content="Open call chat">
+        <button type="button" aria-label="Open call chat" onClick={openChat} disabled={!canOpenChat}
+          className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <VoiceWireframe state={orbState} getPlaybackLevel={voiceAssistant.getPlaybackLevel}
+            animate={isPresent && !reducedMotion} />
+        </button>
+      </TooltipHint>
       <TooltipHint content="End voice conversation">
-        <button onClick={close} className="flex size-10 items-center justify-center justify-self-center rounded-full bg-destructive text-destructive-foreground transition-colors hover:bg-destructive/90" aria-label="End voice conversation">
+        <button type="button" onClick={close} className="flex size-10 items-center justify-center justify-self-center rounded-full bg-destructive text-destructive-foreground transition-colors hover:bg-destructive/90" aria-label="End voice conversation">
           <PhoneOff className="size-4" />
         </button>
       </TooltipHint>

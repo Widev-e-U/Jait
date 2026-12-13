@@ -1,7 +1,7 @@
-import { lazy } from 'react'
+import { lazyContent } from '@/components/app-shell/lazy-content'
 
 export function loadProjectPanel() {
   return import('./project-panel')
 }
 
-export const ProjectPanel = lazy(() => loadProjectPanel().then(({ ProjectPanel }) => ({ default: ProjectPanel })))
+export const ProjectPanel = lazyContent(() => loadProjectPanel().then(({ ProjectPanel }) => ({ default: ProjectPanel })))

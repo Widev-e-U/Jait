@@ -16,6 +16,7 @@ export interface GenerateThreadTitleOptions {
   apiKeys?: Record<string, string>;
   model?: string;
   jaitBackend?: JaitBackend | null;
+  signal?: AbortSignal;
 }
 
 /**
@@ -100,7 +101,7 @@ async function callLlm(options: GenerateThreadTitleOptions): Promise<string> {
     // max_tokens must leave headroom for reasoning models: GLM / DeepSeek-R1 /
     // Qwen-thinking spend part of the budget on internal thinking before the
     // title — with the old budget of 24 they produced an empty answer.
-    return callJaitLlmCompletion(llm, promptMessages, { maxTokens: 512, temperature: 0.2 });
+    return callJaitLlmCompletion(llm, promptMessages, { maxTokens: 512, temperature: 0.2, signal: options.signal });
   }
 
   if (apiKeys["OPENAI_API_KEY"]?.trim() || options.config.llmProvider === "openai") {
@@ -109,6 +110,7 @@ async function callLlm(options: GenerateThreadTitleOptions): Promise<string> {
 
     const response = await fetch(`${(apiKeys["OPENAI_BASE_URL"]?.trim() || options.config.openaiBaseUrl).replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
+      signal: options.signal,
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
@@ -142,6 +144,7 @@ async function callLlm(options: GenerateThreadTitleOptions): Promise<string> {
 
   const response = await fetch(`${options.config.ollamaUrl.replace(/\/+$/, "")}/api/chat`, {
     method: "POST",
+    signal: options.signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model: options.config.ollamaModel,

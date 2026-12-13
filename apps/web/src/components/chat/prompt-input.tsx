@@ -3,7 +3,7 @@ import { createInlineImageNode, createInlineNodeRef, readInlineImageNode } from 
 import { EmojiPickerPanel } from '../messenger/messenger-emoji-picker'
 import { mergeAttachmentsIntoSegments } from '@/lib/message-segment-builders'
 import { createPastedTextAttachment, isLongPaste } from '@/lib/pasted-text-attachment'
-import { useState, useRef, useEffect, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from 'react'
 import { ArrowUp, CornerDownLeft, ListPlus, Mic, MicOff, Square, Loader2, Paperclip, Copy, Check, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider, TooltipHint } from '@/components/ui/tooltip'
@@ -149,6 +149,8 @@ interface PromptInputProps {
   voiceTranscribing?: boolean
   /** Called when user clicks "Done" to stop recording */
   onVoiceStop?: () => void
+  /** Cancel the pending transcription and discard its result. */
+  onVoiceCancel?: () => void
   /** Stop dictation and deliver its transcript to this composer for submission. */
   onVoiceSend?: (onTranscript: (text: string) => void) => void
   mode?: ChatMode
@@ -1014,18 +1016,12 @@ const COMPOSER_SEND_META: Record<ComposerSendAction, Omit<ComposerSendOption, 'i
 function ComposerSendSplitButton({
   primary,
   options,
-  disabled,
-  loading = false,
   onAction,
 }: {
   primary: ComposerSendOption
   options: ComposerSendOption[]
-  disabled?: boolean
-  /** Show a spinner instead of the icon while the chat is still starting. */
-  loading?: boolean
   onAction: (action: ComposerSendAction) => void
 }) {
-  const blocked = Boolean(disabled) || loading
   return (
     <TooltipProvider>
       <div className="flex shrink-0 items-stretch">
@@ -1034,11 +1030,10 @@ function ComposerSendSplitButton({
             type="button"
             size="icon"
             className={cn('shrink-0 rounded-lg', options.length > 0 && 'rounded-r-none')}
-            disabled={blocked}
             aria-label={`${primary.tooltip} (Enter)`}
             onClick={() => onAction(primary.id)}
           >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : primary.icon}
+            {primary.icon}
           </Button>
         </TooltipHint>
         {options.length > 0 && (
@@ -1049,7 +1044,6 @@ function ComposerSendSplitButton({
                   type="button"
                   size="icon"
                   className="-ml-px w-7 shrink-0 rounded-l-none rounded-r-lg px-0"
-                  disabled={disabled}
                   aria-label="More send options"
                 >
                   <ChevronUp className="h-3.5 w-3.5" />
@@ -1121,6 +1115,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   voiceLevels,
   voiceTranscribing,
   onVoiceStop,
+  onVoiceCancel,
   onVoiceSend,
   mode,
   onModeChange,
@@ -1257,6 +1252,32 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showResponseStyleSelector = variant === 'assistant' && Boolean(responseStyle && onResponseStyleChange)
   const showProviderRuntimeSelector = variant === 'assistant' && Boolean(provider && providerRuntimeMode && onProviderRuntimeModeChange)
   const showModeSelector = variant === 'assistant' && !providerLoading && Boolean(mode && onModeChange && sendTarget !== 'thread' && sendTarget !== 'swarm' && (!provider || provider === 'jait'))
+  const providerControlsRef = useRef<HTMLDivElement>(null)
+  const previousProviderRef = useRef(provider)
+  useLayoutEffect(() => {
+    const previousProvider = previousProviderRef.current
+    previousProviderRef.current = provider
+    const controls = providerControlsRef.current
+    if (!previousProvider || !provider || previousProvider === provider || !controls?.animate) return
+
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (motionPreference.matches) return
+
+    const style = getComputedStyle(controls)
+    const animation = controls.animate(
+      [{ translate: '4px 0', opacity: 0.8 }, { translate: '0px 0', opacity: 1 }],
+      {
+        duration: Number.parseFloat(style.getPropertyValue('--motion-feedback')),
+        easing: style.getPropertyValue('--motion-ease-out').trim(),
+      },
+    )
+    const stopMotion = () => animation.cancel()
+    motionPreference.addEventListener('change', stopMotion)
+    return () => {
+      motionPreference.removeEventListener('change', stopMotion)
+      stopMotion()
+    }
+  }, [provider])
   const shouldShowSendTargetSelector = variant === 'assistant' && showSendTargetSelector && Boolean(sendTarget && onSendTargetChange)
   const projectDisplayName = projectName?.trim() || projectPath?.trim() || null
   const hasFooterControls = shouldShowSendTargetSelector || showProviderModelSelector || showResponseStyleSelector || showProviderRuntimeSelector || showModeSelector || Boolean(footerLeadingContent)
@@ -2257,9 +2278,9 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       return
     }
     if (e.key === 'Enter' && !e.shiftKey) {
-      if (onVoiceSend && (voiceRecording || voiceTranscribing)) {
+      if (voiceTranscribing || (onVoiceSend && voiceRecording)) {
         e.preventDefault()
-        if (voiceRecording && !voiceTranscribing) handleVoiceSend()
+        if (!voiceTranscribing) handleVoiceSend()
         return
       }
       if (readingAttachments > 0) {
@@ -2748,38 +2769,42 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
 
   const sending = isLoading && sendTarget !== 'thread'
   const hasAttachmentMicAndSend = Boolean(dictateButton) && !sending && !footerTrailingContent
-  const showVoiceSend = Boolean(onVoiceSend) && (voiceRecording || voiceTranscribing)
-  const showTranscriptionInSendButton = isMobile && voiceTranscribing && showVoiceSend
-  const showStreamingSend = !submitEmpty && hasStreamingSendAction
-  const stopButton = onStop ? (
-    <TooltipHint side="bottom" content="Stop generating">
+  const stopGenerating = sending ? onStop : undefined
+  const stopTranscription = voiceTranscribing ? onVoiceCancel : undefined
+  const stopAction = stopTranscription ?? stopGenerating
+  const stopLabel = stopTranscription ? 'Stop transcription' : 'Stop generating'
+  const showVoiceSend = Boolean(onVoiceSend && voiceRecording && (canSendDictation || !stopGenerating))
+  const showStreamingSend = sending && !voiceTranscribing && !submitEmpty && hasStreamingSendAction
+    && !submitLoading && !composerDisabled && readingAttachments === 0
+  const stopButton = stopAction ? (
+    <TooltipHint side="bottom" content={stopLabel}>
       <Button
         type="button"
         size="icon"
         variant="outline"
         className={sendButtonClass}
-        onClick={onStop}
-        aria-label="Stop generating"
+        onClick={stopAction}
+        aria-label={stopLabel}
       >
         <span className="relative inline-flex size-5 items-center justify-center" aria-hidden="true">
-          {!showTranscriptionInSendButton && <Loader2 className="absolute inset-0 !size-5 text-muted-foreground motion-safe:animate-spin" />}
+          <Loader2 className="absolute inset-0 !size-5 text-muted-foreground motion-safe:animate-spin" />
           <Square className="!size-2 fill-current" />
         </span>
       </Button>
     </TooltipHint>
   ) : null
 
-  const sendRegion = showVoiceSend ? (
-    <TooltipHint side="bottom" content={showTranscriptionInSendButton ? undefined : voiceRecording ? 'Stop recording and send' : 'Transcribing'}>
+  const sendRegion = stopTranscription ? stopButton : showVoiceSend ? (
+    <TooltipHint side="bottom" content="Stop recording and send">
       <Button
         type="button"
         size="icon"
         className={sendButtonClass}
-        disabled={!canSendDictation || voiceTranscribing}
-        aria-label={voiceRecording ? 'Stop recording and send' : 'Transcribing dictation'}
+        disabled={!canSendDictation}
+        aria-label="Stop recording and send"
         onClick={handleVoiceSend}
       >
-        {voiceTranscribing ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" /> : <ArrowUp className="h-4 w-4" aria-hidden="true" />}
+        <ArrowUp className="h-4 w-4" aria-hidden="true" />
       </Button>
     </TooltipHint>
   ) : sending ? (
@@ -2787,8 +2812,6 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       <ComposerSendSplitButton
         primary={streamingSendPrimary}
         options={streamingSendOptions}
-        disabled={composerDisabled}
-        loading={Boolean(submitLoading)}
         onAction={handleSendAction}
       />
     ) : stopButton ?? (
@@ -2804,7 +2827,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         type="button"
         size={submitLabel ? "sm" : "icon"}
         className={sendButtonClass}
-        disabled={Boolean(submitLoading) || submitEmpty || composerDisabled}
+        disabled={Boolean(submitLoading) || submitEmpty || composerDisabled || voiceTranscribing}
         aria-label={submitLabel ?? "Send message"}
         onClick={submitDraft}
       >
@@ -2839,16 +2862,11 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           </Button>
         </div>
       )}
-      <div role="status" className={voiceTranscribing && !showTranscriptionInSendButton ? 'flex items-center gap-1.5 text-xs text-muted-foreground' : 'sr-only'}>
-        {voiceTranscribing && (
-          <>
-            {!showTranscriptionInSendButton && <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />}
-            <span className={cn((isMobile || compactLayout) && 'sr-only')}>Transcribing...</span>
-          </>
-        )}
+      <div role="status" className={voiceTranscribing && !isMobile && !compactLayout ? 'text-xs text-muted-foreground' : 'sr-only'}>
+        {voiceTranscribing && 'Transcribing...'}
       </div>
       {!compactLayout && footerTrailingContent}
-      {sending && (showVoiceSend || showStreamingSend) && stopButton}
+      {!stopTranscription && (showVoiceSend || showStreamingSend) && stopButton}
       {compactLayout && attachButton}
       {showComposerMic && dictateButton}
       {showComposerSend && sendRegion}
@@ -3148,38 +3166,42 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                       {showProviderModelSelector && showChatNodeSelector && (
                         <ChatNodeSelector nodeId={effectiveNodeId} onChange={personalChat ? personalNode.selectNode : onDraftChatNodeChange!} disabled={selectorsDisabled || isLoading || providerLoading} compact={compactFooterControls} error={personalChat ? personalNode.error : null} onRetry={personalNode.retry} />
                       )}
-                      {showProviderModelSelector && (
-                        <ProviderModelSelector
-                          provider={provider!}
-                          model={cliModel ?? null}
-                          onProviderChange={onProviderChange!}
-                          onModelChange={onCliModelChange!}
-                          reconcileSelection={reconcileProviderModelSelection}
-                          disabled={selectorsDisabled}
-                          loading={providerLoading}
-                          compact={compactFooterControls}
-                          repoRuntime={repoRuntime}
-                          onMoveToGateway={onMoveToGateway}
-                          sessionInfo={sessionInfo}
-                          projectNodeId={showChatNodeSelector ? effectiveNodeId : projectNodeId}
-                          projectId={projectId}
-                          reasoningEffort={reasoningEffort}
-                          onReasoningEffortChange={onReasoningEffortChange}
-                          tooltipSide="bottom"
-                          separateEffortControl
-                        />
-                      )}
-                      {showProviderRuntimeSelector && (
-                        <ProviderRuntimeSelector
-                          provider={provider!}
-                          value={providerRuntimeMode!}
-                          onChange={onProviderRuntimeModeChange!}
-                          disabled={selectorsDisabled || providerLoading || runtimeSelectorDisabled}
-                          compact={compactFooterControls}
-                        />
-                      )}
-                      {showModeSelector && (
-                        <ModeSelector mode={mode!} onChange={onModeChange!} disabled={selectorsDisabled} compact={compactFooterControls} />
+                      {(showProviderModelSelector || showProviderRuntimeSelector || showModeSelector) && (
+                        <div ref={providerControlsRef} className="flex items-center gap-1">
+                          {showProviderModelSelector && (
+                            <ProviderModelSelector
+                              provider={provider!}
+                              model={cliModel ?? null}
+                              onProviderChange={onProviderChange!}
+                              onModelChange={onCliModelChange!}
+                              reconcileSelection={reconcileProviderModelSelection}
+                              disabled={selectorsDisabled}
+                              loading={providerLoading}
+                              compact={compactFooterControls}
+                              repoRuntime={repoRuntime}
+                              onMoveToGateway={onMoveToGateway}
+                              sessionInfo={sessionInfo}
+                              projectNodeId={showChatNodeSelector ? effectiveNodeId : projectNodeId}
+                              projectId={projectId}
+                              reasoningEffort={reasoningEffort}
+                              onReasoningEffortChange={onReasoningEffortChange}
+                              tooltipSide="bottom"
+                              separateEffortControl
+                            />
+                          )}
+                          {showProviderRuntimeSelector && (
+                            <ProviderRuntimeSelector
+                              provider={provider!}
+                              value={providerRuntimeMode!}
+                              onChange={onProviderRuntimeModeChange!}
+                              disabled={selectorsDisabled || providerLoading || runtimeSelectorDisabled}
+                              compact={compactFooterControls}
+                            />
+                          )}
+                          {showModeSelector && (
+                            <ModeSelector mode={mode!} onChange={onModeChange!} disabled={selectorsDisabled} compact={compactFooterControls} />
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>

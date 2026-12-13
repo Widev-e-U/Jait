@@ -6,7 +6,7 @@ import { newVoiceProfile, type VoiceProfile } from "../meetings/voice-profile.js
 import { registerVoiceRoutes } from "./voice.js";
 
 async function setup(parakeetUrl: string, voiceProfile?: VoiceProfile) {
-  const app = Fastify();
+  const app = Fastify({ forceCloseConnections: true });
   const config = { ...loadConfig(), jwtSecret: "test-secret-for-chat-dictation", whisperUrl: "http://localhost:8178" };
   const users = {
     isOwner: (id: string) => id === "owner",
@@ -19,13 +19,16 @@ async function setup(parakeetUrl: string, voiceProfile?: VoiceProfile) {
   };
   const voice = { transcribeViaWhisper: vi.fn(async () => "Whisper transcript"), transcribe: vi.fn() };
   registerVoiceRoutes(app, voice as any, {} as any, config, users as any, secrets as any);
+  const auth = async (id: string) => ({
+    authorization: `Bearer ${await signAuthToken({ id, username: id }, config.jwtSecret)}`,
+  });
   const send = async (id?: string, chatDictation = true, audioBase64 = "AQID") => app.inject({
     method: "POST",
     url: "/api/voice/transcribe-audio",
-    headers: id ? { authorization: `Bearer ${await signAuthToken({ id, username: id }, config.jwtSecret)}` } : {},
+    headers: id ? await auth(id) : {},
     payload: { audioBase64, chatDictation },
   });
-  return { app, send, voice, secrets };
+  return { app, auth, send, voice, secrets };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -83,6 +86,39 @@ describe("chat dictation", () => {
       expect((await send("owner")).json()).toEqual({ text: "Mein Diktat" });
       expect(secrets.save).not.toHaveBeenCalled();
     } finally {
+      await app.close();
+    }
+  });
+
+  it("aborts a disconnected dictation and lets the next one use Parakeet", async () => {
+    const { app, auth, send } = await setup("http://localhost:18170");
+    const clientFetch = globalThis.fetch;
+    const controller = new AbortController();
+    const providerResponse = Promise.withResolvers<Response>();
+    let providerSignal: AbortSignal | null | undefined;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockImplementationOnce((_url: string, init: RequestInit) => {
+        providerSignal = init.signal;
+        providerSignal?.addEventListener("abort", () => providerResponse.reject(providerSignal?.reason), { once: true });
+        return providerResponse.promise;
+      })
+      .mockResolvedValueOnce(Response.json({ segments: [{ start: 0, text: "New dictation" }] })));
+    try {
+      const address = await app.listen({ host: "127.0.0.1", port: 0 });
+      const pending = clientFetch(`${address}/api/voice/transcribe-audio`, {
+        method: "POST",
+        headers: { ...await auth("owner"), "content-type": "application/json" },
+        body: JSON.stringify({ audioBase64: "AQID", chatDictation: true }),
+        signal: controller.signal,
+      }).catch((error: unknown) => error);
+      await expect.poll(() => providerSignal?.aborted).toBe(false);
+      controller.abort();
+      expect(await pending).toHaveProperty("name", "AbortError");
+      await expect.poll(() => providerSignal?.aborted).toBe(true);
+      expect((await send("owner")).json()).toEqual({ text: "New dictation" });
+    } finally {
+      controller.abort();
+      providerResponse.resolve(Response.json({ segments: [] }));
       await app.close();
     }
   });

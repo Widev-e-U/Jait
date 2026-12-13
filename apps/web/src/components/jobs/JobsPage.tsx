@@ -1,3 +1,4 @@
+import { LoadingState } from '@/components/ui/loading-state'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -8,7 +9,7 @@ import { CreateJobDialog } from './CreateJobDialog'
 import { JobHistoryDialog } from './JobHistoryDialog'
 import { JobsApi, type ScheduledJob, type JobRun } from '@/lib/jobs-api'
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
-import { Plus, RefreshCw, Calendar, AlertCircle, Loader2, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Plus, RefreshCw, Calendar, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 const api = new JobsApi()
@@ -88,13 +89,13 @@ export function JobsPage() {
     const { signal } = controller
     listRequest.current = { controller, page: targetPage, size: targetSize }
     setIsLoading(true)
-    setListError(null)
 
     let items: ScheduledJob[]
     try {
       const paged = await api.listJobsPage(targetPage, targetSize, true, signal)
       if (signal.aborted) return
       items = paged.items
+      setListError(null)
       setJobs(items)
       setTotalJobs(paged.total)
       setPage(paged.page)
@@ -125,6 +126,11 @@ export function JobsPage() {
       })
     }
   }, [])
+
+  function retryJobs() {
+    const request = listRequest.current
+    if (request) void loadJobs(request.page, request.size)
+  }
 
   useEffect(() => {
     void loadJobs(1, DEFAULT_PAGE_SIZE)
@@ -246,17 +252,15 @@ export function JobsPage() {
         </p>
       )}
 
-      {listError && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-          <div role="alert" className="flex min-w-0 flex-1 items-start gap-2 break-words [overflow-wrap:anywhere]">
-            <AlertCircle aria-hidden="true" className="mt-0.5 size-icon-md shrink-0" />
-            <span>Couldn’t load jobs. {listError}</span>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => {
-            const request = listRequest.current
-            if (request) void loadJobs(request.page, request.size)
-          }}>Retry</Button>
-        </div>
+      {listError && jobs.length > 0 && (
+        <LoadingState
+          label="Loading jobs…"
+          variant="inline"
+          className="mb-4 rounded-md border p-3"
+          error={`Couldn’t load jobs. ${listError}`}
+          retrying={isLoading}
+          onRetry={retryJobs}
+        />
       )}
 
       {/* Error */}
@@ -275,12 +279,14 @@ export function JobsPage() {
         </div>
       )}
 
-      {/* Loading */}
-      {listError && jobs.length === 0 ? null : isLoading && jobs.length === 0 ? (
-        <div role="status" className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
-          <Loader2 aria-hidden="true" className="size-icon-md animate-spin" />
-          Loading jobs…
-        </div>
+      {jobs.length === 0 && (listError || isLoading) ? (
+        <LoadingState
+          label="Loading jobs…"
+          variant="page"
+          error={listError ? `Couldn’t load jobs. ${listError}` : null}
+          retrying={Boolean(listError) && isLoading}
+          onRetry={retryJobs}
+        />
       ) : jobs.length === 0 ? (
         /* Empty state */
         <div className="ui-inset-surface rounded-xl border px-4 py-12 text-center sm:py-16">

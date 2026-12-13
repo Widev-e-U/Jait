@@ -326,6 +326,14 @@
     padding-right: env(safe-area-inset-right, 0px);
   }
 
+  /* The fixed mobile header sits outside the shell's safe-area padding.
+     Capacitor also supplies the insets as CSS properties on Android. */
+  .mobile-header-safe-area {
+    top: calc(0.5rem + max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)));
+    left: calc(0.5rem + max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px)));
+    right: calc(0.5rem + max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px)));
+  }
+
   /* Hide scrollbar while keeping scroll functionality */
   .scrollbar-none {
     -ms-overflow-style: none;
@@ -760,8 +768,8 @@ html.is-dragging-row-resize {
     flex-direction: column;
     width: var(--chat-message-rail-width);
     --chat-rail-center-offset: 0px;
-    padding-block-start: calc(16px + max(0px, 2 * var(--chat-rail-center-offset)));
-    padding-block-end: calc(16px + max(0px, -2 * var(--chat-rail-center-offset)));
+    padding-block-start: calc(8px + max(0px, 2 * var(--chat-rail-center-offset)));
+    padding-block-end: calc(8px + max(0px, -2 * var(--chat-rail-center-offset)));
     pointer-events: none;
   }
   .chat-scroll-latest-with-rail { right: calc(var(--scroll-control-gap) + var(--chat-message-rail-width)); }
@@ -773,6 +781,7 @@ html.is-dragging-row-resize {
   min-height: 0;
   margin-block: auto;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   pointer-events: auto;
 }
 .chat-message-rail-tick {
@@ -873,6 +882,10 @@ html.is-dragging-row-resize {
     animation: jait-menu-enter var(--motion-feedback) var(--motion-ease-out);
   }
 
+  .motion-menu[data-side='top'] { --menu-enter-offset: 0 3px; }
+  .motion-menu[data-side='left'] { --menu-enter-offset: 3px 0; }
+  .motion-menu[data-side='right'] { --menu-enter-offset: -3px 0; }
+
   .motion-overlay[data-state='closed'],
   .motion-menu[data-state='closed'] {
     animation: jait-overlay-exit var(--motion-exit) var(--motion-ease-out) both;
@@ -900,8 +913,8 @@ html.is-dragging-row-resize {
 }
 
 @keyframes jait-menu-enter {
-  from { opacity: 0.55; }
-  to { opacity: 1; }
+  from { opacity: 0.8; translate: var(--menu-enter-offset, 0 -3px); }
+  to { opacity: 1; translate: 0 0; }
 }
 
 @keyframes jait-overlay-exit {

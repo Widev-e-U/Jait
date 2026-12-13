@@ -6,32 +6,32 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 528,
-  "native-tested": 528,
+  "httpTotal": 529,
+  "native-tested": 529,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 723,
-  "nativeTestedDenominator": 723,
+  "nativeTested": 726,
+  "nativeTestedDenominator": 726,
   "nativeTestedPct": 100,
-  "wsTotal": 159,
+  "wsTotal": 161,
   "wsUpgrades": 6,
-  "wsInbound": 47,
-  "wsOutboundCandidates": 106,
+  "wsInbound": 48,
+  "wsOutboundCandidates": 107,
   "wsWithoutDirectionalRustReference": 0,
-  "clientPathCandidates": 288,
+  "clientPathCandidates": 289,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 27,
-  "clientRequestCalls": 453,
+  "clientRequestCalls": 455,
   "clientNonLiteralRequestCalls": 117,
   "clientReviewedRequestSites": 86,
   "backgroundServices": 36,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 528,
+    "native-tested": 529,
     "native-untested": 0,
     "missing": 0
   },
   "wsRustStatus": {
-    "native-tested": 159,
+    "native-tested": 161,
     "native-untested": 0,
     "missing": 0
   },
@@ -271,6 +271,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/threads` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id/activities` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_thread_routes.rs::thread_transcript_pages_and_owner_tool_details_through_the_binary` | routes/threads.ts |
+| GET | `/api/threads/:id/activities/:activityId/context-flow` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_transcript_pages_and_owner_tool_details_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id/activities/:activityId/tool-details` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_transcript_pages_and_owner_tool_details_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id/runtime` | native-tested | native-tested | `tests/binary_boot_services.rs::persona_profile_runtime_aggregates_owned_threads_through_the_binary`, `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`, `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/tools` | native-tested | native-tested | `tests/binary_tool_policy.rs::tool_catalogue_lists_the_runnable_tools_through_the_binary` | routes/terminals.ts |
@@ -587,7 +588,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:56 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
 - `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:463 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
 - `teamChatRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/team-chat.ts:269 service.recover; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3184 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3190 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `threadReviewSync` (service) — native-tested; Rust keyword hint present; Node: index.ts:1107 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `wsHub` (service) — native-tested; Rust keyword hint present; Node: index.ts:1795 ws.start, ws.ts:312 setInterval; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::hub_heartbeat_pings_idle_sockets_through_the_binary
 - `databaseRetention` (service) — native-tested; Rust keyword hint present; Node: index.ts:1816 scheduleDatabaseRetention, services/database-retention-scheduler.ts:13 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::gateway_schedules_database_retention_using_host_policy, tests/binary_session_routes.rs::gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown
@@ -625,13 +626,13 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `services/messenger-service.ts|Connection.scheduleTypingExpiry` — services/messenger-service.ts:854 setTimeout — clears ephemeral typing indicators as they expire while a connection is active
 - `channels/telegram/connector.ts|TelegramConnector.startTyping` — channels/telegram/connector.ts:578 setInterval — typing indicator while one chat reply is pending
 - `routes/browser-devtools.ts|registerBrowserDevToolsRoutes.upgrade` — routes/browser-devtools.ts:133 setInterval — validity check on one devtools transport, cleared with that transport
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4901 setInterval, routes/chat.ts:7152 setInterval, routes/chat.ts:7266 setInterval, routes/chat.ts:7274 setInterval, routes/chat.ts:7362 setInterval, routes/chat.ts:7396 setInterval, routes/chat.ts:7474 setInterval, routes/chat.ts:7490 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4907 setInterval, routes/chat.ts:7158 setInterval, routes/chat.ts:7272 setInterval, routes/chat.ts:7280 setInterval, routes/chat.ts:7368 setInterval, routes/chat.ts:7402 setInterval, routes/chat.ts:7480 setInterval, routes/chat.ts:7496 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
 - `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:561 setInterval, routes/mcp-server.ts:686 setInterval — keepalive on one MCP connection
 - `routes/floorplan.ts|registerFloorplanRoutes` — routes/floorplan.ts:354 setInterval — keep-alive pings for one floorplan SSE response, cleared when the request closes
 - `tools/browser-handoff.ts|createBrowserHandoffTool.wait` — tools/browser-handoff.ts:25 setInterval — poll inside one browser handoff tool call
 - `tools/terminal-tools.ts|executeInTerminal` — tools/terminal-tools.ts:1028 setInterval — poll inside one terminal tool execution
 - `evaluation/agent-eval.ts|runEvaluation` — evaluation/agent-eval.ts:363 while (!options.signal?.aborted) — isolated evaluation runner cancelled by the evaluation job
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5785 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5791 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
 - `routes/team-chat.ts|registerTeamChatRoutes` — routes/team-chat.ts:89 while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20), routes/team-chat.ts:111 while (!service.isClosed()) — team delivery dispatch retries (bounded) and completion wait, scoped to one delivery and closed with the service
 - `tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion` — tools/thread-tools.ts:481 while (!context.signal?.aborted) — waits for one thread tool call, bounded by deadline and cancellation
 - `index.ts|listenWithRetryOnConflict` — index.ts:161 for (;;) — startup bind retry, bounded by maxWaitMs
@@ -643,15 +644,15 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `services/messenger-service.ts|SafeMatrixClient.doRequest` — services/messenger-service.ts:198 while (true) — reads one HTTP response body
 - `services/preview-runner.ts|detectPackageManager` — services/preview-runner.ts:38 while (true) — walks up to the filesystem root
 - `services/subscription-usage-fetchers.ts|fetchOllamaSettingsUsage` — services/subscription-usage-fetchers.ts:87 while (true) — reads one HTTP response body
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia` — providers/acp-provider.ts:2505 for (;;) — skips whitespace and comments in one literal input, advancing the index
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString` — providers/acp-provider.ts:2579 for (;;) — parses one string literal in one input, failing at end of input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate` — providers/acp-provider.ts:2596 for (;;) — parses one template literal in one input, failing at end of input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject` — providers/acp-provider.ts:2627 for (;;) — parses one object literal in one input, failing on unexpected input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray` — providers/acp-provider.ts:2668 for (;;) — parses one array literal in one input, failing on unexpected input
-- `providers/acp-provider.ts|AcpProvider.sendTurn` — providers/acp-provider.ts:1531 while (true) — bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia` — providers/acp-provider.ts:2524 for (;;) — skips whitespace and comments in one literal input, advancing the index
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString` — providers/acp-provider.ts:2598 for (;;) — parses one string literal in one input, failing at end of input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate` — providers/acp-provider.ts:2615 for (;;) — parses one template literal in one input, failing at end of input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject` — providers/acp-provider.ts:2646 for (;;) — parses one object literal in one input, failing on unexpected input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray` — providers/acp-provider.ts:2687 for (;;) — parses one array literal in one input, failing on unexpected input
+- `providers/acp-provider.ts|AcpProvider.sendTurn` — providers/acp-provider.ts:1550 while (true) — bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes
 - `providers/provider-retry.ts|waitForProviderRetry` — providers/provider-retry.ts:185 while (true) — abort-aware backoff sleep inside one agent turn, returns early when the turn stops
-- `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1477 while (true) — parses one provider stream
-- `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1915 while (true) — parses one provider stream
+- `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1479 while (true) — parses one provider stream
+- `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1917 while (true) — parses one provider stream
 - `index.ts|main.reapBrowserResources` — index.ts:1901 browserSandboxManager.cleanupBrowserSandboxes — work already counted by the browser reaper timer
 
 ## Client path candidates (heuristic)
@@ -752,7 +753,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/messenger/notification-avatar` — POST /api/messenger/notification-avatar — apps/web/src/lib/messenger/notification-avatar.ts
 - `/api/messenger/notification-image` — POST /api/messenger/notification-image — apps/web/src/lib/messenger/gateway-store.ts
 - `/api/messenger/presence` — GET /api/messenger/presence, PUT /api/messenger/presence — apps/web/src/components/messenger/messenger-services-bar.tsx
-- `/api/mobile-update/check` — GET /api/mobile-update/check — apps/web/src/hooks/useUpdateChecker.ts
+- `/api/mobile-update/check` — GET /api/mobile-update/check — apps/web/src/components/android-app-download.tsx, apps/web/src/hooks/useUpdateChecker.ts
 - `/api/mobile/devices/register` — POST /api/mobile/devices/register — apps/web/src/components/prompts/input-prompts.tsx
 - `/api/network/deploy` — POST /api/network/deploy — apps/web/src/components/network/network-panel.tsx, apps/web/src/hooks/useNetwork.ts
 - `/api/network/interfaces` — GET /api/network/interfaces — apps/web/src/hooks/useNetwork.ts
@@ -926,6 +927,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/threads/:id/runtime` — GET /api/threads/:id/runtime — apps/web/src/lib/agent-activity-chip.ts, apps/web/src/lib/agent-activity-source.ts
 - `/api/threads/{}` — DELETE /api/threads/:id, GET /api/threads/:id, PATCH /api/threads/:id — apps/web/src/lib/agents-api.ts
 - `/api/threads/{}/activities` — GET /api/threads/:id/activities — apps/web/src/lib/agents-api.ts
+- `/api/threads/{}/activities/{}/context-flow` — GET /api/threads/:id/activities/:activityId/context-flow — apps/web/src/lib/agents-api.ts
 - `/api/threads/{}/activities/{}/tool-details` — GET /api/threads/:id/activities/:activityId/tool-details — apps/web/src/lib/agents-api.ts
 - `/api/threads/{}/approve` — POST /api/threads/:id/approve — apps/web/src/lib/agents-api.ts
 - `/api/threads/{}/create-pr` — POST /api/threads/:id/create-pr — apps/web/src/lib/agents-api.ts
@@ -1060,6 +1062,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `audio` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - client-to-server-candidate: `audio.truncate` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - client-to-server-candidate: `authenticate` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
+- client-to-server-candidate: `chat.open` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_persists_ordered_transcripts_for_the_owner`
 - client-to-server-candidate: `commit` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - client-to-server-candidate: `consent.approve` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `consent.reject` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
@@ -1117,6 +1120,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `chat.created` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
 - server-to-client-candidate: `chat.deleted` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `chat.moved` — native-tested — `tests/binary_ws_messages.rs::chat_move_broadcasts_only_after_valid_changes_through_the_binary`
+- server-to-client-candidate: `chat.session` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_persists_ordered_transcripts_for_the_owner`, `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - server-to-client-candidate: `chat.updated` — native-tested — `tests/binary_state_consent.rs::session_events_reach_only_the_owner_through_the_binary`
 - server-to-client-candidate: `consent.pending-snapshot` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `consent.required` — native-tested — `tests/binary_thread_turns.rs::thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary`, `tests/binary_thread_turns.rs::thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary`, `tests/binary_thread_turns.rs::thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write`, `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`

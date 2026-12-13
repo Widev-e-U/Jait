@@ -187,6 +187,10 @@ process.stdin.on("data", (chunk) => {
                 modelId: "gpt-5.6-sol[high]",
                 name: "GPT-5.6-Sol (high)",
                 description: "Deep reasoning"
+              },
+              {
+                modelId: "gpt-6.2-sol[ultra]",
+                name: "GPT-6.2-Sol (ultra)"
               }
             ]
           },
@@ -202,7 +206,10 @@ process.stdin.on("data", (chunk) => {
                   value: "gpt-5.6-sol",
                   name: "GPT-5.6-Sol",
                   description: "Frontier coding model"
-                }
+                },
+                { value: "gpt-6.2-sol", name: "GPT-6.2-Sol" },
+                { value: "gpt-6.3-astra", name: "GPT-6.3-Astra" },
+                { value: "plain", name: "Plain" }
               ]
             },
             {
@@ -220,6 +227,21 @@ process.stdin.on("data", (chunk) => {
         }
       }) + "\\n");
     } else if (request.method === "session/set_config_option") {
+      const requestedModel = request.params.value;
+      if (request.params.configId === "model" && ["gpt-6.3-astra", "plain"].includes(requestedModel)) {
+        const configOptions = [{
+          type: "select", id: "model", name: "Model", category: "model",
+          currentValue: requestedModel, options: [{ value: requestedModel, name: requestedModel }]
+        }];
+        if (requestedModel === "gpt-6.3-astra") {
+          configOptions.push({
+            type: "select", id: "reasoning_effort", name: "Reasoning effort", category: "thought_level",
+            currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "persistent", name: "Persistent" }]
+          });
+        }
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { configOptions } }) + "\\n");
+        continue;
+      }
       const selectingModel = request.params.configId === "model"
         && request.params.value === "gpt-5.6-sol[low]"
         && lastSelection === "initial";
@@ -1737,6 +1759,21 @@ esac
           { reasoningEffort: "high", description: "Deep reasoning" },
         ],
       },
+      {
+        id: "gpt-6.2-sol",
+        name: "GPT-6.2-Sol",
+        isDefault: false,
+        reasoningEffortSupported: true,
+        supportedReasoningEfforts: [{ reasoningEffort: "ultra" }],
+      },
+      {
+        id: "gpt-6.3-astra",
+        name: "GPT-6.3-Astra",
+        isDefault: false,
+        reasoningEffortSupported: true,
+        supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "persistent" }],
+      },
+      { id: "plain", name: "Plain", isDefault: false },
     ]);
   });
 

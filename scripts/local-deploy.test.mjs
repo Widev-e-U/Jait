@@ -172,7 +172,7 @@ test('deployment runs the entire contract suite once alongside native checks', a
     ['fmt'], ['clippy', '--all-targets', '--', '-D', 'warnings'], ['test', '--lib'],
   ]);
   assert.deepEqual(validationCommands(root, targets).at(-1), [
-    contract, 'test', ...targets.flatMap(target => ['--test', target]),
+    contract, 'test', '--no-fail-fast', ...targets.flatMap(target => ['--test', target]),
   ]);
 });
 

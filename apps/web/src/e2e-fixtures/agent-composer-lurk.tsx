@@ -143,6 +143,7 @@ function Harness() {
     onSendQueuedAfterInterruptedExit: noop,
     onApproveAll: noop,
     onStopRecording: noop,
+    onVoiceCancel: noop,
     onSubmit: noop,
     onToggleHoldQueueItem: noop,
     onUpdateQueueItem: noop,

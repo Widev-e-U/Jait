@@ -1,5 +1,7 @@
-import { ExternalLink, Loader2, Maximize2, Minimize2 } from 'lucide-react'
-import { Suspense, type RefObject } from 'react'
+import { LoadingState } from '@/components/ui/loading-state'
+import { LazyContent } from '@/components/app-shell/lazy-content'
+import { ExternalLink, Maximize2, Minimize2 } from 'lucide-react'
+import { type RefObject } from 'react'
 
 import { ErrorBoundary } from '@/components/error-boundary'
 import { ProjectPanel } from '@/components/project/lazy-project-panel'
@@ -155,68 +157,67 @@ export function DeveloperWorkspacePanes({
     <div className={mobile ? 'relative flex h-full min-h-0 flex-col' : 'relative flex min-h-0 flex-1 flex-col'}>
     {activeProject?.opening && (
       <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-4">
-        <div role="status" className="flex max-w-full items-center gap-2 rounded-full border border-border bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur">
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-          <span className="truncate">Opening project…</span>
-        </div>
+        <LoadingState
+          label="Opening project…"
+          variant="inline"
+          className="max-w-full rounded-full border border-border bg-background/90 px-3 py-1.5 shadow-sm backdrop-blur"
+        />
       </div>
     )}
-    <ErrorBoundary
-      name="Editor project"
+    <LazyContent
+      name="Project panel"
       variant="section"
       className="flex-1 min-h-0"
       resetKeys={[activeProject?.projectRoot, showProjectTree, showProjectEditor, mobileTreeTab]}
     >
-      <Suspense fallback={<div role="status" className="p-3 text-sm text-muted-foreground">Loading project panel…</div>}>
-        <ProjectPanel
-          key={activeProjectId ?? `${activeProject?.nodeId ?? 'gateway'}:${activeProject?.projectRoot ?? 'project'}`}
-          ref={projectRef}
-          autoOpenRemotePath={activeProject?.opening ? null : activeProject?.projectRoot ?? null}
-          surfaceId={activeProject?.surfaceId || null}
-          projectNodeId={activeProject?.nodeId ?? null}
-          files={projectFiles as any}
-          activeFileId={activeProjectFileId}
-          onActiveFileChange={onActiveProjectFileChange}
-          onFileDrop={onFileDrop}
-          onReferenceFile={onReferenceFile}
-          onReferenceSelection={onReferenceFileSelection}
-          onReferencePreviewElement={onReferencePreviewElement}
-          onAvailableFilesChange={onAvailableFilesChange}
-          showTree={showProjectTree}
-          showEditor={showProjectEditor}
-          onToggleTree={onToggleProjectTree}
-          onToggleEditor={onToggleProjectEditor}
-          treeTab={mobileTreeTab}
-          onTreeTabChange={onSetMobileTreeTab}
-          changedPaths={changedPaths}
-          fsWatcherVersion={fsWatcherVersion}
-          fsWatcherPayload={fsWatcherPayload as any}
-          sourceControlRefreshSignal={sourceControlRefreshSignal}
-          isMobile={mobile || undefined}
-          savedTabsState={projectTabsState as any}
-          stateReady={projectStateReady}
-          previewRequest={projectPreviewRequest as any}
-          onTabsStateChange={onTabsStateChange}
-          onPreviewOpenChange={onPreviewOpenChange}
-          previewSessionId={activeSessionId}
-          previewToken={token}
-          previewProjectRoot={previewProjectRoot}
-          previewInitialTarget={devPreviewTarget}
-          architectureRequest={architectureRequest as any}
-          onArchitectureOpenChange={onArchitectureOpenChange}
-          onApplyDiff={onApplyDiff as any}
-          provider={chatProvider}
-          cliModel={cliModel}
-          onMaxCollapsedChange={mobile ? undefined : onSetChatCollapsed}
-          restoreRef={mobile ? undefined : projectRestoreRef}
-          savedPanelSize={mobile ? undefined : savedPanelSize}
-          savedTreeSize={mobile ? undefined : savedTreeSize}
-          sidebarWidth={mobile ? undefined : sidebarWidth}
-          onSidebarWidthChange={mobile ? undefined : onSidebarWidthChange}
-          onLayoutSizeChange={mobile ? undefined : onLayoutSizeChange}
-        />
-      </Suspense>
-    </ErrorBoundary>
+      <ProjectPanel
+        key={activeProjectId ?? `${activeProject?.nodeId ?? 'gateway'}:${activeProject?.projectRoot ?? 'project'}`}
+        ref={projectRef}
+        autoOpenRemotePath={activeProject?.opening ? null : activeProject?.projectRoot ?? null}
+        surfaceId={activeProject?.surfaceId || null}
+        projectNodeId={activeProject?.nodeId ?? null}
+        files={projectFiles as any}
+        activeFileId={activeProjectFileId}
+        onActiveFileChange={onActiveProjectFileChange}
+        onFileDrop={onFileDrop}
+        onReferenceFile={onReferenceFile}
+        onReferenceSelection={onReferenceFileSelection}
+        onReferencePreviewElement={onReferencePreviewElement}
+        onAvailableFilesChange={onAvailableFilesChange}
+        showTree={showProjectTree}
+        showEditor={showProjectEditor}
+        onToggleTree={onToggleProjectTree}
+        onToggleEditor={onToggleProjectEditor}
+        treeTab={mobileTreeTab}
+        onTreeTabChange={onSetMobileTreeTab}
+        changedPaths={changedPaths}
+        fsWatcherVersion={fsWatcherVersion}
+        fsWatcherPayload={fsWatcherPayload as any}
+        sourceControlRefreshSignal={sourceControlRefreshSignal}
+        isMobile={mobile || undefined}
+        savedTabsState={projectTabsState as any}
+        stateReady={projectStateReady}
+        previewRequest={projectPreviewRequest as any}
+        onTabsStateChange={onTabsStateChange}
+        onPreviewOpenChange={onPreviewOpenChange}
+        previewSessionId={activeSessionId}
+        previewToken={token}
+        previewProjectRoot={previewProjectRoot}
+        previewInitialTarget={devPreviewTarget}
+        architectureRequest={architectureRequest as any}
+        onArchitectureOpenChange={onArchitectureOpenChange}
+        onApplyDiff={onApplyDiff as any}
+        provider={chatProvider}
+        cliModel={cliModel}
+        onMaxCollapsedChange={mobile ? undefined : onSetChatCollapsed}
+        restoreRef={mobile ? undefined : projectRestoreRef}
+        savedPanelSize={mobile ? undefined : savedPanelSize}
+        savedTreeSize={mobile ? undefined : savedTreeSize}
+        sidebarWidth={mobile ? undefined : sidebarWidth}
+        onSidebarWidthChange={mobile ? undefined : onSidebarWidthChange}
+        onLayoutSizeChange={mobile ? undefined : onLayoutSizeChange}
+      />
+    </LazyContent>
     </div>
   )
 

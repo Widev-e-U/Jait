@@ -102,6 +102,7 @@ interface MessageProps {
    * (two blue checks, the agent began answering). Absent for ordinary history rows.
    */
   sendState?: 'sending' | 'sent' | 'received' | 'read'
+  fetchThreadContext?: () => Promise<LlmContextFlow>
   contextFlow?: LlmContextFlow
   /** Lightweight badge: a contextFlow payload exists on the server (lazy-loaded). */
   hasContextFlow?: boolean
@@ -157,6 +158,7 @@ interface MessageProps {
     voiceLevels?: number[]
     voiceTranscribing?: boolean
     onVoiceStop?: () => void
+    onVoiceCancel?: () => void
     mode?: ChatMode
     onModeChange?: (mode: ChatMode) => void
     sendTarget?: SendTarget
@@ -214,6 +216,7 @@ function MessageInner({
   steered,
   sendState,
   contextFlow,
+  fetchThreadContext,
   hasContextFlow,
   hasMemoryProvenance,
   sessionId,
@@ -280,21 +283,24 @@ function MessageInner({
   )
   const [contextFlowLoading, setContextFlowLoading] = useState(false)
   const effectiveContextFlow = contextFlow ?? lazyContextFlow ?? undefined
-  const canLazyLoadContextFlow = !contextFlow && (hasContextFlow === true || hasMemoryProvenance === true)
+  const canLazyLoadContextFlow = !contextFlow && (!!fetchThreadContext || hasContextFlow === true || hasMemoryProvenance === true)
 
   const loadContextFlow = useCallback(async () => {
     if (lazyContextFlow || contextFlowLoading || contextFlow) return
-    if (typeof messageIndex !== 'number' || !sessionId) return
     setContextFlowLoading(true)
     try {
-      const flow = await fetchContextFlow(sessionId, messageIndex, authToken ?? undefined)
+      const flow = fetchThreadContext
+        ? await fetchThreadContext()
+        : sessionId && typeof messageIndex === 'number'
+          ? await fetchContextFlow(sessionId, messageIndex, authToken ?? undefined)
+          : null
       if (flow) setLazyContextFlow(flow)
     } catch {
       /* ignore — dialog just won't show data */
     } finally {
       setContextFlowLoading(false)
     }
-  }, [lazyContextFlow, contextFlowLoading, contextFlow, messageIndex, sessionId, authToken])
+  }, [lazyContextFlow, contextFlowLoading, contextFlow, messageIndex, sessionId, authToken, fetchThreadContext])
 
   const { userDisplayText, userDisplaySegments } = useMemo(() => {
     if (messenger) return { userDisplayText: content, userDisplaySegments: [{ type: 'text' as const, text: content }] }
@@ -1040,6 +1046,7 @@ function MessageInner({
                           voiceLevels={editComposer?.voiceLevels}
                           voiceTranscribing={editComposer?.voiceTranscribing}
                           onVoiceStop={editComposer?.onVoiceStop}
+                          onVoiceCancel={editComposer?.onVoiceCancel}
                           mode={editComposer?.mode}
                           onModeChange={editComposer?.onModeChange}
                           sendTarget={editComposer?.sendTarget}

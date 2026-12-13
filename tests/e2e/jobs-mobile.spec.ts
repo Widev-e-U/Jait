@@ -69,18 +69,38 @@ test('direct job and run links reach a job outside the list page', async ({ page
   await expect(page).toHaveURL(/\/jobs$/)
 })
 
-test('jobs distinguish a list failure from an empty result and can retry', async ({ page }) => {
+test('jobs distinguish an animated load, failure, retry, and empty result', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+  let releaseFirst!: () => void
+  let releaseRetry!: () => void
+  const firstResponse = new Promise<void>(resolve => { releaseFirst = resolve })
+  const retryResponse = new Promise<void>(resolve => { releaseRetry = resolve })
   let requests = 0
-  await page.route('**/api/jobs**', route => ++requests === 1
-    ? route.fulfill({ status: 503, json: { error: 'Service unavailable' } })
-    : route.fulfill({ json: { items: [], total: 0, page: 1, size: 20 } }))
+  await page.route('**/api/jobs**', async route => {
+    if (++requests === 1) {
+      await firstResponse
+      await route.fulfill({ status: 503, json: { error: 'Service unavailable' } })
+    } else {
+      await retryResponse
+      await route.fulfill({ json: { items: [], total: 0, page: 1, size: 20 } })
+    }
+  })
   await page.goto('/src/e2e-fixtures/jobs-mobile.html')
+  const pending = page.getByRole('status').filter({ hasText: 'Loading jobs…' })
+  await expect(pending).toBeVisible()
+  await expect(pending.locator('.loading-indicator > span').first()).toHaveCSS('animation-name', 'loading-indicator-pulse')
+  releaseFirst()
   await expect(page.getByRole('alert')).toContainText('Couldn’t load jobs')
   await expect(page.getByText('No scheduled jobs yet')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Retry' }).click()
+  const retry = page.getByRole('button', { name: 'Retry', exact: true })
+  await retry.click()
+  await expect(retry).toBeDisabled()
+  await expect(page.getByText('Retrying…')).toBeVisible()
+  releaseRetry()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'No scheduled jobs yet' })).toBeVisible()
+  expect(requests).toBe(2)
 })
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
