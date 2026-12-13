@@ -363,13 +363,49 @@ impl<'a> SessionService<'a> {
         };
         tx.execute(
             "INSERT INTO messages(id,session_id,role,content,created_at,author_user_id) VALUES(?,?,?,?,?,?)",
-            params![crate::db::identifiers::uuidv7().to_string(), session.id, role,
-                message.content, self.iso(message.created_at_ms)?, author],
+            params![
+                message.identity.id,
+                session.id,
+                role,
+                message.content,
+                message.identity.created_at,
+                author
+            ],
         )?;
         self.touch(&session.id)?;
         let updated = self.get(&session.id, Some(owner))?;
         tx.commit()?;
         Ok(updated)
+    }
+
+    /// Return the active, unfiled GPT Live session for this connection,
+    /// creating it once when the voice relay first opens chat.
+    pub(crate) fn anchored_voice_chat(
+        &self,
+        chat_id: Option<&str>,
+        owner: &str,
+    ) -> rusqlite::Result<Option<SessionRecord>> {
+        let tx = self.db.unchecked_transaction()?;
+        let session = match chat_id {
+            Some(id) => {
+                let Some(session) = self.get(id, Some(owner))?.filter(|session| {
+                    session.status.as_deref() == Some("active")
+                        && session.project_id.is_none()
+                        && !session.shared_with_project
+                }) else {
+                    return Ok(None);
+                };
+                session
+            }
+            None => self.create(CreateSession {
+                user_id: Some(owner.to_owned()),
+                name: Some("GPT Live".into()),
+                metadata: Some(Map::from_iter([("source".into(), json!("gpt-live"))])),
+                ..Default::default()
+            })?,
+        };
+        tx.commit()?;
+        Ok(Some(session))
     }
 
     pub fn touch(&self, id: &str) -> rusqlite::Result<()> {
