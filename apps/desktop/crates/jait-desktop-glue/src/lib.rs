@@ -353,6 +353,25 @@ impl HostState {
                             "size": text.len(),
                         }))
                     }
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    "readprojectbinarychunk" => {
+                        let offset = params["offset"]
+                            .as_u64()
+                            .ok_or("Invalid project file chunk offset.")?;
+                        let revision = match &params["revision"] {
+                            Value::Null => None,
+                            Value::String(revision) => Some(revision.as_str()),
+                            _ => return Err("Invalid project file revision.".into()),
+                        };
+                        let root = str_param("projectRoot");
+                        let chunk = core::project_binary::read_chunk(
+                            std::path::Path::new(&root),
+                            &path,
+                            offset,
+                            revision,
+                        )?;
+                        to_json(chunk)
+                    }
                     // Gateway contract: readBinary → { content } (base64).
                     "readbinary" | "readfilebinary" | "readfile" => {
                         let out = core::fsops::read_binary(&p)?;
@@ -2459,6 +2478,48 @@ exit 2
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fs_op_reads_bounded_project_binary_chunks() {
+        let st = state();
+        let dir = temp_dir();
+        let path = dir.join("attachment");
+        let first_chunk = 4 * 1024 * 1024;
+        let mut bytes = vec![0xAB; first_chunk];
+        bytes.extend([0, 0xFF, 0x42]);
+        std::fs::write(&path, &bytes).unwrap();
+        let read = |path: &str, offset: usize, revision: Value| {
+            st.dispatch(
+                "desktop:fs-op",
+                &[
+                    json!("readProjectBinaryChunk"),
+                    json!({"projectRoot": dir, "path": path, "offset": offset, "revision": revision}),
+                ],
+            )
+        };
+        let first = read("attachment", 0, Value::Null).expect("first project attachment chunk");
+        assert_eq!(first["size"], json!(bytes.len()));
+        assert_eq!(first["offset"], json!(0));
+        assert_eq!(
+            base64_decode(first["content"].as_str().unwrap()),
+            bytes[..first_chunk]
+        );
+        let revision = first["revision"].clone();
+        let last = read("attachment", first_chunk, revision.clone()).unwrap();
+        assert_eq!(last["revision"], revision);
+        assert_eq!(last["offset"], json!(first_chunk));
+        assert_eq!(
+            base64_decode(last["content"].as_str().unwrap()),
+            [0, 0xFF, 0x42]
+        );
+        assert!(read("attachment", first_chunk, Value::Null).is_err());
+        assert!(read("../attachment", 0, Value::Null).is_err());
+        std::fs::rename(&path, dir.join("original")).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        assert!(read("attachment", first_chunk, revision).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The ws `proxyFsOp` bridge (node capability) sends `(op, params-object)`

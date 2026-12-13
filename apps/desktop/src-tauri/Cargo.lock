@@ -2115,6 +2115,7 @@ dependencies = [
  "dirs 5.0.1",
  "ignore",
  "keyring",
+ "libc",
  "once_cell",
  "parking_lot",
  "portable-pty",
