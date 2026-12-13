@@ -509,6 +509,8 @@ pub struct Application {
     gateway: Gateway,
     auth: AuthState,
     chat: Option<ChatOwner>,
+    loop_wakeups: Option<crate::routes::chat::loops::WakeReceiver>,
+    terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
     _database_owner: Arc<DatabaseOwner>,
     _database_admission: DatabaseAdmission,
     store_supervisor: Option<StoreOwner>,
@@ -1102,10 +1104,13 @@ impl Application {
         let runtime = tokio::runtime::Handle::current();
         // Every raise or clear sends the chat's full wait list to its owners (`index.ts`
         // `sessionWaits.setBroadcaster`).
+        let (loop_wake, loop_wakeups) = tokio::sync::mpsc::unbounded_channel::<String>();
         let session_waits = super::session_waits_host::SessionWaits::spawn(
             {
                 let hub = Arc::downgrade(&ws_hub);
+                let wake = loop_wake.clone();
                 Arc::new(move |session: &str, payload: serde_json::Value| {
+                    let _ = wake.send(session.to_owned());
                     if let Some(hub) = hub.upgrade()
                         && let Ok(slot) = hub.lock()
                         && let Some(hub) = slot.as_ref()
@@ -1181,9 +1186,19 @@ impl Application {
         let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
         #[cfg(unix)]
         let terminals = terminals.with_control(local_terminals.clone());
+        let terminal_monitor =
+            crate::services::background_command_monitor::BackgroundCommandMonitor::new();
         let chat_terminals = cfg!(unix).then(|| {
-            super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
-                .with_secrets(secret_input.clone())
+            super::chat_terminal::ChatTerminals::new(
+                terminals.clone(),
+                ws_hub.clone(),
+                terminal_monitor.clone(),
+                super::chat_tools::session_effect_authority(
+                    auth.clone(),
+                    config.project_root.clone(),
+                ),
+            )
+            .with_secrets(secret_input.clone())
         });
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Reconcile scheduler state before starting services that retain database ownership.
@@ -1270,6 +1285,7 @@ impl Application {
             })
         };
         // The settings factory needs the opened auth state, so it is built here on request.
+        let acp_mcp = super::acp_mcp::Grants::default();
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
             (None, true) => Some(Arc::new(
@@ -1279,11 +1295,23 @@ impl Application {
                     config.project_root.clone(),
                 )
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
+                .with_acp_mcp(acp_mcp.clone())
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                 .with_questions(questions.clone())
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
-                .with_saved_loops(repository_events.clone(), state_dir.clone())
+                .with_saved_loops(
+                    repository_events.clone(),
+                    {
+                        let wake = loop_wake.clone();
+                        Arc::new(move |session: &str| {
+                            let _ = wake.send(session.to_owned());
+                            Ok(())
+                        })
+                    },
+                    state_dir.clone(),
+                    terminal_monitor.clone(),
+                )
                 // Only Unix builds attach a local terminal runtime to the routes.
                 .with_terminals(chat_terminals.clone()),
             ) as Arc<dyn ChatFactory>),
@@ -1371,6 +1399,9 @@ impl Application {
                         mobile_push.clone(),
                     ));
                     chat.session_waits = Some(session_waits.clone());
+                    if settings_chat {
+                        chat.loop_wake = Some(loop_wake.clone());
+                    }
                     chat.with_database_owner(database_owner.clone())
                         .with_user_events(repository_events.clone())
                         .with_thread_events(thread_events.clone())
@@ -1925,6 +1956,7 @@ impl Application {
                     messenger_bridge.clone(),
                     calendar_tools.clone(),
                     chat_terminals.clone(),
+                    (questions.clone(), acp_mcp.clone()),
                 )
                 .map_err(std::io::Error::other)?,
             );
@@ -2119,12 +2151,20 @@ impl Application {
                 axum::routing::get(crate::runtime::web_ui::gateway_info),
             );
         }
-        match Gateway::bind_router(listener, router).await {
+        let gateway = Gateway::bind_router(listener, router).await;
+        if let Ok(gateway) = &gateway
+            && let Ok(addr) = gateway.local_addr()
+        {
+            acp_mcp.set_endpoint(addr);
+        }
+        match gateway {
             Ok(gateway) => Ok(Self {
                 gateway,
                 _database_admission: DatabaseAdmission(auth.worker()),
                 auth,
                 chat: chat.map(|routes| ChatOwner(Arc::new(routes))),
+                loop_wakeups: settings_chat.then_some(loop_wakeups),
+                terminal_monitor,
                 _database_owner: database_owner,
                 store_supervisor: None,
                 ws_transport: None,
@@ -2310,6 +2350,31 @@ impl Application {
     ) -> Result<(), ApplicationError> {
         let scheduler = self.scheduler.clone();
         let scheduler_stop = self.scheduler_stop.clone();
+        let terminal_dispatch = self.chat.as_ref().map(|chat| {
+            crate::routes::chat::terminal_dispatch::install(
+                &chat.0,
+                &self.terminal_monitor,
+                scheduler_stop.clone(),
+            )
+        });
+        let question_dispatch = self.chat.as_ref().map(|chat| {
+            crate::routes::chat::question_dispatch::install(
+                &chat.0,
+                &self.questions,
+                scheduler_stop.clone(),
+            )
+        });
+        let loop_worker = self
+            .loop_wakeups
+            .zip(self.chat.as_ref())
+            .map(|(wakeups, chat)| {
+                tokio::spawn(crate::routes::chat::loops::run_saved_loops(
+                    chat.0.as_ref().clone(),
+                    wakeups,
+                    self.terminal_monitor.clone(),
+                    scheduler_stop.clone(),
+                ))
+            });
         let poller = scheduler.clone();
         let stopped = scheduler_stop.clone();
         let mut scheduler_owner = SchedulerOwner {
@@ -2454,7 +2519,7 @@ impl Application {
             })
         });
         let sandbox_maintenance_stop = sandbox_maintenance.stopped.clone();
-        // Startup recovery for interrupted chat loops, team chat handoffs, and stale sandbox state.
+        // Startup recovery for interrupted team chat handoffs and stale sandbox state.
         let recovery_auth = self.auth.clone();
         let recovery_state_dir = self.state_dir.clone();
         let auto_start_channels = self.channels.clone();
@@ -2489,34 +2554,6 @@ impl Application {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             let _ = recovery_auth
                 .with_database(move |db| {
-                    // chatLoopRecovery: clear stale waitForExecution on running loops after restart.
-                    if let Ok(mut stmt) = db.prepare(
-                        "SELECT id, metadata FROM sessions WHERE metadata LIKE '%\"loop\"%'",
-                    ) {
-                        let rows: Vec<(String, String)> = stmt
-                            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-                            .ok()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Result::ok)
-                            .collect();
-                        for (sid, raw_meta) in rows {
-                            if let Ok(mut meta) = serde_json::from_str::<serde_json::Value>(&raw_meta)
-                                && let Some(gl) = meta
-                                    .get_mut("loop")
-                                    .and_then(serde_json::Value::as_object_mut)
-                                && gl.remove("waitForExecution").is_some()
-                            {
-                                gl.insert("updatedAt".into(), serde_json::json!(&now));
-                                if let Ok(serialized) = serde_json::to_string(&meta) {
-                                    let _ = db.execute(
-                                        "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
-                                        rusqlite::params![&serialized, &sid],
-                                    );
-                                }
-                            }
-                        }
-                    }
                     // teamChatRecovery: reconcile interrupted team chat handoff runs.
                     let _ = db.execute(
                         "UPDATE team_chat_messages SET status = 'failed', updated_at = ?1 WHERE status = 'running'",
@@ -2575,12 +2612,14 @@ impl Application {
         let shutdown_provider_updates = provider_updates.clone();
         let shutdown_provider_login_watches = self.provider_login_watches.clone();
         let shutdown_surfaces = self.terminals.registry().clone();
+        let shutdown_terminal_monitor = self.terminal_monitor.clone();
         let ws = self.ws_transport.clone();
         #[cfg(unix)]
         let preview_runtime = self.preview_runtime;
         let shutdown = async move {
             shutdown.await;
             shutdown_provider_login_watches.stop();
+            shutdown_terminal_monitor.close();
             // Match TypeScript shutdown: stop live terminal surfaces before cancelling
             // scheduled work so a killed shell cannot leave backgrounded descendants
             // running after the gateway has stopped.
@@ -2651,6 +2690,15 @@ impl Application {
         let _ = (&mut background_sweeps.task).await;
         let _ = (&mut sandbox_maintenance.task).await;
         let _ = startup_recovery.await;
+        if let Some(loop_worker) = loop_worker {
+            let _ = loop_worker.await;
+        }
+        if let Some(terminal_dispatch) = terminal_dispatch {
+            let _ = terminal_dispatch.await;
+        }
+        if let Some(question_dispatch) = question_dispatch {
+            let _ = question_dispatch.await;
+        }
         let scheduler_result = match (&mut scheduler_owner.task).await {
             Ok(result) => result,
             Err(_) => {
@@ -2667,6 +2715,10 @@ impl Application {
             Some(task) => task.shutdown().await,
             None => Ok(()),
         };
+        let terminal_monitor_result = self
+            .terminal_monitor
+            .shutdown(std::time::Duration::from_secs(8))
+            .await;
         drop(chat);
         let session_recovery_result = match session_recovery {
             Some(task) => task.await,
@@ -2675,6 +2727,7 @@ impl Application {
         let recovered = scheduler.reconcile_interrupted_runs().await;
         let cleanup = self.auth.shutdown().await;
         result?;
+        terminal_monitor_result?;
         scheduler_result?;
         retention_result.map_err(|_| "Database retention task failed".to_owned())??;
         #[cfg(unix)]

@@ -855,13 +855,7 @@ impl<'a> TeamChatService<'a> {
         source_session_id: Option<&str>,
     ) -> TeamChatResult<TeamRoom> {
         let root = team_root(agent_id, &self.agents(user_id))?;
-        let source_thread = source_session_id.and_then(|id| {
-            if self.profiles.thread_owner(id).as_deref() == Some(user_id) {
-                self.profiles.thread_by_id(id)
-            } else {
-                None
-            }
-        });
+        let source_thread = source_session_id.and_then(|id| self.owned_thread(user_id, id));
         let source = match source_session_id {
             Some(session_id) => match self.sessions.get_by_id(user_id, session_id) {
                 Some(session) => Some(session),
@@ -953,6 +947,13 @@ impl<'a> TeamChatService<'a> {
         }
     }
 
+    fn owned_thread(&self, user_id: &str, id: &str) -> Option<ThreadRef> {
+        if self.profiles.thread_owner(id).as_deref() != Some(user_id) {
+            return None;
+        }
+        self.profiles.thread_by_id(id)
+    }
+
     pub fn deliveries(&self, user_id: &str, room_id: &str) -> TeamChatResult<Vec<TeamDelivery>> {
         self.get(user_id, room_id)?;
         Ok(self
@@ -960,7 +961,7 @@ impl<'a> TeamChatService<'a> {
             .deliveries(room_id)
             .into_iter()
             .map(|mut delivery| {
-                if let Some(thread) = self.profiles.thread_by_id(&delivery.session_id) {
+                if let Some(thread) = self.owned_thread(user_id, &delivery.session_id) {
                     delivery.thread_id = Some(thread.id);
                     delivery.thread_status = Some(thread.status);
                 }
@@ -1002,7 +1003,7 @@ impl<'a> TeamChatService<'a> {
         agent: Option<&PersonaAgentProfile>,
     ) -> TeamChatResult<TeamSender> {
         let session = session.cloned();
-        let thread = self.profiles.thread_by_id(session_id);
+        let thread = self.owned_thread(user_id, session_id);
         if session.is_none() && thread.is_none() {
             return Err(TeamChatError::SourceChatNotFound);
         }
@@ -1706,7 +1707,7 @@ impl<'a> TeamChatService<'a> {
         if let Some(target_session_id) = input.target_session_id.as_deref() {
             let target = self.sessions.get_by_id(user_id, target_session_id);
             let work = self.work_for_session(user_id, target_session_id, None);
-            if (target.is_none() && self.profiles.thread_by_id(target_session_id).is_none())
+            if (target.is_none() && self.owned_thread(user_id, target_session_id).is_none())
                 || work.as_ref().map(|w| w.room_id.as_str()) != Some(room_id)
                 || recipients.len() != 1
                 || Some(recipients[0].as_str()) != work.as_ref().map(|w| w.agent_id.as_str())

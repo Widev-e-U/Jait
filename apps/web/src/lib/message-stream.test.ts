@@ -55,6 +55,38 @@ describe('createMessageStream', () => {
     expect(stream.snapshot().content).toBe('abc')
   })
 
+  it('retracts a failed provider attempt after hydrating its partial output', () => {
+    const stream = createMessageStream()
+    stream.pushThinking('Earlier reasoning')
+    stream.pushText('Earlier answer 🦀')
+    stream.pushToolStart('committed-call', 'terminal', {})
+    stream.pushToolResult('committed-call', true, 'Done', null)
+    stream.pushThinking('Discarded reasoning')
+    stream.pushText('Discarded text')
+    stream.pushToolCallDelta('pending-0', 'discarded', '', undefined, 0, true)
+    stream.push({ type: 'terminal_notice', content: 'Finished in the background' })
+
+    const reopened = createMessageStream()
+    reopened.hydrate(stream.snapshot())
+    reopened.rollbackText('Earlier answer 🦀'.length, {
+      thinkingLength: 'Earlier reasoning'.length,
+      discardedToolCallIds: ['pending-0', 'committed-call'],
+    })
+    reopened.pushToolCallDelta('pending-0', 'retry', '', undefined, 0, true)
+
+    const result = reopened.snapshot()
+    expect(result.content).toBe('Earlier answer 🦀')
+    expect(result.thinking).toBe('Earlier reasoning')
+    expect(result.toolCalls.map(call => call.tool)).toEqual(['terminal', 'retry'])
+    expect(result.segments).toEqual([
+      { type: 'thinking', content: 'Earlier reasoning' },
+      { type: 'text', content: 'Earlier answer 🦀' },
+      { type: 'toolGroup', callIds: ['committed-call'] },
+      { type: 'terminal_notice', content: 'Finished in the background' },
+      { type: 'toolGroup', callIds: ['pending-0'] },
+    ])
+  })
+
   it('merges consecutive same-type segments', () => {
     const stream = createMessageStream()
     stream.pushText('a')

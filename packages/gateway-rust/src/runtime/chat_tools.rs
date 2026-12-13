@@ -291,9 +291,9 @@ fn terminal_port(terminals: Option<super::chat_terminal::ChatTerminals>) -> Jait
             }
             let spec = args.first().cloned().unwrap_or(Value::Null);
             let command = spec["command"].as_str().unwrap_or_default().to_owned();
-            if spec["sudo"].as_bool() == Some(true) || spec["background"].as_bool() == Some(true) {
+            if spec["sudo"].as_bool() == Some(true) {
                 return Err(HostError::Error(
-                    "sudo and background commands are not available in chat".into(),
+                    "sudo commands are not available in chat".into(),
                 ));
             }
             let execution = ctx.capabilities.execution();
@@ -307,10 +307,32 @@ fn terminal_port(terminals: Option<super::chat_terminal::ChatTerminals>) -> Jait
             let timeout = std::time::Duration::from_millis(
                 spec["timeoutMs"].as_u64().unwrap_or(60_000).min(maximum),
             );
+            use crate::security::consent_executor::ExecutionOrigin;
+            let can_yield = terminals.is_some()
+                && matches!(
+                    execution.origin,
+                    ExecutionOrigin::Agent | ExecutionOrigin::User | ExecutionOrigin::Mcp
+                );
+            let background = spec["background"] == true;
+            if background && !can_yield {
+                return Err(HostError::Error(
+                    "Background commands are not available in this runtime".into(),
+                ));
+            }
             if let Some(terminals) = terminals {
                 let preferred = spec["terminalId"].as_str().filter(|id| !id.is_empty());
+                let initial_wait = can_yield.then(|| {
+                    std::time::Duration::from_millis(spec["yieldMs"].as_u64().unwrap_or(10_000))
+                });
                 return terminals
-                    .run(ctx.capabilities.execution(), &command, preferred, timeout)
+                    .run(
+                        execution,
+                        &command,
+                        preferred,
+                        timeout,
+                        initial_wait,
+                        background,
+                    )
                     .await
                     .map(Some)
                     .map_err(HostError::Error);
@@ -436,6 +458,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
         project_skill_proposals::definition(),
     ]
     .into_iter()
+    .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
     .collect())
@@ -450,44 +473,51 @@ pub(crate) fn enforce_session_authority(
 ) {
     Arc::get_mut(executor)
         .expect("new executor must be uniquely owned")
-        .set_effect_authority(Arc::new(move |ctx| {
-            let auth = auth.clone();
-            let owner = ctx.user_id.clone();
-            let id = ctx.session_id.clone();
-            let root = ctx.project_root.clone();
-            let default_root = default_root.clone();
-            Box::pin(async move {
-                let allowed = auth
-                    .with_database(move |db| {
-                        let session = crate::services::sessions::SessionService::new(db)
-                            .get(&id, Some(&owner))?
-                            .filter(|session| session.status.as_deref() == Some("active"));
-                        let Some(session) = session else {
-                            return Ok(false);
-                        };
-                        let current_root = session
-                            .project_path
-                            .as_deref()
-                            .map(std::path::Path::new)
-                            .unwrap_or(default_root.as_path());
-                        if current_root != root {
-                            return Ok(false);
-                        }
-                        Ok(crate::services::projects::local_execution_allowed(
-                            db,
-                            &owner,
-                            session.project_id.as_deref(),
-                        )?)
-                    })
-                    .await
-                    .map_err(|_| "Could not verify project execution authority".to_string())?;
-                if allowed {
-                    Ok(())
-                } else {
-                    Err("Project execution authority is no longer available".into())
-                }
-            })
-        }));
+        .set_effect_authority(session_effect_authority(auth, default_root));
+}
+
+pub(crate) fn session_effect_authority(
+    auth: crate::routes::auth::AuthState,
+    default_root: std::path::PathBuf,
+) -> crate::security::consent_executor::EffectAuthority {
+    Arc::new(move |ctx| {
+        let auth = auth.clone();
+        let owner = ctx.user_id.clone();
+        let id = ctx.session_id.clone();
+        let root = ctx.project_root.clone();
+        let default_root = default_root.clone();
+        Box::pin(async move {
+            let allowed = auth
+                .with_database(move |db| {
+                    let session = crate::services::sessions::SessionService::new(db)
+                        .get(&id, Some(&owner))?
+                        .filter(|session| session.status.as_deref() == Some("active"));
+                    let Some(session) = session else {
+                        return Ok(false);
+                    };
+                    let current_root = session
+                        .project_path
+                        .as_deref()
+                        .map(std::path::Path::new)
+                        .unwrap_or(default_root.as_path());
+                    if current_root != root {
+                        return Ok(false);
+                    }
+                    Ok(crate::services::projects::local_execution_allowed(
+                        db,
+                        &owner,
+                        session.project_id.as_deref(),
+                    )?)
+                })
+                .await
+                .map_err(|_| "Could not verify project execution authority".to_string())?;
+            if allowed {
+                Ok(())
+            } else {
+                Err("Project execution authority is no longer available".into())
+            }
+        })
+    })
 }
 
 /// Tool definitions offered to the model, and the consent executor that runs them.
@@ -530,6 +560,7 @@ pub fn project_tools_with_policy(
 #[derive(Default)]
 pub(crate) struct ProjectToolOptions<'a> {
     pub questions: Option<crate::services::input_requests::UserQuestionService>,
+    pub question_resume: Option<crate::services::input_requests::QuestionResume>,
     pub disabled_tools: HashSet<String>,
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
@@ -547,6 +578,7 @@ pub(crate) fn project_tools_with_terminals(
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
     let ProjectToolOptions {
         questions,
+        question_resume,
         mut disabled_tools,
         terminals,
         proposal_db,
@@ -587,6 +619,12 @@ pub(crate) fn project_tools_with_terminals(
         turn_tool(meta_tools::search_metadata(), "tools.search"),
         turn_tool(&project_tool_batch::definition(), project_tool_batch::NAME),
     ];
+    if terminals.is_some() {
+        turn_tools.push(turn_tool(
+            crate::tools::terminal_execution::metadata(),
+            "terminal.execution",
+        ));
+    }
     if calendar.is_some() {
         turn_tools.extend(
             calendar_definitions()
@@ -598,6 +636,7 @@ pub(crate) fn project_tools_with_terminals(
         session_id: session_id.to_owned(),
         user_id: Some(user_id.to_owned()),
         requested_by: None,
+        resume: question_resume,
     };
     if questions.is_some() {
         turn_tools.push(turn_tool(crate::tools::user_ask::metadata(), "user.ask"));
@@ -674,6 +713,15 @@ pub(crate) fn project_tools_with_terminals(
                         Box::pin(async move { Ok(out) })
                     }),
                 );
+                if let Some(terminals) = terminals.clone() {
+                    registry.register(
+                        crate::tools::terminal_execution::metadata().clone(),
+                        Rc::new(move |_definition, input, ctx| {
+                            let out = terminals.execution(&input.value(), ctx.capabilities.execution());
+                            Box::pin(async move { Ok(rendered_result(out)) })
+                        }),
+                    );
+                }
                 let terminal = Rc::new(TerminalTools::new(terminal_port(terminals)));
                 registry.register(
                     terminal_definition_for_registry,
@@ -780,16 +828,28 @@ pub(crate) fn project_tools_with_terminals(
                 if let Some(questions) = questions {
                     registry.register(
                         crate::tools::user_ask::metadata().clone(),
-                        Rc::new(move |_definition, input, _ctx| {
+                        Rc::new(move |_definition, input, ctx| {
                             let questions = questions.clone();
-                            let context = question_context.clone();
+                            let mut context = question_context.clone();
+                            if ctx.capabilities.execution().origin
+                                == crate::security::consent_executor::ExecutionOrigin::Mcp
+                            {
+                                context.requested_by = Some("mcp-client".into());
+                            }
                             let input = input.value();
+                            let cancellation = ctx.capabilities.execution().cancellation.clone();
                             Box::pin(async move {
                                 let out = match serde_json::from_value(input) {
-                                    Ok(input) => {
-                                        crate::tools::user_ask::execute(&questions, input, &context)
-                                            .await
-                                    }
+                                    // The registry keeps admitted effects alive for cleanup. Drop
+                                    // the wait on cancellation so a resumable request can wake
+                                    // its chat; a direct question removes itself on drop.
+                                    Ok(input) => tokio::select! {
+                                        biased;
+                                        _ = cancellation.wait_cancelled() => {
+                                            json!({"ok": false, "message": "The question wait was interrupted."})
+                                        }
+                                        result = crate::tools::user_ask::execute(&questions, input, &context) => result,
+                                    },
                                     Err(_) => {
                                         json!({"ok": false, "message": "Invalid user.ask input"})
                                     }
@@ -919,6 +979,12 @@ pub(crate) fn project_tools_with_terminals(
             ConsentLevel::Once,
             Risk::High,
             "Run a shell command in the project root",
+        ),
+        permission(
+            "terminal.execution",
+            ConsentLevel::None,
+            Risk::Low,
+            "Inspect or cancel an owned tracked terminal execution",
         ),
         permission(
             "file.list",

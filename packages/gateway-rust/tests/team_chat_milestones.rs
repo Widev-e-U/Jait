@@ -5,9 +5,9 @@
 //! guard that stops a stale client from overwriting newer progress.
 
 use jait_gateway::services::team_chat::{
-    AgentDirectory, CreateRoomInput, InMemoryTeamChatStore, MilestoneUpdate, NewThread,
-    PersonaAgentProfile, SessionLookup, SessionRef, TeamChatError, TeamChatService, TeamRoom,
-    TeamSender, ThreadRef, ThreadWriter,
+    AgentDirectory, CreateRoomInput, InMemoryDirectory, InMemoryTeamChatStore, MilestoneUpdate,
+    NewThread, PersonaAgentProfile, SessionLookup, SessionRef, TeamChatError, TeamChatService,
+    TeamChatStore, TeamDelivery, TeamRoom, TeamSender, ThreadRef, ThreadWriter,
 };
 use serde_json::Value;
 
@@ -347,5 +347,53 @@ fn unrelated_agent_cannot_update_a_criterion() {
     assert!(matches!(
         denied,
         TeamChatError::MilestoneUnknownMember | TeamChatError::SenderNotMember
+    ));
+}
+
+#[test]
+fn delivery_thread_details_and_sender_require_thread_ownership() {
+    let (mut store, directory, mut writer, sessions) = fixture();
+    let (_, room) = seeded_room(&mut store, &directory, &mut writer, &sessions);
+    let mut profiles = InMemoryDirectory {
+        agents: directory.agents,
+        ..InMemoryDirectory::default()
+    };
+    for (id, owner) in [("owned", "user-1"), ("other", "user-2")] {
+        profiles.threads.push(ThreadRef {
+            id: id.into(),
+            status: "running".into(),
+        });
+        profiles.thread_owners.insert(id.into(), owner.into());
+        store.insert_delivery(&TeamDelivery {
+            id: id.into(),
+            room_id: room.id.clone(),
+            message_id: "message".into(),
+            agent_id: "dev".into(),
+            session_id: id.into(),
+            status: "queued".into(),
+            error: None,
+            thread_id: None,
+            thread_status: None,
+        });
+    }
+    let service = TeamChatService::new(&mut store, &sessions, &profiles, &mut writer);
+    let deliveries = service.deliveries("user-1", &room.id).unwrap();
+    assert_eq!(deliveries[0].thread_id.as_deref(), Some("owned"));
+    assert_eq!(deliveries[0].thread_status.as_deref(), Some("running"));
+    assert_eq!(deliveries[1].thread_id, None);
+    assert_eq!(deliveries[1].thread_status, None);
+
+    let member = profiles
+        .agents
+        .iter()
+        .find(|agent| agent.id == "dev")
+        .unwrap();
+    let sender = service
+        .sender("user-1", "owned", &room.id, None, None, Some(member))
+        .unwrap();
+    assert_eq!(sender.source_thread_id.as_deref(), Some("owned"));
+    assert!(matches!(
+        service.sender("user-1", "other", &room.id, None, None, Some(member)),
+        Err(TeamChatError::SourceChatNotFound)
     ));
 }

@@ -66,6 +66,7 @@ pub struct SettingsChatFactory {
     consent: ConsentManager,
     project_root: std::path::PathBuf,
     acp: Option<AcpProviderConfig>,
+    acp_mcp: Option<super::acp_mcp::Grants>,
     questions: Option<crate::services::input_requests::UserQuestionService>,
     providers: Option<ProviderRegistry>,
     acp_definitions: Vec<AcpDefinition>,
@@ -167,6 +168,7 @@ impl SettingsChatFactory {
             consent,
             project_root,
             acp: None,
+            acp_mcp: None,
             questions: None,
             providers: None,
             acp_definitions: Vec::new(),
@@ -177,15 +179,24 @@ impl SettingsChatFactory {
         }
     }
 
+    pub(crate) fn with_acp_mcp(mut self, grants: super::acp_mcp::Grants) -> Self {
+        self.acp_mcp = Some(grants);
+        self
+    }
+
     pub(crate) fn with_saved_loops(
         mut self,
         events: crate::routes::repositories::RepositoryEventSink,
+        wake: crate::services::chat_loops::Wake,
         _state_dir: std::path::PathBuf,
+        terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
     ) -> Self {
         self.loops = HttpDecisionTransport::new(1 << 20).ok().map(|transport| {
             Arc::new(MonitoredLoopTools {
                 database: self.auth.worker(),
+                terminal_monitor,
                 runtime: LoopRuntime {
+                    wake: Some(wake),
                     broadcast: Some(Arc::new(move |owner, event| {
                         events(owner, "chat.updated", event["payload"].clone());
                         Ok(())
@@ -294,6 +305,7 @@ impl SettingsChatFactory {
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
                 allowed_tools: None,
+                question_resume: None,
             },
         )?;
         super::chat_tools::enforce_session_authority(
@@ -302,7 +314,21 @@ impl SettingsChatFactory {
             self.project_root.clone(),
         );
         drop(tools);
+        let mcp = self.acp_mcp.as_ref().map(|grants| {
+            let mut selection = selection.clone();
+            // Operator ACP is selected by account default on its first turn.
+            // Remember that branch so a subsequent preference change can't reroute it.
+            selection.operator_acp = selection.provider.is_none();
+            let scope = crate::services::input_requests::QuestionResume {
+                project_id: session.project_id.clone(),
+                project_root: cwd.to_string_lossy().into_owned(),
+                selection,
+            };
+            (grants.clone(), user.id.clone(), scope)
+        });
+        let (steering, steering_input) = tokio::sync::mpsc::channel(16);
         Ok(PreparedChat {
+            steering: Some(steering),
             notification_model: None,
             config: TurnConfig {
                 model: "acp-agent".into(),
@@ -322,6 +348,8 @@ impl SettingsChatFactory {
                 reasoning_effort: selection.reasoning_effort.clone(),
                 response_style: selection.response_style.clone(),
                 question_branch,
+                mcp,
+                steering: std::sync::Mutex::new(Some(steering_input)),
             }),
             tools: executor,
         })
@@ -414,10 +442,12 @@ impl ChatFactory for SettingsChatFactory {
                 .and_then(|raw| serde_json::from_str(raw).ok())
                 .unwrap_or_default();
             let todo_delivery = metadata.get("todoDelivery");
-            if todo_delivery.is_some()
-                && (selection.provider.is_some()
-                    || api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp"))
-            {
+            let explicit_native = selection.provider.as_deref() == Some("jait");
+            let default_acp = selection.operator_acp
+                || (!explicit_native
+                    && api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp"));
+            let external_provider = selection.provider.as_deref().filter(|id| *id != "jait");
+            if todo_delivery.is_some() && (external_provider.is_some() || default_acp) {
                 return Err(PrepareError::refused(409, "TODO_REQUIRES_NATIVE_JAIT"));
             }
             let question_branch = metadata["branch"]["kind"] == "question";
@@ -452,7 +482,7 @@ impl ChatFactory for SettingsChatFactory {
                 });
                 prepared
             };
-            if let Some(provider) = selection.provider.as_deref() {
+            if let Some(provider) = external_provider {
                 return self
                     .registered_acp_turn(
                         &user,
@@ -465,7 +495,7 @@ impl ChatFactory for SettingsChatFactory {
                     .await
                     .map(with_acp_summary);
             }
-            if api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp") {
+            if default_acp {
                 let config = self
                     .acp
                     .clone()
@@ -527,6 +557,7 @@ impl ChatFactory for SettingsChatFactory {
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
                     allowed_tools: allowed_tools.as_ref(),
+                    question_resume: None,
                 },
             )?;
             super::chat_tools::enforce_session_authority(
@@ -562,6 +593,7 @@ impl ChatFactory for SettingsChatFactory {
                 executor
             };
             Ok(PreparedChat {
+                steering: None,
                 config: TurnConfig {
                     model: resolved.openai_model.clone(),
                     tools,

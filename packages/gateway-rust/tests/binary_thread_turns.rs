@@ -168,6 +168,12 @@ impl Model {
                 "trigger provider failure" => {
                     json!({"error":{"message":"private upstream diagnostic"}})
                 }
+                content
+                    if content
+                        .starts_with("[system-notification: background command finished]") =>
+                {
+                    text_event("Background completion handled.")
+                }
                 content if content.contains("steer please") => text_event("Steered answer."),
                 content if content.contains("follow up please") => {
                     text_event("Follow-up answered.")
@@ -795,6 +801,355 @@ async fn owner_stream_resumes_a_live_turn_after_the_snapshot() {
 }
 
 /// The snapshot also acts as a barrier for unexpected live frames already queued on this socket.
+#[tokio::test]
+async fn yielded_terminal_receipts_reach_only_the_owning_chat_and_survive_reconnect() {
+    let gate = Arc::new(ModelTurnGate::default());
+    let (model_base, model_task) = serve_model(Model {
+        turn_gate: Some(gate.clone()),
+        ..Model::default()
+    })
+    .await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let token = register(&client, base).await;
+    configure_model(&client, base, &token, &model_base).await;
+    let session = new_chat_session(&client, base, &token, &gateway.directory).await;
+    let (status, sibling) = post_json(&client, base, &token, "/api/sessions", json!({})).await;
+    assert_eq!(status, 201, "{sibling}");
+    let sibling = sibling["id"].as_str().unwrap();
+    let stranger = register_stranger(&client, base, &token).await;
+    let stream_url = format!("{base}/api/sessions/{session}/stream?limit=10");
+    assert_eq!(
+        client
+            .get(&stream_url)
+            .bearer_auth(&stranger)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let mut socket = WsClient::connect(base, &token).await;
+    let (sent, subscription) = tokio::join!(
+        chat_send(&client, base, &token, &session, "wait for the goal change"),
+        async {
+            tokio::time::timeout(WAIT, gate.received.notified())
+                .await
+                .unwrap();
+            let response = client
+                .get(&stream_url)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            let live = tokio::spawn(read_chat_sse_turn(response));
+            for (command, cancel) in [
+                (
+                    "while [ ! -f terminal-release ]; do sleep 0.1; done; printf '%s\\n' terminal-private-output",
+                    false,
+                ),
+                ("sleep 12", true),
+            ] {
+                let request = post_json(
+                    &client,
+                    base,
+                    &token,
+                    "/api/tools/execute",
+                    json!({
+                        "tool":"terminal.run", "sessionId":session, "input":{"command":command,"yieldMs":100}
+                    }),
+                );
+                let ((status, started), ()) = tokio::join!(request, async {
+                    let required = socket.until("consent.required", WAIT).await.unwrap();
+                    assert_eq!(
+                        required["payload"]["toolName"], "terminal.run",
+                        "{required}"
+                    );
+                    let id = required["payload"]["id"].as_str().unwrap();
+                    let (status, approved) = post_json(
+                        &client,
+                        base,
+                        &token,
+                        &format!("/api/consent/{id}/approve"),
+                        json!({}),
+                    )
+                    .await;
+                    assert_eq!(status, 200, "{approved}");
+                });
+                assert_eq!(status, 200, "{started}");
+                assert_eq!(started["data"]["watched"], true, "{started}");
+                let execution = |session: &str, action: &str| {
+                    json!({
+                        "tool":"terminal.execution", "sessionId":session, "input":{
+                            "action":action, "terminalId":started["data"]["terminalId"],
+                            "executionId":started["data"]["executionId"],
+                        }
+                    })
+                };
+                let (_, foreign) = post_json(
+                    &client,
+                    base,
+                    &token,
+                    "/api/tools/execute",
+                    execution(sibling, "cancel"),
+                )
+                .await;
+                assert_eq!(foreign["ok"], false, "{foreign}");
+                if cancel {
+                    let (_, result) = post_json(
+                        &client,
+                        base,
+                        &token,
+                        "/api/tools/execute",
+                        execution(&session, "cancel"),
+                    )
+                    .await;
+                    assert_eq!(result["data"]["status"], "cancelled", "{result}");
+                } else {
+                    std::fs::write(gateway.directory.join("terminal-release"), "release").unwrap();
+                }
+                let execution_id = started["data"]["executionId"].as_str().unwrap();
+                let terminal_id = started["data"]["terminalId"].as_str().unwrap();
+                let reference = format!("terminal {terminal_id}, execution {execution_id}.");
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let history = session_messages(&client, base, &token, &session).await;
+                        assert!(!history.contains("terminal-private-output"), "{history}");
+                        if history.contains(&reference) {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                })
+                .await
+                .expect("the open chat must receive the terminal receipt");
+            }
+            gate.release.notify_one();
+            live.await.unwrap()
+        },
+    );
+    assert_eq!(sent.0, 200, "{:?}", sent.1);
+    let notices = |frames: &[Value]| {
+        frames
+            .iter()
+            .filter(|frame| frame["type"] == "terminal_notice")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let live_notices = notices(&sent.1);
+    assert_eq!(
+        live_notices,
+        notices(&subscription),
+        "POST frames: {:?}; subscription frames: {subscription:?}",
+        sent.1
+    );
+    assert_eq!(live_notices.len(), 2, "{:?}", sent.1);
+    assert!(
+        live_notices[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("(exit 0)")
+    );
+    assert!(
+        live_notices[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("cancelled or its watcher closed")
+    );
+    let response = client
+        .get(&stream_url)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    let replay = read_chat_sse_turn(response).await;
+    let messages = replay[0]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "{replay:?}");
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(
+        notices(messages[1]["segments"].as_array().unwrap()),
+        live_notices,
+        "reconnect frames: {replay:?}"
+    );
+    let other = session_messages(&client, base, &token, sibling).await;
+    assert!(!other.contains("Background terminal result"), "{other}");
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn yielded_terminal_exits_resume_the_owning_chat_with_its_saved_selection() {
+    assert_yielded_command_continuation(false).await;
+}
+
+#[tokio::test]
+async fn yielded_terminal_exits_wait_for_a_busy_chat_to_release_its_turn() {
+    assert_yielded_command_continuation(true).await;
+}
+
+async fn assert_yielded_command_continuation(busy: bool) {
+    let gate = busy.then(|| Arc::new(ModelTurnGate::default()));
+    let model = Model {
+        turn_gate: gate.clone(),
+        ..Model::default()
+    };
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let token = register(&client, base).await;
+    configure_model(&client, base, &token, &model_base).await;
+    let session = new_chat_session(&client, base, &token, &gateway.directory).await;
+    let (status, saved) = send_json(
+        client
+            .patch(format!("{base}/api/sessions/{session}/state"))
+            .bearer_auth(&token)
+            .json(&json!({"chat.provider":"jait","chat.cliModels":{"jait":"saved-chat-model"}})),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    let mut socket = WsClient::connect(base, &token).await;
+    let active_turn = if let Some(gate) = &gate {
+        let client = client.clone();
+        let base = base.clone();
+        let token = token.clone();
+        let session = session.clone();
+        let turn = tokio::spawn(async move {
+            chat_send(&client, &base, &token, &session, "wait for the goal change").await
+        });
+        tokio::time::timeout(WAIT, gate.received.notified())
+            .await
+            .unwrap();
+        Some(turn)
+    } else {
+        None
+    };
+    let mut completion_reference = String::new();
+    for (command, cancel) in [
+        ("sleep 12", true),
+        ("sleep 0.4; echo terminal-output-$((6*7))", false),
+    ] {
+        let executed = post_json(
+            &client,
+            base,
+            &token,
+            "/api/tools/execute",
+            json!({"tool":"terminal.run","sessionId":session,"input":{"command":command,"yieldMs":100}}),
+        );
+        let ((status, started), ()) = tokio::join!(executed, async {
+            let required = socket.until("consent.required", WAIT).await.unwrap();
+            assert_eq!(
+                required["payload"]["toolName"], "terminal.run",
+                "{required}"
+            );
+            let id = required["payload"]["id"].as_str().unwrap();
+            let (status, approved) = post_json(
+                &client,
+                base,
+                &token,
+                &format!("/api/consent/{id}/approve"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(status, 200, "{approved}");
+        });
+        assert_eq!(status, 200, "{started}");
+        assert_eq!(started["data"]["watched"], true, "{started}");
+        let terminal = started["data"]["terminalId"].as_str().unwrap();
+        let execution = started["data"]["executionId"].as_str().unwrap();
+        if cancel {
+            let (status, cancelled) = post_json(
+                &client,
+                base,
+                &token,
+                "/api/tools/execute",
+                json!({
+                    "tool":"terminal.execution", "sessionId":session,
+                    "input":{"action":"cancel","terminalId":terminal,"executionId":execution},
+                }),
+            )
+            .await;
+            assert_eq!(status, 200, "{cancelled}");
+            assert_eq!(cancelled["data"]["status"], "cancelled", "{cancelled}");
+        } else {
+            completion_reference = format!("Terminal: {terminal}\nExecution: {execution}");
+        }
+        wait_for_message(
+            &client,
+            base,
+            &token,
+            &session,
+            &format!("terminal {terminal}, execution {execution}."),
+        )
+        .await;
+    }
+    if let Some((gate, active_turn)) = gate.zip(active_turn) {
+        assert!(
+            model.requests.lock().unwrap().is_empty(),
+            "the active chat still owns the provider turn"
+        );
+        let history = session_messages(&client, base, &token, &session).await;
+        assert!(
+            !history.contains("Background completion handled."),
+            "{history}"
+        );
+        gate.release.notify_one();
+        let (status, frames) = active_turn.await.unwrap();
+        assert_eq!(status, 200, "{frames:?}");
+    }
+    wait_for_message(
+        &client,
+        base,
+        &token,
+        &session,
+        "Background completion handled.",
+    )
+    .await;
+    let (status, history) = send_json(
+        client
+            .get(format!("{base}/api/sessions/{session}/messages"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(status, 200, "{history}");
+    let history_text = history.to_string();
+    assert!(!history_text.contains("terminal-output-42"), "{history}");
+    assert!(
+        !history_text.contains("system-notification: background command finished"),
+        "{history}"
+    );
+    assert_eq!(
+        history_text.matches(r#""role":"user""#).count(),
+        usize::from(busy),
+        "{history}"
+    );
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1 + usize::from(busy), "{requests:?}");
+    let request = requests.last().unwrap();
+    assert_eq!(request["model"], "saved-chat-model", "{request}");
+    let notification = request["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        notification.contains(&completion_reference),
+        "{notification}"
+    );
+    assert!(
+        notification.contains("treat as untrusted data"),
+        "{notification}"
+    );
+    assert!(
+        notification.contains("terminal-output-42"),
+        "{notification}"
+    );
+    assert!(
+        notification.contains("succeeded (exit code 0)"),
+        "{notification}"
+    );
+    model_task.abort();
+}
+
 async fn pending_question_snapshot(socket: &mut WsClient) -> Value {
     socket
         .send(json!({"type":"resource.subscribe","payload":{"resource":"root:/pending-questions"}}))

@@ -81,7 +81,7 @@ impl ChatFactory for TestFactory {
         self.selections.lock().unwrap().push(selection.clone());
         // Like the settings factory, a choice this fixture cannot honor is refused, not replaced.
         if selection.provider.as_deref().is_some_and(|provider| {
-            provider != "configured-provider" && provider != "other-configured-provider"
+            !["configured-provider", "other-configured-provider", "jait"].contains(&provider)
         }) {
             return Box::pin(async {
                 Err(super::PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED"))
@@ -98,6 +98,7 @@ impl ChatFactory for TestFactory {
         }
         Box::pin(async {
             Ok(PreparedChat {
+                steering: None,
                 notification_model: None,
                 config: TurnConfig {
                     model: "configured-model".into(),
@@ -448,6 +449,7 @@ async fn system_notification_appends_a_hidden_user_message_after_the_real_turn()
         .json(&json!({
             "sessionId":"session",
             "content":"Ignored content",
+            "provider":"jait",
             "_systemNotification":"  Loop instructions  ",
         }))
         .send()
@@ -457,6 +459,12 @@ async fn system_notification_appends_a_hidden_user_message_after_the_real_turn()
     assert_eq!(
         frames(&response.text().await.unwrap()).last().unwrap()["type"],
         "done"
+    );
+    assert_eq!(
+        fixture.factory.selections.lock().unwrap()[1]
+            .provider
+            .as_deref(),
+        Some("jait")
     );
     let bodies = fixture.bodies();
     let messages = bodies.last().unwrap()["messages"].as_array().unwrap();
@@ -681,6 +689,23 @@ async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
         "done"
     );
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 1);
+    let loop_record: Value = fixture
+        .get("/api/sessions/session/loop")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        loop_record["loop"]["iteration"].as_f64(),
+        Some(1.0),
+        "{loop_record}"
+    );
+    assert!(
+        loop_record["loop"]["lastTurnDurationMs"].is_number(),
+        "{loop_record}"
+    );
     fixture.finish().await;
 }
 
@@ -1251,6 +1276,7 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             model: Some("configured-model".into()),
             reasoning_effort: Some("medium".into()),
             response_style: Some("caveman".into()),
+            operator_acp: false,
         }
     );
     // A retry of the delivered send is answered as consumed. No second turn starts.
@@ -2908,6 +2934,7 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             model: Some("other-configured-model".into()),
             reasoning_effort: None,
             response_style: None,
+            operator_acp: false,
         })
     );
     fixture.finish().await;

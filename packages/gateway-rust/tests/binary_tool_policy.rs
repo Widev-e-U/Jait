@@ -16,6 +16,10 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with(|_, _| {})
+    }
+
+    fn start_with(configure: impl FnOnce(&mut Command, &std::path::Path)) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-tool-policy-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -24,7 +28,8 @@ impl Gateway {
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
         let binary = std::env::var_os("SMOKE_GATEWAY_BIN")
             .unwrap_or_else(|| env!("CARGO_BIN_EXE_jait-gateway").into());
-        let mut child = Command::new(binary)
+        let mut command = Command::new(binary);
+        command
             .env_clear()
             .env("HOME", &directory)
             .env("JAIT_RUST_APPLICATION", "1")
@@ -33,9 +38,9 @@ impl Gateway {
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-tool-policy-test-secret")
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::inherit());
+        configure(&mut command, &directory);
+        let mut child = command.spawn().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -682,6 +687,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "messenger.search",
             "messenger.status",
             "skills.propose",
+            "terminal.execution",
             "terminal.run",
             "tools.list",
             "tools.search"
@@ -700,6 +706,15 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
 
 #[tokio::test]
 async fn project_revocation_stops_running_terminal_effect() {
+    assert_terminal_revocation(false).await;
+}
+
+#[tokio::test]
+async fn project_revocation_stops_yielded_terminal_effect() {
+    assert_terminal_revocation(true).await;
+}
+
+async fn assert_terminal_revocation(yielded: bool) {
     let gateway = Gateway::start();
     let original_root = gateway.directory.join("terminal-original");
     std::fs::create_dir(&original_root).unwrap();
@@ -745,7 +760,11 @@ async fn project_revocation_stops_running_terminal_effect() {
     let request = client
         .post(url("/api/tools/execute"))
         .bearer_auth(&token)
-        .json(&json!({"tool":"terminal.run", "sessionId":session_id, "input":{"command":"touch started && sleep 8 && touch finished"}}));
+        .json(&json!({
+            "tool": "terminal.run",
+            "sessionId": session_id,
+            "input": {"command": "touch started && sleep 8 && touch finished", "yieldMs": if yielded { 100 } else { 10_000 }},
+        }));
     let running = tokio::spawn(async move { request.send().await.unwrap().text().await.unwrap() });
     let consent_id = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -778,6 +797,46 @@ async fn project_revocation_stops_running_terminal_effect() {
         .await
         .unwrap();
     assert_eq!(approved.status(), 200);
+    let mut running = Some(running);
+    let execution =
+        if yielded {
+            let response = running.take().unwrap().await.unwrap();
+            let response: Value = serde_json::from_str(&response).unwrap();
+            assert_eq!(response["ok"], true, "{response}");
+            assert_eq!(response["data"]["watched"], true, "{response}");
+            let execution = json!({
+                "action": "inspect",
+                "terminalId": response["data"]["terminalId"],
+                "executionId": response["data"]["executionId"],
+            });
+            let other_session = client
+                .post(url("/api/sessions"))
+                .bearer_auth(&token)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            for (chat, expected) in [
+                (other_session["id"].as_str().unwrap(), false),
+                (session_id, true),
+            ] {
+                let response = client
+                .post(url("/api/tools/execute"))
+                .bearer_auth(&token)
+                .json(&json!({"tool": "terminal.execution", "sessionId": chat, "input": execution}))
+                .send().await.unwrap().json::<Value>().await.unwrap();
+                assert_eq!(response["ok"], expected, "{response}");
+                if expected {
+                    assert_eq!(response["data"]["status"], "running", "{response}");
+                }
+            }
+            Some(execution)
+        } else {
+            None
+        };
     // Revoke only once the command is running, so the test covers an effect already in flight.
     tokio::time::timeout(Duration::from_secs(10), async {
         while !original_root.join("started").exists() {
@@ -795,19 +854,36 @@ async fn project_revocation_stops_running_terminal_effect() {
         .unwrap();
     assert_eq!(moved.status(), 200);
     // The command sleeps for 8 seconds; revocation must end it within the recheck period.
-    let body = tokio::time::timeout(Duration::from_secs(5), running)
-        .await
-        .expect("revoked command must stop before its sleep ends")
-        .unwrap();
-    let body: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(body["ok"], json!(false), "{body}");
-    assert!(
-        body["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Project execution authority is no longer available"),
-        "{body}"
-    );
+    if let Some(execution) = execution {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let response = client
+                    .post(url("/api/tools/execute"))
+                    .bearer_auth(&token)
+                    .json(&json!({"tool": "terminal.execution", "sessionId": session_id, "input": execution}))
+                    .send().await.unwrap().json::<Value>().await.unwrap();
+                if response["data"]["status"] == "failed" {
+                    break;
+                }
+                assert_eq!(response["data"]["status"], "running", "{response}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await.expect("tracked command must settle after revocation");
+    } else {
+        let body = tokio::time::timeout(Duration::from_secs(5), running.unwrap())
+            .await
+            .expect("revoked command must stop before its sleep ends")
+            .unwrap();
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["ok"], json!(false), "{body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Project execution authority is no longer available"),
+            "{body}"
+        );
+    }
     // A surviving shell or sleep child would still create `finished` after its sleep.
     tokio::time::sleep(Duration::from_secs(10).saturating_sub(started_at.elapsed())).await;
     assert!(!original_root.join("finished").exists());
@@ -1262,4 +1338,1438 @@ async fn tool_discovery_respects_visibility_over_http_and_mcp() {
         matches.iter().all(|tool| tool["name"] != "file.read"),
         "{result}"
     );
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn acp_question_grant_is_bound_to_the_turn_and_session() {
+    run_acp_question(AcpQuestion::Attached).await;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn detached_acp_question_resumes_on_the_interrupted_model() {
+    run_acp_question(AcpQuestion::Answered).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelled_detached_acp_question_resumes_with_cancellation() {
+    run_acp_question(AcpQuestion::Cancelled).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn detached_acp_question_does_not_resume_after_project_move() {
+    run_acp_question(AcpQuestion::Moved).await;
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AcpQuestion {
+    Attached,
+    Answered,
+    Cancelled,
+    Moved,
+}
+
+#[cfg(unix)]
+async fn run_acp_question(scenario: AcpQuestion) {
+    // The test agent exposes its own test-only MCP references to the harness and
+    // stays in the prompt until the harness verifies what they authorize.
+    let gateway = Gateway::start_with(|command, directory| {
+        let agent = r#"
+import json, pathlib, sys, time
+
+def request():
+    return json.loads(sys.stdin.readline())
+
+def respond(req, result):
+    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
+
+respond(request(), {"protocolVersion": 1})
+new = request()
+assert new["method"] == "session/new"
+turn = 2 if pathlib.Path("mcp-refs-1.json").exists() else 1
+if pathlib.Path("mcp-refs-2.json").exists():
+    pathlib.Path("duplicate-acp").touch()
+    sys.exit(1)
+respond(new, {"sessionId": "test-acp"})
+model = request()
+assert model["method"] == "session/set_config_option"
+assert model["params"]["configId"] == "model"
+respond(model, {})
+prompt = request()
+assert prompt["method"] == "session/prompt"
+pathlib.Path("mcp-refs.partial").write_text(json.dumps({
+    "servers": new["params"]["mcpServers"], "model": model["params"]["value"], "prompt": prompt["params"]["prompt"],
+}))
+pathlib.Path("mcp-refs.partial").rename(f"mcp-refs-{turn}.json")
+while not pathlib.Path(f"finish-acp-{turn}").exists():
+    time.sleep(0.02)
+respond(prompt, {"stopReason": "end_turn"})
+sys.stdin.readline()
+"#;
+        let script = directory.join("agent.py");
+        std::fs::write(&script, agent).unwrap();
+        command
+            .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
+            .env("JAIT_ACP_ARGS", json!([script]).to_string());
+        if scenario == AcpQuestion::Moved {
+            command.stderr(std::fs::File::create(directory.join("gateway.stderr")).unwrap());
+        }
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let user: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"acp-tool-owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = user["access_token"].as_str().unwrap();
+    client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"acp"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let session_body = if scenario == AcpQuestion::Moved {
+        let project: Value = client
+            .post(url("/api/projects"))
+            .bearer_auth(token)
+            .json(&json!({"title":"Question project", "rootPath":gateway.directory, "nodeId":"gateway"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        json!({"projectId":project["id"], "projectPath":gateway.directory})
+    } else {
+        json!({})
+    };
+    let create_session = |body: Value| {
+        let request = client
+            .post(url("/api/sessions"))
+            .bearer_auth(token)
+            .json(&body);
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let session = create_session(session_body.clone()).await;
+    if scenario == AcpQuestion::Moved {
+        assert_eq!(session["projectId"], session_body["projectId"]);
+    }
+    let sibling = create_session(json!({})).await;
+    let chat_request = |content: &str| {
+        client
+            .post(url("/api/chat"))
+            .bearer_auth(token)
+            .json(&json!({"sessionId":session["id"], "content":content, "model":"original-model"}))
+    };
+    let chat = chat_request("Use the question tool");
+    let turn = tokio::spawn(async move {
+        chat.send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    });
+    let first = read_acp_question_turn(&gateway, 1).await;
+    assert_eq!(first["model"], "original-model");
+    let refs = first["servers"].as_array().unwrap();
+    assert_eq!(refs.len(), 2);
+    let mut callable = None;
+    for server in refs {
+        assert_eq!(server["type"], "http");
+        let endpoint = server["url"].as_str().unwrap();
+        assert!(endpoint.starts_with(&url("/mcp?toolSet=")));
+        let authorization = server["headers"][0]["value"].as_str().unwrap();
+        let tools: Value = client
+            .post(endpoint)
+            .header("Authorization", authorization)
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        for tool in tools["result"]["tools"].as_array().unwrap() {
+            assert_eq!(tool["name"], "user_ask");
+            assert!(callable.replace((endpoint, authorization)).is_none());
+        }
+    }
+    let (endpoint, authorization) = callable.expect("ACP must be offered user.ask");
+    let call = |method: &str, params: Value| {
+        client
+            .post(endpoint)
+            .header("Authorization", authorization)
+            .json(&json!({"jsonrpc":"2.0","id":2,"method":method,"params":params}))
+    };
+    let wrong =
+        call("tools/list", json!({})).header("x-jait-session-id", sibling["id"].as_str().unwrap());
+    assert_eq!(wrong.send().await.unwrap().status(), 401);
+    let wrong_query = client
+        .post(format!(
+            "{endpoint}&sessionId={}",
+            sibling["id"].as_str().unwrap()
+        ))
+        .header("Authorization", authorization)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+    assert_eq!(wrong_query.send().await.unwrap().status(), 401);
+    assert_eq!(
+        client
+            .get(url("/api/sessions"))
+            .header("Authorization", authorization)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        client
+            .get(url("/mcp/sse"))
+            .header("Authorization", authorization)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let forbidden: Value = call(
+        "tools/call",
+        json!({"name":"file_read","arguments":{"path":"notes.txt"}}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert!(forbidden.get("error").is_some() || forbidden["result"]["isError"] == true);
+
+    let ask = call(
+        "tools/call",
+        json!({"name":"user_ask","arguments":{"questions":[{
+            "id":"q1","header":"Choice","question":"Which?","options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]
+        }]}}),
+    );
+    let question = tokio::spawn(async move {
+        ask.send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    });
+    let pending = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let response: Value = client
+                .get(url("/api/user-questions/requests"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(request) = response["requests"].as_array().unwrap().first() {
+                break request.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the ACP MCP call did not ask a question");
+    assert_eq!(pending["sessionId"], session["id"]);
+    let request_id = pending["id"].as_str().unwrap();
+    let finish =
+        |turn| std::fs::write(gateway.directory.join(format!("finish-acp-{turn}")), []).unwrap();
+    let submit = |answer: Value| {
+        client
+            .post(url(&format!(
+                "/api/user-questions/requests/{request_id}/submit"
+            )))
+            .bearer_auth(token)
+            .json(&answer)
+    };
+    if scenario == AcpQuestion::Attached {
+        submit(json!({"answers":{"q1":{"selected":["a"]}}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert_eq!(question.await.unwrap()["result"]["isError"], false);
+        finish(1);
+        let transcript = turn.await.unwrap();
+        assert!(transcript.contains("\"type\":\"done\""), "{transcript}");
+        assert_eq!(
+            call("tools/list", json!({})).send().await.unwrap().status(),
+            401
+        );
+        return;
+    }
+
+    finish(1);
+    let transcript = turn.await.unwrap();
+    assert!(transcript.contains("\"type\":\"done\""), "{transcript}");
+    assert_ne!(question.await.unwrap()["result"]["isError"], false);
+    if scenario == AcpQuestion::Moved {
+        let session_id = session["id"].as_str().unwrap();
+        client
+            .post(url(&format!("/api/sessions/{session_id}/move")))
+            .bearer_auth(token)
+            .json(&json!({"projectId":null}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    } else {
+        client
+            .patch(url("/api/auth/settings"))
+            .bearer_auth(token)
+            .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"jait"}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+
+    let settle = || {
+        if scenario == AcpQuestion::Cancelled {
+            client
+                .post(url(&format!(
+                    "/api/user-questions/requests/{request_id}/cancel"
+                )))
+                .bearer_auth(token)
+                .json(&json!({}))
+        } else {
+            submit(
+                json!({"answers":{"q1":{"selected":["a"],"freeText":"private-question-answer"}}}),
+            )
+        }
+    };
+    settle().send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(settle().send().await.unwrap().status(), 404);
+    if scenario == AcpQuestion::Moved {
+        let session_id = session["id"].as_str().unwrap();
+        let rejection =
+            format!("[user-question] Could not continue session {session_id}: 409 Conflict");
+        let log = gateway.directory.join("gateway.stderr");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if std::fs::read_to_string(&log).unwrap().contains(&rejection) {
+                    break;
+                }
+                assert!(!gateway.directory.join("mcp-refs-2.json").exists());
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("the dispatcher must reject the old project binding");
+
+        let manual_chat = chat_request("Ordinary chat after moving projects");
+        let manual_turn = tokio::spawn(async move {
+            manual_chat
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        });
+        let manual = read_acp_question_turn(&gateway, 2).await;
+        let prompt = manual["prompt"].to_string();
+        assert!(prompt.contains("Ordinary chat after moving projects"));
+        assert!(!prompt.contains("pending question resolved"));
+        finish(2);
+        let transcript = manual_turn.await.unwrap();
+        assert!(transcript.contains("\"type\":\"done\""), "{transcript}");
+        return;
+    }
+
+    let resumed = read_acp_question_turn(&gateway, 2).await;
+    assert_eq!(resumed["model"], "original-model");
+    let prompt = resumed["prompt"].to_string();
+    assert!(prompt.contains("pending question resolved"));
+    let resolution = if scenario == AcpQuestion::Cancelled {
+        "The user cancelled the pending user.ask request."
+    } else {
+        "The user answered the pending user.ask request."
+    };
+    assert!(prompt.contains(resolution), "{prompt}");
+    assert!(prompt.contains(request_id));
+    assert!(!prompt.contains("private-question-answer"));
+    assert!(!prompt.contains("Your answer was received"));
+    assert!(!prompt.contains("Question cancelled."));
+    let new_ref = resumed["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|server| server["url"] == endpoint)
+        .unwrap();
+    let new_authorization = new_ref["headers"][0]["value"].as_str().unwrap();
+    assert_ne!(new_authorization, authorization);
+    let retrieve = |authorization: &str| {
+        client
+            .post(endpoint)
+            .header("Authorization", authorization)
+            .json(
+                &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                    "name":"user_ask","arguments":{"requestId":request_id}
+                }}),
+            )
+    };
+    assert_eq!(retrieve(authorization).send().await.unwrap().status(), 401);
+    let result: Value = retrieve(new_authorization)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let content = result["result"]["content"].to_string();
+    if scenario == AcpQuestion::Cancelled {
+        assert_eq!(result["result"]["isError"], true, "{result}");
+        assert!(
+            content.contains("The user cancelled the question request."),
+            "{result}"
+        );
+    } else {
+        assert_eq!(result["result"]["isError"], false, "{result}");
+        assert!(content.contains("private-question-answer"), "{result}");
+    }
+    finish(2);
+    assert!(!gateway.directory.join("duplicate-acp").exists());
+}
+
+#[cfg(unix)]
+async fn read_acp_question_turn(gateway: &Gateway, turn: u8) -> Value {
+    read_agent_request(gateway, &format!("mcp-refs-{turn}.json")).await
+}
+
+#[cfg(unix)]
+async fn read_agent_request(gateway: &Gateway, filename: &str) -> Value {
+    let path = gateway.directory.join(filename);
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(data) = std::fs::read(&path) {
+                return serde_json::from_slice(&data).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("ACP agent did not write {filename}"))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_acp_steering_waits_for_ack_and_replays_its_receipt() {
+    run_active_acp_steering("injected").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_acp_steering_follows_up_on_the_owned_connection() {
+    run_active_acp_steering("promptRequired").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_acp_steering_cancellation_tears_down_both_requests() {
+    run_active_acp_steering("cancelled").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_acp_steering_uses_antigravity_concurrent_prompts() {
+    run_active_acp_steering("concurrent").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_acp_unsupported_steering_waits_for_the_main_prompt() {
+    run_active_acp_steering("unsupported").await;
+}
+
+#[cfg(unix)]
+async fn run_active_acp_steering(outcome: &str) {
+    let gateway = Gateway::start_with(|command, directory| {
+        let agent = r#"
+import json, pathlib, select, sys, time
+
+def request():
+    return json.loads(sys.stdin.readline())
+
+def respond(req, result):
+    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
+
+def note(name, value):
+    path = pathlib.Path(name)
+    witness = path.with_suffix('.partial')
+    witness.write_text(json.dumps(value))
+    witness.rename(path)
+
+def wait_for_release(name):
+    while not pathlib.Path(name).exists():
+        time.sleep(0.02)
+
+def token(text):
+    print(json.dumps({"jsonrpc":"2.0", "method":"session/update", "params":{
+        "sessionId":"steered-agent", "update":{"sessionUpdate":"agent_message_chunk", "content":{"type":"text", "text":text}}
+    }}), flush=True)
+
+outcome = sys.argv[1]
+capabilities = {"protocolVersion":1}
+if outcome == "concurrent":
+    capabilities["agentInfo"] = {"name":"Antigravity ACP Server", "version":"1"}
+elif outcome != "unsupported":
+    capabilities["_meta"] = {"steering":{"supported":True}}
+respond(request(), capabilities)
+new = request()
+assert new["method"] == "session/new"
+respond(new, {"sessionId":"steered-agent"})
+main = request()
+assert main["method"] == "session/prompt"
+token("Initial response. ")
+note("steering-request-1.json", main)
+if outcome == "unsupported":
+    wait_for_release("release-steering")
+    assert not select.select([sys.stdin], [], [], 0.05)[0], "Unexpected input while main is pending"
+    respond(main, {"stopReason":"end_turn"})
+    followup = request()
+    assert followup["method"] == "session/prompt"
+    note("steering-request-2.json", followup)
+    token("Follow-up response.")
+    respond(followup, {"stopReason":"end_turn"})
+else:
+    steer = request()
+    method = "session/prompt" if outcome == "concurrent" else "_session/steering"
+    assert steer["method"] == method
+    note("steering-request-2.json", steer)
+    if outcome != "cancelled":
+        respond(main, {"stopReason":"end_turn"})
+    wait_for_release("release-steering")
+    result = {"stopReason":"end_turn"} if outcome == "concurrent" else {"outcome":outcome}
+    respond(steer, result)
+if outcome == "promptRequired":
+    next_prompt = request()
+    assert next_prompt["method"] == "session/prompt"
+    note("steering-request-3.json", next_prompt)
+    token("Follow-up response. ")
+    wait_for_release("release-followup")
+    respond(next_prompt, {"stopReason":"end_turn"})
+    last_prompt = request()
+    assert last_prompt["method"] == "session/prompt"
+    note("steering-request-4.json", last_prompt)
+    token("Final follow-up response.")
+    respond(last_prompt, {"stopReason":"end_turn"})
+else:
+    unexpected = sys.stdin.readline()
+    if unexpected:
+        note("steering-request-3.json", json.loads(unexpected))
+"#;
+        let script = directory.join("steering-agent.py");
+        std::fs::write(&script, agent).unwrap();
+        command
+            .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
+            .env("JAIT_ACP_ARGS", json!([script, outcome]).to_string());
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let register = |name, invitation: Value| {
+        let request = client.post(url("/api/auth/register")).json(&json!({
+            "username": name,
+            "password": "owner-pass-123",
+            "invitation": invitation,
+        }));
+        async move {
+            let user: Value = request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            user["access_token"].as_str().unwrap().to_owned()
+        }
+    };
+    let owner = register("acp-steering-owner", Value::Null).await;
+    let invitation: Value = client
+        .post(url("/api/auth/invitations"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let stranger = register("acp-steering-stranger", invitation["invitation"].clone()).await;
+    client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"acp"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let chat: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let chat_id = chat["id"].as_str().unwrap();
+    let chat_path = format!("/api/sessions/{chat_id}");
+    let request = client
+        .post(url("/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":chat_id,"content":"Start the main prompt"}));
+    let turn = tokio::spawn(async move {
+        request
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    });
+    let main = read_agent_request(&gateway, "steering-request-1.json").await;
+    let stream_url = url(&format!("{chat_path}/stream"));
+    let snapshot = || read_owner_snapshot(&client, &stream_url, &owner);
+    let active = snapshot().await;
+    let turn_id = active["turnId"].as_str().unwrap();
+    let steer = |token, input| {
+        client
+            .post(url(&format!("{chat_path}/steer")))
+            .bearer_auth(token)
+            .json(&input)
+            .send()
+    };
+    let stale = json!({"message":"Never deliver stale text","expectedTurnId":"stale-turn"});
+    assert_eq!(steer(&stranger, stale.clone()).await.unwrap().status(), 404);
+    assert_eq!(steer(&owner, stale).await.unwrap().status(), 409);
+    assert_eq!(
+        steer(&owner, json!({"message":"Invalid","expectedTurnId":null}))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let image =
+        json!({"name":"sample.png","mimeType":"image/png","data":"data:image/png;base64,eA=="});
+    let file = json!({"name":"steer-notes.txt","mimeType":"text/plain","data":"c3RlZXIgbm90ZXM="});
+    let receipt: Value = steer(
+        &owner,
+        json!({
+            "expectedTurnId":turn_id, "queuedMessageId":" steering-receipt ",
+            "displayContent":"Visible steering", "attachments":[image.clone(),file],
+        }),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(
+        receipt,
+        json!({"ok":true,"steered":true,"deferred":true,"queuedMessageId":"steering-receipt","turnId":turn_id})
+    );
+    let delivered = if outcome == "unsupported" {
+        None
+    } else {
+        let delivered = read_agent_request(&gateway, "steering-request-2.json").await;
+        if outcome != "concurrent" {
+            assert_eq!(
+                delivered["params"]["_meta"]["steering"]["idleBehavior"],
+                "promptRequired"
+            );
+        }
+        Some(delivered)
+    };
+    let active = snapshot().await;
+    assert_eq!(active["turnId"], turn_id);
+    assert!(!active.to_string().contains("Visible steering"), "{active}");
+    assert!(!turn.is_finished());
+    if outcome == "cancelled" {
+        client
+            .post(url(&format!("{chat_path}/cancel")))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let sse = turn.await.unwrap();
+        assert!(!sse.contains("steering-receipt"), "{sse}");
+        assert!(!gateway.directory.join("release-steering").exists());
+        assert!(!gateway.directory.join("steering-request-3.json").exists());
+        return;
+    }
+    let release = gateway.directory.join("release.partial");
+    std::fs::write(&release, outcome).unwrap();
+    std::fs::rename(release, gateway.directory.join("release-steering")).unwrap();
+    let delivered = match delivered {
+        Some(delivered) => delivered,
+        None => read_agent_request(&gateway, "steering-request-2.json").await,
+    };
+    assert_eq!(
+        delivered["params"]["sessionId"],
+        main["params"]["sessionId"]
+    );
+    assert_eq!(
+        delivered["params"]["prompt"][1],
+        json!({"type":"image","mimeType":"image/png","data":"eA=="})
+    );
+    assert!(
+        delivered["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("steer notes")
+    );
+    if outcome == "promptRequired" {
+        let followup = read_agent_request(&gateway, "steering-request-3.json").await;
+        assert_eq!(followup["params"]["sessionId"], main["params"]["sessionId"]);
+        assert_eq!(followup["params"]["prompt"], delivered["params"]["prompt"]);
+        assert_eq!(
+            steer(
+                &owner,
+                json!({
+                    "expectedTurnId": turn_id,
+                    "queuedMessageId": "second-guidance",
+                    "message": "Steer while the first follow-up is pending",
+                })
+            )
+            .await
+            .unwrap()
+            .status(),
+            200,
+        );
+        std::fs::write(gateway.directory.join("release-followup"), "").unwrap();
+        let last = read_agent_request(&gateway, "steering-request-4.json").await;
+        assert_eq!(last["params"]["sessionId"], main["params"]["sessionId"]);
+        assert_eq!(
+            last["params"]["prompt"][0]["text"],
+            "[STEERING] Steer while the first follow-up is pending"
+        );
+    }
+    let sse = turn.await.unwrap();
+    if outcome == "promptRequired" {
+        assert_eq!(sse.matches("second-guidance").count(), 1, "{sse}");
+    }
+    assert!(sse.contains("\"type\":\"done\""), "{sse}");
+    assert_eq!(sse.matches("steering-receipt").count(), 1, "{sse}");
+    assert!(!sse.contains("steer-notes.txt"), "{sse}");
+    if matches!(outcome, "injected" | "concurrent" | "unsupported") {
+        assert!(!gateway.directory.join("steering-request-3.json").exists());
+    }
+    let response: Value = client
+        .get(url(&format!("{chat_path}/messages")))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let has_segment = response["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["segments"].as_array())
+        .flatten()
+        .any(|segment| {
+            segment["type"] == "steering"
+                && segment["displayContent"] == "Visible steering"
+                && segment["attachments"] == json!([image])
+        });
+    assert!(has_segment, "{response}");
+    let mut replay = client
+        .get(url(&format!("{chat_path}/events")))
+        .bearer_auth(&owner)
+        .header("Last-Event-ID", "0")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut frames = Vec::new();
+    while let Some(chunk) = replay.chunk().await.unwrap() {
+        frames.extend(chunk);
+        if String::from_utf8_lossy(&frames).contains("\"type\":\"done\"") {
+            break;
+        }
+    }
+    let replayed = String::from_utf8(frames).unwrap();
+    assert_eq!(
+        replayed.matches("steering-receipt").count(),
+        1,
+        "{replayed}"
+    );
+    assert!(replayed.contains("\"replay\":true"), "{replayed}");
+    assert!(!replayed.contains("steer-notes.txt"), "{replayed}");
+}
+
+#[tokio::test]
+async fn active_native_steering_runs_a_followup_and_replays_its_receipt() {
+    run_native_steering(NativeSteeringRetry::None).await;
+}
+
+#[tokio::test]
+async fn native_http_retry_preserves_steering_and_reconnect_order() {
+    run_native_steering(NativeSteeringRetry::Http).await;
+}
+
+#[tokio::test]
+async fn native_stream_retry_discards_the_attempt_and_preserves_steering() {
+    run_native_steering(NativeSteeringRetry::Stream).await;
+}
+
+#[derive(Clone, Copy)]
+enum NativeSteeringRetry {
+    None,
+    Http,
+    Stream,
+}
+
+async fn run_native_steering(mode: NativeSteeringRetry) {
+    use axum::{Json, Router, body::Body, http::StatusCode, response::IntoResponse, routing::post};
+    use futures_util::{StreamExt, stream};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::{
+        sync::{Semaphore, mpsc},
+        time::timeout,
+    };
+
+    let retry = !matches!(mode, NativeSteeringRetry::None);
+    let (requests, mut received) = mpsc::channel::<Value>(4);
+    let release = Arc::new(Semaphore::new(0));
+    let release_error = Arc::new(Semaphore::new(0));
+    let provider = Router::new().route(
+        "/v1/chat/completions",
+        post({
+            let release = Arc::clone(&release);
+            let release_error = Arc::clone(&release_error);
+            let calls = Arc::new(AtomicUsize::new(0));
+            move |Json(body): Json<Value>| {
+                let attempt = calls.fetch_add(1, Ordering::Relaxed);
+                let requests = requests.clone();
+                let release = Arc::clone(&release);
+                let release_error = Arc::clone(&release_error);
+                async move {
+                    let followup = body["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|message| message["role"] == "assistant");
+                    requests.send(body).await.unwrap();
+                    if matches!(mode, NativeSteeringRetry::Stream) && attempt == 1 {
+                        let partial = json!({"choices":[{"delta":{
+                            "content":"Discarded text.",
+                            "reasoning_content":"Discarded reasoning.",
+                            "tool_calls":[{"index":0,"function":{"name":"discarded_tool","arguments":"{}"}}],
+                        }}]});
+                        let error = json!({"error":{"code":"overloaded_error","message":"test-key: try again in 1s"}});
+                        let chunks = stream::once(async move {
+                            Ok::<_, std::io::Error>(format!("data: {partial}\n\n"))
+                        }).chain(stream::once(async move {
+                            release_error.acquire().await.unwrap().forget();
+                            Ok(format!("data: {error}\n\n"))
+                        }));
+                        return ([("content-type", "text/event-stream")], Body::from_stream(chunks)).into_response();
+                    }
+                    if matches!(mode, NativeSteeringRetry::Http) && attempt == 1 {
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            [("retry-after", "1")],
+                            "Service unavailable for test-key",
+                        )
+                            .into_response();
+                    }
+                    release.acquire().await.unwrap().forget();
+                    if matches!(mode, NativeSteeringRetry::Stream) && attempt == 2 {
+                        let frame = json!({"choices":[{"delta":{"tool_calls":[{
+                            "index":0,"id":"replacement-call","type":"function",
+                            "function":{"name":"jait_catalog","arguments":"{}"},
+                        }]},"finish_reason":"tool_calls"}]});
+                        return (
+                            [("content-type", "text/event-stream")],
+                            format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                        )
+                            .into_response();
+                    }
+                    let text = if followup {
+                        "Updated answer."
+                    } else {
+                        "Initial answer. "
+                    };
+                    let frame =
+                        json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]});
+                    (
+                        [("content-type", "text/event-stream")],
+                        format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                    )
+                        .into_response()
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let (owner, session) = prepare_native_chat(&client, &gateway, &model_base).await;
+    let owner = owner.as_str();
+    let session_url = format!("{}/api/sessions/{session}", gateway.base);
+    let request = client
+        .post(format!("{}/api/chat", gateway.base))
+        .bearer_auth(owner)
+        .json(&json!({"sessionId":session,"content":"Start"}));
+    let chat = tokio::spawn(async move {
+        request
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    });
+
+    let first = timeout(Duration::from_secs(15), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        first["messages"].as_array().unwrap().last().unwrap(),
+        &json!({"role":"user","content":"Start"})
+    );
+    let stream_url = format!("{session_url}/stream");
+    let snapshot = read_owner_snapshot(&client, &stream_url, owner).await;
+    let turn = snapshot["turnId"].as_str().unwrap();
+    let image = json!({"name":"image.png","mimeType":"image/png","data":"eA=="});
+    let receipt: Value = client
+        .post(format!("{session_url}/steer"))
+        .bearer_auth(owner)
+        .json(&json!({
+            "message":"Update this", "displayContent":"Visible correction", "expectedTurnId":turn,
+            "queuedMessageId":"native-guidance", "attachments":[image.clone(),
+                {"name":"notes.txt","mimeType":"text/plain","data":"bm90ZXM="}],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        receipt,
+        json!({"ok":true,"steered":true,"deferred":true,"queuedMessageId":"native-guidance","turnId":turn})
+    );
+    release.add_permits(1);
+    let second = timeout(Duration::from_secs(15), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let messages = second["messages"].as_array().unwrap();
+    assert_eq!(messages[messages.len() - 2]["content"], "Initial answer. ");
+    assert_eq!(
+        messages.last().unwrap(),
+        &json!({"role":"user","content":[
+            {"type":"text","text":"Update this"},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,eA==","detail":"auto"}},
+            {"type":"text","text":"[File: notes.txt]\nnotes"},
+        ]})
+    );
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        let partial = timeout(Duration::from_secs(10), async {
+            loop {
+                let snapshot = read_owner_snapshot(&client, &stream_url, owner).await;
+                if snapshot.to_string().contains("discarded_tool") {
+                    break snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(partial.to_string().contains("Discarded text."), "{partial}");
+        assert!(
+            partial.to_string().contains("Discarded reasoning."),
+            "{partial}"
+        );
+        release_error.add_permits(1);
+    }
+    if retry {
+        let retried = timeout(Duration::from_secs(15), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retried, second, "retry changed the provider request");
+    }
+    let active = read_owner_snapshot(&client, &stream_url, owner).await;
+    assert_eq!(active["turnId"], turn);
+    assert!(!active.to_string().contains("Discarded"), "{active}");
+    assert!(!active.to_string().contains("discarded_tool"), "{active}");
+    if retry {
+        assert_eq!(
+            active.to_string().matches("provider_retry").count(),
+            1,
+            "{active}"
+        );
+        assert!(!active.to_string().contains("test-key"), "{active}");
+    }
+    assert_eq!(
+        active.to_string().matches("Visible correction").count(),
+        1,
+        "{active}"
+    );
+
+    release.add_permits(1);
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        let after_tool = timeout(Duration::from_secs(15), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let tool_result = after_tool["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(tool_result["role"], "tool");
+        assert_eq!(tool_result["tool_call_id"], "replacement-call");
+        let result: Value = serde_json::from_str(tool_result["content"].as_str().unwrap()).unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        release.add_permits(1);
+    }
+    let sse = chat.await.unwrap();
+    assert!(
+        sse.contains("Updated answer.") && sse.contains("\"type\":\"done\""),
+        "{sse}"
+    );
+    assert_eq!(sse.matches("native-guidance").count(), 1, "{sse}");
+    assert!(!sse.contains("notes.txt"), "{sse}");
+    if retry {
+        let retry_frame = sse
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str::<Value>(data).unwrap())
+            .find(|event| event["type"] == "provider_retry")
+            .unwrap();
+        assert_eq!(retry_frame["attempt"], 1);
+        assert_eq!(retry_frame["maxAttempts"], 5);
+        assert_eq!(retry_frame["delayMs"], 1000);
+        assert_eq!(retry_frame["reason"], "overloaded");
+        assert!(!sse.contains("test-key"), "{sse}");
+    }
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        assert!(sse.contains("Discarded text."), "{sse}");
+        assert!(!sse.contains("providerAttemptId"), "{sse}");
+        let rollback = sse.find("content_rollback").unwrap();
+        let retry = sse.find("provider_retry").unwrap();
+        assert!(
+            sse.find("discarded_tool").unwrap() < rollback && rollback < retry,
+            "{sse}"
+        );
+        let started: Vec<Value> = sse
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str(data).unwrap())
+            .filter(|event: &Value| event["type"] == "tool_start")
+            .collect();
+        assert_eq!(started.len(), 1, "{sse}");
+        assert_eq!(started[0]["call_id"], "replacement-call");
+    }
+    let history: Value = client
+        .get(format!("{session_url}/messages"))
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!history.to_string().contains("Discarded"), "{history}");
+    assert!(!history.to_string().contains("discarded_tool"), "{history}");
+    let rows = history["messages"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{history}");
+    assert_eq!(rows[1]["content"], "Initial answer. Updated answer.");
+    let mut segments = rows[1]["segments"].as_array().unwrap().clone();
+    if retry {
+        let notice = segments.remove(2);
+        assert_eq!(notice["type"], "provider_retry");
+        assert_eq!(notice["delayMs"], 1000);
+        assert!(!notice.to_string().contains("test-key"), "{notice}");
+    }
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        assert_eq!(
+            segments.remove(2),
+            json!({"type":"toolGroup","callIds":["replacement-call"]})
+        );
+    }
+    assert_eq!(
+        segments,
+        vec![
+            json!({"type":"text","content":"Initial answer. "}),
+            json!({"type":"steering","content":"Update this","displayContent":"Visible correction","attachments":[image]}),
+            json!({"type":"text","content":"Updated answer."}),
+        ]
+    );
+    let mut replay = client
+        .get(format!("{session_url}/events"))
+        .bearer_auth(owner)
+        .header("Last-Event-ID", "0")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = replay.chunk().await.unwrap() {
+        bytes.extend(chunk);
+        if String::from_utf8_lossy(&bytes).contains("\"type\":\"done\"") {
+            break;
+        }
+    }
+    let frames = String::from_utf8(bytes).unwrap();
+    assert_eq!(frames.matches("native-guidance").count(), 1, "{frames}");
+    assert!(frames.contains("\"replay\":true"), "{frames}");
+    assert_eq!(
+        frames.matches("provider_retry").count(),
+        usize::from(retry),
+        "{frames}"
+    );
+    if matches!(mode, NativeSteeringRetry::Stream) {
+        assert!(!frames.contains("providerAttemptId"), "{frames}");
+        let rollback = frames.find("content_rollback").unwrap();
+        let retry = frames.find("provider_retry").unwrap();
+        assert!(
+            frames.find("discarded_tool").unwrap() < rollback && rollback < retry,
+            "{frames}"
+        );
+    }
+    model.abort();
+}
+
+#[tokio::test]
+async fn native_http_retry_is_cancellable_during_backoff() {
+    run_native_retry_failure(NativeRetryFailure::HttpCancellation).await;
+}
+
+#[tokio::test]
+async fn native_http_permanent_quota_does_not_retry() {
+    run_native_retry_failure(NativeRetryFailure::PermanentQuota).await;
+}
+
+#[tokio::test]
+async fn native_stream_retry_is_cancellable_after_rollback() {
+    run_native_retry_failure(NativeRetryFailure::StreamCancellation).await;
+}
+
+#[tokio::test]
+async fn native_mixed_retries_stop_at_the_round_limit() {
+    run_native_retry_failure(NativeRetryFailure::MixedExhaustion).await;
+}
+
+#[derive(Clone, Copy)]
+enum NativeRetryFailure {
+    HttpCancellation,
+    StreamCancellation,
+    PermanentQuota,
+    MixedExhaustion,
+}
+
+async fn run_native_retry_failure(mode: NativeRetryFailure) {
+    use axum::{Router, http::StatusCode, response::IntoResponse, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::time::timeout;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let provider = Router::new().route(
+        "/v1/chat/completions",
+        post({
+            let calls = Arc::clone(&calls);
+            move || async move {
+                let attempt = calls.fetch_add(1, Ordering::Relaxed);
+                let (status, retry_after, content_type, response) = match mode {
+                    NativeRetryFailure::PermanentQuota => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "30",
+                        "application/json",
+                        r#"{"error":{"code":"insufficient_quota","message":"Quota exhausted"}}"#.to_owned(),
+                    ),
+                    NativeRetryFailure::HttpCancellation => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "30",
+                        "application/json",
+                        r#"{"error":{"message":"Please slow down"}}"#.to_owned(),
+                    ),
+                    NativeRetryFailure::MixedExhaustion if attempt.is_multiple_of(2) => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "0",
+                        "application/json",
+                        r#"{"error":{"message":"Service unavailable"}}"#.to_owned(),
+                    ),
+                    NativeRetryFailure::StreamCancellation | NativeRetryFailure::MixedExhaustion => {
+                        let wait = if matches!(mode, NativeRetryFailure::StreamCancellation) {
+                            "30s"
+                        } else {
+                            "0ms"
+                        };
+                        let partial = json!({"choices":[{"delta":{"content":"Abandoned retry text"}}]});
+                        let error = json!({"error":{"code":"overloaded_error","message":format!("Try again in {wait}")}});
+                        (
+                            StatusCode::OK,
+                            "0",
+                            "text/event-stream",
+                            format!("data: {partial}\n\ndata: {error}\n\n"),
+                        )
+                    }
+                };
+                (status, [("retry-after", retry_after), ("content-type", content_type)], response).into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let (owner, session) = prepare_native_chat(&client, &gateway, &model_base).await;
+    let mut chat = client
+        .post(format!("{}/api/chat", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId": session, "content": "Start"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    if matches!(
+        mode,
+        NativeRetryFailure::PermanentQuota | NativeRetryFailure::MixedExhaustion
+    ) {
+        let sse = timeout(Duration::from_secs(10), chat.text())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(sse.contains(r#""type":"error""#), "{sse}");
+        if matches!(mode, NativeRetryFailure::MixedExhaustion) {
+            assert_eq!(
+                sse.matches(r#""type":"provider_retry""#).count(),
+                5,
+                "{sse}"
+            );
+            assert_eq!(
+                sse.matches(r#""type":"content_rollback""#).count(),
+                3,
+                "{sse}"
+            );
+            assert!(
+                sse.contains("The provider kept failing after 5 retries."),
+                "{sse}"
+            );
+        } else {
+            assert!(!sse.contains("provider_retry"), "{sse}");
+        }
+    } else {
+        let sse = timeout(Duration::from_secs(10), async {
+            let mut sse = Vec::new();
+            while let Some(chunk) = chat.chunk().await.unwrap() {
+                sse.extend(chunk);
+                let text = String::from_utf8_lossy(&sse);
+                if text.contains("provider_retry") && text.ends_with("\n\n") {
+                    break;
+                }
+            }
+            String::from_utf8(sse).unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(sse.contains(r#""delayMs":30000"#), "{sse}");
+        if matches!(mode, NativeRetryFailure::StreamCancellation) {
+            let partial = sse.find("Abandoned retry text").unwrap();
+            let rollback = sse.find("content_rollback").unwrap();
+            assert!(
+                partial < rollback && rollback < sse.find("provider_retry").unwrap(),
+                "{sse}"
+            );
+        }
+        client
+            .post(format!("{}/api/sessions/{session}/cancel", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let sse = timeout(Duration::from_secs(10), chat.text())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(sse.contains(r#""cancelled":true"#), "{sse}");
+    }
+    let expected_calls = if matches!(mode, NativeRetryFailure::MixedExhaustion) {
+        6
+    } else {
+        1
+    };
+    assert_eq!(calls.load(Ordering::Relaxed), expected_calls);
+    if matches!(
+        mode,
+        NativeRetryFailure::StreamCancellation | NativeRetryFailure::MixedExhaustion
+    ) {
+        let history: Value = client
+            .get(format!("{}/api/sessions/{session}/messages", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            !history.to_string().contains("Abandoned retry text"),
+            "{history}"
+        );
+    }
+    model.abort();
+}
+
+async fn prepare_native_chat(
+    client: &reqwest::Client,
+    gateway: &Gateway,
+    model_base: &str,
+) -> (String, String) {
+    let url = |suffix: &str| format!("{}{suffix}", gateway.base);
+    let owner: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner = owner["access_token"].as_str().unwrap().to_string();
+    client.patch(url("/api/auth/settings")).bearer_auth(&owner)
+        .json(&json!({"api_keys":{"OPENAI_BASE_URL":model_base,"OPENAI_API_KEY":"test-key"}, "selected_model":"test-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    (owner, session["id"].as_str().unwrap().to_string())
+}
+
+async fn read_owner_snapshot(client: &reqwest::Client, url: &str, owner: &str) -> Value {
+    let mut response = client.get(url).bearer_auth(owner).send().await.unwrap();
+    let status = response.status();
+    if !status.is_success() {
+        panic!(
+            "Owner stream returned {status}: {}",
+            response.text().await.unwrap()
+        );
+    }
+    let mut frame = Vec::new();
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        frame.extend_from_slice(&chunk);
+        if let Some(end) = frame.windows(2).position(|bytes| bytes == b"\n\n") {
+            let data = frame[..end].strip_prefix(b"data: ").unwrap();
+            let snapshot: Value = serde_json::from_slice(data).unwrap();
+            assert_eq!(snapshot["type"], "snapshot");
+            return snapshot;
+        }
+    }
+    panic!("Owner stream closed without a snapshot");
 }

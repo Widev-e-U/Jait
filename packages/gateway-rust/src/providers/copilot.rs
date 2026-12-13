@@ -589,9 +589,13 @@ pub fn redact(text: &str, secret: &str) -> String {
 pub fn failure_message(failure: &StreamFailure) -> String {
     match failure {
         StreamFailure::Cancelled => "Model request was cancelled.".to_string(),
-        StreamFailure::Http { status, message } => {
+        StreamFailure::Http { status, message }
+        | StreamFailure::RetryableHttp {
+            status, message, ..
+        } => {
             format!("Request failed ({status}): {message}")
         }
+        StreamFailure::RetryableStream(classification) => classification.detail.clone(),
         StreamFailure::Other(message) => message.clone(),
         StreamFailure::SettingRejected(message) => (*message).to_string(),
     }
@@ -862,11 +866,8 @@ async fn read_stream(
             }
             result = response.chunk() => result.map_err(|_| StreamFailure::Other("Model stream connection failed".into()))?,
         };
-        let events = match &next {
-            Some(chunk) => decoder.feed(chunk),
-            None => decoder.finish(),
-        }
-        .map_err(|message| StreamFailure::Other(redact(&message, secret)))?;
+        let mut events = Vec::new();
+        let decoded = decoder.read_events(next.as_deref(), &mut events);
         for event in events {
             tokio::select! {
                 _ = cancel.wait_cancelled() => {
@@ -881,6 +882,7 @@ async fn read_stream(
                 }
             }
         }
+        decoded.map_err(|error| error.into_stream_failure(secret))?;
         if next.is_none() {
             break;
         }

@@ -1422,6 +1422,7 @@ pub struct StartSessionOptions {
 #[derive(Default)]
 struct PendingState {
     closed: bool,
+    next_id: i64,
     waiters: HashMap<RpcId, oneshot::Sender<Result<Value, AcpRpcError>>>,
 }
 type Pending = Arc<Mutex<PendingState>>;
@@ -1478,6 +1479,50 @@ struct AcpWriter {
 }
 
 impl AcpWriter {
+    /// Send a request and await its response, aborting on cancellation.
+    async fn request(&self, method: &str, params: Value) -> Result<Value, TransportError> {
+        let (tx, rx) = oneshot::channel();
+        let id = {
+            let mut state = self.pending.lock().expect("pending map poisoned");
+            if state.closed {
+                return Err(TransportError::Io(
+                    "ACP connection closed before the response arrived".to_string(),
+                ));
+            }
+            state.next_id += 1;
+            let id = RpcId::Num(state.next_id);
+            state.waiters.insert(id.clone(), tx);
+            id
+        };
+        let _pending_request = PendingRequest {
+            pending: Arc::clone(&self.pending),
+            key: id.clone(),
+        };
+
+        self.write(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }))
+        .await?;
+
+        let cancel = self.cancel.clone();
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                Err(TransportError::Cancelled)
+            }
+            response = rx => match response {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) => Err(TransportError::Rpc(error)),
+                Err(_) => Err(TransportError::Io(
+                    "ACP connection closed before the response arrived".to_string(),
+                )),
+            },
+        }
+    }
+
     async fn write(&self, message: &Value) -> Result<(), TransportError> {
         let mut closed = self.closed.subscribe();
         let cancel = self.cancel.clone();
@@ -1793,7 +1838,6 @@ pub struct AcpTransport {
     writer: AcpWriter,
     pending: Pending,
     closed: watch::Sender<bool>,
-    next_id: i64,
     cancel: CancelToken,
     events: mpsc::Sender<AcpEvent>,
     callbacks: Option<mpsc::Receiver<AcpCallback>>,
@@ -2129,7 +2173,6 @@ impl AcpTransport {
                 writer,
                 pending,
                 closed,
-                next_id: 0,
                 cancel: cancel.clone(),
                 events: event_tx,
                 callbacks: Some(callback_rx),
@@ -2169,45 +2212,7 @@ impl AcpTransport {
 
     /// Send a request and await its response, aborting on cancellation.
     pub async fn request(&mut self, method: &str, params: Value) -> Result<Value, TransportError> {
-        self.next_id += 1;
-        let id = RpcId::Num(self.next_id);
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut state = self.pending.lock().expect("pending map poisoned");
-            if state.closed {
-                return Err(TransportError::Io(
-                    "ACP connection closed before the response arrived".to_string(),
-                ));
-            }
-            state.waiters.insert(id.clone(), tx);
-        }
-        let _pending_request = PendingRequest {
-            pending: Arc::clone(&self.pending),
-            key: id.clone(),
-        };
-
-        self.write(&json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }))
-        .await?;
-
-        let cancel = self.cancel.clone();
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => {
-                Err(TransportError::Cancelled)
-            }
-            response = rx => match response {
-                Ok(Ok(value)) => Ok(value),
-                Ok(Err(error)) => Err(TransportError::Rpc(error)),
-                Err(_) => Err(TransportError::Io(
-                    "ACP connection closed before the response arrived".to_string(),
-                )),
-            },
-        }
+        self.writer.request(method, params).await
     }
 
     /// Send a notification (no response expected).
@@ -2320,6 +2325,195 @@ pub struct AcpOwnedEvent {
 pub enum AcpOwnerEvent {
     Update(AcpEvent),
     Approval(crate::providers::contracts::ProviderEvent),
+    Steering(Value),
+}
+
+/// A message queued for this HTTP turn, including its client-facing receipt.
+pub struct AcpSteeringMessage {
+    pub text: String,
+    pub images: Vec<Value>,
+    pub receipt: Value,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AcpSteeringMode {
+    Extension,
+    ConcurrentPrompt,
+    FollowUp,
+}
+
+impl AcpSteeringMode {
+    pub fn from_initialize(initialized: &Value, concurrent_prompt: Option<bool>) -> Self {
+        if initialized
+            .pointer("/_meta/steering/supported")
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            Self::Extension
+        } else if concurrent_prompt
+            .unwrap_or(initialized["agentInfo"]["name"] == "Antigravity ACP Server")
+        {
+            Self::ConcurrentPrompt
+        } else {
+            Self::FollowUp
+        }
+    }
+
+    async fn deliver(
+        self,
+        writer: &AcpWriter,
+        session: &str,
+        message: &AcpSteeringMessage,
+    ) -> bool {
+        let prompt = steering_prompt(
+            format!("[STEERING] {}", message.text),
+            message.images.iter().cloned(),
+        );
+        match self {
+            Self::Extension => writer
+                .request(
+                    "_session/steering",
+                    json!({
+                        "sessionId": session,
+                        "prompt": prompt,
+                        "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+                    }),
+                )
+                .await
+                .is_ok_and(|result| {
+                    matches!(
+                        result["outcome"].as_str(),
+                        Some("injected" | "startedNewTurn")
+                    )
+                }),
+            Self::ConcurrentPrompt => writer
+                .request(
+                    "session/prompt",
+                    json!({"sessionId": session, "prompt": prompt}),
+                )
+                .await
+                .is_ok_and(|result| {
+                    result["stopReason"] != "cancelled"
+                        && read_acp_session_failure(&result["_meta"]).is_none()
+                }),
+            Self::FollowUp => false,
+        }
+    }
+}
+
+fn steering_prompt(text: String, images: impl IntoIterator<Item = Value>) -> Vec<Value> {
+    std::iter::once(json!({"type": "text", "text": text}))
+        .chain(images)
+        .collect()
+}
+
+pub struct AcpTurnOptions {
+    pub cancellation: ProcessCancellation,
+    pub steering: Option<(AcpSteeringMode, mpsc::Receiver<AcpSteeringMessage>)>,
+}
+
+struct AcpSteeringDelivery<'a> {
+    writer: &'a AcpWriter,
+    session: &'a str,
+    turn_id: &'a str,
+    events: &'a mpsc::Sender<AcpOwnedEvent>,
+    cancellation: &'a ProcessCancellation,
+    stop: &'a CancelToken,
+}
+
+impl AcpSteeringDelivery<'_> {
+    fn check_live(&self) -> Result<(), String> {
+        if self.cancellation.is_cancelled() || self.stop.is_cancelled() {
+            return Err("ACP turn cancelled".into());
+        }
+        Ok(())
+    }
+
+    fn acknowledge(&self, receipt: Value) -> Result<(), String> {
+        self.check_live()?;
+        self.events
+            .try_send(AcpOwnedEvent {
+                turn_id: self.turn_id.to_owned(),
+                event: AcpOwnerEvent::Steering(receipt),
+            })
+            .map_err(|_| "ACP owner event capacity exceeded or receiver closed".to_string())
+    }
+
+    async fn run(
+        &self,
+        mode: AcpSteeringMode,
+        input: &mut mpsc::Receiver<AcpSteeringMessage>,
+        mut prompt_finished: oneshot::Receiver<bool>,
+        started: &mut bool,
+    ) -> Result<(), String> {
+        let (follow_up, mut first) = loop {
+            let message = tokio::select! {
+                biased;
+                status = &mut prompt_finished => break (status.unwrap_or(false), None),
+                message = input.recv(), if mode != AcpSteeringMode::FollowUp => message,
+            };
+            let Some(message) = message else {
+                return Ok(());
+            };
+            self.check_live()?;
+            *started = true;
+            if !mode.deliver(self.writer, self.session, &message).await {
+                break (prompt_finished.await.unwrap_or(false), Some(message));
+            }
+            self.acknowledge(message.receipt)?;
+        };
+        if !follow_up {
+            input.close();
+            return Ok(());
+        }
+
+        loop {
+            self.check_live()?;
+            if first.is_none() && input.is_empty() {
+                // Close only at settlement. A send racing with close either enters this final
+                // batch or receives a conflict, so no accepted message is stranded.
+                input.close();
+                first = input.recv().await;
+            }
+            // Take one bounded batch. Guidance submitted during this prompt stays queued
+            // for the next prompt on the same connection.
+            let batch = first
+                .take()
+                .into_iter()
+                .chain((0..input.len()).filter_map(|_| input.try_recv().ok()));
+            let mut text = Vec::new();
+            let mut images = Vec::new();
+            for message in batch {
+                self.acknowledge(message.receipt)?;
+                text.push(format!("[STEERING] {}", message.text));
+                images.extend(message.images);
+            }
+            if text.is_empty() {
+                break;
+            }
+            self.check_live()?;
+            *started = true;
+            let result = self
+                .writer
+                .request(
+                    "session/prompt",
+                    json!({
+                        "sessionId": self.session,
+                        "prompt": steering_prompt(text.join("\n\n"), images),
+                    }),
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            if let Some(error) = read_acp_session_failure(&result["_meta"]) {
+                return Err(error);
+            }
+            if result["stopReason"] == "cancelled" {
+                input.close();
+                break;
+            }
+        }
+        Ok(())
+    }
 }
 
 enum OwnerControl {
@@ -2356,14 +2550,41 @@ impl AcpSessionOwner {
 
     /// Bind the turn's cancellation signal to callback dispatch as well as the caller.
     pub fn start_cancellable(
-        mut transport: AcpTransport,
-        mut transport_events: mpsc::Receiver<AcpEvent>,
+        transport: AcpTransport,
+        transport_events: mpsc::Receiver<AcpEvent>,
         gateway_session_id: String,
         acp_session_id: String,
         turn_id: String,
         prompt: Value,
         cancellation: ProcessCancellation,
     ) -> Result<(Self, mpsc::Receiver<AcpOwnedEvent>), &'static str> {
+        Self::start_with_options(
+            transport,
+            transport_events,
+            gateway_session_id,
+            acp_session_id,
+            turn_id,
+            prompt,
+            AcpTurnOptions {
+                cancellation,
+                steering: None,
+            },
+        )
+    }
+
+    pub fn start_with_options(
+        mut transport: AcpTransport,
+        mut transport_events: mpsc::Receiver<AcpEvent>,
+        gateway_session_id: String,
+        acp_session_id: String,
+        turn_id: String,
+        prompt: Value,
+        options: AcpTurnOptions,
+    ) -> Result<(Self, mpsc::Receiver<AcpOwnedEvent>), &'static str> {
+        let AcpTurnOptions {
+            cancellation,
+            mut steering,
+        } = options;
         if turn_id.is_empty() {
             return Err("Turn identity must be nonempty");
         }
@@ -2382,99 +2603,131 @@ impl AcpSessionOwner {
             let mut retry_attempt: u32 = 0;
             let result = 'attempts: loop {
                 let mut forwarded_events: usize = 0;
-                let prompt_request = transport.request(
-                    "session/prompt",
-                    json!({
-                        "sessionId": acp_session_id, "prompt": prompt,
-                    }),
-                );
-                tokio::pin!(prompt_request);
-                let attempt: Result<Value, String> = loop {
-                    tokio::select! {
-                        _ = cancellation.wait_cancelled() => break Err("ACP turn cancelled".to_string()),
-                        _ = task_stop.cancelled() => break Err("ACP owner stopped".to_string()),
-                        event = transport_events.recv() => {
-                            let Some(event) = event else { break Err("ACP event stream closed".into()); };
-                            match mapper.route_transport_event(&gateway_session_id, &acp_session_id, event) {
-                                Ok(events) => {
-                                    let mut overflow = false;
-                                    for event in events {
-                                        forwarded_events += 1;
-                                        if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
-                                            overflow = true;
-                                            break;
-                                        }
-                                    }
-                                    if overflow {
-                                        break Err("ACP owner event capacity exceeded or receiver closed".into());
-                                    }
-                                }
-                                Err(error) => break Err(error.into()),
+                let mut steering_started = false;
+                let attempt: Result<Value, String> = {
+                    let prompt_request = async {
+                        let writer = &transport.writer;
+                        let params = json!({"sessionId": acp_session_id, "prompt": prompt});
+                        let Some((mode, input)) = steering.as_mut() else {
+                            return writer
+                                .request("session/prompt", params)
+                                .await
+                                .map_err(|error| error.to_string());
+                        };
+                        let delivery = AcpSteeringDelivery {
+                            writer,
+                            session: &acp_session_id,
+                            turn_id: &turn_id,
+                            events: &event_tx,
+                            cancellation: &cancellation,
+                            stop: &task_stop,
+                        };
+                        let (finished, wait_finished) = oneshot::channel();
+                        let main = async {
+                            let result = writer
+                                .request("session/prompt", params)
+                                .await
+                                .map_err(|error| error.to_string())?;
+                            if let Some(error) = read_acp_session_failure(&result["_meta"]) {
+                                return Err(error);
                             }
-                        }
-                        callback = callbacks.recv() => {
-                            let Some(callback) = callback else { break Err("ACP callback stream closed".into()); };
-                            match tokio::time::timeout(Duration::from_secs(1), approvals.admit(callback)).await {
-                                Ok(Ok(Some(event))) => {
-                                    if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Approval(event) }).is_err() {
-                                        break Err("ACP owner event capacity exceeded or receiver closed".into());
-                                    }
-                                }
-                                Ok(Ok(None)) => {}
-                                Ok(Err(error)) => break Err(error.to_string()),
-                                Err(_) => break Err("ACP callback reply timed out".into()),
-                            }
-                        }
-                        command = control_rx.recv() => {
-                            let Some(command) = command else { break Err("ACP owner controls closed".into()); };
-                            match command {
-                                OwnerControl::Interrupt(reply) => {
-                                    let result = tokio::time::timeout(Duration::from_secs(1), control.interrupt(&acp_session_id)).await
-                                        .map_err(|_| "ACP interrupt timed out".to_string())
-                                        .and_then(|result| result.map_err(|error| error.to_string()));
-                                    let failed = result.is_err();
-                                    let _ = reply.send(result);
-                                    if failed { break Err("ACP interrupt failed".into()); }
-                                }
-                                OwnerControl::Approval { session_id, request_id, approved, reply } => {
-                                    let result = tokio::select! {
-                                        biased;
-                                        _ = cancellation.wait_cancelled() => Err("ACP turn cancelled".to_string()),
-                                        _ = task_stop.cancelled() => Err("ACP owner stopped".to_string()),
-                                        result = tokio::time::timeout(Duration::from_secs(1), approvals.resolve(&session_id, &request_id, approved)) => result
-                                            .map_err(|_| "ACP approval reply timed out".to_string())
-                                            .and_then(|result| result.map_err(|error| error.to_string())),
-                                    };
-                                    let failed = result.is_err();
-                                    let _ = reply.send(result);
-                                    if failed { break Err("ACP approval reply failed".into()); }
-                                }
-                            }
-                        }
-                        result = &mut prompt_request => {
-                            // The reader queues notifications before delivering a later
-                            // response. Drain that queue before publishing settlement.
-                            let mut failure = None;
-                            let mut drained = 0;
-                            while let Ok(event) = transport_events.try_recv() {
-                                drained += 1;
-                                if drained > 64 {
-                                    failure = Some("ACP owner settlement event limit exceeded".to_string());
-                                    break;
-                                }
+                            let _ = finished.send(result["stopReason"] != "cancelled");
+                            Ok(result)
+                        };
+                        let (result, ()) = tokio::try_join!(
+                            main,
+                            delivery.run(*mode, input, wait_finished, &mut steering_started),
+                        )?;
+                        Ok(result)
+                    };
+                    tokio::pin!(prompt_request);
+                    loop {
+                        tokio::select! {
+                            _ = cancellation.wait_cancelled() => break Err("ACP turn cancelled".to_string()),
+                            _ = task_stop.cancelled() => break Err("ACP owner stopped".to_string()),
+                            event = transport_events.recv() => {
+                                let Some(event) = event else { break Err("ACP event stream closed".into()); };
                                 match mapper.route_transport_event(&gateway_session_id, &acp_session_id, event) {
-                                    Ok(events) => for event in events {
-                                        forwarded_events += 1;
-                                        if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
-                                            failure = Some("ACP owner event capacity exceeded or receiver closed".to_string());
-                                            break;
+                                    Ok(events) => {
+                                        let mut overflow = false;
+                                        for event in events {
+                                            forwarded_events += 1;
+                                            if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
+                                                overflow = true;
+                                                break;
+                                            }
                                         }
-                                    },
-                                    Err(error) => failure = Some(error.to_string()),
+                                        if overflow {
+                                            break Err("ACP owner event capacity exceeded or receiver closed".into());
+                                        }
+                                    }
+                                    Err(error) => break Err(error.into()),
                                 }
-                                if failure.is_some() { break; }
                             }
-                            break match failure { Some(error) => Err(error), None => result.map_err(|error| error.to_string()) };
+                            callback = callbacks.recv() => {
+                                let Some(callback) = callback else { break Err("ACP callback stream closed".into()); };
+                                match tokio::time::timeout(Duration::from_secs(1), approvals.admit(callback)).await {
+                                    Ok(Ok(Some(event))) => {
+                                        if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Approval(event) }).is_err() {
+                                            break Err("ACP owner event capacity exceeded or receiver closed".into());
+                                        }
+                                    }
+                                    Ok(Ok(None)) => {}
+                                    Ok(Err(error)) => break Err(error.to_string()),
+                                    Err(_) => break Err("ACP callback reply timed out".into()),
+                                }
+                            }
+                            command = control_rx.recv() => {
+                                let Some(command) = command else { break Err("ACP owner controls closed".into()); };
+                                match command {
+                                    OwnerControl::Interrupt(reply) => {
+                                        let result = tokio::time::timeout(Duration::from_secs(1), control.interrupt(&acp_session_id)).await
+                                            .map_err(|_| "ACP interrupt timed out".to_string())
+                                            .and_then(|result| result.map_err(|error| error.to_string()));
+                                        let failed = result.is_err();
+                                        let _ = reply.send(result);
+                                        if failed { break Err("ACP interrupt failed".into()); }
+                                    }
+                                    OwnerControl::Approval { session_id, request_id, approved, reply } => {
+                                        let result = tokio::select! {
+                                            biased;
+                                            _ = cancellation.wait_cancelled() => Err("ACP turn cancelled".to_string()),
+                                            _ = task_stop.cancelled() => Err("ACP owner stopped".to_string()),
+                                            result = tokio::time::timeout(Duration::from_secs(1), approvals.resolve(&session_id, &request_id, approved)) => result
+                                                .map_err(|_| "ACP approval reply timed out".to_string())
+                                                .and_then(|result| result.map_err(|error| error.to_string())),
+                                        };
+                                        let failed = result.is_err();
+                                        let _ = reply.send(result);
+                                        if failed { break Err("ACP approval reply failed".into()); }
+                                    }
+                                }
+                            }
+                            result = &mut prompt_request => {
+                                // The reader queues notifications before delivering a later
+                                // response. Drain that queue before publishing settlement.
+                                let mut failure = None;
+                                let mut drained = 0;
+                                while let Ok(event) = transport_events.try_recv() {
+                                    drained += 1;
+                                    if drained > 64 {
+                                        failure = Some("ACP owner settlement event limit exceeded".to_string());
+                                        break;
+                                    }
+                                    match mapper.route_transport_event(&gateway_session_id, &acp_session_id, event) {
+                                        Ok(events) => for event in events {
+                                            forwarded_events += 1;
+                                            if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
+                                                failure = Some("ACP owner event capacity exceeded or receiver closed".to_string());
+                                                break;
+                                            }
+                                        },
+                                        Err(error) => failure = Some(error.to_string()),
+                                    }
+                                    if failure.is_some() { break; }
+                                }
+                                break match failure { Some(error) => Err(error), None => result };
+                            }
                         }
                     }
                 };
@@ -2486,7 +2739,8 @@ impl AcpSessionOwner {
                     Ok(value) => break 'attempts Ok(value),
                     Err(error) => error,
                 };
-                let retryable = forwarded_events == 0
+                let retryable = !steering_started
+                    && forwarded_events == 0
                     && retry_attempt < MAX_PROVIDER_RETRY_ATTEMPTS
                     && !cancellation.is_cancelled()
                     && !task_stop.is_cancelled();
@@ -3528,6 +3782,40 @@ mod tests {
         assert_eq!(notification["method"], "session/cancel");
         assert_eq!(notification["params"]["sessionId"], "agent");
         assert!(notification.get("id").is_none());
+        transport.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_requests_receive_their_own_replies_in_reverse_order() {
+        let script = r#"
+            IFS= read -r prompt
+            IFS= read -r steering
+            printf '{"jsonrpc":"2.0","id":2,"result":%s}\n' "$steering"
+            printf '{"jsonrpc":"2.0","id":1,"result":%s}\n' "$prompt"
+            IFS= read -r shutdown
+        "#;
+        let config = AcpProviderConfig {
+            id: "test".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            provider_type: "test".into(),
+            execution_node_id: None,
+        };
+        let (mut transport, _events, _cancel) =
+            AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
+        let writer = transport.writer.clone();
+        let (prompt, steering) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(
+                biased;
+                transport.request("session/prompt", json!({"sessionId":"agent"})),
+                writer.request("_session/steering", json!({"sessionId":"agent"})),
+            )
+        })
+        .await
+        .expect("the second request must reach the agent with the first still pending");
+        assert_eq!(prompt.unwrap()["method"], "session/prompt");
+        assert_eq!(steering.unwrap()["method"], "_session/steering");
+        assert!(transport.pending.lock().unwrap().waiters.is_empty());
         transport.shutdown().await;
     }
 

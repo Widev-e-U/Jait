@@ -1361,6 +1361,68 @@ pub async fn security_workbench_routes(
 struct McpBearerAuth {
     auth: crate::routes::auth::AuthState,
     project_root: std::path::PathBuf,
+    acp: super::acp_mcp::Grants,
+}
+
+impl McpBearerAuth {
+    async fn resolve_acp(
+        &self,
+        token: &str,
+        headers: &axum::http::HeaderMap,
+        query: &std::collections::HashMap<String, String>,
+    ) -> Result<crate::routes::mcp_server::McpToolContext, axum::response::Response> {
+        use crate::routes::auth::{denied, internal_error};
+        let grant = self.acp.lookup(token).ok_or_else(denied)?;
+        let wrong_session = headers
+            .get_all("x-jait-session-id")
+            .iter()
+            .any(|value| value.to_str().ok() != Some(grant.session.as_str()))
+            || query
+                .get("sessionId")
+                .is_some_and(|id| id != &grant.session);
+        if wrong_session || grant.revoked.is_cancelled() {
+            return Err(denied());
+        }
+        let scope = grant.clone();
+        let default_root = self.project_root.clone();
+        let allowed = self
+            .auth
+            .with_database(move |db| {
+                use crate::services::{projects, sessions::SessionService, users::UserService};
+                let Some(session) = SessionService::new(db)
+                    .get(&scope.session, Some(&scope.owner))?
+                    .filter(|s| s.status.as_deref() == Some("active"))
+                else {
+                    return Ok(false);
+                };
+                let root = session
+                    .project_path
+                    .as_deref()
+                    .map(std::path::Path::new)
+                    .unwrap_or(default_root.as_path());
+                Ok(session.project_id == scope.scope.project_id
+                    && root == std::path::Path::new(&scope.scope.project_root)
+                    && UserService::new(db).find_by_id(&scope.owner)?.is_some()
+                    && projects::local_execution_allowed(
+                        db,
+                        &scope.owner,
+                        session.project_id.as_deref(),
+                    )?)
+            })
+            .await
+            .map_err(|_| internal_error())?;
+        if !allowed || grant.revoked.is_cancelled() {
+            return Err(denied());
+        }
+        Ok(crate::routes::mcp_server::McpToolContext {
+            user_id: Some(grant.owner),
+            session_id: Some(grant.session),
+            project_root: Some(grant.scope.project_root.clone()),
+            question_resume: Some(grant.scope),
+            acp_revoked: Some(grant.revoked),
+            ..Default::default()
+        })
+    }
 }
 
 impl crate::routes::mcp_server::McpAuthenticator for McpBearerAuth {
@@ -1371,6 +1433,15 @@ impl crate::routes::mcp_server::McpAuthenticator for McpBearerAuth {
     ) -> BoxFuture<'a, Result<crate::routes::mcp_server::McpToolContext, axum::response::Response>>
     {
         Box::pin(async move {
+            if let Some(token) = crate::security::http_auth::extract_bearer_token(
+                headers
+                    .get(axum::http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok()),
+            )
+            .filter(|token| token.starts_with(super::acp_mcp::TOKEN_PREFIX))
+            {
+                return self.resolve_acp(token, headers, query).await;
+            }
             let user = crate::routes::auth::require_user(&self.auth, headers)
                 .await
                 .map_err(|response| *response)?;
@@ -1424,6 +1495,7 @@ struct ProjectMcpTools {
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    questions: crate::services::input_requests::UserQuestionService,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
 }
 
@@ -1452,15 +1524,18 @@ impl ProjectMcpTools {
         messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
         calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
         chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+        questions: crate::services::input_requests::UserQuestionService,
     ) -> Result<Self, String> {
         let descriptors = super::chat_tools::project_tool_definitions()?
-            .iter()
+            .into_iter()
+            .chain(std::iter::once(crate::tools::user_ask::metadata().clone()))
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
                     "file.read" | "file.list" | "file.stat" | "jait.catalog" | "jait.link"
                     | "tools.list" | "tools.search" | "calendar_list" | "calendar_events" => "read",
                     "terminal.run" => "execute",
+                    "user.ask" => "low",
                     name if name.starts_with("messenger.") => "read",
                     _ => "write",
                 };
@@ -1482,6 +1557,7 @@ impl ProjectMcpTools {
             messenger,
             calendar,
             chat_terminals,
+            questions,
             descriptors,
         })
     }
@@ -1501,6 +1577,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             Ok(self
                 .descriptors
                 .iter()
+                .filter(|tool| ctx.acp_revoked.is_none() || super::acp_mcp::admits_tool(&tool.name))
                 .filter(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled))
                 .cloned()
                 .collect())
@@ -1516,7 +1593,9 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
         ctx: crate::routes::mcp_server::McpToolContext,
     ) -> BoxFuture<'a, Result<crate::routes::mcp_server::McpToolOutcome, String>> {
         Box::pin(async move {
-            if self.get(name).is_none() {
+            if self.get(name).is_none()
+                || (ctx.acp_revoked.is_some() && !super::acp_mcp::admits_tool(name))
+            {
                 return Err(format!("Unknown tool: {name}"));
             }
             let (Some(user_id), Some(session_id), Some(root)) =
@@ -1551,6 +1630,36 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             if !project_root.is_absolute() {
                 return Err("Session project root is invalid".into());
             }
+            // While the session awaits a user's answer, other actions stay paused.
+            if !matches!(name, "context.read" | "tools.search" | "jait.catalog")
+                && let Some(pending) = self
+                    .questions
+                    .list_pending(Some(&session_id), Some(&user_id))
+                    .into_iter()
+                    .find(|request| request.user_id.as_deref() == Some(&user_id))
+            {
+                let tool = match pending.requested_by.as_deref() {
+                    Some("browser.handoff") => "browser.handoff",
+                    _ => "user.ask",
+                };
+                if name != tool || args["requestId"].as_str() != Some(&pending.id) {
+                    let id = serde_json::json!(pending.id);
+                    let message = format!(
+                        "Waiting for the user's answer. Call {tool} with only requestId={id}; other actions are paused until answered or cancelled."
+                    );
+                    let text = serde_json::json!({
+                        "ok": false,
+                        "message": message,
+                        "data": {"status": "pending", "requestId": id}
+                    });
+                    return Ok(crate::routes::mcp_server::McpToolOutcome {
+                        ok: false,
+                        content: vec![
+                            serde_json::json!({"type": "text", "text": text.to_string()}),
+                        ],
+                    });
+                }
+            }
             let disabled_tools = self.disabled_tools(&user_id).await?;
             let (_, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user_id,
@@ -1562,6 +1671,8 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     messenger: Some(self.messenger.clone()),
                     calendar: Some(self.calendar.clone()),
                     terminals: self.chat_terminals.clone(),
+                    questions: Some(self.questions.clone()),
+                    question_resume: ctx.question_resume,
                     ..Default::default()
                 },
             )?;
@@ -1580,14 +1691,21 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 cancellation: Default::default(),
                 on_output: None,
             };
-            let result = executor
-                .execute(
-                    name,
-                    &args,
-                    &context,
-                    crate::security::consent_executor::ExecuteOptions::default(),
-                )
-                .await?;
+            let execution = executor.execute(
+                name,
+                &args,
+                &context,
+                crate::security::consent_executor::ExecuteOptions::default(),
+            );
+            let result = if let Some(revoked) = ctx.acp_revoked {
+                tokio::select! {
+                    biased;
+                    _ = revoked.wait_cancelled() => return Err("The ACP turn ended".into()),
+                    result = execution => result?,
+                }
+            } else {
+                execution.await?
+            };
             let text = serde_json::to_string(&result).map_err(|e| e.to_string())?;
             Ok(crate::routes::mcp_server::McpToolOutcome {
                 ok: result.ok,
@@ -1598,13 +1716,17 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
 }
 
 /// `/mcp*` for authenticated callers, exposing the native project tools behind consent.
-pub fn mcp_routes(
+pub(crate) fn mcp_routes(
     auth: &crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
     project_root: std::path::PathBuf,
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    (questions, acp): (
+        crate::services::input_requests::UserQuestionService,
+        super::acp_mcp::Grants,
+    ),
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
         crate::routes::mcp_server::McpRoutes::new()
@@ -1615,10 +1737,12 @@ pub fn mcp_routes(
                 messenger,
                 calendar,
                 chat_terminals,
+                questions,
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),
                 project_root,
+                acp,
             })),
     ))
 }

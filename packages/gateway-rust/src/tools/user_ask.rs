@@ -21,6 +21,8 @@ pub struct AskContext {
     pub user_id: Option<String>,
     #[serde(default)]
     pub requested_by: Option<String>,
+    #[serde(skip)]
+    pub(crate) resume: Option<crate::services::input_requests::QuestionResume>,
 }
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,7 +136,7 @@ pub async fn execute(
         questions,
     };
     if context.requested_by.as_deref() == Some("mcp-client") {
-        let request_id = service.start_resumable(request);
+        let request_id = service.start_resumable_with_scope(request, context.resume.clone());
         return wait_for_answer(service, &request_id, context).await;
     }
     let handle = service.ask(request);

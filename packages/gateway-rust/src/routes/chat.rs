@@ -1,5 +1,11 @@
 //! Explicitly mounted candidate chat HTTP/SSE adapter. It shares authenticated
 //! session admission and native persistence; it does not activate a provider.
+#[path = "chat_loop_dispatch.rs"]
+pub(crate) mod loops;
+#[path = "chat_question_dispatch.rs"]
+pub(crate) mod question_dispatch;
+#[path = "chat_terminal_dispatch.rs"]
+pub(crate) mod terminal_dispatch;
 #[path = "todo_execution.rs"]
 mod todo_execution;
 
@@ -8,13 +14,16 @@ use super::chat_queue;
 use super::threads::{ThreadEventSink, thread_status_event};
 use crate::{
     execution::process_runner::ProcessCancellation,
-    providers::openai_stream::{EventSink, credential_failure_message},
+    providers::{
+        acp_provider::AcpSteeringMessage,
+        openai_stream::{EventSink, credential_failure_message},
+    },
     runtime::{
-        chat_events::{EventBus, client_tool_frame},
+        chat_events::{EventBus, client_stream_frame},
         chat_projection::MessageWindow,
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::{self, SqliteTurnStore},
-        chat_turn::{TurnConfig, TurnError, TurnProvider, TurnTools},
+        chat_turn::{NativeSteeringMessage, TurnConfig, TurnError, TurnProvider, TurnTools},
         execution_sessions::{MAX_RESTART_ATTEMPTS, RECOVERY_CONCURRENCY, RECOVERY_PROMPT},
     },
     security::{
@@ -67,6 +76,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot, watch};
 
 pub struct PreparedChat {
+    pub steering: Option<mpsc::Sender<AcpSteeringMessage>>,
     pub config: TurnConfig,
     pub notification_model: Option<crate::services::jait_llm::ResolvedJaitLlmConfig>,
     pub provider: Arc<dyn TurnProvider>,
@@ -77,12 +87,15 @@ pub struct PreparedChat {
 /// accepts). None of them can supply a URL, credential, tool, root, ownership or execution mode.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct TurnSelection {
-    /// The provider the user picked. `None` is the native OpenAI-compatible path.
+    /// An explicitly selected provider. `None` allows the configured gateway default.
     pub provider: Option<String>,
     pub model: Option<String>,
     pub reasoning_effort: Option<String>,
     /// A non-default response style (`simple`, `caveman` or `caveman-ultra`). `None` is `normal`.
     pub response_style: Option<String>,
+    /// A synthetic turn can pin the operator's ACP provider independently of user defaults.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) operator_acp: bool,
 }
 /// Why a turn cannot start. `Refused` is a choice the server will not honor, and its status and
 /// code go back to the client unchanged. `Unavailable` is the generic configuration failure.
@@ -150,10 +163,26 @@ impl ChatLimits {
             && self.send_timeout <= Duration::from_secs(5)
     }
 }
+enum SteeringSender {
+    Acp(mpsc::Sender<AcpSteeringMessage>),
+    Native(mpsc::Sender<NativeSteeringMessage>),
+}
+
+impl SteeringSender {
+    fn is_closed(&self) -> bool {
+        match self {
+            Self::Acp(sender) => sender.is_closed(),
+            Self::Native(sender) => sender.is_closed(),
+        }
+    }
+}
+
 struct ActiveTurn {
     owner: String,
     thread: bool,
     stream_turn_id: Option<String>,
+    receipt_stream: Option<ReceiptStream>,
+    steering: Option<SteeringSender>,
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
@@ -164,6 +193,7 @@ struct ActiveState {
     database_owner: Option<Arc<dyn Send + Sync>>,
     snapshots: Mutex<HashMap<String, Weak<AtomicU64>>>,
     turns: Mutex<HashMap<String, ActiveTurn>>,
+    admission_changed: tokio::sync::Notify,
     device_changes: Mutex<HashSet<String>>,
     // Guarded by turns when admitting or releasing a lease.
     queue_waiters: Mutex<HashMap<String, (String, tokio::runtime::Handle)>>,
@@ -247,6 +277,7 @@ pub struct ChatRoutes {
     pub(crate) thread_completion: Option<crate::runtime::chat_completion::UserNotificationSink>,
     /// Replaces the completion notification for a goal-loop turn (`chat.ts:3094`).
     pub(crate) loop_attention: Option<crate::runtime::chat_completion::LoopAttentionSink>,
+    pub(crate) loop_wake: Option<loops::WakeSender>,
     /// Lets a loop turn end as `waiting` when a blocking question is open (`chat-loops.ts:480`).
     pub(crate) session_waits: Option<crate::runtime::session_waits_host::SessionWaits>,
     pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
@@ -254,6 +285,31 @@ pub struct ChatRoutes {
     pub(crate) ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
 }
 impl ChatRoutes {
+    pub(crate) fn wake_loop(&self, session: &str) {
+        if let Some(wake) = &self.loop_wake {
+            let _ = wake.send(session.to_owned());
+        }
+    }
+
+    fn loop_runtime(&self) -> crate::services::chat_loops::LoopRuntime {
+        use crate::services::chat_loops::{Broadcast, LoopRuntime, Wake};
+        LoopRuntime {
+            broadcast: self.user_events.clone().map(|sink| {
+                Arc::new(move |owner: &str, event: Value| {
+                    sink(owner, "chat.updated", event["payload"].clone());
+                    Ok(())
+                }) as Broadcast
+            }),
+            wake: self.loop_wake.clone().map(|wake| {
+                Arc::new(move |session: &str| {
+                    let _ = wake.send(session.to_owned());
+                    Ok(())
+                }) as Wake
+            }),
+            ..LoopRuntime::default()
+        }
+    }
+
     /// Resolve access before joining the event bus; the projection and delivery
     /// independently recheck authority after this initial admission check.
     pub(super) async fn shared_owner(
@@ -362,6 +418,7 @@ impl ChatRoutes {
             completion: None,
             thread_completion: None,
             loop_attention: None,
+            loop_wake: None,
             session_waits: None,
             consent: None,
             consent_claim: None,
@@ -499,6 +556,7 @@ impl ChatRoutes {
     /// Stop admission and signal active turns even when no async cleanup is polled.
     pub(crate) fn close(&self) {
         self.active.closed.store(true, Ordering::Release);
+        self.active.admission_changed.notify_waiters();
         self.events.close_all();
         let active = self.active.turns.lock().unwrap();
         self.active.queue_waiters.lock().unwrap().clear();
@@ -625,6 +683,8 @@ impl ChatRoutes {
                 owner: owner.into(),
                 thread,
                 stream_turn_id: None,
+                receipt_stream: None,
+                steering: None,
                 cancellation: cancellation.clone(),
                 done: done.clone(),
             },
@@ -672,6 +732,7 @@ impl Drop for DeviceChangeLease {
             .remove(&self.session);
         let waiters = std::mem::take(&mut *self.routes.active.queue_waiters.lock().unwrap());
         drop(turns);
+        self.routes.active.admission_changed.notify_waiters();
         self.routes.wake_queue_waiters(waiters);
     }
 }
@@ -683,10 +744,18 @@ struct TurnLease {
     done: watch::Sender<bool>,
 }
 impl TurnLease {
-    fn start_streaming(&self, admission: Admission, turn_id: &str) {
+    fn start_streaming(
+        &self,
+        admission: Admission,
+        turn_id: &str,
+        receipt_stream: ReceiptStream,
+        steering: Option<SteeringSender>,
+    ) {
         let mut turns = self.routes.active.turns.lock().unwrap();
         let turn = turns.get_mut(&self.session).expect("admitted chat lease");
         turn.stream_turn_id = Some(turn_id.to_owned());
+        turn.receipt_stream = Some(receipt_stream);
+        turn.steering = steering;
         self.publish_streaming(&turn.owner, true);
         let source = match admission {
             Admission::Drained => Some("queued_messages"),
@@ -731,6 +800,7 @@ impl Drop for TurnLease {
             std::mem::take(&mut *self.routes.active.queue_waiters.lock().unwrap())
         };
         let _ = self.done.send(true);
+        self.routes.active.admission_changed.notify_waiters();
         self.routes.wake_queue_waiters(waiters);
     }
 }
@@ -765,6 +835,10 @@ struct ChatBody {
     // `202 loop-changed` (`chat.ts:4233`). Kept raw because the reference compares it strictly.
     #[serde(skip)]
     loop_revision: Option<Value>,
+    #[serde(skip)]
+    require_no_loop: bool,
+    #[serde(skip)]
+    question_scope: Option<crate::services::input_requests::QuestionResume>,
 }
 fn client_message_id(input: &ChatBody) -> Option<String> {
     let id = input.client_message_id.as_ref()?.as_str()?;
@@ -938,7 +1012,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
         }
         Some(_) => return Err(invalid_chat_request()),
     }
-    let provider = option_text(take("provider"))?.filter(|id| id != "jait");
+    let provider = option_text(take("provider"))?;
     if provider
         .as_deref()
         .is_some_and(|id| id.len() > 128 || id.chars().any(char::is_control))
@@ -987,12 +1061,15 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
     {
         return Err(invalid_chat_request());
     }
+    // A continuation names its provider even when the owner otherwise defaults to ACP.
+    let provider = provider.filter(|id| id != "jait" || system_notification.is_some());
     Ok(WebChoices {
         selection: TurnSelection {
             provider,
             model,
             reasoning_effort,
             response_style,
+            operator_acp: false,
         },
         display_segments,
         queued_message_id,
@@ -1205,12 +1282,28 @@ async fn start_turn(
     if !project_root.is_absolute() {
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
+    if let Some(scope) = &input.question_scope
+        && (session.project_id != scope.project_id
+            || project_root.as_path() != std::path::Path::new(&scope.project_root))
+    {
+        return response(409, json!({"error":"SESSION_PROJECT_CHANGED"}));
+    }
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
+    if input.require_no_loop && loop_at_start.is_some() {
+        return response(202, json!({"ok": true, "skipped": "loop-changed"}));
+    }
+    if let Some(revision) = input.loop_revision.as_ref()
+        && !loop_at_start.as_ref().is_some_and(|state| {
+            state.status == "running" && Some(state.revision) == revision.as_f64()
+        })
+    {
+        return response(202, json!({"ok": true, "skipped": "loop-changed"}));
+    }
     // Reference chat.ts:4497: a goal loop turn is timed from here so the loop can
     // record how long the turn took once it finishes.
     let loop_turn_started = std::time::Instant::now();
     let cancellation = lease.cancellation.clone();
-    let prepared = tokio::select! {biased;
+    let mut prepared = tokio::select! {biased;
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
         result=tokio::time::timeout(Duration::from_secs(10),state.factory.prepare(user.clone(),session,input.selection.clone()))=>match result{
             Ok(Ok(prepared))=>prepared,
@@ -1309,10 +1402,6 @@ async fn start_turn(
     }
     // Keep the previous failure visible if preparation or capacity checks fail.
     state.events.clear_failure(&input.session_id);
-    lease.start_streaming(
-        admission,
-        store.turn_id().expect("admitted durable chat turn"),
-    );
     let (sender, receiver) = mpsc::channel(state.limits.channel_capacity);
     if admission == Admission::Synthetic {
         let start =
@@ -1326,7 +1415,26 @@ async fn start_turn(
     // cannot discard completion/error after cancellation.
     let (terminal_sender, terminal_receiver) = oneshot::channel();
     let serial = Arc::new(tokio::sync::Mutex::new(()));
-    let flags = StreamFlags::default();
+    let (steering, native_input) = if let Some(sender) = prepared.steering.take() {
+        (SteeringSender::Acp(sender), None)
+    } else {
+        let (sender, input) = mpsc::channel(16);
+        (SteeringSender::Native(sender), Some(input))
+    };
+    let flags = StreamFlags {
+        persists_steering_in_turn: native_input.is_some(),
+        ..StreamFlags::default()
+    };
+    lease.start_streaming(
+        admission,
+        store.turn_id().expect("admitted durable chat turn"),
+        ReceiptStream {
+            sender: sender.downgrade(),
+            serial: serial.clone(),
+            flags: flags.clone(),
+        },
+        Some(steering),
+    );
     let sink = event_sink(
         sender.clone(),
         cancellation.clone(),
@@ -1390,6 +1498,7 @@ async fn start_turn(
                     sink,
                 },
                 admitted,
+                native_input,
             )
             .await;
         let _serial = serial.lock().await;
@@ -1460,58 +1569,78 @@ async fn start_turn(
                 .iter()
                 .any(|wait| wait.blocking && is_question(wait));
             let question_wait = session_waits.iter().any(is_question);
-            if let Some(loop_id) = loop_at_start
-                .as_ref()
-                .map(|state| String::from_utf16_lossy(&state.id.0))
-            {
-                // A loop write must never fail the turn, so the outcome is only logged.
-                match drain
-                    .auth
-                    .with_database(move |db| {
-                        Ok(crate::services::chat_loops::ChatLoopService::new(
-                            db,
-                            crate::services::chat_loops::LoopRuntime::default(),
-                        )
-                        .finish_turn(
-                            &loop_id,
-                            loop_error,
-                            loop_cancelled,
-                            Some(loop_duration_ms),
-                            loop_summary.as_deref(),
-                            blocking_question,
-                        ))
-                    })
-                    .await
-                {
-                    Ok(Ok(state)) => loop_at_end = state,
-                    Ok(Err(error)) => eprintln!("chat loop finish failed: {error}"),
-                    Err(error) => eprintln!("chat loop finish failed: {error}"),
-                }
-                // Reference chat.ts:6453-6462: a goal-loop turn sends an attention
-                // notification instead of the completion notification.
-                if let (Some(state), Some(attention)) =
-                    (loop_at_end.as_ref(), drain.loop_attention.as_ref())
-                {
-                    let summary = String::from_utf16_lossy(&state.summary.0);
-                    let title = match state.status.as_str() {
-                        "error" => Some("Loop stopped"),
-                        "paused" if !loop_cancelled && summary.starts_with("Turn budget spent") => {
-                            Some("Loop turn budget spent")
-                        }
-                        "waiting" if !question_wait => Some("Loop needs your answer"),
-                        // `completionRetry.paused` has no Rust counterpart yet: the reference
-                        // only pauses there after a verification review, which is not ported.
-                        _ => None,
+            let loop_session = session_id.clone();
+            let loop_owner = owner.clone();
+            let before_turn = loop_at_start.clone();
+            let loop_runtime = drain.loop_runtime();
+            // The loop is attached to the session. A goal set or replaced inside
+            // this turn must advance too, and an unchanged paused goal stays paused.
+            // The read is owner-scoped, so a goal cannot advance under a
+            // different owner than the one that started this turn.
+            loop_at_end = match drain
+                .auth
+                .with_database(move |db| {
+                    let service =
+                        crate::services::chat_loops::ChatLoopService::new(db, loop_runtime);
+                    let current = match service.get(&loop_session, Some(&loop_owner)) {
+                        Ok(Some(current)) => current,
+                        Ok(None) => return Ok(Ok(None)),
+                        Err(error) => return Ok(Err(error)),
                     };
-                    if let Some(title) = title {
-                        attention(crate::runtime::chat_completion::LoopAttention {
-                            owner: owner.clone(),
-                            session: session_id.clone(),
-                            title: title.to_owned(),
-                            body: summary,
-                        });
+                    if before_turn.as_ref().is_some_and(|before| {
+                        before.status != "running"
+                            && before.id == current.id
+                            && before.revision == current.revision
+                    }) {
+                        return Ok(Ok(None));
                     }
+                    Ok(service.finish_turn(
+                        &loop_session,
+                        loop_error,
+                        loop_cancelled,
+                        Some(loop_duration_ms),
+                        loop_summary.as_deref(),
+                        blocking_question,
+                    ))
+                })
+                .await
+            {
+                Ok(Ok(state)) => state,
+                Ok(Err(error)) => {
+                    eprintln!("chat loop finish failed: {error}");
+                    None
                 }
+                Err(error) => {
+                    eprintln!("chat loop finish failed: {error}");
+                    None
+                }
+            };
+            // Reference chat.ts:6453-6462: a goal-loop turn sends an attention
+            // notification instead of the completion notification.
+            if let (Some(state), Some(attention)) =
+                (loop_at_end.as_ref(), drain.loop_attention.as_ref())
+            {
+                let summary = String::from_utf16_lossy(&state.summary.0);
+                let title = match state.status.as_str() {
+                    "error" => Some("Loop stopped"),
+                    "paused" if !loop_cancelled && summary.starts_with("Turn budget spent") => {
+                        Some("Loop turn budget spent")
+                    }
+                    "waiting" if !question_wait => Some("Loop needs your answer"),
+                    // `completionRetry.paused` has no Rust counterpart yet: the reference
+                    // only pauses there after a verification review, which is not ported.
+                    _ => None,
+                };
+                if let Some(title) = title {
+                    attention(crate::runtime::chat_completion::LoopAttention {
+                        owner: owner.clone(),
+                        session: session_id.clone(),
+                        title: title.to_owned(),
+                        body: summary,
+                    });
+                }
+            }
+        }
             }
         }
         // Only a turn that finished normally notifies; a cancelled turn also ends in `done`.
@@ -1546,6 +1675,7 @@ async fn start_turn(
             .await;
         }
         drain.drain_queued_soon(&owner, &session_id);
+        drain.wake_loop(&session_id);
     });
     let stream = ChatStream {
         receiver,
@@ -2354,6 +2484,8 @@ impl ChatRoutes {
                 system_notification: None,
                 system_notice: None,
                 loop_revision: None,
+                require_no_loop: false,
+                question_scope: None,
             },
             lease,
             Admission::Recovery { attempts },
@@ -2972,6 +3104,7 @@ async fn admit_thread_turn(
                 model: effective_model_value.clone(),
                 reasoning_effort: effective_effort.clone(),
                 response_style: None,
+                operator_acp: false,
             };
             let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
             let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {
@@ -3021,11 +3154,13 @@ async fn admit_thread_turn(
     if let Some(handoff) = handoff {
         let external = selection.provider.is_some() || remote_node.is_some();
         let error = match action {
-            ThreadAction::Start | ThreadAction::Resume if external && handoff.has_tool_limits => {
+            ThreadAction::Start | ThreadAction::Resume
+                if external && handoff.allowed_tools.is_some() =>
+            {
                 "The provider cannot enforce this team handoff's tool limits."
             }
             ThreadAction::Start | ThreadAction::Resume
-                if external && handoff.requires_supervision =>
+                if external && handoff.requires_supervision() =>
             {
                 "The provider does not support the runtime mode required by this team handoff."
             }
@@ -3450,6 +3585,9 @@ fn public_error(error: &SessionTurnError) -> &'static str {
         SessionTurnError::Turn(TurnError::ProviderHttp { status, .. }) => {
             credential_failure_message(*status).unwrap_or(DEFAULT_MESSAGE)
         }
+        SessionTurnError::Turn(TurnError::ProviderStreamRetryExhausted) => {
+            "The provider kept failing after 5 retries."
+        }
         _ => DEFAULT_MESSAGE,
     }
 }
@@ -3466,10 +3604,55 @@ impl Drop for StreamTaskFailure {
 /// Lifecycle flags shared by the sink and the turn task for one chat stream.
 #[derive(Clone, Default)]
 struct StreamFlags {
+    persists_steering_in_turn: bool,
+    bytes: Arc<AtomicUsize>,
     closed: Arc<AtomicBool>,
     delivery_failed: Arc<AtomicBool>,
     stream_failed: Arc<AtomicBool>,
     has_timed_out_tools: Arc<AtomicBool>,
+}
+
+impl StreamFlags {
+    fn reserve_frame(&self, limits: &ChatLimits, size: usize) -> bool {
+        size <= limits.event_bytes
+            && self
+                .bytes
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |bytes| {
+                    bytes
+                        .checked_add(size)
+                        .filter(|total| *total <= limits.stream_bytes - 1024)
+                })
+                .is_ok()
+    }
+}
+
+#[derive(Clone)]
+struct ReceiptStream {
+    sender: mpsc::WeakSender<String>,
+    serial: Arc<tokio::sync::Mutex<()>>,
+    flags: StreamFlags,
+}
+
+impl ReceiptStream {
+    async fn deliver(&self, data: String, limits: &ChatLimits) {
+        if self.flags.closed.load(Ordering::Acquire)
+            || self.flags.delivery_failed.load(Ordering::Acquire)
+        {
+            return;
+        }
+        let Some(sender) = self.sender.upgrade() else {
+            return;
+        };
+        let data = format!("data: {data}\n\n");
+        if !self.flags.reserve_frame(limits, data.len())
+            || !matches!(
+                tokio::time::timeout(limits.send_timeout, sender.send(data)).await,
+                Ok(Ok(()))
+            )
+        {
+            self.flags.delivery_failed.store(true, Ordering::Release);
+        }
+    }
 }
 
 fn event_sink(
@@ -3481,11 +3664,9 @@ fn event_sink(
     flags: StreamFlags,
     ws_session_events: Option<(SessionEventSink, String, String)>,
 ) -> EventSink {
-    let bytes = Arc::new(AtomicUsize::new(0));
     Arc::new(move |event| {
         let sender = sender.clone();
         let cancellation = cancellation.clone();
-        let bytes = bytes.clone();
         let limits = limits.clone();
         let store = store.clone();
         let serial = serial.clone();
@@ -3506,16 +3687,9 @@ fn event_sink(
                 if event["type"] == "tool.approval-response" {
                     return store.record_thread_approval_response(event).await;
                 }
-                let client_frame = client_tool_frame(&event);
+                let client_frame = client_stream_frame(&event);
                 let data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
-                if data.len() > limits.event_bytes
-                    || bytes
-                        .try_update(Ordering::AcqRel, Ordering::Acquire, |bytes| {
-                            bytes
-                                .checked_add(data.len())
-                                .filter(|total| *total <= limits.stream_bytes - 1024)
-                        })
-                        .is_err()
+                if !flags.reserve_frame(&limits, data.len())
                 {
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();
@@ -3546,7 +3720,8 @@ fn event_sink(
                     && event["message"]
                         .as_str()
                         .is_some_and(|message| message.contains("timed out"));
-                if store.append_stream_event(event).await.is_err() {
+                let already_persisted = flags.persists_steering_in_turn && event["type"] == "steering";
+                if !already_persisted && store.append_stream_event(event).await.is_err() {
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();
                     return Err("Chat stream could not be persisted".into());
@@ -3678,8 +3853,6 @@ async fn session_approve(
         json!({"error":"CONFLICT","details":"No active provider session for approval"}),
     )
 }
-/// Node injects steering text into a running loop. The native loop has no injection point, so
-/// an active turn is refused instead of silently dropping the message.
 async fn session_steer(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
@@ -3702,29 +3875,242 @@ async fn session_steer(
     if let Err(error) = owned_session(&state, &user.id, &session).await {
         return *error;
     }
-    if value["message"]
-        .as_str()
-        .is_none_or(|m| m.trim().is_empty())
-    {
-        return validation("message is required");
+    let message = value["message"].as_str().unwrap_or_default();
+    let attachments = steering_attachments(&value);
+    if crate::text::js_trim(message).is_empty() && attachments.is_empty() {
+        return validation("message or attachments are required");
     }
-    let active = state
-        .active
-        .turns
-        .lock()
-        .unwrap()
+    let turns = state.active.turns.lock().unwrap();
+    let Some((turn, turn_id)) = turns
         .get(&session)
-        .is_some_and(|turn| turn.owner == user.id);
-    if !active {
-        return response(
-            409,
-            json!({"error":"CONFLICT","details":"No active stream for this session — steering only works during streaming"}),
+        .filter(|turn| turn.owner == user.id && !turn.cancellation.is_cancelled())
+        .and_then(|turn| turn.stream_turn_id.as_ref().map(|id| (turn, id)))
+    else {
+        return steering_conflict(
+            "No active stream for this session — steering only works during streaming",
         );
+    };
+    let Some(sender) = turn.steering.as_ref().filter(|sender| !sender.is_closed()) else {
+        return steering_conflict("No active turn for this session");
+    };
+    if let Some(expected) = value.get("expectedTurnId") {
+        let Some(expected) = expected
+            .as_str()
+            .filter(|id| !crate::text::js_trim(id).is_empty())
+        else {
+            return validation("expectedTurnId must be a non-empty string");
+        };
+        if expected != turn_id {
+            return steering_conflict("Active turn does not match expectedTurnId");
+        }
     }
-    response(
-        409,
-        json!({"error":"CONFLICT","details":"The active turn does not accept steering"}),
-    )
+    let id = value["queuedMessageId"]
+        .as_str()
+        .map(crate::text::js_trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("steer-{}", uuid::Uuid::new_v4()));
+    let mut receipt = json!({
+        "type": "steering", "sessionId": session, "message": message,
+        "queuedMessageId": id, "deferred": true,
+    });
+    if let Some(display) = value["displayContent"]
+        .as_str()
+        .filter(|display| !display.is_empty())
+    {
+        receipt["displayContent"] = json!(display);
+    }
+    let transcript_images: Vec<_> = attachments
+        .iter()
+        .filter(|attachment| {
+            attachment["mimeType"]
+                .as_str()
+                .is_some_and(|mime| mime.starts_with("image/"))
+        })
+        .collect();
+    if !transcript_images.is_empty() {
+        receipt["attachments"] = json!(transcript_images);
+    }
+    let max_frame = state
+        .limits
+        .event_bytes
+        .saturating_sub(8)
+        .min(crate::runtime::chat_store::MAX_STREAM_EVENT_BYTES);
+    if receipt.to_string().len() > max_frame {
+        return response(413, json!({"error":"STEERING_FRAME_TOO_LARGE"}));
+    }
+    let sent = match sender {
+        SteeringSender::Acp(sender) => sender.try_reserve().map(|permit| {
+            permit.send(acp_steering_message(message, &attachments, receipt));
+        }),
+        SteeringSender::Native(sender) => sender.try_reserve().map(|permit| {
+            permit.send(NativeSteeringMessage {
+                content: native_steering_content(message, &attachments),
+                receipt,
+            });
+        }),
+    };
+    match sent {
+        Ok(()) => response(
+            200,
+            json!({
+                "ok": true, "steered": true, "deferred": true, "queuedMessageId": id, "turnId": turn_id,
+            }),
+        ),
+        Err(mpsc::error::TrySendError::Closed(_)) => {
+            steering_conflict("No active turn for this session")
+        }
+        Err(mpsc::error::TrySendError::Full(_)) => {
+            response(503, json!({"error":"STEERING_QUEUE_FULL"}))
+        }
+    }
+}
+
+fn acp_steering_message(
+    message: &str,
+    attachments: &[Value],
+    receipt: Value,
+) -> AcpSteeringMessage {
+    let mut images = Vec::new();
+    let mut files = Vec::new();
+    for attachment in attachments {
+        let mime = attachment["mimeType"].as_str().unwrap_or_default();
+        let data = steering_base64(attachment["data"].as_str().unwrap_or_default());
+        if mime.starts_with("image/") {
+            images.push(json!({"type":"image","mimeType":mime,"data":data}));
+        } else {
+            files.push(steering_file_preview(attachment, data));
+        }
+    }
+    let mut text = message.to_owned();
+    if !files.is_empty() {
+        text.push_str("\n\nUploaded file attachments:\n\n");
+        text.push_str(&files.join("\n\n"));
+    }
+    AcpSteeringMessage {
+        text,
+        images,
+        receipt,
+    }
+}
+
+fn native_steering_content(message: &str, attachments: &[Value]) -> Value {
+    if attachments.is_empty() {
+        return json!(message);
+    }
+    let mut parts = Vec::new();
+    if !crate::text::js_trim(message).is_empty() {
+        parts.push(json!({"type":"text","text":message}));
+    }
+    for attachment in attachments {
+        let mime = attachment["mimeType"].as_str().unwrap_or_default();
+        let data = attachment["data"].as_str().unwrap_or_default();
+        if mime.starts_with("image/") {
+            let url = if data.starts_with("data:") {
+                data.to_owned()
+            } else {
+                format!("data:{mime};base64,{data}")
+            };
+            parts.push(json!({"type":"image_url","image_url":{"url":url,"detail":"auto"}}));
+        } else {
+            let name = attachment["name"].as_str().unwrap_or_default();
+            let bytes = decode_steering_file(steering_base64(data));
+            let text = format!("[File: {name}]\n{}", String::from_utf8_lossy(&bytes));
+            parts.push(json!({"type":"text","text":text}));
+        }
+    }
+    json!(parts)
+}
+
+fn steering_base64(data: &str) -> &str {
+    if data.starts_with("data:") {
+        data.split_once(',').map_or("", |(_, data)| data)
+    } else {
+        data
+    }
+}
+
+fn steering_conflict(details: &str) -> Response {
+    response(409, json!({"error":"CONFLICT","details":details}))
+}
+
+fn steering_attachments(value: &Value) -> Vec<Value> {
+    let explicit = value["attachments"].as_array().into_iter().flatten();
+    let segments = value["displaySegments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|segment| {
+            let mime = segment["mimeType"].as_str();
+            match segment["type"].as_str() {
+                Some("image") => mime.is_some_and(|mime| mime.starts_with("image/")),
+                Some("attachment") => mime.is_some_and(|mime| !mime.starts_with("image/")),
+                _ => false,
+            }
+        });
+    let mut attachments = Vec::new();
+    for (candidate, default_name) in explicit
+        .map(|item| (item, None))
+        .chain(segments.map(|item| {
+            (
+                item,
+                Some(if item["type"] == "image" {
+                    "Image"
+                } else {
+                    "Attachment"
+                }),
+            )
+        }))
+    {
+        let Some(name) = candidate["name"].as_str().or(default_name) else {
+            continue;
+        };
+        let Some(data) = candidate["data"].as_str().filter(|data| !data.is_empty()) else {
+            continue;
+        };
+        let mime = candidate["mimeType"]
+            .as_str()
+            .or_else(|| candidate["type"].as_str())
+            .unwrap_or("application/octet-stream");
+        let attachment = json!({"name":name,"data":data,"mimeType":mime});
+        if !attachments.contains(&attachment) {
+            attachments.push(attachment);
+        }
+    }
+    attachments
+}
+
+fn decode_steering_file(data: &str) -> Vec<u8> {
+    use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+    let data: String = data
+        .chars()
+        .take_while(|ch| *ch != '=')
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '-' | '_'))
+        .map(|ch| match ch {
+            '-' => '+',
+            '_' => '/',
+            ch => ch,
+        })
+        .collect();
+    STANDARD_NO_PAD.decode(&data).unwrap_or_default()
+}
+
+fn steering_file_preview(attachment: &Value, data: &str) -> String {
+    let bytes = decode_steering_file(data);
+    let mut preview = format!(
+        "[File: {} ({}, {} bytes)]",
+        attachment["name"],
+        attachment["mimeType"],
+        bytes.len()
+    );
+    if !bytes.contains(&0) {
+        preview.push('\n');
+        preview.push_str(&String::from_utf8_lossy(&bytes[..bytes.len().min(20_000)]));
+        if bytes.len() > 20_000 {
+            preview.push_str("\n[Additional file content omitted]");
+        }
+    }
+    preview
 }
 /// Node retries from an in-memory log of the live loop's executed calls. Native turns keep no such
 /// log, so after the same checks Node applies, an idle owned session has no retryable call.
@@ -4181,14 +4567,7 @@ async fn session_loop_control(
         _ => None,
     };
     let owner = user.id.clone();
-    let broadcast: Option<crate::services::chat_loops::Broadcast> =
-        state.user_events.clone().map(|sink| {
-            Arc::new(move |user: &str, event: Value| {
-                let payload = event.get("payload").cloned().unwrap_or(Value::Null);
-                sink(user, "chat.updated", payload);
-                Ok(())
-            }) as crate::services::chat_loops::Broadcast
-        });
+    let runtime = state.loop_runtime();
     // Ownership is answered before validation, as in Node.
     let controlled = state
         .auth
@@ -4200,10 +4579,6 @@ async fn session_loop_control(
                 return Ok(None);
             }
             Ok(Some(action.map(|action| {
-                let runtime = crate::services::chat_loops::LoopRuntime {
-                    broadcast,
-                    ..Default::default()
-                };
                 crate::services::chat_loops::ChatLoopService::new(db, runtime).control(
                     &session,
                     &action,

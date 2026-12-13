@@ -85,6 +85,13 @@ test('prefixed meeting plugin records typed routes and literal loop members', ()
     ['PATCH', '/settings'],
     ['POST', '/jobs/{}/retry'],
     ['POST', '/jobs/{}/submit'],
+    ['POST', '/ask'],
+    ['POST', '/jobs/{}/attachments'],
+    ['DELETE', '/jobs/{}/attachments/{}'],
+    ['GET', '/notes'],
+    ['GET', '/notes/{}'],
+    ['PUT', '/notes/{}'],
+    ['GET', '/notes/{}/attachments/{}'],
   ]) {
     const entry = routes.find((candidate) => candidate.method === method && candidate.path === `/api/meeting-recordings${suffix}`);
     assert.equal(entry?.status, 'unreviewed', `${method} ${suffix}`);

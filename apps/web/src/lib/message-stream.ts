@@ -137,11 +137,10 @@ export interface MessageStreamWriter {
   /** Convenience: finalize a tool with a result. */
   pushToolResult(callId: string, ok: boolean, message: string, data: unknown, parentCallId?: string): void
   /**
-   * Truncate streamed visible text back to `targetLength` chars after the
-   * gateway discarded a degenerate generation (runaway repetition / replayed
-   * reasoning loop). Non-text segments (tool groups, thinking) are kept.
+   * Truncate streamed text after a discarded generation. A gateway can also
+   * identify discarded reasoning and tool fragments that never ran.
    */
-  rollbackText(targetLength: number): void
+  rollbackText(targetLength: number, attempt?: { thinkingLength: number; discardedToolCallIds: string[] }): void
   /**
    * Register a callback to be invoked whenever the stream mutates. The caller is
    * responsible for scheduling the flush (rAF, interval, etc). `markDirty` is
@@ -575,25 +574,35 @@ export function createMessageStream(initial?: Partial<MessageStreamSnapshot>): M
     pushToolResult: (callId, ok, message, data, parentCallId) =>
       pushEvent({ type: 'tool_result', callId, ok, message, data, parentCallId }),
 
-    rollbackText: (targetLength: number) => {
-      if (targetLength >= content.length) return
+    rollbackText: (targetLength, attempt) => {
+      if (!attempt && targetLength >= content.length) return
       content = content.slice(0, targetLength)
-      // Rebuild text segments so their concatenation matches `content`;
-      // non-text segments (tool groups, thinking, steering) stay in place.
-      let remaining = targetLength
-      const rebuilt: MessageSegment[] = []
-      for (const seg of segments) {
-        if (seg.type !== 'text') {
-          rebuilt.push(seg)
-          continue
+      const remaining = { text: targetLength, thinking: attempt?.thinkingLength ?? Infinity }
+      const discarded = new Set(attempt?.discardedToolCallIds)
+      const dropped = new Set(toolCalls.filter(call => call.status === 'pending' && discarded.has(call.callId)).map(call => call.callId))
+      if (attempt && thinking.length > attempt.thinkingLength) {
+        thinking = thinking.slice(0, attempt.thinkingLength)
+        if (thinking.length === 0) {
+          thinkingStart = null
+          thinkingDuration = undefined
         }
-        if (remaining <= 0) continue
-        if (seg.content.length <= remaining) {
-          rebuilt.push(seg)
-          remaining -= seg.content.length
+      }
+      if (dropped.size > 0) {
+        toolCalls = toolCalls.filter(call => !dropped.has(call.callId))
+        for (const id of dropped) seenToolCallIds.delete(id)
+        seedSlots()
+      }
+      const rebuilt: MessageSegment[] = []
+      for (const segment of segments) {
+        if (segment.type === 'text' || segment.type === 'thinking') {
+          const limit = remaining[segment.type]
+          if (limit > 0) rebuilt.push({ ...segment, content: segment.content.slice(0, limit) })
+          remaining[segment.type] -= segment.content.length
+        } else if (segment.type === 'toolGroup' && dropped.size > 0) {
+          const callIds = segment.callIds.filter(id => !dropped.has(id))
+          if (callIds.length > 0) rebuilt.push({ ...segment, callIds })
         } else {
-          rebuilt.push({ type: 'text', content: seg.content.slice(0, remaining) })
-          remaining = 0
+          rebuilt.push(segment)
         }
       }
       segments = rebuilt

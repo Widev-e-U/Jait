@@ -7,6 +7,9 @@ use crate::{
     providers::openai_stream::{
         EventSink, MAX_TOOL_ARGUMENT_BYTES, OpenAiHttp, OpenAiToolCall, ParsedStream, StreamFailure,
     },
+    providers::provider_retry::{
+        MAX_PROVIDER_RETRY_ATTEMPTS, ProviderRetryNotice, provider_retry_delay_ms,
+    },
     security::consent_executor::{
         ConsentAwareExecutor, ExecuteOptions, ToolExecutionContext, ToolResult,
     },
@@ -21,7 +24,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::time::Instant;
+use tokio::{sync::mpsc, time::Instant};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -37,6 +40,10 @@ pub enum TurnEvent {
         #[serde(skip)]
         content: String,
         notice: Option<String>,
+    },
+    Steering {
+        content: Value,
+        receipt: Value,
     },
     Assistant {
         content: String,
@@ -56,6 +63,7 @@ impl TurnEvent {
         match self {
             Self::User { content } => json!({"role":"user","content":content}),
             Self::SyntheticUser { content, .. } => json!({"role":"user","content":content}),
+            Self::Steering { content, .. } => json!({"role":"user","content":content}),
             Self::Assistant {
                 content,
                 thinking,
@@ -209,6 +217,7 @@ pub enum TurnError {
         status: u16,
         message: String,
     },
+    ProviderStreamRetryExhausted,
     /// The provider refused a setting the user chose. The text is fixed and safe to show.
     SettingRejected(&'static str),
     Persistence(String),
@@ -218,6 +227,11 @@ pub struct TurnOutcome {
     pub rounds: usize,
     pub tool_calls: usize,
     pub content: String,
+}
+
+pub(crate) struct NativeSteeringMessage {
+    pub content: Value,
+    pub receipt: Value,
 }
 
 /// Callers must lease the authenticated session for the full turn. Independent
@@ -244,6 +258,7 @@ impl TurnCoordinator<'_> {
             context,
             sink,
             None,
+            None,
         )
         .await
     }
@@ -257,6 +272,7 @@ impl TurnCoordinator<'_> {
         context: &ToolExecutionContext,
         sink: EventSink,
         mut skill_card: Option<SkillCard>,
+        mut steering: Option<mpsc::Receiver<NativeSteeringMessage>>,
     ) -> Result<TurnOutcome, TurnError> {
         let tools = self.config.tools()?;
         let deadline = Instant::now() + self.config.timeout;
@@ -264,8 +280,42 @@ impl TurnCoordinator<'_> {
         let mut ids = validate_turn_history(&history, self.config.max_history_bytes)?;
         self.persist(&mut history, user, deadline).await?;
         let mut total_calls = 0;
+        let mut steering_head = None;
+        let mut committed_content_length = 0;
+        let mut committed_thinking_length = 0;
+        let mut committed_segments = 0;
         for round in 1..=self.config.max_rounds {
             check_cancelled(&context.cancellation)?;
+            if let Some(input) = &mut steering {
+                let mut batch = Vec::new();
+                batch.extend(steering_head.take());
+                if round == self.config.max_rounds {
+                    // Reserve the final request for guidance already admitted. Later sends
+                    // receive a conflict and can use the ordinary chat queue.
+                    input.close();
+                    while let Some(message) =
+                        bounded(input.recv(), &context.cancellation, deadline).await?
+                    {
+                        batch.push(message);
+                    }
+                } else {
+                    batch.extend((0..input.len()).filter_map(|_| input.try_recv().ok()));
+                }
+                for message in batch {
+                    check_cancelled(&context.cancellation)?;
+                    self.persist(
+                        &mut history,
+                        TurnEvent::Steering {
+                            content: message.content,
+                            receipt: message.receipt.clone(),
+                        },
+                        deadline,
+                    )
+                    .await?;
+                    emit_tool_event(&sink, message.receipt, &context.cancellation, deadline)
+                        .await?;
+                }
+            }
             let mut body = json!({"model":self.config.model,"messages":history,"stream":true,"stream_options":{"include_usage":true}});
             if !tools.is_empty() {
                 body["tools"] = json!(self.config.tools.iter().map(|tool| json!({"type":"function","function":{"name":tool.name.replace('.',"_"),"description":tool.description,"parameters":tool.parameters}})).collect::<Vec<_>>());
@@ -297,21 +347,68 @@ impl TurnCoordinator<'_> {
                     emit_tool_event(&sink, frame, &context.cancellation, deadline).await?;
                 }
             }
-            let (round_sink, partial) = partial_sink(sink.clone(), snapshot_budget);
-            bounded(
-                self.persistence.check_authority(),
-                &context.cancellation,
-                deadline,
-            )
-            .await?
-            .map_err(TurnError::Persistence)?;
-            let result = bounded(
-                self.provider
-                    .stream(body, &context.cancellation, round_sink),
-                &context.cancellation,
-                deadline,
-            )
-            .await;
+            let mut attempt = 0;
+            let (result, partial) = loop {
+                let attempt_id = uuid::Uuid::new_v4().to_string();
+                let (round_sink, partial) =
+                    partial_sink(sink.clone(), snapshot_budget, attempt_id.clone());
+                bounded(
+                    self.persistence.check_authority(),
+                    &context.cancellation,
+                    deadline,
+                )
+                .await?
+                .map_err(TurnError::Persistence)?;
+                let result = bounded(
+                    self.provider
+                        .stream(body.clone(), &context.cancellation, round_sink),
+                    &context.cancellation,
+                    deadline,
+                )
+                .await;
+                let classification = match &result {
+                    Ok(Err(StreamFailure::RetryableHttp { classification, .. })) => classification,
+                    Ok(Err(StreamFailure::RetryableStream(classification))) => {
+                        let rollback = {
+                            let partial = partial.lock().unwrap();
+                            json!({
+                                "type":"content_rollback",
+                                "sessionId":context.session_id,
+                                "contentLength":committed_content_length,
+                                "segments":committed_segments,
+                                "thinkingLength":committed_thinking_length,
+                                "discardedToolCallIds":partial.tool_call_ids,
+                                "providerAttemptId":attempt_id,
+                            })
+                        };
+                        // Retire the abandoned attempt before notifying the caller or
+                        // entering a cancellable delay. A reconnect uses this same receipt.
+                        emit_tool_event(&sink, rollback, &context.cancellation, deadline).await?;
+                        *partial.lock().unwrap() = PartialResponse::default();
+                        classification
+                    }
+                    _ => break (result, partial),
+                };
+                if attempt == MAX_PROVIDER_RETRY_ATTEMPTS {
+                    break (result, partial);
+                }
+                attempt += 1;
+                let delay = provider_retry_delay_ms(attempt, classification.retry_after_ms);
+                let notice = ProviderRetryNotice::new(
+                    &context.session_id,
+                    attempt,
+                    MAX_PROVIDER_RETRY_ATTEMPTS,
+                    delay,
+                    classification,
+                );
+                emit_tool_event(&sink, notice.to_value(), &context.cancellation, deadline).await?;
+                bounded(
+                    tokio::time::sleep(Duration::from_millis(delay)),
+                    &context.cancellation,
+                    deadline,
+                )
+                .await?;
+            };
             let parsed = match result {
                 Ok(Ok(parsed)) => parsed,
                 failed => {
@@ -335,6 +432,14 @@ impl TurnCoordinator<'_> {
                         Ok(Err(StreamFailure::Http { status, message })) => {
                             TurnError::ProviderHttp { status, message }
                         }
+                        Ok(Err(StreamFailure::RetryableHttp {
+                            status, message, ..
+                        })) => TurnError::Provider(format!(
+                            "HTTP {status}: {message}\nStopped retrying after {attempt} attempts."
+                        )),
+                        Ok(Err(StreamFailure::RetryableStream(_))) => {
+                            TurnError::ProviderStreamRetryExhausted
+                        }
                         Ok(Err(StreamFailure::Other(message))) => TurnError::Provider(message),
                         Ok(Err(StreamFailure::SettingRejected(message))) => {
                             TurnError::SettingRejected(message)
@@ -356,6 +461,9 @@ impl TurnCoordinator<'_> {
                 .await?;
                 return Err(TurnError::Cancelled);
             }
+            committed_content_length += parsed.content_text.encode_utf16().count();
+            committed_thinking_length += parsed.thinking_text.encode_utf16().count();
+            committed_segments += partial.lock().unwrap().display_segments;
             if parsed.tool_calls.is_empty() {
                 let content = parsed.content_text.clone();
                 self.persist(
@@ -368,6 +476,18 @@ impl TurnCoordinator<'_> {
                     deadline,
                 )
                 .await?;
+                if let Some(input) = steering.as_mut().filter(|_| round < self.config.max_rounds) {
+                    if !input.is_empty() {
+                        continue;
+                    }
+                    input.close();
+                    // A sender racing with close either receives a conflict or contributes
+                    // a message we must still send to the provider.
+                    steering_head = bounded(input.recv(), &context.cancellation, deadline).await?;
+                    if steering_head.is_some() {
+                        continue;
+                    }
+                }
                 return Ok(TurnOutcome {
                     rounds: round,
                     tool_calls: total_calls,
@@ -630,13 +750,20 @@ struct PartialResponse {
     content: String,
     thinking: String,
     bytes: usize,
+    display_segments: usize,
+    tool_call_ids: std::collections::BTreeSet<String>,
 }
-fn partial_sink(sink: EventSink, limit: usize) -> (EventSink, Arc<Mutex<PartialResponse>>) {
+fn partial_sink(
+    sink: EventSink,
+    limit: usize,
+    attempt_id: String,
+) -> (EventSink, Arc<Mutex<PartialResponse>>) {
     let partial = Arc::new(Mutex::new(PartialResponse::default()));
     let capture = partial.clone();
-    let forwarding: EventSink = Arc::new(move |event| {
+    let forwarding: EventSink = Arc::new(move |mut event| {
         let capture = capture.clone();
         let sink = sink.clone();
+        let attempt_id = attempt_id.clone();
         Box::pin(async move {
             if let (Some(kind @ ("token" | "thinking")), Some(text)) =
                 (event["type"].as_str(), event["content"].as_str())
@@ -646,11 +773,26 @@ fn partial_sink(sink: EventSink, limit: usize) -> (EventSink, Arc<Mutex<PartialR
                     return Err("Partial response exceeds persistence limit".into());
                 }
                 partial.bytes += text.len();
+                partial.display_segments += 1;
                 if kind == "token" {
                     partial.content.push_str(text);
                 } else {
                     partial.thinking.push_str(text);
                 }
+            } else if event["type"] == "tool_call_delta"
+                && let Some(id) = event["call_id"].as_str()
+            {
+                let mut partial = capture.lock().unwrap();
+                if partial.tool_call_ids.is_empty() {
+                    partial.display_segments += 1;
+                }
+                partial.tool_call_ids.insert(id.to_owned());
+            }
+            if matches!(
+                event["type"].as_str(),
+                Some("token" | "thinking" | "tool_call_delta")
+            ) {
+                event["providerAttemptId"] = json!(attempt_id);
             }
             sink(event).await
         })

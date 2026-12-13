@@ -1,6 +1,7 @@
 //! Bounded OpenAI chat/completions HTTP and incremental SSE transport.
 //! Endpoints and credentials must come from authenticated server configuration,
 //! never model arguments. Redirects are disabled so credentials cannot move hosts.
+use super::provider_retry::{ProviderRetryClassification, classify, parse_retry_after_ms};
 use crate::{
     execution::process_runner::ProcessCancellation, services::llm_headers::LlmRequestConfig,
     text::js_trim,
@@ -48,6 +49,12 @@ pub enum StreamFailure {
         status: u16,
         message: String,
     },
+    RetryableHttp {
+        status: u16,
+        message: String,
+        classification: ProviderRetryClassification,
+    },
+    RetryableStream(ProviderRetryClassification),
     Cancelled,
     Other(String),
     /// The provider refused a session setting the user chose. The text is fixed and written for the
@@ -116,6 +123,12 @@ impl OpenAiHttp {
         }
         if !response.status().is_success() {
             let status = response.status().as_u16();
+            let retry_after_ms = parse_retry_after_ms(
+                response
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok()),
+            );
             let mut bytes = Vec::new();
             loop {
                 let next = tokio::select! {_=cancel.wait_cancelled()=>return Err(StreamFailure::Cancelled),result=response.chunk()=>result.map_err(|_|StreamFailure::Other("Model error response could not be read".into()))?};
@@ -131,11 +144,32 @@ impl OpenAiHttp {
             }
             let text = String::from_utf8_lossy(&bytes);
             let message = format_llm_error(status, &text);
+            // Normalize JSON before redacting the copy used for user-visible retry detail.
+            let retry_text = if self.secret.is_empty() {
+                text
+            } else {
+                let normalized = serde_json::from_str::<Value>(&text)
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|_| text.into_owned());
+                let quoted_secret = serde_json::to_string(&self.secret).expect("serializable key");
+                normalized
+                    .replace(&quoted_secret[1..quoted_secret.len() - 1], "[REDACTED]")
+                    .replace(&self.secret, "[REDACTED]")
+                    .into()
+            };
             let message = if self.secret.is_empty() {
                 message
             } else {
                 message.replace(&self.secret, "[REDACTED]")
             };
+            if let Some(mut classification) = classify(Some(status), Some(&retry_text)) {
+                classification.retry_after_ms = retry_after_ms.or(classification.retry_after_ms);
+                return Err(StreamFailure::RetryableHttp {
+                    status,
+                    message,
+                    classification,
+                });
+            }
             return Err(StreamFailure::Http { status, message });
         }
         if !response
@@ -160,23 +194,15 @@ impl OpenAiHttp {
                 _=cancel.wait_cancelled()=>{decoder.parsed.interrupted=true;break;},
                 result=response.chunk()=>result.map_err(|_|StreamFailure::Other("Model stream connection failed".into()))?,
             };
-            let events = match &next {
-                Some(chunk) => decoder.feed(chunk),
-                None => decoder.finish(),
-            }
-            .map_err(|message| {
-                StreamFailure::Other(if self.secret.is_empty() {
-                    message
-                } else {
-                    message.replace(&self.secret, "[REDACTED]")
-                })
-            })?;
+            let mut events = Vec::new();
+            let decoded = decoder.read_events(next.as_deref(), &mut events);
             for event in events {
                 tokio::select! {
                     _=cancel.wait_cancelled()=>{decoder.parsed.interrupted=true;return Ok(decoder.result());},
                     result=tokio::time::timeout(Duration::from_secs(30),sink(event))=>result.map_err(|_|StreamFailure::Other("Model event consumer timed out".into()))?.map_err(StreamFailure::Other)?,
                 }
             }
+            decoded.map_err(|error| error.into_stream_failure(&self.secret))?;
             if next.is_none() || decoder.done {
                 break;
             }
@@ -187,6 +213,49 @@ impl OpenAiHttp {
             ));
         }
         Ok(decoder.result())
+    }
+}
+
+/// Distinguishes an explicit provider error from malformed or oversized stream data.
+#[derive(Debug)]
+pub enum SseError {
+    Protocol(String),
+    Provider(Value),
+}
+
+impl From<&str> for SseError {
+    fn from(message: &str) -> Self {
+        Self::Protocol(message.into())
+    }
+}
+
+impl SseError {
+    pub(crate) fn into_stream_failure(self, secret: &str) -> StreamFailure {
+        let error = match self {
+            Self::Protocol(message) => return StreamFailure::Other(message),
+            Self::Provider(error) => error,
+        };
+        let redact = |text: &str| {
+            if secret.is_empty() {
+                text.to_owned()
+            } else {
+                text.replace(secret, "[REDACTED]")
+            }
+        };
+        let message = error
+            .as_str()
+            .or_else(|| error.get("message").and_then(Value::as_str));
+        let mut fields = ["code", "type"]
+            .into_iter()
+            .filter_map(|field| error.get(field).and_then(Value::as_str))
+            .collect::<Vec<_>>();
+        fields.extend(message);
+        let retry_text = redact(&fields.join(" "));
+        if let Some(classification) = classify(None, Some(&retry_text)) {
+            return StreamFailure::RetryableStream(classification);
+        }
+        let detail = redact(message.unwrap_or("Provider returned an error frame"));
+        StreamFailure::Other(format!("Provider stream error: {detail}"))
     }
 }
 
@@ -206,9 +275,25 @@ pub struct SseDecoder {
     done: bool,
 }
 impl SseDecoder {
-    pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<Value>, String> {
+    pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<Value>, SseError> {
+        let mut events = Vec::new();
+        self.read_events(Some(chunk), &mut events)?;
+        Ok(events)
+    }
+
+    /// Keep completed events in wire order when the same network chunk also
+    /// contains an error. The caller emits those events before handling the error.
+    pub(crate) fn read_events(
+        &mut self,
+        chunk: Option<&[u8]>,
+        events: &mut Vec<Value>,
+    ) -> Result<(), SseError> {
+        let Some(chunk) = chunk else {
+            events.extend(self.finish()?);
+            return Ok(());
+        };
         if self.done {
-            return Ok(vec![]);
+            return Ok(());
         }
         self.bytes = self
             .bytes
@@ -218,7 +303,6 @@ impl SseDecoder {
             return Err("Model stream exceeds size limit".into());
         }
         self.buffer.extend_from_slice(chunk);
-        let mut events = vec![];
         while let Some(index) = self.buffer.iter().position(|b| *b == b'\n') {
             if index > MAX_FRAME_BYTES {
                 return Err("Model SSE frame exceeds size limit".into());
@@ -238,9 +322,9 @@ impl SseDecoder {
         if self.buffer.len() > MAX_FRAME_BYTES {
             return Err("Model SSE frame exceeds size limit".into());
         }
-        Ok(events)
+        Ok(())
     }
-    pub fn finish(&mut self) -> Result<Vec<Value>, String> {
+    pub fn finish(&mut self) -> Result<Vec<Value>, SseError> {
         let remaining = std::mem::take(&mut self.buffer);
         let mut events = self.line(
             std::str::from_utf8(&remaining)
@@ -266,7 +350,7 @@ impl SseDecoder {
             .collect();
         self.parsed
     }
-    fn line(&mut self, line: &str) -> Result<Vec<Value>, String> {
+    fn line(&mut self, line: &str) -> Result<Vec<Value>, SseError> {
         if self.done {
             return Ok(vec![]);
         }
@@ -286,7 +370,7 @@ impl SseDecoder {
         }
         Ok(vec![])
     }
-    fn dispatch(&mut self) -> Result<Vec<Value>, String> {
+    fn dispatch(&mut self) -> Result<Vec<Value>, SseError> {
         if self.done || self.event_data.is_empty() {
             return Ok(vec![]);
         }
@@ -305,17 +389,7 @@ impl SseDecoder {
             .get("error")
             .filter(|v| !v.is_null() && **v != Value::Bool(false))
         {
-            let detail = error
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| {
-                    error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .unwrap_or_else(|| error.to_string());
-            return Err(format!("Provider stream error: {detail}"));
+            return Err(SseError::Provider(error.clone()));
         }
         if let Some(usage) = chunk
             .get("usage")
@@ -588,6 +662,36 @@ mod tests {
     fn frame(delta: Value) -> Vec<u8> {
         format!("data: {}\r\n\r\n", json!({"choices":[{"delta":delta}]})).into_bytes()
     }
+    #[test]
+    fn explicit_stream_errors_preserve_provider_codes_and_redact_details() {
+        let secret = "test\"credential";
+        let wire = format!(
+            "data: {}\n\n",
+            json!({"error":{"code":"rate_limit_error","message":format!("{secret}: try again in 2s")}})
+        );
+        let failure = SseDecoder::default()
+            .feed(wire.as_bytes())
+            .unwrap_err()
+            .into_stream_failure(secret);
+        let StreamFailure::RetryableStream(classification) = failure else {
+            panic!("expected a retryable provider error");
+        };
+        assert_eq!(classification.retry_after_ms, Some(2_000));
+        assert!(classification.detail.contains("[REDACTED]"));
+        assert!(!classification.detail.contains(secret));
+
+        for wire in [
+            b"data: {rate_limit_error}\n\n".as_slice(),
+            b"data: {\"error\":{\"code\":\"insufficient_quota\",\"message\":\"rate limit\"}}\n\n",
+        ] {
+            let failure = SseDecoder::default()
+                .feed(wire)
+                .unwrap_err()
+                .into_stream_failure(secret);
+            assert!(matches!(failure, StreamFailure::Other(_)));
+        }
+    }
+
     #[test]
     fn inline_reasoning_survives_every_byte_split_and_multiple_blocks() {
         let wire = frame(

@@ -11,8 +11,9 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
         acp_provider::{
-            AcpEvent, AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner, AcpTransport,
-            STRIPPED_ENV_VARS, TransportError, build_child_env, find_reasoning_effort_config,
+            AcpEvent, AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner, AcpSteeringMessage,
+            AcpSteeringMode, AcpTransport, AcpTurnOptions, STRIPPED_ENV_VARS, TransportError,
+            build_child_env, find_reasoning_effort_config,
         },
         codex_event_mapper::ProviderEvent as MappedEvent,
         contracts::ProviderEvent,
@@ -40,6 +41,12 @@ pub struct AcpModel {
     /// The response style the user chose. Its block leads the prompt text, as Node's CLI path does.
     pub response_style: Option<String>,
     pub(crate) question_branch: bool,
+    pub(crate) steering: std::sync::Mutex<Option<tokio::sync::mpsc::Receiver<AcpSteeringMessage>>>,
+    pub(crate) mcp: Option<(
+        super::acp_mcp::Grants,
+        String,
+        crate::services::input_requests::QuestionResume,
+    )>,
 }
 
 /// Public text for a choice the agent refuses or does not offer. The turn shows it as its error, so
@@ -264,13 +271,22 @@ impl TurnProvider for AcpModel {
             let cwd = self.cwd.to_string_lossy().into_owned();
             let (mut transport, events, _) =
                 AcpTransport::spawn(&self.config, &cwd, &env).map_err(failure)?;
+            let mcp_lease = self.mcp.as_ref().and_then(|(grants, owner, scope)| {
+                grants.issue(owner.clone(), self.session_id.clone(), scope.clone())
+            });
+            let mcp_servers = mcp_lease
+                .as_ref()
+                .map_or_else(Vec::new, |lease| lease.servers());
             let handshake = async {
-                transport
+                let initialized = transport
                     .initialize(&self.config.provider_type)
                     .await
                     .map_err(SetupFailure::Transport)?;
                 let created = transport
-                    .request("session/new", json!({"cwd": cwd, "mcpServers": []}))
+                    .request(
+                        "session/new",
+                        json!({"cwd": cwd, "mcpServers": mcp_servers}),
+                    )
                     .await
                     .map_err(SetupFailure::Transport)?;
                 let Some(acp_session) = created["sessionId"].as_str().map(str::to_owned) else {
@@ -300,7 +316,10 @@ impl TurnProvider for AcpModel {
                             other => SetupFailure::Transport(other),
                         })?;
                 }
-                Ok::<_, SetupFailure>(acp_session)
+                Ok::<_, SetupFailure>((
+                    acp_session,
+                    AcpSteeringMode::from_initialize(&initialized, None),
+                ))
             };
             let created = tokio::select! {
                 _ = cancellation.wait_cancelled() => {
@@ -309,7 +328,7 @@ impl TurnProvider for AcpModel {
                 }
                 created = tokio::time::timeout(Duration::from_secs(60), handshake) => created,
             };
-            let acp_session = match created {
+            let (acp_session, steering_mode) = match created {
                 Ok(Ok(session)) => session,
                 Ok(Err(SetupFailure::Transport(error))) => {
                     transport.shutdown().await;
@@ -330,14 +349,23 @@ impl TurnProvider for AcpModel {
             };
             let turn_id = uuid::Uuid::new_v4().to_string();
             let text = prompt_text(&body, self.response_style.as_deref(), self.question_branch);
-            let (owner, mut owned) = AcpSessionOwner::start_cancellable(
+            let steering = self
+                .steering
+                .lock()
+                .unwrap()
+                .take()
+                .map(|input| (steering_mode, input));
+            let (owner, mut owned) = AcpSessionOwner::start_with_options(
                 transport,
                 events,
                 self.session_id.clone(),
                 acp_session,
                 turn_id,
                 json!([{"type": "text", "text": text}]),
-                cancellation.clone(),
+                AcpTurnOptions {
+                    cancellation: cancellation.clone(),
+                    steering,
+                },
             )
             .map_err(failure)?;
 
@@ -391,6 +419,13 @@ impl TurnProvider for AcpModel {
                                         owner.cancel();
                                     }
                                     result = sink(update.to_value()) => result.map_err(failure)?,
+                                }
+                            }
+                            AcpOwnerEvent::Steering(receipt) => {
+                                tokio::select! {
+                                    biased;
+                                    _ = cancellation.wait_cancelled() => continue,
+                                    result = sink(receipt) => result.map_err(failure)?,
                                 }
                             }
                             AcpOwnerEvent::Approval(approval) => {
@@ -533,10 +568,12 @@ mod tests {
             cwd: dir.clone(),
             consent: manager.clone(),
             session_id: "gateway".into(),
+            mcp: None,
             model: None,
             reasoning_effort: None,
             response_style: None,
             question_branch: false,
+            steering: std::sync::Mutex::new(None),
         };
         let entered = Arc::new(tokio::sync::Semaphore::new(0));
         let signal = entered.clone();

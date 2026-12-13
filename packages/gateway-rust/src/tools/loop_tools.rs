@@ -165,6 +165,7 @@ pub fn execute(
 /// overwrite pause, replacement, answer or a competing checkpoint.
 pub struct MonitoredLoopTools {
     pub database: crate::db::worker::DatabaseWorker,
+    pub terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
     pub runtime: crate::services::chat_loops::LoopRuntime,
     pub engine: std::sync::Arc<crate::services::system_one::SystemOne>,
     #[cfg(target_os = "linux")]
@@ -346,11 +347,14 @@ impl MonitoredLoopTools {
         let user = context.user_id.clone();
         let input = input.clone();
         let runtime = self.runtime.clone();
+        let terminal_monitor = self.terminal_monitor.clone();
         // Return domain errors as values so DatabaseError does not erase their text.
         let prepared = self
             .database
             .run(move |db| {
-                Ok(ChatLoopService::new(db, runtime).prepare_check(&id, &input, user.as_deref()))
+                Ok(ChatLoopService::new(db, runtime)
+                    .with_background_monitor(&terminal_monitor)
+                    .prepare_check(&id, &input, user.as_deref()))
             })
             .await
             .map_err(|e| e.to_string())??;

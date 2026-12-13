@@ -1369,10 +1369,15 @@ export function useChat(
           )
         }
       } else if (data.type === 'content_rollback') {
-        // The gateway discarded a degenerate generation after streaming
-        // (runaway repetition / replayed-reasoning loop); drop the
-        // already-rendered text past the rollback point.
-        stream.rollbackText((data.contentLength as number) ?? 0)
+        const attempt = typeof data.thinkingLength === 'number' && Number.isSafeInteger(data.thinkingLength) && data.thinkingLength >= 0
+          ? {
+              thinkingLength: data.thinkingLength,
+              discardedToolCallIds: Array.isArray(data.discardedToolCallIds)
+                ? data.discardedToolCallIds.filter((id): id is string => typeof id === 'string')
+                : [],
+            }
+          : undefined
+        stream.rollbackText((data.contentLength as number) ?? 0, attempt)
         applyStreamSnapshot(true)
       } else if (data.type === 'plan_complete') {
         setPendingPlan({

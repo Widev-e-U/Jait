@@ -1,6 +1,10 @@
 //! Materialized UI messages for the explicitly enabled native turn log.
 //! Rebuilds bounded records atomically with append; never overwrites foreign history.
-use super::chat_turn::TurnEvent;
+use super::{
+    chat_events::EventBus,
+    chat_store::{MAX_STREAM_BYTES, MAX_STREAM_EVENT_BYTES, MAX_STREAM_EVENTS, STREAM_EVENT_TYPE},
+    chat_turn::TurnEvent,
+};
 use crate::{
     routes::auth::{AuthState, Error},
     security::consent_manager::ConsentManager,
@@ -8,8 +12,16 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 const EVENT_TYPE: &str = "rust.chat.message";
+const INLINE_RECEIPT: &str = "\"inline-terminal-receipt\"";
+const TERMINAL_RECEIPT_EVENT: &str = "rust.chat.terminal_receipt";
+const MAX_TERMINAL_RECEIPTS: usize = 512;
+const MAX_TERMINAL_RECEIPT_BYTES: usize = 4096;
 const MAX_EVENTS: usize = 512;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const SUMMARY_PAGE_BYTES: usize = 1024 * 1024 - 1024;
@@ -95,6 +107,7 @@ struct Projected {
     segments: Vec<Value>,
     created_at: String,
     client_id: Option<String>,
+    inline_receipt: bool,
 }
 impl Projected {
     fn new(id: String, role: &'static str, created_at: String) -> Self {
@@ -107,6 +120,7 @@ impl Projected {
             calls: vec![],
             segments: vec![],
             client_id: None,
+            inline_receipt: false,
         }
     }
 }
@@ -171,6 +185,51 @@ fn apply_tool_frame(calls: &mut [Value], value: &Value) -> Result<bool, Error> {
         _ => Err("Invalid tool frame".into()),
     }
 }
+fn append_provider_retry(segments: &mut Vec<Value>, frame: &Value) -> Result<(), Error> {
+    let content = frame["message"]
+        .as_str()
+        .ok_or("Invalid provider retry frame")?;
+    let mut segment = json!({
+        "type": "provider_retry", "content": content,
+        "attempt": frame["attempt"], "maxAttempts": frame["maxAttempts"],
+        "delayMs": frame["delayMs"], "retryAt": frame["retryAt"], "reason": frame["reason"],
+    });
+    if let Some(detail) = frame["detail"].as_str() {
+        segment["detail"] = json!(detail);
+    }
+    if let Some(last) = segments
+        .last_mut()
+        .filter(|last| last["type"] == "provider_retry")
+    {
+        *last = segment;
+    } else {
+        segments.push(segment);
+    }
+    Ok(())
+}
+
+fn steering_segment(frame: &Value) -> Result<Value, Error> {
+    let content = frame["message"].as_str().ok_or("Invalid steering frame")?;
+    let mut segment = json!({"type":"steering","content":content});
+    if let Some(display) = frame["displayContent"].as_str() {
+        segment["displayContent"] = json!(display);
+    }
+    let images: Vec<_> = frame["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            item["mimeType"]
+                .as_str()
+                .is_some_and(|mime| mime.starts_with("image/"))
+        })
+        .collect();
+    if !images.is_empty() {
+        segment["attachments"] = json!(images);
+    }
+    Ok(segment)
+}
+
 fn add_tool_group(segments: &mut Vec<Value>, id: &str) {
     if let Some(ids) = segments
         .last_mut()
@@ -394,22 +453,184 @@ fn next_stamp(now: i64, last: &mut Option<i64>) -> Result<String, Error> {
     Ok(stamp)
 }
 
+pub(crate) enum ReceiptWrite {
+    Ignored,
+    Recorded {
+        inline: Option<(String, String)>,
+        has_saved_loop: bool,
+    },
+}
+
+/// Persist a display-only receipt for a tracked execution. The caller supplies the
+/// owner captured for the chat, and raw command text and output stay in the monitor.
+pub(crate) async fn record_terminal_receipt(
+    auth: &AuthState,
+    events: Arc<EventBus>,
+    owner: String,
+    session: String,
+    terminal: String,
+    execution: String,
+    content: String,
+) -> Result<ReceiptWrite, String> {
+    if terminal.is_empty() || execution.is_empty() || content.is_empty() {
+        return Err("Invalid terminal receipt".into());
+    }
+    let mut payload =
+        json!({"terminalId":terminal,"executionId":execution,"content":content,"inline":false});
+    if payload.to_string().len() > MAX_TERMINAL_RECEIPT_BYTES {
+        return Err("Terminal receipt exceeds projection limits".into());
+    }
+    auth.with_database(move |db| {
+        let tx = db.unchecked_transaction()?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let metadata: Option<Option<String>> = tx.query_row(
+            "SELECT metadata FROM sessions WHERE id=?1 AND user_id=?2 AND status='active'
+             AND NOT EXISTS(SELECT 1 FROM session_events WHERE session_id=?1 AND type=?3
+                AND json_extract(payload,'$.terminalId')=?4
+                AND json_extract(payload,'$.executionId')=?5)",
+            params![session, owner, TERMINAL_RECEIPT_EVENT, terminal, execution],
+            |row| row.get(0),
+        ).optional()?;
+        let Some(metadata) = metadata else { return Ok(ReceiptWrite::Ignored); };
+        let has_saved_loop = crate::services::chat_loops::read_chat_loop(metadata.as_deref()).is_some();
+        let log_id = tx.query_row(
+            "SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?",
+            [&session], |row| row.get::<_, i64>(0),
+        )?;
+        let lifecycle: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_turns')",
+            [], |row| row.get(0),
+        )?;
+        let turn_id: Option<String> = if lifecycle {
+            tx.query_row(
+                "SELECT turn_id FROM rust_chat_turns WHERE session_id=? AND owner_id=? AND state='started'",
+                params![session, owner], |row| row.get(0),
+            ).optional()?
+        } else { None };
+        let frame = if let Some(turn_id) = turn_id {
+            let data = json!({"type":"terminal_notice","content":content}).to_string();
+            let fits: bool = tx.query_row(
+                "SELECT count(*) < ?3 AND COALESCE(sum(length(CAST(payload AS BLOB))),0) <= ?4
+                 FROM session_events WHERE session_id=?1 AND type=?2",
+                params![session, STREAM_EVENT_TYPE, MAX_STREAM_EVENTS - 1,
+                    MAX_STREAM_BYTES - MAX_STREAM_EVENT_BYTES as i64 - data.len() as i64],
+                |row| row.get(0),
+            )?;
+            fits.then_some((turn_id, data))
+        } else { None };
+        if frame.is_some() {
+            payload["inline"] = Value::Bool(true);
+        }
+        tx.execute(
+            "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+            params![session, log_id, TERMINAL_RECEIPT_EVENT, payload.to_string(), now],
+        )?;
+        let frame_id = log_id + 1;
+        if let Some((_, data)) = frame.as_ref() {
+            tx.execute(
+                "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+                params![session, frame_id, STREAM_EVENT_TYPE, data, now],
+            )?;
+        }
+        project_log(&tx, &session)?;
+        tx.commit()?;
+        if let Some((_, data)) = &frame {
+            let _ = events.publish_serialized(&session, frame_id, data.clone());
+        }
+        Ok(ReceiptWrite::Recorded { inline: frame, has_saved_loop })
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) struct TerminalReceiptReference {
+    pub terminal_id: String,
+    pub execution_id: String,
+    pub content: String,
+}
+
+/// Caller has checked ownership on the same connection.
+pub(crate) fn recent_terminal_receipts(
+    db: &Connection,
+    session: &str,
+) -> Result<Vec<TerminalReceiptReference>, rusqlite::Error> {
+    let mut statement = db.prepare(
+        "SELECT json_extract(payload,'$.terminalId'), json_extract(payload,'$.executionId'),
+                json_extract(payload,'$.content')
+         FROM session_events WHERE session_id=?1 AND type=?2 ORDER BY log_id DESC LIMIT 8",
+    )?;
+    statement
+        .query_map(params![session, TERMINAL_RECEIPT_EVENT], |row| {
+            Ok(TerminalReceiptReference {
+                terminal_id: row.get(0)?,
+                execution_id: row.get(1)?,
+                content: row.get(2)?,
+            })
+        })?
+        .collect()
+}
+
+struct ProjectedTurnStart {
+    log_id: i64,
+    assistant_index: usize,
+    created_at: i64,
+    segment_boundaries: Vec<(i64, usize)>,
+}
+
 /// Caller holds a transaction and has checked owner/active status. No independent commit.
 pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     require_native_history(db, session)?;
     let client_ids = has_client_ids(db)?;
     let user_segments = has_user_segments(db)?;
     let mut projected: Vec<Projected> = vec![];
+    let mut turns = Vec::new();
+    let mut native_receipts = HashSet::new();
     let mut assistant: Option<usize> = None;
     let mut user_log: Option<i64> = None;
     let mut bytes = 0;
     let mut last_visible_stamp: Option<i64> = None;
-    let mut statement=db.prepare("SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)) FROM session_events WHERE session_id=? AND type=? ORDER BY log_id LIMIT ?")?;
-    let mut records = statement.query(params![session, EVENT_TYPE, (MAX_EVENTS + 1) as i64])?;
+    let mut statement = db.prepare(
+        "SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type
+         FROM session_events WHERE session_id=?1 AND type=?2
+         UNION ALL
+         SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type FROM (
+           SELECT log_id,payload,created_at,type FROM session_events
+           WHERE session_id=?1 AND type=?3 ORDER BY log_id DESC LIMIT ?4
+         ) ORDER BY log_id LIMIT ?5",
+    )?;
+    let mut records = statement.query(params![
+        session,
+        EVENT_TYPE,
+        TERMINAL_RECEIPT_EVENT,
+        MAX_TERMINAL_RECEIPTS as i64,
+        (MAX_EVENTS + MAX_TERMINAL_RECEIPTS + 1) as i64,
+    ])?;
     let mut count = 0;
     while let Some(record) = records.next()? {
-        count += 1;
         let size: i64 = record.get(3)?;
+        let kind: String = record.get(4)?;
+        if kind == TERMINAL_RECEIPT_EVENT {
+            if !(1..=MAX_TERMINAL_RECEIPT_BYTES as i64).contains(&size) {
+                return Err("Terminal receipt exceeds projection limits".into());
+            }
+            let log: i64 = record.get(0)?;
+            let payload: String = record.get(1)?;
+            let now: i64 = record.get(2)?;
+            let receipt: Value = serde_json::from_str(&payload)?;
+            let content = receipt["content"]
+                .as_str()
+                .ok_or("Invalid terminal receipt")?;
+            let mut row = Projected::new(
+                format!("{}{log}:terminal-receipt", prefix(session)),
+                "system",
+                next_stamp(now, &mut last_visible_stamp)?,
+            );
+            row.content = content.to_owned();
+            row.inline_receipt = receipt["inline"] == true;
+            projected.push(row);
+            continue;
+        }
+        count += 1;
         if !(0..=1024 * 1024).contains(&size) {
             return Err("Turn projection event exceeds limits".into());
         }
@@ -441,6 +662,12 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     row.content = notice;
                     projected.push(row);
                 }
+                turns.push(ProjectedTurnStart {
+                    log_id: log,
+                    assistant_index: projected.len(),
+                    created_at: now,
+                    segment_boundaries: Vec::new(),
+                });
             }
             TurnEvent::User { content } => {
                 user_log = Some(log);
@@ -473,6 +700,34 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                         .optional()?;
                 }
                 projected.push(row);
+                turns.push(ProjectedTurnStart {
+                    log_id: log,
+                    assistant_index: projected.len(),
+                    created_at: now,
+                    segment_boundaries: Vec::new(),
+                });
+            }
+            TurnEvent::Steering { receipt, .. } => {
+                let turn = user_log.ok_or("Steering has no user turn")?;
+                let index = if let Some(index) = assistant {
+                    index
+                } else {
+                    projected.push(Projected::new(
+                        format!("{}{turn}:assistant", prefix(session)),
+                        "assistant",
+                        next_stamp(now, &mut last_visible_stamp)?,
+                    ));
+                    let index = projected.len() - 1;
+                    assistant = Some(index);
+                    index
+                };
+                projected[index].segments.push(steering_segment(&receipt)?);
+                turns
+                    .last_mut()
+                    .ok_or("Missing projected turn")?
+                    .segment_boundaries
+                    .push((log, projected[index].segments.len()));
+                native_receipts.insert(log - 1);
             }
             TurnEvent::Assistant {
                 content,
@@ -517,6 +772,11 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 if !ids.is_empty() {
                     row.segments.push(json!({"type":"toolGroup","callIds":ids}));
                 }
+                turns
+                    .last_mut()
+                    .ok_or("Missing projected turn")?
+                    .segment_boundaries
+                    .push((log, row.segments.len()));
             }
             TurnEvent::Tool {
                 tool_call_id,
@@ -548,23 +808,23 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     // A provider-owned tool call remains a stream record even after its model
     // response commits. Project those summaries and preserve the display tail
     // of earlier turns, which stream_tail can no longer reach.
-    let session_prefix = prefix(session);
-    let users: Vec<i64> = projected
-        .iter()
-        .filter(|row| row.role == "user")
-        .filter_map(|row| {
-            row.id
-                .strip_prefix(session_prefix.as_str())?
-                .strip_suffix(":user")?
-                .parse()
-                .ok()
-        })
+    let mut rollbacks = db.prepare(
+        "SELECT json_extract(payload,'$.providerAttemptId') FROM session_events
+         WHERE session_id=? AND type='rust.chat.stream'
+           AND json_extract(payload,'$.type')='content_rollback' LIMIT 8193",
+    )?;
+    let discarded_attempts: HashSet<String> = rollbacks
+        .query_map([session], |row| row.get::<_, Option<String>>(0))?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
         .collect();
     let mut historical = Vec::new();
     let mut stream_count = 0usize;
     let mut stream_bytes = 0usize;
-    for (index, &turn) in users.iter().enumerate() {
-        let next_user = users.get(index + 1).copied();
+    for (index, start) in turns.iter().enumerate() {
+        let turn = start.log_id;
+        let next_user = turns.get(index + 1).map(|start| start.log_id);
         let assistant_id = format!("{}{turn}:assistant", prefix(session));
         let assistant_index = projected.iter().position(|row| row.id == assistant_id);
         let last_model: i64 = db.query_row("SELECT MAX(log_id) FROM session_events WHERE session_id=? AND type=? AND log_id>=? AND log_id<?", params![session, EVENT_TYPE, turn, next_user.unwrap_or(i64::MAX)], |r| r.get(0))?;
@@ -574,11 +834,20 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         let mut calls = assistant_index
             .map(|index| projected[index].calls.clone())
             .unwrap_or_default();
+        let uses_durable_segments = !calls.is_empty()
+            || assistant_index.is_some_and(|index| {
+                projected[index]
+                    .segments
+                    .iter()
+                    .any(|segment| segment["type"] == "steering")
+            });
+        let mut retry_placements: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
         let mut calls_changed = false;
         let mut slots = std::collections::HashMap::new();
         let (mut provider_content, mut provider_thinking, mut provider_segments) =
             (String::new(), String::new(), Vec::new());
         let mut provider_calls = Vec::new();
+        let mut earlier_notices = Vec::new();
         let (mut skill_calls, mut skill_segments) = (Vec::new(), Vec::new());
         while let Some(row) = rows.next()? {
             let size: i64 = row.get(1)?;
@@ -591,6 +860,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 return Err("Stream history exceeds limits".into());
             }
             let frame: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            if is_discarded_provider_delta(&frame, &discarded_attempts) {
+                continue;
+            }
             // Skills are announced before the first provider response, regardless of
             // how many later model records the turn writes.
             if matches!(frame["type"].as_str(), Some("skill.start" | "skill.result"))
@@ -604,7 +876,16 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 );
                 continue;
             }
-            if row.get::<_, i64>(3)? < last_model {
+            let log_id = row.get::<_, i64>(3)?;
+            if frame["type"] == "steering" && native_receipts.contains(&log_id) {
+                continue;
+            }
+            if log_id < last_model {
+                if frame["type"] == "terminal_notice" {
+                    let notice = terminal_notice(&frame)?;
+                    earlier_notices.push(notice.clone());
+                    provider_segments.push(notice);
+                }
                 if frame["sessionId"] == session {
                     match frame["type"].as_str() {
                         Some(kind @ ("token" | "thinking")) => {
@@ -615,6 +896,29 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                                 kind,
                                 &frame,
                             )?;
+                        }
+                        Some("provider_retry") if uses_durable_segments => {
+                            // Insert after the last committed response or steering event.
+                            // This keeps retry notices between local tool groups and replies.
+                            let boundary = start
+                                .segment_boundaries
+                                .partition_point(|(id, _)| *id < log_id);
+                            let position = start.segment_boundaries[..boundary]
+                                .last()
+                                .map_or(0, |(_, len)| *len);
+                            append_provider_retry(
+                                retry_placements.entry(position).or_default(),
+                                &frame,
+                            )?;
+                        }
+                        Some("provider_retry") => {
+                            append_provider_retry(&mut earlier_notices, &frame)?;
+                            append_provider_retry(&mut provider_segments, &frame)?;
+                        }
+                        Some("steering") => {
+                            let segment = steering_segment(&frame)?;
+                            earlier_notices.push(segment.clone());
+                            provider_segments.push(segment);
                         }
                         Some("tool.start" | "tool.output" | "tool.result") => {
                             apply_display_tool_frame(
@@ -630,6 +934,14 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 continue;
             }
             match frame["type"].as_str() {
+                Some("terminal_notice") => segments.push(terminal_notice(&frame)?),
+                Some("provider_retry") if frame["sessionId"] == session => {
+                    append_provider_retry(&mut segments, &frame)?;
+                }
+                Some("steering") if frame["sessionId"] == session => {
+                    segments.push(steering_segment(&frame)?);
+                }
+
                 Some(kind @ ("token" | "thinking")) => {
                     append_display_text(&mut content, &mut thinking, &mut segments, kind, &frame)?;
                 }
@@ -657,13 +969,23 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                         row.get(2)?,
                     );
                 }
-                Some("request" | "done" | "tool.approval-required") => {}
+                // Discarded attempt deltas were filtered before projection.
+                Some("content_rollback" | "request" | "done" | "tool.approval-required") => {}
                 Some("activity" | "session.started") if frame["sessionId"] == session => {}
                 _ => return Err("Unprojected stream frame".into()),
             }
         }
-        if !provider_calls.is_empty() {
-            if !calls.is_empty() {
+        if !provider_calls.is_empty()
+            || (assistant_index.is_some()
+                && !uses_durable_segments
+                && provider_segments.iter().any(|segment| {
+                    matches!(
+                        segment["type"].as_str(),
+                        Some("steering" | "provider_retry")
+                    )
+                }))
+        {
+            if !provider_calls.is_empty() && !calls.is_empty() {
                 return Err("Provider and local tool calls share a turn".into());
             }
             if !provider_segments.is_empty() {
@@ -673,13 +995,38 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 // streamed segmentation when those frames describe the same response.
                 if provider_content != assistant.content || provider_thinking != assistant.thinking
                 {
-                    provider_segments.retain(|segment| segment["type"] == "toolGroup");
+                    provider_segments.retain(|segment| {
+                        matches!(
+                            segment["type"].as_str(),
+                            Some("toolGroup" | "terminal_notice" | "steering" | "provider_retry")
+                        )
+                    });
                     provider_segments.append(&mut assistant.segments);
                 }
                 assistant.segments = provider_segments;
             }
-            calls = provider_calls;
-            calls_changed = true;
+            if !provider_calls.is_empty() {
+                calls = provider_calls;
+                calls_changed = true;
+            }
+        } else if !earlier_notices.is_empty() {
+            earlier_notices.append(&mut segments);
+            segments = earlier_notices;
+        }
+        if !retry_placements.is_empty() {
+            let index = assistant_index.ok_or("Provider retry has no assistant")?;
+            let row = &mut projected[index];
+            let durable = std::mem::take(&mut row.segments);
+            let end = durable.len();
+            for (position, segment) in durable.into_iter().enumerate() {
+                if let Some(notices) = retry_placements.remove(&position) {
+                    row.segments.extend(notices);
+                }
+                row.segments.push(segment);
+            }
+            if let Some(notices) = retry_placements.remove(&end) {
+                row.segments.extend(notices);
+            }
         }
         if !skill_calls.is_empty() {
             skill_calls.append(&mut calls);
@@ -694,21 +1041,22 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             calls_changed = true;
         }
         if !segments.is_empty() || calls_changed {
-            historical.push((turn, content, thinking, segments, calls));
+            historical.push((start, content, thinking, segments, calls));
         }
     }
-    for (turn, content, thinking, segments, calls) in historical {
-        let id = format!("{}{turn}:assistant", prefix(session));
+    // Insert from the end so earlier insertion positions stay valid. A hidden
+    // turn can have a display-only assistant without a preceding user bubble.
+    for (start, content, thinking, segments, calls) in historical.into_iter().rev() {
+        let id = format!("{}{}:assistant", prefix(session), start.log_id);
         let index = if let Some(index) = projected.iter().position(|row| row.id == id) {
             index
         } else {
-            let user = projected
-                .iter()
-                .position(|row| row.id == format!("{}{turn}:user", prefix(session)))
-                .ok_or("Stream has no user turn")?;
-            let created_at = projected[user].created_at.clone();
-            projected.insert(user + 1, Projected::new(id, "assistant", created_at));
-            user + 1
+            let created_at = next_stamp(start.created_at, &mut None)?;
+            projected.insert(
+                start.assistant_index,
+                Projected::new(id, "assistant", created_at),
+            );
+            start.assistant_index
         };
         let row = &mut projected[index];
         row.content.push_str(&content);
@@ -720,8 +1068,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             }
         }
     }
-    // Synthetic assistants must sort between their user and the next turn,
-    // including when original events share the same millisecond.
+    // Keep display order even when turn events share the same millisecond.
     let mut last_stamp = if has_fork_messages(db)? {
         let last: Option<String> = db.query_row(
             "SELECT MAX(m.created_at) FROM rust_chat_fork_messages f
@@ -754,7 +1101,14 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     }
     for row in projected {
         let id = row.client_id.clone().unwrap_or_else(|| row.id.clone());
-        db.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,thinking,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,session,row.role,row.content,if row.calls.is_empty(){None}else{Some(serde_json::to_string(&row.calls)?)},if row.segments.is_empty(){None}else{Some(serde_json::to_string(&row.segments)?)},if row.thinking.is_empty(){None}else{Some(row.thinking)},row.created_at])?;
+        let segments = if row.inline_receipt {
+            Some(INLINE_RECEIPT.to_owned())
+        } else if row.segments.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&row.segments)?)
+        };
+        db.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,thinking,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,session,row.role,row.content,if row.calls.is_empty(){None}else{Some(serde_json::to_string(&row.calls)?)},segments,if row.thinking.is_empty(){None}else{Some(row.thinking)},row.created_at])?;
     }
     Ok(())
 }
@@ -764,6 +1118,20 @@ type StreamTail = (String, String, Vec<Value>, Option<Vec<Value>>);
 
 // Reconstruct displayable frames after the last durable model record. The
 // transaction pins both this tail and the returned cursor to the same snapshot.
+fn terminal_notice(frame: &Value) -> Result<Value, Error> {
+    let content = frame["content"].as_str().ok_or("Invalid terminal notice")?;
+    Ok(json!({"type":"terminal_notice","content":content}))
+}
+
+fn is_discarded_provider_delta(frame: &Value, discarded_attempts: &HashSet<String>) -> bool {
+    matches!(
+        frame["type"].as_str(),
+        Some("token" | "thinking" | "tool_call_delta")
+    ) && frame["providerAttemptId"]
+        .as_str()
+        .is_some_and(|id| discarded_attempts.contains(id))
+}
+
 fn stream_tail(
     db: &Connection,
     session: &str,
@@ -778,6 +1146,7 @@ fn stream_tail(
     let mut rows = statement.query([session])?;
     let mut count = 0usize;
     let mut bytes = 0usize;
+    let mut discarded_attempts = HashSet::new();
     while let Some(row) = rows.next()? {
         count += 1;
         let size: i64 = row.get(1)?;
@@ -790,6 +1159,11 @@ fn stream_tail(
         }
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
         match value["type"].as_str() {
+            Some("content_rollback") => {
+                if let Some(id) = value["providerAttemptId"].as_str() {
+                    discarded_attempts.insert(id.to_owned());
+                }
+            }
             Some(_) => {}
             None => return Err("Invalid stream frame".into()),
         }
@@ -799,7 +1173,7 @@ fn stream_tail(
     let mut statement = db.prepare("SELECT payload,created_at FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? ORDER BY log_id")?;
     let mut rows = statement.query(params![session, last_model])?;
     let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
-    let raw_calls: Option<String> = db.query_row("SELECT tool_calls FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at DESC,id DESC LIMIT 1", [session], |r| r.get(0)).optional()?.flatten();
+    let raw_calls: Option<String> = db.query_row("SELECT tool_calls FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1", [session], |r| r.get(0)).optional()?.flatten();
     let mut calls: Vec<Value> = match raw_calls {
         Some(raw) => serde_json::from_str(&raw)?,
         None => vec![],
@@ -816,7 +1190,18 @@ fn stream_tail(
     let mut skill_calls = Vec::new();
     while let Some(row) = rows.next()? {
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        if is_discarded_provider_delta(&value, &discarded_attempts) {
+            continue;
+        }
         match value["type"].as_str() {
+            Some("terminal_notice") => segments.push(terminal_notice(&value)?),
+            Some("provider_retry") if value["sessionId"] == session => {
+                append_provider_retry(&mut segments, &value)?;
+            }
+            Some("steering") if value["sessionId"] == session => {
+                segments.push(steering_segment(&value)?);
+            }
+
             Some(kind @ ("token" | "thinking")) => {
                 append_display_text(&mut content, &mut thinking, &mut segments, kind, &value)?;
             }
@@ -858,7 +1243,8 @@ fn stream_tail(
                     calls_changed = true;
                 }
             }
-            Some("request" | "done") => {}
+            // The first pass applied the rollback by identifying discarded attempts.
+            Some("content_rollback" | "request" | "done") => {}
             Some("activity" | "session.started") if value["sessionId"] == session => {}
             // Never advance past a frame whose UI effects we cannot reconstruct.
             _ => return Err("Unprojected stream frame".into()),
@@ -1019,13 +1405,14 @@ pub(crate) async fn project_message_window(
                 (String::new(), String::new(), Vec::new(), None)
             };
         let has_partial = !partial_segments.is_empty();
+        // Inline terminal receipts are internal bookkeeping rows, not history.
         let last_role: Option<String> = tx.query_row(
-            "SELECT role FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at DESC,id DESC LIMIT 1",
+            "SELECT role FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1",
             [&session], |row| row.get(0),
         ).optional()?;
         let synthetic = has_partial && last_role.as_deref() != Some("assistant");
         let db_total: i64 = tx.query_row(
-            "SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool'",
+            "SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')",
             [&session], |row| row.get(0),
         )?;
         let db_total = usize::try_from(db_total).map_err(|_| "Invalid message count")?;
@@ -1052,7 +1439,7 @@ pub(crate) async fn project_message_window(
                     +COALESCE(length(CAST(segments AS BLOB)),0)
                     +COALESCE(length(CAST(thinking AS BLOB)),0)
                     +COALESCE(length(CAST(author_user_id AS BLOB)),0)
-              FROM messages WHERE session_id=? AND role<>'tool'
+              FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')
               ORDER BY {order} LIMIT ? OFFSET ?"
         ))?;
         let mut rows = statement.query(params![session, (db_end - db_start) as i64, offset as i64])?;
@@ -1296,6 +1683,212 @@ mod tests {
         .await
         .unwrap()
     }
+    #[tokio::test]
+    async fn terminal_receipt_survives_projection_without_entering_model_history() {
+        let (auth, store) = setup();
+        store
+            .append(TurnEvent::User {
+                content: "Check the build".into(),
+            })
+            .await
+            .unwrap();
+        let receipt = "Background terminal result · finished · terminal t, execution e.";
+        let write_receipt = |owner: &str, execution: &str| {
+            record_terminal_receipt(
+                &auth,
+                EventBus::new(),
+                owner.into(),
+                "s".into(),
+                "t".into(),
+                execution.into(),
+                receipt.into(),
+            )
+        };
+        assert!(matches!(
+            write_receipt("other", "e").await.unwrap(),
+            ReceiptWrite::Ignored
+        ));
+        assert!(matches!(
+            write_receipt("u", "e").await.unwrap(),
+            ReceiptWrite::Recorded {
+                inline: None,
+                has_saved_loop: false
+            }
+        ));
+        assert!(matches!(
+            write_receipt("u", "e").await.unwrap(),
+            ReceiptWrite::Ignored
+        ));
+        store
+            .append(TurnEvent::User {
+                content: "Continue".into(),
+            })
+            .await
+            .unwrap();
+        let history = store.load().await.unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(
+            history
+                .iter()
+                .all(|message| matches!(message, TurnEvent::User { .. }))
+        );
+        let page = page(&auth, 10, None).await;
+        let messages = page["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3, "{page}");
+        assert_eq!(messages[1]["role"], "system");
+        assert_eq!(messages[1]["systemNotice"], true);
+        assert_eq!(messages[1]["content"], receipt);
+        auth.with_database(move |db| {
+            let references = recent_terminal_receipts(db, "s")?;
+            assert_eq!(references.len(), 1);
+            let reference = &references[0];
+            assert_eq!(reference.content, receipt);
+            assert_eq!(reference.terminal_id, "t");
+            assert_eq!(reference.execution_id, "e");
+            assert!(recent_terminal_receipts(db, "other")?.is_empty());
+            db.execute("UPDATE sessions SET status='archived' WHERE id='s'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            write_receipt("u", "new").await.unwrap(),
+            ReceiptWrite::Ignored
+        ));
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn historical_stream_frames_stay_with_their_hidden_turn() {
+        let (auth, store) = setup();
+        store
+            .append(TurnEvent::User {
+                content: "Start".into(),
+            })
+            .await
+            .unwrap();
+        store
+            .append(TurnEvent::Assistant {
+                content: "First reply".into(),
+                thinking: String::new(),
+                tool_calls: vec![],
+            })
+            .await
+            .unwrap();
+        for (notice, text) in [
+            (None, "First continuation"),
+            (Some("Continuing"), "Second continuation"),
+        ] {
+            store
+                .append(TurnEvent::SyntheticUser {
+                    content: "Private notification".into(),
+                    notice: notice.map(String::from),
+                })
+                .await
+                .unwrap();
+            store
+                .append_stream_event(json!({"type":"token","content":text}))
+                .await
+                .unwrap();
+        }
+        store
+            .append(TurnEvent::User {
+                content: "Next".into(),
+            })
+            .await
+            .unwrap();
+        let result = page(&auth, 10, None).await;
+        let messages = result["messages"].as_array().unwrap();
+        let projected: Vec<_> = messages
+            .iter()
+            .map(|message| {
+                (
+                    message["role"].as_str().unwrap(),
+                    message["content"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            projected,
+            [
+                ("user", "Start"),
+                ("assistant", "First reply"),
+                ("assistant", "First continuation"),
+                ("system", "Continuing"),
+                ("assistant", "Second continuation"),
+                ("user", "Next"),
+            ]
+        );
+        assert_eq!(messages[3]["systemNotice"], true);
+        auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn inline_terminal_receipt_commits_before_fanout_and_survives_reconnect() {
+        let (auth, store) = setup();
+        let bus = EventBus::new();
+        let store = store.with_events(bus.clone()).with_turn();
+        store
+            .append(TurnEvent::User {
+                content: "Check the build".into(),
+            })
+            .await
+            .unwrap();
+        let (mut live, _) = bus.subscribe("s", "u").unwrap();
+        let receipt = "Background terminal result · finished · terminal t, execution e.";
+        let result = record_terminal_receipt(
+            &auth,
+            bus,
+            "u".into(),
+            "s".into(),
+            "t".into(),
+            "e".into(),
+            receipt.into(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(result, ReceiptWrite::Recorded { inline: Some((turn_id, _)), .. }
+                if Some(turn_id.as_str()) == store.turn_id())
+        );
+        let super::super::chat_events::Message::Durable(frame) = live.try_recv().unwrap() else {
+            panic!("expected a durable terminal notice");
+        };
+        let notice = json!({"type":"terminal_notice","content":receipt});
+        assert_eq!(serde_json::from_str::<Value>(&frame.data).unwrap(), notice);
+        let live_page = page(&auth, 10, None).await;
+        assert_eq!(live_page["seq"], frame.log_id);
+        assert_eq!(live_page["total"], 2);
+        assert_eq!(live_page["messages"][1]["role"], "assistant");
+        assert_eq!(live_page["messages"][1]["segments"], json!([notice]));
+        store
+            .append(TurnEvent::Assistant {
+                content: "Build checked".into(),
+                thinking: String::new(),
+                tool_calls: vec![],
+            })
+            .await
+            .unwrap();
+        store
+            .append_stream_terminal(json!({"type":"done"}))
+            .await
+            .unwrap();
+        let after = page(&auth, 10, None).await;
+        assert_eq!(after["total"], 2);
+        assert_eq!(after["messages"][1]["content"], "Build checked");
+        assert_eq!(
+            after["messages"][1]["segments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|segment| **segment == notice)
+                .count(),
+            1
+        );
+        assert_eq!(store.load().await.unwrap().len(), 2);
+        auth.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn native_events_materialize_compatible_rows_and_rebuild_idempotently() {
         let (auth, store) = setup();
