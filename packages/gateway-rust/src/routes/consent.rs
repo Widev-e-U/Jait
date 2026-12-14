@@ -576,7 +576,7 @@ impl ConsentRoutes {
             }
         } else {
             // As in the reference, each approval is audited before the next is decided.
-            for entry in self.manager.list_pending(Some(session)) {
+            for entry in self.manager.batch_candidates(session) {
                 let id = entry.snapshot().id;
                 if self
                     .manager

@@ -456,36 +456,39 @@ impl ConsentAwareExecutor {
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
         }
-        let mut consent = self.consent.request_consent_with_approval_user(
-            RequestConsent {
-                action_id: context.action_id.clone(),
-                tool_name: name.into(),
-                summary: irreversible
-                    .map(|reason| format!("{summary} — {reason}"))
-                    .unwrap_or(summary),
-                preview,
-                risk: if irreversible.is_some() {
-                    Risk::High
-                } else {
-                    permission.permission.risk
-                },
-                policy: ConsentRequestPolicy {
-                    consent_level: if irreversible.is_some() {
-                        ConsentLevel::Dangerous
-                    } else {
-                        permission.permission.consent_level
-                    },
-                    description: irreversible
-                        .unwrap_or(&permission.permission.description)
-                        .into(),
-                    known_tool: permission.known_tool,
-                    source: permission.source,
-                },
-                session_id: consent_session_id.clone(),
-                timeout_ms: options.consent_timeout_ms,
+        let request = RequestConsent {
+            action_id: context.action_id.clone(),
+            tool_name: name.into(),
+            summary: irreversible
+                .map(|reason| format!("{summary} — {reason}"))
+                .unwrap_or(summary),
+            preview,
+            risk: if irreversible.is_some() {
+                Risk::High
+            } else {
+                permission.permission.risk
             },
-            approval_user_id,
-        )?;
+            policy: ConsentRequestPolicy {
+                consent_level: if irreversible.is_some() {
+                    ConsentLevel::Dangerous
+                } else {
+                    permission.permission.consent_level
+                },
+                description: irreversible
+                    .unwrap_or(&permission.permission.description)
+                    .into(),
+                known_tool: permission.known_tool,
+                source: permission.source,
+            },
+            session_id: consent_session_id.clone(),
+            timeout_ms: options.consent_timeout_ms,
+        };
+        let mut consent = if per_command {
+            self.consent.request_individual_consent(request)?
+        } else {
+            self.consent
+                .request_consent_with_approval_user(request, approval_user_id)?
+        };
         // Hold admission until a dropped wait has removed its pending approval too.
         let mut pending = PendingConsent {
             manager: self.consent.clone(),
@@ -889,6 +892,9 @@ mod tests {
                     .await
                     .expect("a host terminal effect must request consent")
                     .unwrap();
+                if context.origin == ExecutionOrigin::AcpTerminal {
+                    assert!(consent.batch_candidates(&context.session_id).is_empty());
+                }
                 allowed.store(admitted, Ordering::SeqCst);
                 assert!(consent.approve(&request, None, None).unwrap());
             };
