@@ -177,6 +177,7 @@ fn route_table_matches_typescript_registration() {
             ("GET", "/api/team-rooms"),
             ("POST", "/api/team-rooms"),
             ("GET", "/api/team-rooms/:id"),
+            ("DELETE", "/api/team-rooms/:id"),
             ("POST", "/api/team-rooms/:id/messages"),
         ],
         "route table differs from TS"
