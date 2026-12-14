@@ -391,6 +391,24 @@ pub(crate) fn paired_mcp_scope(
     node: &str,
     provider_session: &str,
 ) -> rusqlite::Result<Option<crate::providers::paired_mcp::Scope>> {
+    use rusqlite::OptionalExtension;
+    // Re-resolve the selection for every grant check. A missing account must
+    // never fall back to a device's default credentials.
+    let Some(provider_id) = db.query_row(
+        "SELECT provider_id FROM agent_threads WHERE id=?1 AND user_id=?2 AND provider_id IS NOT NULL",
+        [thread, owner], |row| row.get::<_, String>(0),
+    ).optional()? else {return Ok(None)};
+    let Some(kind) = crate::providers::paired_mcp::provider_type(&provider_id) else {
+        return Ok(None);
+    };
+    let allowed: bool = db.query_row(
+        "SELECT CASE WHEN ?1=?2 THEN NOT EXISTS (SELECT 1 FROM provider_accounts WHERE id=?1)
+         ELSE EXISTS (SELECT 1 FROM provider_accounts WHERE id=?1 AND provider_type=?2 AND user_id=?3 AND node_id=?4) END",
+        [provider_id.as_str(), kind, owner, node], |row| row.get(0),
+    )?;
+    if !allowed {
+        return Ok(None);
+    }
     let Some(session) = SessionService::new(db)
         .get(chat_session, Some(owner))?
         .filter(|session| session.status.as_deref() == Some("active"))
@@ -404,6 +422,7 @@ pub(crate) fn paired_mcp_scope(
             thread: thread.to_owned(),
             chat_session: chat_session.to_owned(),
             provider_session: provider_session.to_owned(),
+            provider_id,
             project: project.project,
             project_root: project.root,
             node: project.node,
@@ -722,6 +741,34 @@ mod paired_authority_tests {
             .unwrap()
             .unwrap();
         assert!(paired_mcp_scope_is_current(&db, &scope).unwrap());
+
+        let account = "claude-code-019f7eb3-bc14-784a-ad1d-e24718b934d6";
+        let resolve = || {
+            paired_mcp_scope(&db, "owner", "thread", "chat", "node", "provider-session").unwrap()
+        };
+        db.execute("UPDATE agent_threads SET provider_id=?1", [account])
+            .unwrap();
+        assert!(resolve().is_none());
+        db.execute("INSERT INTO users (id,username,password_hash,created_at,updated_at) VALUES ('other','other','fixture','old','old')",[]).unwrap();
+        db.execute("INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at) VALUES (?1,'other','claude-code','node','Work','old','old')",[account]).unwrap();
+        assert!(resolve().is_none());
+        db.execute(
+            "UPDATE provider_accounts SET user_id='owner',provider_type='codex'",
+            [],
+        )
+        .unwrap();
+        assert!(resolve().is_none());
+        db.execute(
+            "UPDATE provider_accounts SET provider_type='claude-code'",
+            [],
+        )
+        .unwrap();
+        let saved = resolve().unwrap();
+        assert!(paired_mcp_scope_is_current(&db, &saved).unwrap());
+        assert!(!paired_mcp_scope_is_current(&db, &scope).unwrap());
+        db.execute("UPDATE agent_threads SET provider_id='codex'", [])
+            .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &saved).unwrap());
 
         db.execute_batch(
             "INSERT INTO agent_threads (id, user_id, title, provider_id, provider_session_id,
